@@ -83,7 +83,7 @@
 body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { filter: blur(5px); }
 
 /* The same filtered rules can be read by target, as paths or in a flat list. */
-.rule-tabs { margin-bottom: 16px; }
+.rule-tabs { width: 100%; }
 .rule-tabs button { min-height: 34px; }
 .section-head .map-link { margin-left: auto; margin-right: 20px; gap: 6px; }
 .host-groups { display: grid; gap: 17px; }
@@ -241,10 +241,9 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .peer-content, .target-scroll { padding-inline: 17px; }
   .target-sheet .sheet-actions, .target-sheet form > .error { padding-inline: 17px; }
   .peer-content textarea, .port-import textarea { font-size: 16px; }
-  .rule-tabs { width: 100%; margin-bottom: 11px; }
   .rule-tabs button { min-height: 34px; font-size: 13px; padding: 0 4px; gap: 6px; }
   .rule-tabs button .icon { width: 16px; }
-  .tools .bulk-open { min-height: 40px; gap: 4px; padding-inline: 12px; }
+  .tools .rule-tools { width: 38px; font-size: 0; gap: 0; padding: 0; }
   .host-head { margin-inline: 12px; gap: 6px; }
   .host-title strong { font-size: 14px; }
   .host-title > span, .host-count { font-size: 12px; }
@@ -312,8 +311,6 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .invite-inputs .btn { grid-column: 1 / -1; }
 }
 @media (max-width: 490px) {
-  .tools .bulk-open .icon { display: none; }
-  .tools .bulk-open { font-size: 13px; padding: 0 10px; }
   .peer-tabs button { padding: 0 6px; }
   .server-sheet .peer-heading h3 { font-size: 14px; }
   .peer-row { margin: 0 11px; }
@@ -337,7 +334,6 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .peer-owner, .target-on { flex-wrap: wrap; }
 }
 @media (max-width: 375px) {
-  .tools .bulk-open { font-size: 12px; padding-inline: 8px; }
   .toolbar .tools { gap: 5px; }
   .route-map .host-commands > .icon-btn:first-child { display: none; }
   .section-head .map-link { font-size: 12px; margin-right: 8px; }
@@ -349,18 +345,6 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
   .server-picker, .remote-context { background: var(--canvas); outline: 1px solid var(--separator); }
 }
 
-@media (min-width: 1160px) {
-  .collection:has(.rule-tabs) {
-    display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 18px; align-items: center;
-  }
-  .collection .rule-tabs, .collection:has(.rule-tabs) .filter-bar { margin-bottom: 0; }
-  .collection:has(.rule-tabs) .results { grid-column: 1 / -1; min-width: 0; }
-  .collection:has(.rule-tabs) .search { flex: 1; width: auto; max-width: 360px; }
-}
-
-.servers-entry { width: 100%; justify-content: flex-start; margin-bottom: 13px; gap: 11px; }
-.servers-entry .icon { color: var(--blue); }
-.settings-links { display: none; }
 .ingress .paused { color: var(--muted); font-size: 11px; }
 .server-sheet.graph-open { width: min(760px,95vw); }
 .relations {
@@ -378,10 +362,9 @@ body:has(.confirm[open]) :is(.group-actions, .server-sheet, .target-sheet) { fil
 .relation-self img { filter: drop-shadow(0 4px 7px rgb(0 83 234 / .22)); }
 .relation-arrow { display: grid; place-items: center; color: var(--blue); }
 @media (hover: hover) {
-  .servers-entry:hover, .relation-node:hover { background-color: var(--hover); }
+  .relation-node:hover { background-color: var(--hover); }
 }
 @media (max-width: 920px) {
-  .settings-links { display: block; margin: 18px 12px; }
 }
 @media (max-width: 665px) {
   .relations { display: flex; flex-direction: column; align-items: stretch; margin: 16px 0; }

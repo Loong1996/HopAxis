@@ -1,24 +1,16 @@
-import { openServices } from "./services.js";
+import { fleetPages } from "./navigation.js";
 import { openUpdates } from "./updates.js";
-import { showApps } from "./integrations.js";
 import { request } from "./api.js";
 import { icon } from "./icons.js";
 import { address, protocolName } from "./ports.js";
 import { h, button, iconButton, busy, toast, segment, empty, endpoint, formatTime } from "./ui.js";
 import { roles, line, hint, pick, workSheet, signalNames, healthState, connectionCount, bytes, badge, call } from "./shared.js";
-import { openDeploy, showTeam } from "./administration.js";
+import { openDeploy } from "./administration.js";
 import { notificationLabel, notificationControl } from "./live.js";
 import { checkButton, ruleEditor } from "./lists.js";
 import { trace } from "./topology.js";
 import { trafficView } from "./traffic.js";
 
-export const fleetPages = {
-  "/fleet": ["全局总览", "grid"],
-  "/topology": ["网络拓扑", "route"],
-  "/all": ["全部规则", "rules"],
-  "/traffic": ["流量统计", "traffic"],
-  "/alerts": ["告警", "bell"],
-};
 export function fleetHeader(ctx, mobilePicker) {
   const status = h("span", { class: "stream" }, "已加载");
   ctx.feedState = ready => {
@@ -47,17 +39,13 @@ export function fleetView(ctx) {
   else if (ctx.page === "/alerts") view = alerts(ctx);
   else view = browse(ctx);
   return h("div", { class: "view" },
-    (ctx.admin || ctx.user.can_approve) && ctx.page === "/fleet" && h("a", { class: "work-link group", href: "#/work" },
+    (ctx.admin || ctx.user.can_approve) && ctx.page === "/fleet" && h("a", { class: "work-link group", href: ctx.link("/work") },
       icon("layers", 22), h("div", {}, h("strong", {}, "线路管理"), hint(ctx.admin ? "选择转发路径，配置端口并查看运行状态" : "查看授权范围内的申请")), icon("next", 16)), view,
     ctx.owner && ctx.page==="/fleet" && h("div",{class:"fleet-maintenance"},
       h("span", {}, icon("settings",16),"批量维护"),
       button("SSH 安装","terminal",()=>openDeploy(ctx),"link"),
       button("批量升级","download",()=>openUpdates(ctx),"link")),
-    h("div", { class: "fleet-foot" }, hint(ctx.user.name + " · " + roles[ctx.user.role]),
-      !ctx.user.legacy && button(ctx.owner?"服务与登录":"登录安全", "settings", () => openServices(ctx), "link"),
-      !ctx.user.legacy && button("应用接入", "code", () => showApps(ctx), "link"),
-      ctx.admin && button("账号管理", "team", () => showTeam(ctx), "link"),
-      button("退出登录", "logout", ctx.signOut, "link")));
+  );
 }
 
 const allRules = servers => servers.flatMap(n => n.online ? (n.rules || []).map(r => ({ node: n, rule: r })) : []);

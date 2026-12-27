@@ -95,6 +95,9 @@ _realmctl() {
   fi
 
   case "$a1" in
+    help)
+      if [ "$n" -eq 1 ]; then _realmctl_words "all" "$cur"; fi
+      ;;
     panel)
       if [ "$n" -eq 1 ]; then _realmctl_words "install configure start stop restart status enable disable uninstall account password --listen --https --tls-name --cert --key" "$cur"
       elif [ "$a2" = account ]; then _realmctl_words "status set disable --password-stdin" "$cur"

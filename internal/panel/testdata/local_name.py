@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from fleet import click, fits, login, switch
+from fleet import click, fits, login, menu, switch
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -99,7 +99,7 @@ def exercise(browser, url):
     assert [n["name"] for n in get("peers")["servers"]] == ["东京中转", "杭州边缘"]
     page.reload(wait_until="domcontentloaded")
     expect(page.locator(".fleet-server").first).to_contain_text(alias)
-    click(page, "应用接入")
+    click(menu(page), "应用接入")
     apps = page.locator(".integration-sheet[open]")
     click(apps, "新增应用")
     expect(apps.locator(".grant-server").first).to_contain_text(alias)
@@ -117,15 +117,19 @@ def exercise(browser, url):
         ).to_contain_text(alias)
     page.keyboard.press("Escape")
     page.goto(url + "/#/settings", wait_until="domcontentloaded")
-    expect(page.locator(".local-name-setting")).to_contain_text(alias)
+    expect(page.locator("#settings")).to_be_visible()
+    expect(page.locator("#settings").get_by_text("编辑本机名称")).to_have_count(0)
     expect(page.locator(".server-picker:visible").first).to_contain_text(alias)
-    click(page.locator("#settings"), "编辑本机名称")
+    click(page.get_by_role("navigation"), "服务器")
+    click(servers, "编辑本机名称")
     expect(name).to_have_value(alias)
     click(editor, "恢复系统主机名")
     expect(name).to_have_value("")
     name.press("Enter")
     expect(editor).to_have_count(0)
-    expect(page.locator(".local-name-setting")).not_to_contain_text(alias)
+    expect(servers.locator(".peer-owner")).not_to_contain_text(alias)
+    page.keyboard.press("Escape")
+    expect(page.locator(".server-picker:visible").first).not_to_contain_text(alias)
     assert get("peers")["local_name"] == ""
     assert get("overview")["hostname"] == before["hostname"]
     assert not errors, errors

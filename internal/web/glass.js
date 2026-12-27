@@ -52,7 +52,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 let frame;
 function light(event) {
   if (reduced.matches || still.matches) return;
-  const target = event.target.closest(".login, .sheet, .tools .btn, .tools .icon-btn, .side nav a");
+  const target = event.target.closest(".login, .sheet, .tools .btn, .tools .icon-btn, .side nav > :is(a,button)");
   if (!target) return;
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => {

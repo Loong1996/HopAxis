@@ -71,7 +71,13 @@ type app struct {
 func (a *app) run(args []string) error {
 	switch args[0] {
 	case "help", "-h", "--help":
-		fmt.Fprint(os.Stdout, usageText())
+		if len(args) == 1 {
+			fmt.Fprint(os.Stdout, usageText())
+		} else if len(args) == 2 && args[1] == "all" {
+			fmt.Printf("realmctl %s\n%s", version.Current(), usage)
+		} else {
+			return errors.New("用法：realmctl help [all]")
+		}
 		return nil
 	case "version", "--version", "-v":
 		if len(args) != 1 {
@@ -423,29 +429,9 @@ func (a *app) ruleList() error {
 }
 
 func (a *app) ruleAdd(args []string) error {
-	fs := flag.NewFlagSet("rule add", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	listen := fs.String("listen", "", "")
-	remote := fs.String("remote", "", "")
-	name := fs.String("name", "", "")
-	remark := fs.String("remark", "", "")
-	tcp := fs.Bool("tcp", true, "")
-	udp := fs.Bool("udp", true, "")
-	if err := fs.Parse(args); err != nil || *listen == "" || *remote == "" {
-		return fmt.Errorf("用法：realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]")
-	}
-	host, port, err := ops.ParseListen(*listen)
+	in, err := ruleInput(args)
 	if err != nil {
 		return err
-	}
-	rhost, rport, err := ops.ParseRemote(*remote)
-	if err != nil {
-		return err
-	}
-	enabled := true
-	in := ops.RuleIn{
-		Name: *name, Enabled: &enabled, ListenAddr: host, ListenPort: port,
-		RemoteHost: rhost, RemotePort: rport, TCP: tcp, UDP: udp, Remark: *remark,
 	}
 	var created model.Rule
 	if err := a.mutateJSON(http.MethodPost, "/api/rules", in, &created, func(st *model.State) error {
@@ -462,6 +448,46 @@ func (a *app) ruleAdd(args []string) error {
 		fmt.Println(created.ID)
 	}
 	return nil
+}
+
+func ruleInput(args []string) (ops.RuleIn, error) {
+	const usage = "用法：realmctl rule add 443 10.0.0.2[:8443] 或 realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]"
+	fs := flag.NewFlagSet("rule add", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var listen, remote string
+	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
+		port, target := args[0], args[1]
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 || target == "" || strings.HasPrefix(target, "-") {
+			return ops.RuleIn{}, errors.New(usage)
+		}
+		if !strings.Contains(target, ":") || (strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]")) {
+			target += ":" + port
+		}
+		listen, remote, args = "0.0.0.0:"+port, target, args[2:]
+	} else {
+		fs.StringVar(&listen, "listen", "", "")
+		fs.StringVar(&remote, "remote", "", "")
+	}
+	name := fs.String("name", "", "")
+	remark := fs.String("remark", "", "")
+	tcp := fs.Bool("tcp", true, "")
+	udp := fs.Bool("udp", true, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || listen == "" || remote == "" {
+		return ops.RuleIn{}, errors.New(usage)
+	}
+	host, port, err := ops.ParseListen(listen)
+	if err != nil {
+		return ops.RuleIn{}, err
+	}
+	rhost, rport, err := ops.ParseRemote(remote)
+	if err != nil {
+		return ops.RuleIn{}, err
+	}
+	enabled := true
+	return ops.RuleIn{
+		Name: *name, Enabled: &enabled, ListenAddr: host, ListenPort: port,
+		RemoteHost: rhost, RemotePort: rport, TCP: tcp, UDP: udp, Remark: *remark,
+	}, nil
 }
 
 func (a *app) allow(args []string) error {
@@ -491,8 +517,11 @@ func (a *app) allow(args []string) error {
 
 func (a *app) allowAdd(args []string) error {
 	remark, pos := takeRemark(args)
-	if len(pos) < 2 {
-		return fmt.Errorf("用法：realmctl allow add ip|cidr|domain 值 [--remark 备注]")
+	if len(pos) == 1 {
+		pos = []string{sourceKind(pos[0]), pos[0]}
+	}
+	if len(pos) != 2 {
+		return fmt.Errorf("用法：realmctl allow add [ip|cidr|domain] 值 [--remark 备注]")
 	}
 	enabled := true
 	in := ops.AllowIn{Kind: pos[0], Value: pos[1], Enabled: &enabled, Remark: remark}
@@ -511,6 +540,18 @@ func (a *app) allowAdd(args []string) error {
 		fmt.Println(created.ID)
 	}
 	return nil
+}
+
+func sourceKind(value string) string {
+	value = strings.TrimSpace(value)
+	switch {
+	case strings.Contains(value, "/"):
+		return "cidr"
+	case strings.Contains(value, ":") || strings.Trim(value, "0123456789.[]") == "":
+		return "ip"
+	default:
+		return "domain"
+	}
 }
 
 func (a *app) allowList() error {
@@ -1013,7 +1054,20 @@ func isVersionArg(s string) bool {
 }
 
 func usageText() string {
-	return fmt.Sprintf("realmctl %s\n%s", version.Current(), usage)
+	return fmt.Sprintf(`realmctl %s
+
+  realmctl service install           安装并启动核心服务
+  realmctl panel                     打开临时面板
+  realmctl status                    查看运行状态
+
+  realmctl allow add 203.0.113.8     放行 IP、网段或域名
+  realmctl rule add 443 10.0.0.2     全部 IPv4 接口转到同端口，可指定目标端口
+  realmctl rule list                 查看转发规则
+  realmctl allow list                查看来源白名单
+  realmctl peer list                 查看服务器
+
+  realmctl help all                  全部命令与参数
+`, version.Current())
 }
 
 const usage = `用法
@@ -1053,6 +1107,8 @@ const usage = `用法
       立刻重新解析来源域名，并按当前规则重写 realm 和防火墙。
   realmctl rule list
       列出转发。每条是本机监听端口到下一跳。
+  realmctl rule add 443 10.0.0.2[:8443]
+      监听全部 IPv4 接口，省略下一跳端口时沿用监听端口。IPv6 地址加方括号。
   realmctl rule add --listen 0.0.0.0:443 --remote 10.0.0.2:8443 [--name 名称] [--tcp=false] [--udp=false] [--remark 备注]
       新增一条转发。监听端口就是要放开的端口，不用再单独加端口白名单。TCP 和 UDP 默认都开。
   realmctl rule rm 规则ID
@@ -1063,6 +1119,8 @@ const usage = `用法
       暂时停用一条转发，规则还留着。
   realmctl allow list
       列出来源 IP、网段和来源域名。域名会带上最近解析出的地址。
+  realmctl allow add 值 [--remark 备注]
+      自动识别 IP、网段或域名。
   realmctl allow add ip 203.0.113.8 [--remark 备注]
       放行一个来源 IP。
   realmctl allow add cidr 203.0.113.0/24 [--remark 备注]

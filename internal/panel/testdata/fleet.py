@@ -11,8 +11,23 @@ def click(scope, label):
     scope.get_by_role("button", name=label, exact=True).first.click()
 
 
+def menu(page):
+    click(page.get_by_role("navigation"), "更多")
+    return page.get_by_role("dialog", name="更多", exact=True)
+
+
+def rule_tool(page, name):
+    click(page.locator("main"), "转发工具")
+    click(page.get_by_role("dialog", name="转发工具", exact=True), name)
+
+
+def follow(page, name):
+    scope = page.get_by_role("navigation") if name in ("转发规则", "白名单") else menu(page)
+    scope.get_by_role("link", name=re.compile("^" + name)).click()
+
+
 def switch(page, name):
-    page.get_by_role("navigation").get_by_role("link", name=re.compile("^" + name)).click()
+    follow(page, name)
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
 
 
@@ -60,6 +75,8 @@ def exercise(browser, address):
     expect(page.locator(".remote-context")).to_contain_text("东京中转")
     page.keyboard.press("Escape")
     click(page, "回到本机")
+    expect(page.locator(".remote-context")).to_have_count(0)
+    rule_tool(page, "按机器")
     expect(page.locator(".host-card")).to_have_count(3)
     click(page, "编辑 家庭相册")
     dialog = page.locator("dialog.editor")
@@ -67,7 +84,7 @@ def exercise(browser, address):
     dialog.get_by_label(re.compile("办公室")).check()
     click(dialog, "保存更改")
     expect(page.get_by_text("指定来源 1", exact=True)).to_be_visible()
-    click(page, "批量操作")
+    rule_tool(page, "批量操作")
     batch = page.locator(".batch-sheet")
     batch.get_by_label(re.compile("家庭相册")).check()
     batch.get_by_label("批量操作类型").select_option("copy")
@@ -80,7 +97,6 @@ def exercise(browser, address):
     click(preview, "应用更改")
     expect(preview).not_to_be_visible()
     expect(page.locator(".host-card")).to_have_count(3)
-    page.locator(".scope-link:visible").first.click()
     switch(page, "全部规则")
     page.get_by_role("searchbox").fill("家庭相册")
     expect(page.locator("button.global-row")).to_have_count(2)
@@ -93,7 +109,6 @@ def exercise(browser, address):
     for tab in ("全局总览", "网络拓扑", "全部规则", "流量统计", "告警"):
         switch(page, tab)
         fits(page)
-    page.locator(".scope-link:visible").first.click()
     switch(page, "事件记录")
     click(page, "配置历史")
     history = page.locator("dialog.history-sheet")
@@ -115,7 +130,7 @@ def exercise(browser, address):
     click(preview, "应用更改")
     expect(history).not_to_be_visible()
     switch(page, "转发规则")
-    click(page, "批量操作")
+    rule_tool(page, "批量操作")
     batch.get_by_label(re.compile("会议")).check()
     batch.get_by_label("批量操作类型").select_option("move")
     expect(batch.locator(".sub-fields select")).to_have_count(1)
@@ -124,16 +139,14 @@ def exercise(browser, address):
     click(preview, "应用更改")
     click(page.locator("dialog.confirm"), "删除源规则")
     expect(page.locator(".host-card")).to_have_count(2)
-    page.locator(".scope-link:visible").first.click()
     switch(page, "全部规则")
     page.get_by_role("searchbox").fill("3478")
     expect(page.locator("button.global-row")).to_have_count(1)
     expect(page.locator("button.global-row")).to_contain_text("东京中转")
-    page.locator(".scope-link:visible").first.click()
     # Another operator changes the receiver while the source deletion
     # confirmation is open. Both the copy and the original must survive.
     switch(page, "转发规则")
-    click(page, "批量操作")
+    rule_tool(page, "批量操作")
     batch.get_by_label(re.compile("文件同步")).check()
     batch.get_by_label("批量操作类型").select_option("move")
     server = batch.get_by_label("接收服务器").input_value()
@@ -152,7 +165,7 @@ def exercise(browser, address):
     expect(page.locator(".host-card")).to_have_count(2)
     expect(page.get_by_role("switch", name="文件同步")).to_be_checked()
     switch(page, "设置")
-    click(page, "账号管理")
+    click(menu(page), "账号管理")
     accounts = page.locator(".users-sheet")
     click(accounts, "新增账号")
     accounts.get_by_label("账号名称").fill("区域观察员")
@@ -168,6 +181,14 @@ def exercise(browser, address):
     expect(viewer.get_by_role("button", name="SSH 安装")).to_have_count(0)
     expect(viewer.get_by_role("button", name="添加服务器")).to_have_count(0)
     expect(viewer.locator(".fleet-server button[aria-label*='添加转发']")).to_have_count(0)
+    options = menu(viewer)
+    expect(options.get_by_text("账号管理")).to_have_count(0)
+    expect(options.get_by_text("线路管理")).to_have_count(0)
+    viewer.keyboard.press("Escape")
+    switch(viewer, "白名单")
+    expect(viewer.locator(".remote-context")).to_contain_text("东京中转")
+    expect(viewer.get_by_role("button", name="添加来源")).to_have_count(0)
+    switch(viewer, "全局总览")
     viewer.locator(".fleet-identity").click()
     expect(viewer.locator(".remote-context")).to_contain_text("只读")
     expect(viewer.get_by_role("button", name="添加转发")).to_have_count(0)

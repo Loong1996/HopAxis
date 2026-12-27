@@ -110,6 +110,11 @@ def exercise(browser, panel, external):
     expect(main.get_by_role("button", name="变更审批")).to_have_count(0)
     click(main, "服务器管理")
     directory = page.locator(".server-sheet[open]")
+    click(directory, "设置对外地址 本机")
+    entry = page.locator("dialog.server-lines[open]")
+    entry.get_by_label("对外访问地址", exact=True).fill("edge.example.org")
+    click(entry, "保存地址")
+    expect(directory).to_contain_text("edge.example.org")
     directory.get_by_text("批量维护", exact=True).click()
     requests.clear()
     click(directory, "服务器线路设置")
@@ -128,21 +133,20 @@ def exercise(browser, panel, external):
         card.get_by_text("分组、标签与运营商", exact=True).click()
         card.get_by_label("服务器分组", exact=True).fill("华南" if local else "东亚")
         card.get_by_label("角色", exact=True).fill("前置机" if local else "IX, 中转")
-        expect(card.get_by_label("业务主机")).to_have_value(
-            "hk.example.com" if local else "jp.example.com"
-        )
-        card.get_by_label("业务主机").fill(
-            "edge.example.org" if local else "10.22.0.10"
-        )
+        expect(card.get_by_label("业务主机")).to_have_count(0)
+        card.get_by_text("独立地址与 NAT 映射", exact=True).click()
+        expect(card.get_by_label("使用服务器对外地址")).to_be_checked()
         card.get_by_text("监听与端口池", exact=True).click()
         card.get_by_label("可用端口范围", exact=True).fill(
             "20000-21999" if local else "30000-30999"
         )
         if local:
-            card.get_by_text("NAT 端口映射", exact=True).click()
-            card.get_by_label("NAT 端口映射").fill("20001=41001")
+            card.get_by_label("服务器地址的 NAT 端口映射").fill("20001=41001")
             card.get_by_label("保留端口", exact=True).fill("20005")
         else:
+            card.get_by_label("使用服务器对外地址").uncheck()
+            click(card, "添加独立地址")
+            card.get_by_label("业务主机").fill("10.22.0.10")
             card.get_by_label("地址用途", exact=True).select_option("private")
         expect(card.get_by_text("允许的下一跳和落地")).to_have_count(0)
         if local:

@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from fleet import click, fits, login
+from fleet import click, fits, login, menu
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -75,7 +75,7 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
         assert not errors, errors
 
     def show():
-        click(page.locator(".side-foot"), "服务与登录")
+        click(menu(page), "服务与登录")
         expect(service.locator(".service-table").first).to_be_visible()
 
     def tab(name):
@@ -105,11 +105,11 @@ def exercise(browser, panel, ssh_port, pin, api_port, pair):
     expect(settings.locator("[name=realm_bin]")).to_be_visible()
     capture("settings-advanced", settings, (375, 1370))
     more_settings.click()
-    click(settings, "第三方 API")
+    show()
+    tab("第三方 API")
     expect(service.get_by_role("button", name="直接对外访问")).to_have_attribute(
         "aria-pressed", "true"
     )
-    click(service, "使用 hk.example.com")
     expect(service.get_by_label("API 域名或 IP")).to_have_value("hk.example.com")
     expect(service).to_contain_text("https://hk.example.com:9443/api/v1")
     page.keyboard.press("Escape")

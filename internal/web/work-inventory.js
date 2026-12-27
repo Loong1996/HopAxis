@@ -1,7 +1,7 @@
-import { fill, usable } from "./endpoints.js";
+import { serverAddressID } from "./endpoints.js";
 import { request } from "./api.js";
 import { h, button, iconButton, empty, confirmAction, toast } from "./ui.js";
-import { call, check, field, hint, line, pick, workSheet } from "./shared.js";
+import { check, field, hint, line, pick, workSheet } from "./shared.js";
 import { comma, grid, input, numeric, pager, ranges, rangeText, secondary, meaning, status } from "./work-parts.js";
 
 const base = "/api/work/profiles";
@@ -36,6 +36,7 @@ async function inventory(work) {
   const { view, signal } = work;
   const result = await request(base, "GET", undefined, signal);
   if (signal.aborted) return;
+  work.serverAddressRef = !!result.server_address_ref;
   const rows = h("div", { class: "work-inventory" });
   const foot = line(),
     search = input("搜索服务器", "", "搜索服务器、角色、标签或地区", { type: "search" });
@@ -102,7 +103,7 @@ async function inventory(work) {
             h(
               "bdi",
               {},
-              p.addresses?.map((a) => a.host).join("、") || (n.registered ? "无线路地址" : "沿用服务器地址"),
+              p.addresses?.map((a) => a.host || "服务器地址").join("、") || "沿用服务器地址",
             ),
             hint(p.ports?.length ? "端口池 " + rangeText(p.ports) : "未设端口池"),
           ),
@@ -163,7 +164,19 @@ function collection(title, verb, initial, max, create) {
   };
 }
 
-function addressRow(a, common, signal, first) {
+function natField(label, mappings) {
+  const ports = input(label, mappings?.map(m => m.listen_port + "=" + m.client_port).join(", "), "20001=443");
+  return {
+    element: field(label, ports, "监听端口=对外端口，未列出的端口保持不变。"),
+    read: () => comma(ports.value).map(k => {
+      const m = /^(\d+)=(\d+)$/.exec(k);
+      if (!m) throw new Error("NAT 端口请按 20001=443 填写。");
+      return { listen_port: +m[1], client_port: +m[2] };
+    }),
+  };
+}
+
+function addressRow(a) {
   const kind = pick(
     "地址用途",
     [
@@ -178,49 +191,45 @@ function addressRow(a, common, signal, first) {
     a.id ||
     "addr-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const host = input("业务主机", a.host, "edge.example.com", { required: true });
-  const reuse = h("div", { class: "address-reuse" });
-  {
-    let typed = false;
-    host.addEventListener("input", () => {
-      typed = true;
-    });
-    common().then((value) => {
-      if (signal.aborted || !usable(value)) return;
-      if (!a.id && first && !typed && !host.value && kind.value === "public") {
-        host.value = value;
-        reuse.append(hint("已带入这台服务器的对外地址。请核对用途，保存后加入线路资料。"));
-        host.addEventListener("input", () => reuse.replaceChildren(), { once: true });
-      } else if (host.value !== value) {
-        reuse.append(button("使用对外地址 " + value, null, () => fill(host, value), "link"));
-      }
-    });
-  }
-  const nat = input(
-    "NAT 端口映射",
-    a.mappings?.map((m) => m.listen_port + "=" + m.client_port).join(", "),
-    "20001=443,20002=8443",
-  );
+  const nat = natField("独立地址的 NAT 端口映射", a.mappings);
   return {
     fields: [
       grid(field("域名或 IP", host), field("地址用途", kind)),
-      reuse,
-      h(
-        "details",
-        { class: "work-help", open: !!a.mappings?.length },
-        h("summary", {}, "NAT 端口映射"),
-        field("端口对应关系", nat, "监听端口=对外端口。未列出的端口保持不变。"),
-      ),
+      h("details", { class: "work-help", open: !!a.mappings?.length },
+        h("summary", {}, "NAT 端口映射"), nat.element),
     ],
+    read: () => ({ id, host: host.value.trim(), kind: kind.value, mappings: nat.read() }),
+  };
+}
+
+function routeAddresses(profile, supportsRef) {
+  const rows = profile.addresses || [];
+  const ref = rows.find(a => a.id === serverAddressID);
+  const extra = collection("独立地址", "添加独立地址", rows.filter(a => a !== ref), 32, addressRow);
+  const follow = check("使用服务器对外地址", "follow", !rows.length || !!ref);
+  const nat = natField("服务器地址的 NAT 端口映射", ref?.mappings);
+  const reflect = () => { nat.element.hidden = !follow.firstChild.checked; };
+  follow.onchange = reflect;
+  reflect();
+  return {
+    element: h("details", { class: "work-help profile-options", open: !!rows.length },
+      h("summary", {}, "独立地址与 NAT 映射"),
+      supportsRef && follow, supportsRef && nat.element,
+      hint("仅在有额外公网、内网或客户端专用地址时添加。"), extra.element),
     read() {
-      const mappings = comma(nat.value).map((k) => {
-        const m = /^(\d+)=(\d+)$/.exec(k);
-        if (!m) throw new Error("NAT 端口请按 20001=443 填写。");
-        return { listen_port: +m[1], client_port: +m[2] };
-      });
-      return { id, host: host.value.trim(), kind: kind.value, mappings };
+      const fixed = extra.read();
+      if (supportsRef && follow.firstChild.checked) {
+        const mappings = nat.read();
+        if (mappings.length || fixed.length) fixed.unshift({ id: serverAddressID, kind: "public", host: "", mappings });
+      } else if (!fixed.length) {
+        throw new Error(supportsRef ? "请使用服务器对外地址或添加独立地址。" : "请先升级管理端核心服务以复用服务器地址。");
+      }
+      if (fixed.length > 32) throw new Error("每台服务器最多使用 32 个地址。");
+      return fixed;
     },
   };
 }
+
 // Mixed existing consent is left intact until explicitly changed.
 export function probeControl(p) {
   const input = h("input", { type: "checkbox", role: "switch", class: "switch", "aria-label": "线路健康检测" });
@@ -267,16 +276,7 @@ export function editProfile(work, n) {
     return field(name, inputs[key]);
   });
   const allow = check("允许已获授权的第三方应用使用", "allow", n.registered ? p.allow_apps : true);
-  const probe = probeControl(p);
-  let current;
-  const common = () =>
-    (current ??= call(n.server_id, "/api/rules", "GET", undefined, undefined, w.signal)
-      .then((data) => data.entry_host)
-      .catch(() => ""));
-  let addressCount = 0;
-  const addresses = collection("线路地址", "添加地址", p.addresses || (n.registered ? [] : [{}]), 32, (a) =>
-    addressRow(a, common, w.signal, addressCount++ === 0),
-  );
+  const addresses = routeAddresses(p, work.serverAddressRef);
   const listen = input("允许的监听 IP", p.listen_addresses?.join(", "), "0.0.0.0, ::");
   const proto = pick("允许的协议", protocols, chosen(p.protocols));
   const pool = input("可用端口范围", rangeText(p.ports), "20000-29999");
@@ -285,11 +285,8 @@ export function editProfile(work, n) {
   const form = h(
     "form",
     { class: "work-form", onsubmit: (e) => e.preventDefault() },
-    hint("此处用于设置线路地址、端口池和应用可用范围。所有下一跳和落地目标默认直接允许。"),
     allow,
     hint("关闭后，原授权中的这台服务器也将对第三方不可见。已有转发继续运行。"),
-    h("h3", {}, "线路地址"),
-    hint("公网可用于入口和中转。内网只供上一跳访问。仅客户端地址只用于入口。"),
     addresses.element,
     h(
       "details",
@@ -300,7 +297,6 @@ export function editProfile(work, n) {
       grid(field("保留端口", reserved), field("排除端口", excluded)),
     ),
     h("details", { class: "work-help profile-options" }, h("summary", {}, "分组、标签与运营商"), grid(...fields)),
-    probe.element,
   );
   w.body.replaceChildren(form);
   const save = button(
@@ -316,7 +312,8 @@ export function editProfile(work, n) {
           if (!form.reportValidity()) return;
           const value = {
             allow_apps: allow.firstChild.checked,
-            ...probe.read(),
+            probe_entry: !!p.probe_entry,
+            probe_targets: !!p.probe_targets,
             addresses: addresses.read(),
             listen_addresses: comma(listen.value),
             protocols: readProtocol(proto),

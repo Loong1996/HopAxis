@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from fleet import click, fits, login
+from fleet import click, fits, login, menu
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -46,7 +46,7 @@ def exercise(browser, panel, origin, callback):
     login(page, panel, "test-panel")
     if os.environ.get("REALMCTL_TEST_AXE"):
         page.evaluate(Path(os.environ["REALMCTL_TEST_AXE"]).read_text())
-    click(page, "应用接入")
+    click(menu(page), "应用接入")
     sheet = page.locator("dialog.integration-sheet:not(.server-grant-sheet)")
     individual = page.locator("dialog.server-grant-sheet[open]")
     confirm = page.locator("dialog.confirm[open]")
@@ -284,7 +284,7 @@ def exercise(browser, panel, origin, callback):
     click(page.locator("dialog.confirm"), "撤销应用")
     expect(sheet.locator(".integration-row")).to_have_count(2)
     page.keyboard.press("Escape")
-    click(page, "应用接入")
+    click(menu(page), "应用接入")
     expect(sheet.locator(".integration-row")).to_have_count(2)
     assert request("/servers", rotated).status == 401
     assert not errors, errors

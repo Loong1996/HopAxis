@@ -182,7 +182,6 @@ def exercise(browser, address):
     page.keyboard.press("Escape")
     expect(update).to_be_hidden()
     page.set_viewport_size({"width": 1320, "height": 940})
-    page.get_by_role("link", name="单机视图", exact=True).first.click()
     switch(page, "设置")
     mode = page.locator("[name=reload_mode]")
     expect(mode).to_be_hidden()

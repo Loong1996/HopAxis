@@ -11,7 +11,6 @@ import (
 
 	"realmctl/internal/integration"
 	"realmctl/internal/model"
-	"realmctl/internal/ops"
 	"realmctl/internal/workflow"
 )
 
@@ -127,7 +126,7 @@ func (s *Server) profileAPI(w http.ResponseWriter, r *http.Request) {
 			p, ok := panelProfile(c, id)
 			rows = append(rows, map[string]any{"server_id": id, "name": names[id], "registered": ok, "profile": p, "revision": workflow.Hash(p)})
 		}
-		writeJSON(w, 200, map[string]any{"items": rows, "server_defaults": true})
+		writeJSON(w, 200, map[string]any{"items": rows, "server_defaults": true, "server_address_ref": true})
 		return
 	}
 	id := r.PathValue("id")
@@ -306,14 +305,10 @@ func visibleProfile(p integration.Principal, g integration.Grant, c workflow.Cat
 	if !g.Has("targets:read") {
 		profile.Listen = nil
 	}
-	if registered {
-		for _, a := range source.Addresses {
-			if a.Kind != "private" || g.Has("targets:read") {
-				profile.Addresses = append(profile.Addresses, a)
-			}
+	for _, a := range source.ResolveAddresses(n.EntryHost).Addresses {
+		if a.Kind != "private" || g.Has("targets:read") {
+			profile.Addresses = append(profile.Addresses, a)
 		}
-	} else if host, err := ops.BusinessHost(n.EntryHost); err == nil {
-		profile.Addresses = []workflow.Address{{ID: serverAddressID, Kind: "public", Host: host}}
 	}
 	return profile
 }

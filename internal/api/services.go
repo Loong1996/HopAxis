@@ -36,7 +36,8 @@ func (s *Server) serviceOverview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	core, panel := install.UnitStatus(ctx, false), install.UnitStatus(ctx, true)
-	web := console.PanelConfig(s.Engine.Store.Snapshot())
+	state := s.Engine.Store.Snapshot()
+	web := console.PanelConfig(state)
 	info := console.ListenerStatus{Revision: console.Revision(console.Listener{}), Problem: "当前运行环境未提供独立监听控制"}
 	if s.APIController != nil {
 		info = s.APIController.Status()
@@ -46,7 +47,8 @@ func (s *Server) serviceOverview(w http.ResponseWriter, r *http.Request) {
 	s.services.Unlock()
 	writeJSON(w, 200, map[string]any{
 		"version": version.Current(), "core": core, "core_online": true, "control": model.ControlListen,
-		"panel": panel, "web": web, "web_revision": console.Revision(web), "api": info,
+		"entry_host": state.Settings.EntryHost,
+		"panel":      panel, "web": web, "web_revision": console.Revision(web), "api": info,
 		"pending": pending, "problem": problem, "can_control": panel.Systemd && os.Geteuid() == 0,
 	})
 }

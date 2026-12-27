@@ -1,9 +1,5 @@
 /* Navigation shared by machine and fleet views. */
-.scope-link, .fleet-foot .btn { color: var(--blue); font-size: 14px; }
-.desktop-picker .scope-link { width: 100%; margin-top: 8px; justify-content: flex-start; gap: 10px; padding-left: 15px; }
-.desktop-picker .scope-link .icon { margin-left: 4px; }
-.side-foot .servers-entry { margin-bottom: 4px; }
-.side-foot .appearance { margin-top: 8px; }
+.fleet-foot .btn { color: var(--blue); font-size: 14px; }
 .toolbar .stream, .state-mark {
   display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; font-size: 13px; color: var(--muted);
 }
@@ -20,12 +16,10 @@
 .tool-line h2, .tool-line h3, .tool-line > strong:first-child { margin-right: auto; }
 .caution { color: var(--orange); }
 .fleet-foot { justify-content: end; margin: 21px 8px 0; }
-.fleet-foot .hint { margin-right: auto; }
 .rule-check .btn { min-height: 30px; font-size: 13px; }
 .rule-insight { margin-top: 7px; }
 .rule-insight .icon { vertical-align: -2px; margin-right: 4px; }
 .rule-insight .hint { overflow-wrap: anywhere; }
-.settings-extra { margin: 17px 7px; }
 .policy-picker { display: grid; gap: 6px; min-width: 0; }
 .policy-options .policy-picker { margin-top: 6px; }
 .policy-options summary { font-weight: 500; }
@@ -201,8 +195,6 @@
   .side nav::before { transform: translateY(calc(var(--index) * (100% + 2px))); }
 }
 @media (max-width:1080px) {
-  .tools .batch-open { width: 37px; min-height: 37px; padding: 0; font-size: 0; gap: 0; }
-  .tools .batch-open .icon { width: 18px; height: 18px; }
   .fleet-server { gap: 8px; grid-template-columns: minmax(0,1.8fr) 58px 62px 98px 72px 30px; }
   .fleet-identity { gap: 7px; }
   .fleet-identity strong { font-size: 14px; }
@@ -214,8 +206,6 @@
 @media (max-width:920px) {
   .mobile-picker { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
   .mobile-picker .server-picker { min-width: 0; flex-shrink: 1; }
-  .mobile-picker .scope-link { flex: none; padding: 0 6px; min-height: 34px; font-size: 13px; gap: 5px; }
-  .settings-links { display: flex; gap: 10px; flex-wrap: wrap; }
   .fleet-view .tools { flex-wrap: wrap; }
   .summary-bar strong { font-size: 18px; }
 }
@@ -286,8 +276,8 @@
   .fleet-view .tools .btn { font-size: 13px; padding-inline: 12px; }
 }
 @media (max-width:540px) {
-  .tools .bulk-open, .tools .btn.primary { font-size: 12px; padding-inline: 10px; }
-  .tools .bulk-open .icon, .tools .deploy-button .icon { display: none; }
+  .tools .btn.primary { font-size: 12px; padding-inline: 10px; }
+  .tools .deploy-button .icon { display: none; }
   .tools .icon-btn { width: 35px; min-height: 36px; }
   .tools .icon-btn .icon { width: 17px; }
   .fleet-view .stream { font-size: 11px; gap: 4px; }
@@ -299,13 +289,12 @@
 }
 @media (max-width:420px) {
   .fleet-view .stream { display: none; }
-  .mobile-picker .scope-link .icon { display: none; }
   .fleet-filter .segment button { font-size: 12px; padding-inline: 8px; }
   .fleet-filter select { width: 99px; }
-  .tools .icon-btn, .tools .batch-open { width: 32px; min-height: 34px; }
+  .tools .icon-btn { width: 32px; min-height: 34px; }
   .tools .btn.primary .icon { display: none; }
   .toolbar h1 { font-size: 21px; }
-  .tools .bulk-open, .tools .btn.primary { padding-inline: 8px; }
+  .tools .btn.primary { padding-inline: 8px; }
   .mini-speed { font-size: 11px; }
   .fleet-view .tools .btn { padding-inline: 10px; }
   .fleet-view .tools .btn .icon { display: none; }
@@ -315,11 +304,9 @@
 @media (max-width:360px) {
   .fleet-filter .segment { flex: 1; }
   .fleet-filter .segment button { padding: 0 3px; }
-  .tools .bulk-open { font-size: 11px; }
   .toolbar .tools { gap: 4px; }
   .tools .btn, .tools .btn.primary { padding: 0 7px; }
   .toolbar h1 { font-size: 20px; }
-  .tools .btn.batch-open { padding: 0; }
   .summary-bar button { padding: 0 12px; }
   .summary-bar strong { font-size: 18px; }
   .audit-list time { max-width: 62px; }

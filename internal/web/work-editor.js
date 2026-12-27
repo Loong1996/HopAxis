@@ -7,9 +7,7 @@ import { check, field, hint, line, pick, workSheet } from "./shared.js";
 import { grid, input, numeric, meaning, diffView } from "./work-parts.js";
 
 const drafts = new Map();
-export function clearDrafts() {
-  drafts.clear();
-}
+window.addEventListener("signed-out", () => drafts.clear());
 const message = (e) => new Error(meaning(e.message));
 
 export function preview(work, intent, finish) {

@@ -52,3 +52,33 @@ func TestListedOnlyAppliesToAllScopesIncludingOwnedRules(t *testing.T) {
 		t.Fatal("lost an existing independent owner grant")
 	}
 }
+
+func TestServerAddressReference(t *testing.T) {
+	known := map[string]bool{"local": true}
+	ref := Address{ID: ServerAddressID, Kind: "public"}
+	lan := Address{ID: "lan", Kind: "private", Host: "10.0.0.1"}
+	p := Profile{Addresses: []Address{ref, lan}}
+	if err := p.Validate("local", known); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range [][]Address{
+		{ref, ref}, {{ID: ServerAddressID, Kind: "private"}},
+		{{ID: ServerAddressID, Kind: "public", Host: "fixed.example.org"}},
+		{{ID: ServerAddressID, Kind: "public", Mapping: []Mapping{{Listen: 12}}}},
+		{{ID: "fixed", Kind: "public"}},
+	} {
+		if err := (&Profile{Addresses: addr}).Validate("local", known); err == nil {
+			t.Fatal("invalid reference accepted", addr)
+		}
+	}
+	if got := p.ResolveAddresses("").Addresses; len(got) != 1 || got[0].ID != lan.ID {
+		t.Fatal("missing host lost independent endpoints", got)
+	}
+	if got := p.ResolveAddresses("edge.example.org").Addresses; got[0].Host != "edge.example.org" || p.Addresses[0].Host != "" {
+		t.Fatal(got, p)
+	}
+	p.Addresses = []Address{lan}
+	if _, ok := p.ResolveAddresses("edge.example.org").Address("", true); ok {
+		t.Fatal("introduced a public endpoint on a private-only profile")
+	}
+}

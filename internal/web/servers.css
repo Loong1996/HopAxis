@@ -4,7 +4,6 @@
 }
 .fleet-maintenance > span { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
 .fleet-maintenance .btn { font-size: 14px; }
-.fleet-maintenance + .fleet-foot { margin-top: 6px; }
 .rule-sheet { width: min(580px, 95vw); }
 .rule-sheet[open], .rule-sheet form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .rule-sheet form { padding: 0; }
@@ -76,7 +75,6 @@
 }
 .peer-business:empty, .address-choices:empty, .host-shortcut .hint:empty { display: none; }
 .address-choices .btn { min-width: 0; max-width: 100%; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
-.settings-section .address-choices { margin: 0; padding: 0 17px 12px; }
 .host-shortcut { min-width:0; }
 .target-scroll .endpoint-picker { margin: 0 0 13px; }
 .peer-list .peer-row > .icon-btn { flex-shrink: 0; color: var(--blue); }
@@ -91,8 +89,6 @@
 .connection-guide > div + div { border-top: 1px solid var(--line); }
 .connection-guide .hint { margin: 5px 0 0; }
 .connection-guide .btn { font-size: 14px; min-height: 34px; margin-top: 5px; }
-.address-reuse:empty {display: none;}
-.address-reuse .btn { white-space: normal; overflow-wrap: anywhere; }
 .add-ssh .work-fields > .field:only-child { grid-column: 1/-1; }
 .endpoint-import { grid-column: 1/-1; margin: 0; }
 .import-services {
@@ -101,10 +97,12 @@
 }
 .import-services .check { min-height: 36px; }
 
-.rule-listen { margin-top: -4px; }
-.rule-listen summary { color: var(--muted); overflow-wrap: anywhere; font-size: 13px; }
-.rule-listen[open] { background: var(--fill); padding: 12px 14px; border-radius: 14px; }
-.rule-listen[open] summary { margin-bottom: 8px; }
+.rule-advanced { border-top: 1px solid var(--separator); }
+.rule-advanced summary { color: var(--blue); min-height: 42px; padding-top: 10px; font-weight: 500; }
+.rule-advanced summary .hint { font-weight: 400; margin-left: 10px; }
+.rule-advanced summary .caution { color: var(--orange); }
+.rule-advanced > :is(.field,.rule-sources) { margin-top: 12px; }
+.rule-advanced .rule-details { margin-top: 4px; }
 .listen-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
 .listen-presets .btn { padding: 0 10px; font-size: 13px; min-height: 34px; }
 
@@ -117,9 +115,8 @@
 .pending-ssh-list small { font-size: 13px; color: var(--muted); display: block; }
 .pending-ssh-list .btn { font-size: 14px; }
 
-.peer-owner strong, .local-name-setting .hint, .local-name-sheet bdi { min-width: 0; overflow-wrap: anywhere; }
+.peer-owner strong, .local-name-sheet bdi { min-width: 0; overflow-wrap: anywhere; }
 .peer-owner strong { flex: 1; }
 .local-name-sheet .tool-line { justify-content: space-between; }
 .local-name-sheet .tool-line .link { padding-inline: 0; }
-.local-name-setting .link { justify-self: end; }
 .local-name-sheet .work-body { gap: 6px; }

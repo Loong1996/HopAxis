@@ -122,17 +122,15 @@ def exercise(browser, url):
     await_done = card.get_by_role("button", name="保存地址")
     expect(await_done).to_be_enabled()
     capture("route-server", card)
-    click(card, "保存地址")
-    expect(card).to_have_count(0)
-    expect(dlg).to_contain_text("10.22.0.10:24101")
-    click(dlg, "设置第 2 跳地址")
     expect(probe).to_be_checked()
     with page.expect_response(
         lambda r: r.url.endswith(relay + "/checks") and r.status == 200
     ):
         probe.uncheck()
-    click(card, "关闭")
+    click(card, "保存地址")
     expect(card).to_have_count(0)
+    expect(dlg).to_contain_text("10.22.0.10:24101")
+    expect(dlg.get_by_role("button", name="设置第 2 跳地址")).to_have_count(0)
     assert not profile(relay)["profile"].get("probe_targets")
     click(dlg, "上移第 2 跳")
     expect(dlg.get_by_label("第 1 跳服务器")).to_have_value(relay)
@@ -172,20 +170,41 @@ def exercise(browser, url):
     click(main, "服务器管理")
     manager = page.locator(".server-sheet[open]")
     click(manager, "编辑连接 东京中转")
-    click(manager, "地址与线路设置")
+    expect(manager.get_by_text("地址与线路设置")).to_have_count(0)
+    click(manager, "取消")
+    click(manager, "设置对外地址 东京中转")
     expect(edit).to_have_value("10.22.0.10")
     click(card, "高级线路设置")
     advanced = page.locator(".work-profile[open]")
-    expect(advanced.get_by_label("业务主机")).to_have_value("10.22.0.10")
+    expect(advanced.get_by_label("业务主机")).to_have_count(0)
+    expect(advanced.get_by_role("switch", name="线路健康检测")).to_have_count(0)
     expect(advanced.get_by_label("地址标识")).to_have_count(0)
     expect(advanced.get_by_label("可用端口范围")).to_be_hidden()
     expect(advanced.get_by_label("NAT 端口映射")).to_be_hidden()
+    # Adding only a port pool must never copy the current public host.
+    advanced.get_by_text("监听与端口池", exact=True).click()
+    advanced.get_by_label("可用端口范围", exact=True).fill("24000-24999")
+    click(advanced, "保存线路设置")
+    click(page.locator("dialog.confirm[open]"), "确认保存")
+    expect(card).to_have_count(0)
+    assert profile(relay)["registered"] and not profile(relay)["profile"].get("addresses")
+    click(manager, "设置对外地址 东京中转")
+    edit.fill("new.example.org")
+    click(card, "保存地址")
+    expect(manager).to_contain_text("new.example.org")
     page.keyboard.press("Escape")
-    assert not profile(relay)["registered"]
+    expect(manager).to_have_count(0)
+    expect(page.locator("main[aria-busy]")).to_have_count(0)
+    click(main, "新建线路")
+    first.fill("24102")
+    click(dlg, "添加中转")
+    dlg.get_by_label("第 2 跳监听端口").fill("24102")
+    expect(dlg).to_contain_text("new.example.org:24102")
+    expect(dlg.get_by_label("第 2 跳访问地址")).to_have_value("@server")
+    page.keyboard.press("Escape")
+
     # Existing one-direction consent, server permissions and address
     # references must survive editing an unrelated field in the new UI.
-    page.keyboard.press("Escape")
-    expect(card).to_have_count(0)
     saved = {
         "addresses": [
             {
@@ -199,11 +218,12 @@ def exercise(browser, url):
         "allow_apps": False,
     }
     api("/work/profiles/" + relay, saved, profile(relay)["revision"])
-    click(manager, "地址与线路设置")
+    click(page.get_by_role("navigation"), "服务器")
+    click(manager, "设置对外地址 东京中转")
     expect(card).to_contain_text("当前仅检测客户端入口")
     expect(probe).to_be_checked()
     click(card, "高级线路设置")
-    expect(advanced.get_by_label("NAT 端口映射")).to_have_value("24101=30101")
+    expect(advanced.get_by_label("独立地址的 NAT 端口映射")).to_have_value("24101=30101")
     advanced.get_by_text("分组、标签与运营商", exact=True).click()
     advanced.get_by_label("服务器分组", exact=True).fill("亚太")
     click(advanced, "保存线路设置")

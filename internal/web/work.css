@@ -159,10 +159,6 @@
 .work-link strong { color: var(--ink); }
 .work-link .icon-next { margin-inline-start: auto; color: var(--muted); }
 .login-factor { margin-top: 10px; }
-@media (max-width: 920px) {
-  .side nav a[href^="#/work"] { display: none; }
-  .side nav:has([href^="#/work"][aria-current])::before { display: none; }
-}
 @container workspace (width < 590px) {
   .work-search:has(.btn + .btn) input[type="search"] { flex-basis: 100%; }
   .work-search:has(.btn + .btn) .btn { flex: 1 1 auto; }

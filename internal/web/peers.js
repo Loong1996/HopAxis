@@ -13,16 +13,6 @@ const shortID = id => id.slice(0, 12);
 const identity = (name, extra) => h("span", { class: "peer-identity" }, h("strong", {}, name), h("small", {}, extra));
 const peerIcon = name => h("span", { class: "peer-icon" }, icon(name, 20));
 
-export function serverButton(ctx) {
-  const [tone, message] = ctx.health;
-  const status = ctx.global ? message : ctx.failed ? message : ctx.server
-    ? "远程 · " + (ctx.toggleOnly ? "仅启停" : ctx.readOnly ? "只读" : roleName(ctx.ov.access_role)) : "本机 · " + message;
-  return h("button", {
-    type: "button", class: "server-picker " + tone, title: "切换或管理服务器", "aria-haspopup": "dialog",
-    "aria-label": "服务器管理 " + ctx.label + " " + status, onclick: ctx.servers,
-  }, peerIcon(ctx.global ? "grid" : ctx.server ? "server" : "monitor"), identity(ctx.label, status), icon("unfold", 16));
-}
-
 function field(label, input, hint) {
   return h("label", { class: "field" }, label, input, hint && h("small", { class: "hint" }, hint));
 }
@@ -44,7 +34,7 @@ export function openServers(ctx, startAdding = false) {
   let directory;
   let directoryChanged = false;
   dlg.addEventListener("close",()=>{
-    if (directoryChanged && !ctx.dirty?.() && (!location.hash || location.hash===ctx.link(ctx.page))) ctx.reload();
+    if (directoryChanged && !ctx.dirty?.() && (!location.hash || location.hash === ctx.link(ctx.page))) ctx.reload();
   },{once:true});
   let tab = "servers";
   const tabs = segment("管理方向", [["servers", "服务器列表"], ["graph", "管理关系图"], ["access", "谁能管理本机"]], tab, id => {
@@ -340,7 +330,6 @@ export function openServers(ctx, startAdding = false) {
         } else render();
       });
     } }, h("h3", {}, "编辑连接"), field("服务器名称", name), !ctx.user.legacy && field("服务器分组", group), groups,
-    ctx.owner && server.role!=="read" && button("地址与线路设置","globe",()=>editEntry(ctx,server,server.name,()=>{directoryChanged=true;}),"secondary"),
     field(server.ssh ? "SSH 回环地址" : "连接地址", address, server.ssh && "SSH 主机 " + server.ssh),
     h("p", { class: "hint" }, "服务器身份 " + shortID(server.id) + "。更改地址时会先核对原服务器证书与授权，验证失败则保留现有连接。"),
     h("div", { class: "peer-actions" }, remove, button("取消", null, render, "secondary"), submit)));

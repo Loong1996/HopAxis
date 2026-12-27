@@ -5,7 +5,7 @@ import secrets
 import sys
 from pathlib import Path
 
-from fleet import click, fits, login
+from fleet import click, fits, login, menu
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -35,7 +35,7 @@ def exercise(browser, panel, origin):
     if axe:
         page.evaluate(Path(axe).read_text())
     page.set_default_timeout(9000)
-    click(page, "应用接入")
+    click(menu(page), "应用接入")
     app = page.locator(".integration-sheet:not(.server-grant-sheet)")
     detail = page.locator(".server-grant-sheet")
     confirm = page.locator("dialog.confirm[open]")

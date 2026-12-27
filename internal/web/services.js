@@ -379,7 +379,9 @@ export function openServices(ctx, initial = "status") {
     const actual = problem
       ? badge("failure", "入口异常")
       : status(active, accessMode(config) === "direct" ? "当前直接对外访问" : "当前通过反向代理", "当前仅本机");
-    const domain = text("API 域名或 IP", drafts.host, "api.example.com");
+    // The API belongs to the manager, including when opened from a remote server.
+    const initialHost = !config.origin && usable(view.entry_host) ? view.entry_host : drafts.host;
+    const domain = text("API 域名或 IP", initialHost, "api.example.com");
     domain.required = true;
     domain.inputMode = "url";
     const port = numeric("API 对外端口", "", 1);
@@ -416,27 +418,6 @@ export function openServices(ctx, initial = "status") {
       certEditor.el,
       custom,
     );
-    const localHost = ctx.global
-      ? ctx.data.servers?.find((s) => s.id === "local")?.entry_host
-      : !ctx.server && ctx.ov?.entry_host;
-    const suggested = [location.hostname, localHost].find(usable);
-    if (suggested && !config.origin) {
-      const use = button(
-        "使用 " + suggested,
-        "globe",
-        () => {
-          domain.value = suggested;
-          preview();
-        },
-        "link",
-      );
-      const row = line(use);
-      row.classList.add("api-suggestion");
-      online.firstChild.after(row);
-      const toggle = () => (row.hidden = !!domain.value);
-      domain.addEventListener("input", toggle);
-      use.addEventListener("click", toggle);
-    }
     const url = addressRow(),
       upstream = addressRow();
     const note = instructions("");

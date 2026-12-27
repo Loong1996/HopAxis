@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from fleet import click, fits, login, switch
+from fleet import click, fits, login, menu, rule_tool, switch
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -162,7 +162,7 @@ def exercise(browser, address):
     page.keyboard.press("Escape")
     expect(server_sheet).to_have_count(0)
     expect(root.get_by_text("relay.example.org", exact=True)).to_be_visible()
-    click(page, "应用接入")
+    click(menu(page), "应用接入")
     apps = page.locator(".integration-sheet[open]")
     expect(apps).to_contain_text("应用可以做什么")
     expect(apps).to_contain_text("本机脚本")
@@ -171,6 +171,7 @@ def exercise(browser, address):
     service = page.locator(".services-sheet[open]")
     # This limited manager deliberately has no optional listener controller.
     expect(service).to_contain_text("当前运行环境未提供独立监听控制")
+    expect(service.get_by_label("API 域名或 IP")).to_have_value("hk.example.com")
     assert not api("/services")["api"]["active"]
     expect(service.get_by_role("button", name="直接对外访问")).to_have_attribute(
         "aria-pressed", "true"
@@ -191,6 +192,7 @@ def exercise(browser, address):
         "disabled", True
     )
     source.select_option(tokyo)
+    form.locator(".rule-advanced summary").click()
     field("name").fill("分站接入")
     field("listen_port").fill("30443")
     dest.select_option("local")
@@ -249,12 +251,11 @@ def exercise(browser, address):
     )
     click(root, "添加转发")
     expect(source).to_have_value(tokyo)
-    form.locator(".rule-listen summary").click()
+    form.locator(".rule-advanced summary").click()
     click(form, "仅本机")
     expect(field("listen_addr")).to_have_value("127.0.0.1")
     expect(form.locator(".server-route")).not_to_contain_text("relay.example.org")
     click(form, "全部 IPv4")
-    form.locator(".rule-listen summary").click()
     source.select_option("local")
     expect(form.get_by_label("来源策略", exact=True)).to_be_visible()
     dest.select_option(tokyo)
@@ -293,7 +294,7 @@ def exercise(browser, address):
     )
     expect(form).to_have_count(0)
     expect(page.locator(".remote-context")).to_have_count(0)
-    click(root, "多端口配置")
+    rule_tool(page, "多端口配置")
     multi = page.locator("dialog.target-sheet[open]")
     multi.get_by_label("下一跳服务器", exact=True).select_option(tokyo)
     expect(multi.get_by_label("目标主机", exact=True)).to_have_value(
@@ -316,7 +317,7 @@ def exercise(browser, address):
 
     # An existing host selected from the same editor must not be recreated.
     before = api("/rules")["rules"]
-    click(root, "多端口配置")
+    rule_tool(page, "多端口配置")
     multi.get_by_label("目标主机", exact=True).fill("10.0.0.11")
     expect(multi).to_contain_text("组名和原规则保持不变")
     multi.get_by_label("监听端口", exact=True).fill("32500")
@@ -341,6 +342,7 @@ def exercise(browser, address):
 
     # Failure to read a new destination blocks the write without losing the user's draft.
     click(root, "添加转发")
+    form.locator(".rule-advanced summary").click()
     field("name").fill("保留草稿")
     route = "**" + tokyo_path + "/overview"
     page.route(route, lambda r: r.fulfill(status=503, json={"error": "测试节点离线"}))

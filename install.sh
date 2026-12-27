@@ -412,50 +412,13 @@ if [ "$service" = 1 ]; then
     "$dest/realmctl" --data "$data_dir" "$@" </dev/null || fail '独立 API 设置失败，请核对监听地址和证书。'
   fi
 else
-  say '首次使用可在安装目录执行 sudo ./realmctl doctor，然后运行 sudo ./realmctl serve。'
-  say '开机自启可使用 sudo ./realmctl service install。已有服务请在合适时间重启以加载新版。'
+  say '首次启动请在安装目录执行 sudo ./realmctl service install。已有服务请在维护窗口重启。'
 fi
-if version_at_least "$installed" v0.3.0; then
-  say '新版服务启动后，使用 sudo ./realmctl reload 查看更新方式，使用 sudo ./realmctl storage 查看存储占用。'
-  say '管理端可用 sudo ./realmctl ssh upgrade --dry-run 主机名 预览 SSH 托管服务器升级。'
+if [ "$panel" = 0 ]; then
+  say '临时面板使用 sudo ./realmctl panel，远程访问建议通过 SSH 隧道。'
+elif version_at_least "$installed" v0.5.0; then
+  say '使用 sudo ./realmctl panel account set admin 设置固定账号。'
 fi
-if version_at_least "$installed" v0.4.0; then
-  if version_at_least "$installed" v0.11.0; then
-    say '首次添加 SSH 服务器可用中文别名。在「服务器管理」点地球图标设置对外地址和线路健康检测。'
-    say '打开「线路管理 → 新建线路」选择入口与中转，填写落地地址和端口，预览后确认执行。'
-  else
-    say '打开「全局总览 → 线路与审批」登记业务地址、端口池和下一跳。第三方授权在「应用接入」中设置。'
-  fi
-  say '无公网 IX 可用 sudo ./realmctl ssh jump 目标机 前置机 设置跳板。两台主机都需先加入本机 SSH 清单。'
+if [ "$data_dir" != "$dest/data" ]; then
+  say "请在命令中指定 --data 目录，当前数据目录为 $data_dir"
 fi
-if version_at_least "$installed" v0.5.0; then
-  say '常驻面板可用 sudo ./realmctl panel install 安装，使用 sudo ./realmctl panel account set admin 设置账号。'
-  if version_at_least "$installed" v0.8.0; then
-    say "「设置 → 第三方 API」直连默认自动生成证书。调用方可从面板下载 CA，或选择 Let's Encrypt。"
-    say 'DNS、日志和超时在「设置 → 高级设置」。'
-  elif version_at_least "$installed" v0.7.1; then
-    say '「设置 → 第三方 API」首次预选直接对外访问，确认启用后才会监听。「设置 → 高级设置」可调整 DNS、日志和超时。'
-  else
-    say '可从面板「服务与登录」查看状态、配置证书和第三方 API。'
-  fi
-fi
-if version_at_least "$installed" v0.7.0; then
-  say '在「全局总览 → 添加服务器」连接新机或预览接管。「全部规则 → 添加转发」可选择转发服务器和下一跳。'
-  if version_at_least "$installed" v0.10.0; then
-    say '「应用接入」支持权限预设和批量授权。完整管理包含全部第三方 API 权限，自定义可一键全选。密钥默认 30 天，可选永久有效。'
-    say '「服务器管理」点本机旁的铅笔可编辑本机名称。命令行使用 sudo ./realmctl peer name 名称。'
-  elif version_at_least "$installed" v0.9.0; then
-    say '「应用接入」可选权限预设，按分组或端口批量授权，也可要求审批。密钥默认有效 30 天，可选永久有效。'
-  else
-    say '「应用接入」支持永久有效的密钥。新建应用默认有效 30 天。'
-  fi
-elif version_at_least "$installed" v0.6.0; then
-  say '管理已有服务可用「全局总览 → 批量升级 → 接管」。选择目标后先检查并预览，确认后原地更新。'
-fi
-if version_at_least "$installed" v0.6.0; then
-  say '命令行使用 sudo ./realmctl ssh adopt 主机别名 查看接管预览，未指定 --confirm 时不会执行。'
-fi
-if version_at_least "$installed" v0.6.1; then
-  say '目标机禁用 SSH 转发时，安装或接管后可自动使用专用会话。上次配对未完成可在「批量升级」点「继续配对」。'
-fi
-if [ "$panel" = 0 ]; then say '本机面板使用 sudo ./realmctl panel --listen 127.0.0.1:8686，远程访问建议通过 SSH 隧道。'; fi

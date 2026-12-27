@@ -1,13 +1,8 @@
-import { addressChoices, editLocalName } from "./server-address.js";
-import { openServices } from "./services.js";
-import { openUpdates } from "./updates.js";
-import { openDoctor } from "./doctor.js";
 import { preference } from "./api.js";
-import { showTeam, openDeploy } from "./administration.js";
-import { roles, localLabel } from "./shared.js";
-import { openHistory } from "./changes.js";
+import { openDoctor } from "./doctor.js";
+import { localLabel } from "./shared.js";
 import { icon } from "./icons.js";
-import { h, busy, button, confirmAction, showError, errorLine, themeSwitch } from "./ui.js";
+import { h, busy, button, confirmAction, showError, errorLine, themeSwitch, tint, applyTint } from "./ui.js";
 
 function row(label, control, detail) {
   return h("label", { class: "setting" },
@@ -17,16 +12,6 @@ function row(label, control, detail) {
 function section(symbol, title, ...rows) {
   return h("section", { class: "settings-section" }, h("h2", {}, icon(symbol, 20), title), h("div", { class: "group" }, rows));
 }
-
-function applyTint(value) {
-  document.documentElement.style.setProperty("--tint", String(value / 100));
-}
-
-function tint() {
-  const stored = preference("tint");
-  return stored && +stored >= 0 && +stored <= 100 ? Number(stored) : 40;
-}
-applyTint(tint());
 
 function appearance() {
   const slider = h("input", { type: "range", min: 0, max: 100, value: tint(), oninput: () => {
@@ -62,14 +47,6 @@ export function settingsView(ctx) {
   const currentMode = ov.reload?.mode === "ports" ? "按端口" : "单进程";
   const level = select("log_level", [["warn", "警告"], ["info", "信息"], ["debug", "调试"], ["error", "错误"], ["off", "关闭"]]);
   const toggle = name => h("input", { type: "checkbox", name, role: "switch", class: "switch", checked: !!cfg[name] });
-  const entry = text("entry_host", "选填，如 edge.example.com");
-  entry.inputMode = "url";
-  const legacy = cfg.legacy_entry_hosts || [];
-  const clearLegacy = h("button", { type: "submit", class: "btn link remove" }, "清除旧地址");
-  if (legacy.length) entry.setAttribute("list", "previous-addresses");
-  // Old servers ignore unrecognized settings. Never report a successful
-  // address change when the selected peer cannot persist it.
-  if (cfg.entry_host === undefined) entry.disabled = true;
   // The session API predates /api/services. An updated panel can still
   // be connected to a pre-v0.5 core, which needs the original fields.
   const oldCore = /^v?0\.[0-4](?:\.|$)/.test(ov.version || "");
@@ -96,18 +73,6 @@ export function settingsView(ctx) {
       h("p", { class: "hint" }, "修改转发参数可能中断现有连接。按端口运行时，修改单条规则的目标只会重启对应端口。")));
   form.append(
     section("network", "网络与防火墙",
-      !ctx.server && ctx.admin && ov.local_name !== undefined &&
-        h("div", { class: "setting local-name-setting" },
-          h("span", {}, "本机名称", h("span", { class: "hint" }, localLabel(ov))),
-          button("编辑本机名称", "edit", () => {
-            if (ctx.dirty()) return showError(error, "请先保存或还原设置，再修改本机名称。");
-            editLocalName(ov, () => ctx.reload());
-          }, "link")),
-      row("对外访问地址", entry, entry.disabled ? "升级这台服务器后可设置。" : "转发规则共用的 IP 或域名，端口自动带入。"),
-      legacy.length > 0 && h("div", { class: "setting" },
-        h("span", {}, "旧版地址", h("span", { class: "hint" },
-          ctx.readOnly ? "这台服务器仍沿用各组原地址。" : "各组仍沿用原地址。可选择旧地址或填写新地址，保存后统一使用。")),
-        h("datalist", { id: "previous-addresses" }, legacy.map(value => h("option", { value }))), !ctx.readOnly && clearLegacy),
       row("防火墙", fw, "关闭管理会移除 realmctl 的过滤规则。")),
     cfg.metering !== undefined && section("traffic", "流量与告警",
       row("端口流量计量", toggle("metering"), "分别统计客户端和下一跳的流量。"),
@@ -118,10 +83,6 @@ export function settingsView(ctx) {
   form.addEventListener("invalid", event => {
     if (advanced.contains(event.target)) advanced.open = true;
   }, true);
-  if (!ctx.readOnly && !entry.disabled) {
-    const choices=addressChoices(ctx,ctx.peer,entry,ctx.signal);
-    entry.closest(".setting").after(choices);
-  }
   form.prepend(error);
   if (ctx.server || !ctx.admin) {
     for (const item of form.elements) {
@@ -148,7 +109,6 @@ export function settingsView(ctx) {
     moreLabel.classList.toggle("pending", count > 0);
     const save = document.getElementById("save");
     if (save && !ctx.readOnly) save.disabled = !dirty;
-    clearLegacy.hidden = dirty;
     revert.hidden = !dirty;
     error.textContent = "";
   }
@@ -159,20 +119,14 @@ export function settingsView(ctx) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const submit = document.getElementById("save");
-    const clearing = event.submitter === clearLegacy && !ctx.dirty();
-    if (!submit || (!clearing && (submit.disabled || !ctx.dirty()))) return;
+    if (!submit || submit.disabled || !ctx.dirty()) return;
     const body = {};
-    if (clearing) body.entry_host = "";
     for (const control of changes()) {
       const value = control.value.trim();
       if (control.name === "nameservers") body.nameservers = value.split(/[\s,，]+/).filter(Boolean);
       else if (control.type === "checkbox") body[control.name] = control.checked;
       else body[control.name] = control.type === "number" ? Number(value) : value;
     }
-    if (legacy.length && body.entry_host !== undefined && !await confirmAction(
-      body.entry_host ? "统一对外访问地址？" : "清除旧地址？",
-      "将移除这台服务器上各组原有的访问地址。实际监听和转发不受影响。",
-      body.entry_host ? "统一使用" : "清除地址", !body.entry_host)) return;
     if (body.reload_mode && ov.realm_running && !await confirmAction("切换规则更新方式？",
       "若实际运行方式发生变化，现有转发将重启，已建立的连接可能断开。", "确认切换", false)) return;
     if (body.firewall === "off" && !await confirmAction("关闭防火墙管理？",
@@ -189,25 +143,10 @@ export function settingsView(ctx) {
       showError(error, e.message);
     }
   });
-  const exit = button("退出登录", "logout", ctx.signOut, "secondary");
-  const shortcuts = localServices && h("div", { class: "settings-quick group" },
-    button(ctx.owner ? "服务与登录" : "登录安全", "lock", () => openServices(ctx), "link"),
-    ctx.owner && button("第三方 API", "globe", ctx.apiSettings, "link"),
-    button("应用接入", "code", ctx.apps, "link"));
-  return h("div", { class: "settings" }, shortcuts, form, appearance(),
-    h("div", { class: "settings-links" }, button("服务器管理", "network", ctx.servers, "secondary"),
-      !ctx.user.legacy && !localServices && button("应用接入", "code", ctx.apps, "secondary"),
-      ctx.admin && button("账号管理", "team", () => showTeam(ctx), "secondary")),
-    !ctx.user.legacy && h("div", { class: "tool-line settings-extra" },
-      (ctx.admin || ctx.user.can_approve) && h("a", { href: "#/work", class: "btn secondary" }, icon("layers", 18), "线路管理"),
-      ov.supports_policy && button("历史与备份", "history", () => openHistory(ctx), "secondary"),
-      !ctx.server && ctx.owner && button("系统自检", "shield", openDoctor, "secondary"),
-      ctx.owner && button("SSH 批量安装", "terminal", () => openDeploy(ctx), "secondary"),
-      ctx.owner && button("批量升级", "download", () => openUpdates(ctx), "secondary"),
-      h("small", { class: "hint" }, ctx.user.name + " · " + roles[ctx.user.role])),
+  return h("div", { class: "settings" }, form, appearance(),
     h("div", { class: "about" }, h("div", {},
       h("strong", {}, ctx.peer?.name || localLabel(ov)), h("p", { class: "hint" },
         "面板 " + buildVersion + "　服务 " + (ov.version || "未知"),
-        ov.realm_pid > 0 && "　PID " + ov.realm_pid)), exit),
-    h("p", { class: "footnote" }, "退出登录不会停止转发。"));
+        ov.realm_pid > 0 && "　PID " + ov.realm_pid)),
+      !ctx.user.legacy && !ctx.server && ctx.owner && button("系统自检", "shield", openDoctor, "secondary")));
 }

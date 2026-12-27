@@ -130,8 +130,6 @@
 .service-address .btn.link { margin-block: -6px; padding-inline: 2px; }
 .service-address bdi { grid-column: 1/-1; color: var(--ink); user-select: text; }
 .service-address + .service-address { padding-top: 12px; border-top: 1px solid var(--line); }
-.access-editor .api-suggestion { margin-block: -6px; }
-.api-suggestion .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 @media (max-width: 570px) {
   .access-modes.segment button { font-size: 13px; }
   .service-address bdi { font-size: 12.5px; }

@@ -283,7 +283,7 @@ exec /bin/mv "$@"
 		}
 	}
 	got := run(true, "REALMCTL_VERSION=0.4.0", custom)
-	if !strings.Contains(got, "线路与审批") || !strings.Contains(got, "v0.4.0") {
+	if !strings.Contains(got, "realmctl service install") || !strings.Contains(got, "v0.4.0") {
 		t.Fatal("release upgrade guidance missing", got)
 	}
 	if read("test install/realmctl") != next || read("test install/realm") != "custom" || read("test install/data/state.json") != "keep" {
@@ -298,8 +298,7 @@ exec /bin/mv "$@"
 	if got := run(true); !strings.Contains(got, "未替换程序") {
 		t.Fatal(got)
 	}
-	// A new minor release must retain the metering preview and service
-	// advice, in addition to showing the new server and key controls.
+	// Keep warnings and setup guidance independent of the feature set.
 	currentRelease := strings.Replace(fixture, "v0.3.0", "v0.7.0", 1)
 	write("verified", currentRelease)
 	write("sums", fmt.Sprintf("# realmctl v0.7.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(currentRelease))))
@@ -313,65 +312,22 @@ exec /bin/mv "$@"
 	if err := os.Truncate(history, 11); err != nil {
 		t.Fatal(err)
 	}
-	out := run(true, "MIRROR_TEST=healthy", custom)
-	for _, term := range []string{"添加服务器", "永久有效", "自动镜像", "realmctl storage", "realmctl panel install", "继续配对"} {
-		if !strings.Contains(out, term) {
-			t.Fatal("v0.7.0 install guidance missing", term, out)
+	for _, version := range []string{"v0.7.0", "v0.7.1", "v0.9.0", "v0.10.0", "v0.11.0"} {
+		program := strings.Replace(fixture, "v0.3.0", version, 1)
+		write("verified", program)
+		write("sums", fmt.Sprintf("# realmctl %s\n%x  realmctl-linux-arm64\n", version, sha256.Sum256([]byte(program))))
+		out := run(true, "MIRROR_TEST=healthy", custom)
+		for _, term := range []string{"自动镜像", "realmctl service install", "realmctl panel", "SSH 隧道", "--data", data} {
+			if !strings.Contains(out, term) {
+				t.Fatal(version, "install guidance missing", term, out)
+			}
 		}
-	}
-	if read("test install/realmctl") != currentRelease || read("test install/data/state.json") != "keep" || read("external data/traffic.recent.json") != "first bytes" {
-		t.Fatal("v0.7.0 upgrade did not preserve user files")
-	}
-	if strings.Contains(out, "直接对外访问") {
-		t.Fatal("v0.7.0 must not advertise the newer API editor")
-	}
-	patch := strings.Replace(fixture, "v0.3.0", "v0.7.1", 1)
-	write("verified", patch)
-	write("sums", fmt.Sprintf("# realmctl v0.7.1\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(patch))))
-	out = run(true, "MIRROR_TEST=healthy", custom)
-	for _, term := range []string{"设置 → 第三方 API", "直接对外访问", "高级设置", "自动镜像"} {
-		if !strings.Contains(out, term) {
-			t.Fatal("v0.7.1 install guidance missing", term, out)
+		if strings.Contains(out, "线路与审批") || strings.Contains(out, "第三方 API") {
+			t.Fatal("unrelated feature tips in basic setup", out)
 		}
-	}
-	if strings.Contains(out, "权限预设") {
-		t.Fatal("older versions must not advertise grant presets")
-	}
-	preset := strings.Replace(fixture, "v0.3.0", "v0.9.0", 1)
-	write("verified", preset)
-	write("sums", fmt.Sprintf("# realmctl v0.9.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(preset))))
-	out = run(true, "MIRROR_TEST=healthy", custom)
-	for _, term := range []string{"权限预设", "批量授权", "自动生成证书", "永久有效", "自动镜像"} {
-		if !strings.Contains(out, term) {
-			t.Fatal("v0.9.0 install guidance missing", term, out)
+		if read("test install/realmctl") != program || read("test install/data/state.json") != "keep" || read("external data/traffic.recent.json") != "first bytes" {
+			t.Fatal(version, "upgrade did not preserve user files")
 		}
-	}
-	if strings.Contains(out, "全部第三方 API 权限") || strings.Contains(out, "peer name") {
-		t.Fatal("v0.9.0 must not advertise v0.10.0 features")
-	}
-	allScopes := strings.Replace(fixture, "v0.3.0", "v0.10.0", 1)
-	write("verified", allScopes)
-	write("sums", fmt.Sprintf("# realmctl v0.10.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(allScopes))))
-	out = run(true, "MIRROR_TEST=healthy", custom)
-	for _, term := range []string{"全部第三方 API 权限", "一键全选", "编辑本机名称", "peer name", "自动生成证书", "自动镜像", "永久有效"} {
-		if !strings.Contains(out, term) {
-			t.Fatal("missing v0.10.0 install guidance", term, out)
-		}
-	}
-	if strings.Contains(out, "中文别名") || !strings.Contains(out, "线路与审批") {
-		t.Fatal("incorrect instructions for v0.10.0", out)
-	}
-	routes := strings.Replace(fixture, "v0.3.0", "v0.11.0", 1)
-	write("verified", routes)
-	write("sums", fmt.Sprintf("# realmctl v0.11.0\n%x  realmctl-linux-arm64\n", sha256.Sum256([]byte(routes))))
-	out = run(true, "MIRROR_TEST=healthy", custom)
-	for _, term := range []string{"线路管理 → 新建线路", "中文别名", "线路健康检测", "自动镜像", "peer name", "全部第三方 API 权限"} {
-		if !strings.Contains(out, term) {
-			t.Fatal("v0.11.0 installer missing", term, out)
-		}
-	}
-	if strings.Contains(out, "线路与审批") {
-		t.Fatal("superseded instructions", out)
 	}
 	if err := os.Symlink(dest, filepath.Join(tmp, "link")); err != nil {
 		t.Fatal(err)

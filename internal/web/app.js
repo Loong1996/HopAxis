@@ -1,36 +1,28 @@
-import { openServices } from "./services.js";
-import { workPage, clearDrafts } from "./work.js";
-import { showApps } from "./integrations.js";
+import { pages, fleetPages, mobilePicker, sidebar } from "./navigation.js";
 import { authenticated, login, logout, request } from "./api.js";
 import { lens } from "./glass.js";
 import { icon } from "./icons.js";
 import { h, clearFilters, logo, button, iconButton, themeSwitch, errorLine, showError, busy, toast, empty, confirmAction } from "./ui.js";
 import { overviewView, logView } from "./overview.js";
 import { listView, ruleEditor, allowEditor, ruleReading } from "./lists.js";
-import { openServers, serverButton } from "./peers.js";
-import { targetEditor } from "./targets.js";
-import { settingsView } from "./settings.js";
-
-import { fleetPages, fleetHeader, fleetView } from "./fleet.js";
 import { startFeed, stopFeed, visibility } from "./live.js";
-import { openBatch, openHistory } from "./changes.js";
+import { openHistory } from "./changes.js";
 import { signalNames, healthState, reloadNote, urlFor, localLabel } from "./shared.js";
-import { showTeam } from "./administration.js";
 
 const app = document.getElementById("app");
 const devicePages = {
-  "/": ["总览", "overview", "events", overviewView],
-  "/rules": ["转发规则", "rules", "rules", listView],
-  "/allow": ["白名单", "shield", "allows", listView],
-  "/log": ["事件记录", "log", "events", logView],
-  "/settings": ["设置", "settings", "settings", settingsView],
+  "/": ["events", overviewView],
+  "/rules": ["rules", listView],
+  "/allow": ["allows", listView],
+  "/log": ["events", logView],
+  "/settings": ["settings"],
 };
-const pages = { ...devicePages, ...fleetPages, "/work": ["线路管理", "layers"] };
+
 function route() {
   const [path, query] = location.hash.slice(1).split("?");
   const params = new URLSearchParams(query);
   const server = params.has("server") ? params.get("server") || "invalid" : "";
-  return { page: Object.hasOwn(pages, path) ? path : "/", server };
+  return { page: Object.hasOwn(pages, path) ? path : "/rules", server };
 }
 
 function link(page, server) {
@@ -50,7 +42,6 @@ let requestedPage = null;
 function showLogin(expired) {
   stopFeed(true);
   loading?.abort();
-  clearDrafts();
   active = null;
   pendingRule = null;
   clearFilters();
@@ -136,66 +127,19 @@ function showLogin(expired) {
   }).catch(()=>{});
 }
 
-// Keep the navigation surface in place across page changes.
-function scopeLink(ctx) {
-  if (ctx.user?.legacy) return null;
-  const back = ctx.server || ctx.local ? ctx.server : ctx.data?.servers?.[0]?.id;
-  return ctx.global && !back && !ctx.local
-    ? button("选择服务器", "server", ctx.servers, "scope-link")
-    : h("a", { class: "scope-link btn", href: ctx.global ? link("/", back) : ctx.link("/fleet") },
-      icon(ctx.global ? "server" : "grid", 18), ctx.global ? "单机视图" : "全局视图");
-}
-function mobilePicker(ctx) { return h("div", { class: "mobile-picker" }, serverButton(ctx), scopeLink(ctx)); }
-
-function sidebar() {
-  const nav = h("nav", { "aria-label": "主导航" });
-  let globalMode, links = [];
-  const build = items => Object.entries(items).map(([path, [name, symbol]]) => {
-    const count = h("span", { class: "count" });
-    const link = h("a", { href: "#" + path }, icon(symbol, 21), h("span", {}, name), count);
-    nav.append(link);
-    return { path, link, count };
-  });
-  const version = h("span", { class: "ver", title: "面板版本 " + buildVersion });
-  const picker = h("div", { class: "desktop-picker" });
-  const brand = h("a", { class: "brand", href: "#/" }, logo(40), h("span", {}, "realmctl", version));
-  const services = button("服务与登录", "settings", () => openServices(active), "servers-entry");
-  const apps = button("应用接入", "code", () => showApps(active), "servers-entry");
-  const admin = button("账号管理", "team", () => showTeam(active), "servers-entry");
-  const node = h("aside", { class: "side glass" }, brand, picker, nav,
-    h("div", { class: "side-foot" }, services, apps, admin,
-      button("服务器管理", "network", () => active?.servers(), "servers-entry"),
-      h("div", { class: "appearance" }, themeSwitch(), iconButton("退出登录", "logout", signOut))));
-  function update(ctx) {
-    const { page, ov } = ctx;
-    const extra = ctx.global && !ctx.user?.legacy && (ctx.admin || ctx.user?.can_approve);
-    const mode = extra ? "control" : ctx.global;
-    if (globalMode !== mode) {
-      globalMode = mode;
-      nav.replaceChildren();
-      links = build(extra ? { ...fleetPages, "/work": pages["/work"] } : ctx.global ? fleetPages : devicePages);
-    }
-    version.textContent = buildVersion;
-    services.hidden = !!ctx.user?.legacy;
-    services.lastChild.textContent = ctx.owner ? "服务与登录" : "登录安全";
-    admin.hidden = !ctx.admin;
-    apps.hidden = !!ctx.user?.legacy;
-    brand.href = ctx.link("/");
-    picker.replaceChildren(serverButton(ctx));
-    if (!ctx.user?.legacy) picker.append(scopeLink(ctx));
-    links.forEach(({ path, link, count }, i) => {
-      link.href = ctx.link(path);
-      if (page === path) {
-        link.setAttribute("aria-current", "page");
-        nav.style.setProperty("--index", i);
-      } else link.removeAttribute("aria-current");
-      const total = path === "/alerts" ? ctx.data?.alerts?.filter(a => !a.read).length || null : path === "/rules" ? ov.rule_count : path === "/allow" ? ov.allow_count : null;
-      count.textContent = total ?? "";
-      count.hidden = total == null;
-      if (total != null) count.title = "共 " + total + " 条，含已停用";
-    });
+// Load management tools only when used. A late import must never open
+// a dialog over another server, a newer request or a signed-out session.
+async function openTool(ctx, module, name, ...args) {
+  if (saving || active !== ctx || ctx.opening) return;
+  ctx.opening = true;
+  try {
+    const tools = await module();
+    if (!saving && active === ctx && isCurrent(ctx) && authenticated()) tools[name](ctx, ...args);
+  } catch {
+    if (active === ctx) toast("无法打开工具，请刷新面板后重试。", "warning");
+  } finally {
+    ctx.opening = false;
   }
-  return { node, update };
 }
 
 async function signOut() {
@@ -244,19 +188,16 @@ function header(ctx) {
     sync.setAttribute("aria-label", "立即同步");
     tools.append(sync);
   }
-  if (!ctx.readOnly && page === "/rules" && Array.isArray(ctx.data.targets)) {
-    if (ctx.data.config_revision && ctx.data.rules.length) {
-      const batch = button("批量操作", "batch", () => openBatch(ctx), "glass batch-open");
-      batch.title = "批量操作";
-      batch.setAttribute("aria-label", "批量操作");
-      tools.append(batch);
-    }
-    tools.append(button("多端口配置", "layers", () => targetEditor(ctx), "glass bulk-open"));
+  if (ctx.ruleTools) {
+    const options = button("转发工具", "layers", ctx.ruleTools, "glass rule-tools");
+    options.title = "切换视图、多端口配置与批量操作";
+    options.setAttribute("aria-haspopup", "dialog");
+    tools.append(options);
   }
-  if (!ctx.readOnly && (page === "/" || page === "/rules")) {
+  if (!ctx.readOnly && (page === "/" && ov.rule_count || page === "/rules" && ctx.data.rules?.length)) {
     tools.append(button("添加转发", "plus", () => ruleEditor(ctx), "primary"));
   }
-  if (!ctx.readOnly && page === "/allow") tools.append(button("添加来源", "plus", () => allowEditor(ctx), "primary"));
+  if (!ctx.readOnly && page === "/allow" && ctx.data.allows?.length) tools.append(button("添加来源", "plus", () => allowEditor(ctx), "primary"));
   if (page === "/log" && ov.supports_policy) tools.append(button("配置历史", "history", () => openHistory(ctx), "glass"));
   if (!ctx.readOnly && page === "/settings") {
     tools.append(h("button", { class: "btn primary", type: "submit", form: "settings", id: "save", disabled: true }, "保存设置"));
@@ -321,7 +262,7 @@ async function load({ preserve = false } = {}) {
   loading = new AbortController();
   const { signal } = loading;
   const { page, server } = route();
-  const [title, , source, render] = pages[page];
+  const [title] = pages[page];
   const last = active;
   const scroll = preserve && last?.page === page ? last.main.scrollTop : 0;
   const focusId = preserve ? document.activeElement.id : "";
@@ -331,10 +272,10 @@ async function load({ preserve = false } = {}) {
   const apiPath = path => server ? "/api/peers/servers/" + encodeURIComponent(server) + path.slice(4) : path;
   const ctx = {
     page, server, main, signOut, apiPath, sidebar: last?.sidebar || sidebar(),
-    signal, global: page === "/work" || Object.hasOwn(fleetPages, page), reload: () => active === ctx && load({ preserve: true }),
+    signal, global: Object.hasOwn(fleetPages, page), reload: () => active === ctx && load({ preserve: true }),
     openRule: (id, rule) => { pendingRule = { server: id === "local" ? "" : id, rule }; ctx.go("/rules", id); },
     go: (where, id = server) => { if (!saving && active === ctx) location.hash = link(where, id === "local" ? "" : id); },
-    link: path => link(path, server),
+    link: (path, id = server) => link(path, id),
     get: path => request(apiPath(path), "GET", undefined, signal),
     change: (...args) => change(ctx, ...args),
     createRule: (id, label, body) => {
@@ -345,14 +286,16 @@ async function load({ preserve = false } = {}) {
     },
     select: id => {
       if (saving || active !== ctx) return;
-      if (ctx.global) ctx.go("/", id);
+      if (ctx.global) ctx.go("/rules", id);
       else if (id === server) refresh(ctx);
       else location.hash = link(page, id);
     },
-    servers: () => { if (!saving && active === ctx) openServers(ctx); },
-    apps: () => { if (!saving && active === ctx) showApps(ctx); },
-    apiSettings: () => { if (!saving && active === ctx && ctx.owner) openServices(ctx,"api"); },
-    addServer: () => { if (!saving && active === ctx && ctx.admin) openServers(ctx,true); },
+    servers: () => openTool(ctx, () => import("./peers.js"), "openServers"),
+    addServer: () => ctx.admin && openTool(ctx, () => import("./peers.js"), "openServers", true),
+    apps: () => openTool(ctx, () => import("./integrations.js"), "showApps"),
+    services: () => openTool(ctx, () => import("./services.js"), "openServices"),
+    apiSettings: () => ctx.owner && openTool(ctx, () => import("./services.js"), "openServices", "api"),
+    team: () => ctx.admin && openTool(ctx, () => import("./administration.js"), "showTeam"),
   };
   if (last?.server !== server) clearFilters();
   if (!last) {
@@ -379,14 +322,16 @@ async function load({ preserve = false } = {}) {
     if (page === "/work") {
       stopFeed();
       if (!ctx.admin && !user.can_approve) throw new Error("当前账号无线路管理或审批权限。");
-      const peers = await request("/api/peers", "GET", undefined, signal);
+      const [peers, { workPage }] = await Promise.all([request("/api/peers", "GET", undefined, signal), import("./work.js")]);
       if (signal.aborted || !authenticated()) return;
       Object.assign(ctx, { data: peers, ov: {}, label: "线路管理", health: ["neutral", "管理端"] });
       main.classList.add("work-view");
       workPage(ctx);
       document.title = title + " · realmctl";
     } else if (ctx.global) {
-      const frame = await request("/api/fleet" + (preserve ? "?refresh=1" : ""), "GET", undefined, signal);
+      const [frame, { fleetHeader, fleetView }] = await Promise.all([
+        request("/api/fleet" + (preserve ? "?refresh=1" : ""), "GET", undefined, signal), import("./fleet.js"),
+      ]);
       if (signal.aborted || !authenticated()) return;
       const online = frame.servers.filter(n => n.online).length;
       Object.assign(ctx, { data: frame, ov: {}, label: "全部服务器", health: [online === frame.servers.length ? "good" : "bad", online + " / " + frame.servers.length + " 在线"] });
@@ -399,11 +344,12 @@ async function load({ preserve = false } = {}) {
         ctx.peer = directory.servers.find(item => item.id === server);
         if (!ctx.peer) throw new Error("本机未连接这台服务器，请从服务器列表重新选择。");
       }
+      const [source, render] = devicePages[page];
       const get = name => ctx.get("/api/" + name);
-      const [ov, data] = await Promise.all([get("overview"), get(source).catch(error => {
+      const [ov, data, settings] = await Promise.all([get("overview"), get(source).catch(error => {
         if (page !== "/") throw error;
         return { error: error.message };
-      })]);
+      }), page === "/settings" && import("./settings.js")]);
       if (signal.aborted || !authenticated()) return;
       if (server && !ov.remote) throw new Error("未能确认远程服务器身份，请重新配对。");
       Object.assign(ctx, {
@@ -411,8 +357,8 @@ async function load({ preserve = false } = {}) {
         toggleOnly: user.role === "operate" && (!server || ov.access_role === "manage"),
         label: ctx.peer?.name || localLabel(ov), health: health(ov),
       });
+      const view = render ? render(ctx) : settings.settingsView(ctx);
       const toolbar = header(ctx);
-      const view = render(ctx);
       const banner = server && h("div", { class: "remote-context" },
         icon("link", 17), h("span", {}, "正在管理 ", h("strong", {}, ctx.label), "　" +
           (ctx.peer.ssh ? "SSH · " + ctx.peer.ssh : ctx.peer.address)),

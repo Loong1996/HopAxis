@@ -2,7 +2,7 @@ import { request } from "./api.js";
 import { editProfile, inspectPorts, probeControl } from "./work-inventory.js";
 import { h, button, confirmAction, toast } from "./ui.js";
 import { call, field, hint, line, workSheet } from "./shared.js";
-import { fill, profiles, sshHostShortcut, usable } from "./endpoints.js";
+import { fill, sshHostShortcut, usable } from "./endpoints.js";
 
 // This always addresses the panel host, even while viewing a remote node.
 export function editLocalName(record, done) {
@@ -79,9 +79,8 @@ export function editLocalName(record, done) {
   name.select();
 }
 
-// Offer the same saved hosts in Settings and Server Management. Copying is
-// deliberate: changing a display address must never grant an app access.
-export function addressChoices(ctx, server, input, signal, legacy = [], known) {
+// Suggestions only. A management hostname is never adopted automatically.
+function addressChoices(ctx, server, input, signal, legacy, profile) {
   const actions = line();
   actions.classList.add("address-choices");
   const seen = new Set();
@@ -96,11 +95,7 @@ export function addressChoices(ctx, server, input, signal, legacy = [], known) {
     const ssh = sshHostShortcut(ctx, server, input, signal);
     if (ssh) actions.append(ssh);
   }
-  (known ? Promise.resolve(known) : profiles(ctx, signal)).then((rows) => {
-    if (signal.aborted) return;
-    const profile = rows.find((n) => n.server_id === (server?.id || "local"))?.profile;
-    for (const a of profile?.addresses || []) if (a.kind !== "private") add(a.host, "业务地址");
-  });
+  for (const a of profile?.addresses || []) if (a.kind === "public" && a.host !== input.value) add(a.host, "已有地址");
   return actions;
 }
 
@@ -127,7 +122,7 @@ export function editEntry(ctx, server, name, done) {
       }
       const legacy = cfg.legacy_entry_hosts || [];
       const host = h("input", {
-        type: "text",
+        type: "text", name: "entry_host",
         value: cfg.entry_host,
         placeholder: "域名或 IP，不含端口",
         autocapitalize: "none",
@@ -137,15 +132,15 @@ export function editEntry(ctx, server, name, done) {
       const save = button(
         "保存地址",
         "check",
-        () =>
-          w.run(
+        async () => {
+          const address = host.value.trim();
+          if (legacy.length && !(await confirmAction(
+            address ? "统一对外访问地址？" : "清除旧地址？",
+            "会清除各组的旧地址，保留监听和转发配置。", address ? "统一使用" : "清除地址", !address,
+          ))) return;
+          if (!w.dlg.open || address !== host.value.trim()) return;
+          await w.run(
             async () => {
-              const address = host.value.trim();
-              if (
-                legacy.length &&
-                !(await confirmAction("统一对外访问地址？", "会清除各组的旧地址，保留监听和转发配置。", "确认保存"))
-              )
-                return;
               await call(id, "/api/settings", "PUT", { entry_host: address }, cfg.revision, w.signal);
               if (!w.dlg.open) return;
               w.dlg.close();
@@ -154,11 +149,13 @@ export function editEntry(ctx, server, name, done) {
             },
             save,
             true,
-          ),
+          );
+        },
         "primary",
       );
       host.oninput = () => {
-        save.disabled = host.value.trim() === cfg.entry_host;
+        save.disabled = !legacy.length && host.value.trim() === cfg.entry_host;
+        save.lastChild.textContent = legacy.length && !host.value.trim() ? "清除旧地址" : "保存地址";
       };
       host.oninput();
       const row = directory?.items.find((n) => n.server_id === id);
@@ -201,6 +198,7 @@ export function editEntry(ctx, server, name, done) {
             }
             editProfile(
               {
+                serverAddressRef: directory.server_address_ref,
                 reload: () => {
                   w.dlg.close();
                   done();
@@ -211,7 +209,7 @@ export function editEntry(ctx, server, name, done) {
           },
           "link",
         );
-        const restricted = row.registered && row.profile.addresses?.map((a) => a.host).join("、");
+        const fixed = row.profile.addresses?.filter(a => a.host).map(a => a.host).join("、");
         options = h(
           "div",
           { class: "line-options" },
@@ -220,11 +218,7 @@ export function editEntry(ctx, server, name, done) {
             advanced,
             button("查询端口", "search", () => inspectPorts(row), "link"),
           ),
-          hint(
-            row.registered
-              ? "已使用单独登记的线路设置。" + (restricted ? "线路地址：" + restricted : "")
-              : "多地址、NAT 映射、端口池和应用授权按需设置。",
-          ),
+          fixed && hint("另有独立线路地址 " + fixed + "，在高级线路设置中维护。"),
         );
       } else if (ctx.owner && !ctx.user.legacy) {
         options = line(hint("线路设置暂不可用。"), button("重新读取", "reload", load, "link"));
@@ -232,12 +226,10 @@ export function editEntry(ctx, server, name, done) {
       w.body.replaceChildren(
         h("strong", {}, name),
         field("对外访问地址", host),
-        hint(
-          row?.registered
-            ? "普通转发使用此地址。单独登记的线路地址请在高级线路设置中修改。"
-            : "新线路和普通转发默认复用此地址。更新地址不会改写正在运行的规则。",
-        ),
-        addressChoices(ctx, server, host, w.signal, legacy, directory?.items || []),
+        hint(legacy.length
+          ? "仍在使用分组旧地址。选用其中一个或输入新地址，即可统一。"
+          : "转发、下一跳和默认线路共用此地址。修改不会重写已保存的转发。"),
+        addressChoices(ctx, server, host, w.signal, legacy, row?.profile),
         options,
       );
       w.actions(save);

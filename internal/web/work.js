@@ -4,12 +4,9 @@ import { h, button, confirmAction, iconButton, empty, segment, errorLine, showEr
 import { check, hint, line, workSheet, markedLocal } from "./shared.js";
 import { address } from "./ports.js";
 import { input, status, lookup, pager, timeText, meaning, ribbon, protocol, secondary } from "./work-parts.js";
-import { openPath, bulkPaths, preview, clearDrafts } from "./work-editor.js";
+import { openPath, bulkPaths, preview } from "./work-editor.js";
 import { openRequests, inspect } from "./work-review.js";
 import { resources } from "./work-resources.js";
-import { showApps } from "./integrations.js";
-
-export { clearDrafts };
 
 function healthStatus(check) {
   if (
@@ -37,7 +34,7 @@ export function workPage(ctx) {
     toolbar,
     reviewing: !ctx.admin,
     inspect: (id) => inspect(work, [id]),
-    showApps: () => showApps(ctx),
+    showApps: ctx.apps,
   };
   let current = tabs[0][0],
     session;
@@ -100,7 +97,7 @@ export function workPage(ctx) {
     h(
       "header",
       { class: "toolbar" },
-      h("a", { href: "#/fleet", class: "work-back icon-btn glass", "aria-label": "返回全局总览" }, icon("next", 20)),
+      h("a", { href: ctx.link("/fleet"), class: "work-back icon-btn glass", "aria-label": "返回全局总览" }, icon("next", 20)),
       h("h1", {}, "线路管理"),
       toolbar,
     ),
@@ -113,7 +110,7 @@ export function workPage(ctx) {
       h(
         "footer",
         { class: "fleet-foot" },
-        h("a", { href: "#/fleet" }, "返回全局总览"),
+        h("a", { href: ctx.link("/fleet") }, "返回全局总览"),
         ctx.owner && button("应用接入", "code", work.showApps, "link"),
         button("退出登录", "logout", ctx.signOut, "link"),
       ),

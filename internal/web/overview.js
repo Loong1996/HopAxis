@@ -1,7 +1,7 @@
 import { preference } from "./api.js";
 import { icon } from "./icons.js";
 import { h, button, iconButton, busy, toast, empty, segment, formatTime, sheet, copyText, filterList, endpoint, protocols } from "./ui.js";
-import { ruleEditor, allowEditor, sourceCell } from "./lists.js";
+import { ruleEditor, sourceCell, setup } from "./lists.js";
 import { entryHost } from "./ports.js";
 
 function heading(title, label, url) {
@@ -63,23 +63,6 @@ function statusLine(ctx) {
     ov.reload?.mode && h("span", { title: "上次同步保留 " + ov.reload.kept + " 个进程" },
       icon("route", 16), ov.reload.mode === "ports" ? "按端口 · " + ov.reload.workers + " 个进程" : "单进程"),
     button("配置预览", "code", () => preview(ctx), "link"));
-}
-
-function setup(ctx) {
-  const { ov } = ctx;
-  if (ctx.readOnly) return empty("rules", "还没有转发规则", "当前服务器授予了只读权限。");
-  const needsSource = !ov.source_count && ov.firewall_backend !== "off";
-  const step = (symbol, title, hint, action) => h("li", {}, icon(symbol, 22),
-    h("div", {}, h("h3", {}, title), h("p", { class: "hint" }, hint)), action);
-  return h("section", {}, h("div", { class: "section-head" }, h("h2", {}, "开始配置")),
-    h("ul", { class: "group setup" },
-      ov.firewall_backend !== "off" && (needsSource
-        ? step("shield", "设置允许访问的来源", "添加来源 IP、网段或域名。名单为空时将拒绝外部新连接。",
-          button("添加来源", "plus", () => allowEditor(ctx), "secondary"))
-        : step("check", "已配置来源白名单", "当前包含 " + ov.source_count + " 个来源地址或网段。",
-          h("a", { class: "btn secondary", href: "#/allow" }, "查看来源"))),
-      step("rules", "还没有转发规则", "将本机监听端口指向下一跳的主机和端口。",
-        button("添加转发", "plus", () => ruleEditor(ctx), "secondary"))));
 }
 
 function paths(ctx) {

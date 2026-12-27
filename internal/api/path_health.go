@@ -374,9 +374,8 @@ func (s *Server) measure(ctx context.Context, c workflow.Catalog, p workflow.Pat
 	return s.measureWith(ctx, c, p, timeout, s.loadNode)
 }
 
-// A path made from a saved server address has no application profile.
-// Reconstruct only the exact saved endpoint for this measurement, without
-// writing to the shared catalog or enabling probes by default.
+// Reconstruct the bound endpoint without writing to the catalog or
+// enabling probes. Its live host is checked when loading the node.
 func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Profile, bool) {
 	h := p.Hops[index]
 	var profile workflow.Profile
@@ -397,7 +396,7 @@ func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Pro
 	if index > 0 {
 		host, port = p.Hops[index-1].Host, p.Hops[index-1].Remote
 	}
-	if explicit {
+	if !profile.UsesServerAddress() {
 		// A profile registered later must still cover this exact endpoint.
 		for _, a := range profile.Addresses {
 			if a.Host != host || a.Port(h.Port) != port || index == 0 && a.Kind == "private" || index > 0 && a.Kind == "client" {
@@ -409,9 +408,11 @@ func healthProfile(c workflow.Catalog, p workflow.Path, index int) (workflow.Pro
 		}
 		return profile, false
 	}
-	profile.Addresses = []workflow.Address{{ID: serverAddressID, Kind: "public", Host: host}}
-	profile.Ports = []integration.Range{{Start: h.Port}}
-	return profile, true
+	if !explicit {
+		profile.Ports = []integration.Range{{Start: h.Port}}
+	}
+	// The live address is verified on the node's own turn below.
+	return profile.ResolveAddresses(host), true
 }
 
 func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow.Path, timeout time.Duration, load func(context.Context, string) (NodeSummary, model.LinkedServer, int)) workflow.Sample {
@@ -439,9 +440,14 @@ func (s *Server) measureWith(ctx context.Context, c workflow.Catalog, p workflow
 		if status != 200 {
 			return fail("unknown", "management_unavailable", index)
 		}
-		if _, explicit := c.Profiles[h.Server]; !explicit && len(profile.Addresses) > 0 {
+		key := h.Address
+		if i == 0 {
+			key = p.ClientAddress
+		}
+		if key == serverAddressID && c.Profiles[h.Server].UsesServerAddress() {
+			addr, found := profile.Address(key, i == 0)
 			host, err := ops.BusinessHost(n.EntryHost)
-			if err != nil || host != profile.Addresses[0].Host {
+			if !found || err != nil || host != addr.Host {
 				if i == 0 {
 					return fail("drift", "entry_changed", 1)
 				}

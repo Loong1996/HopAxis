@@ -22,6 +22,8 @@ const (
 	MaxPaths    = 10000
 	MaxHops     = 8
 	MaxCatalog  = 24 << 20
+	// A reference to the node's entry_host, never a second copy of the host.
+	ServerAddressID = "@server"
 )
 
 type Mapping struct {
@@ -110,15 +112,21 @@ func (p *Profile) Validate(id string, known map[string]bool) error {
 	}
 	ids := map[string]bool{}
 	for i, a := range p.Addresses {
-		if !integration.RuleID.MatchString(a.ID) || ids[a.ID] || !slices.Contains([]string{"public", "private", "client"}, a.Kind) || len(a.Mapping) > 256 {
+		if ids[a.ID] || !slices.Contains([]string{"public", "private", "client"}, a.Kind) || len(a.Mapping) > 256 {
 			return bad
 		}
 		ids[a.ID] = true
-		host, err := ops.BusinessHost(a.Host)
-		if err != nil {
-			return bad
+		if a.ID == ServerAddressID {
+			if a.Kind != "public" || a.Host != "" {
+				return bad
+			}
+		} else {
+			host, err := ops.BusinessHost(a.Host)
+			if err != nil || !integration.RuleID.MatchString(a.ID) {
+				return bad
+			}
+			p.Addresses[i].Host = host
 		}
-		p.Addresses[i].Host = host
 		used, external := map[int]bool{}, map[int]bool{}
 		for _, m := range a.Mapping {
 			if m.Listen < 1 || m.Listen > 65535 || m.Port < 1 || m.Port > 65535 || used[m.Listen] || external[m.Port] {
@@ -136,6 +144,40 @@ func (p *Profile) Validate(id string, known map[string]bool) error {
 	}
 	return nil
 }
+
+// Ports, groups and probe settings alone do not override the server address.
+// Explicit address lists keep their original scope unless they opt in.
+func (p Profile) UsesServerAddress() bool {
+	return len(p.Addresses) == 0 || slices.ContainsFunc(p.Addresses, func(a Address) bool { return a.ID == ServerAddressID })
+}
+
+// Resolve against the same node snapshot used for preview or discovery.
+// Leave the saved profile and any named, fixed endpoints untouched.
+func (p Profile) ResolveAddresses(entry string) Profile {
+	if !p.UsesServerAddress() {
+		return p
+	}
+	host, err := ops.BusinessHost(entry)
+	if len(p.Addresses) == 0 {
+		if err == nil {
+			p.Addresses = []Address{{ID: ServerAddressID, Kind: "public", Host: host}}
+		}
+		return p
+	}
+	rows := make([]Address, 0, len(p.Addresses))
+	for _, a := range p.Addresses {
+		if a.ID == ServerAddressID {
+			if err != nil {
+				continue
+			}
+			a.Host = host
+		}
+		rows = append(rows, a)
+	}
+	p.Addresses = rows
+	return p
+}
+
 func (p Profile) Address(id string, client bool) (Address, bool) {
 	for _, a := range p.Addresses {
 		if (id == "" || a.ID == id) && (client && a.Kind != "private" || !client && a.Kind != "client") {

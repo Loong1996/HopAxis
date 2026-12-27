@@ -78,6 +78,16 @@ export function segment(label, items, current, change, className = "") {
   return group;
 }
 
+export function applyTint(value) {
+  document.documentElement.style.setProperty("--tint", String(value / 100));
+}
+
+export function tint() {
+  const stored = preference("tint");
+  return stored && +stored >= 0 && +stored <= 100 ? Number(stored) : 40;
+}
+applyTint(tint());
+
 export function themeSwitch() {
   return segment("外观", [["system", "跟随系统", "system"], ["light", "浅色", "sun"], ["dark", "深色", "moon"]],
     document.documentElement.dataset.theme || "system", (id) => {
@@ -157,7 +167,7 @@ export async function copyText(text, control) {
 
 // Keep filters while a list is redrawn after an edit or a refresh.
 const filters = new Map();
-export function filterList(page, entries, placeholder, choices, matches, render, layout) {
+export function filterList(page, entries, placeholder, choices, matches, render) {
   const state = filters.get(page) || { query: "", filter: "all" };
   filters.set(page, state);
   const count = h("span", { class: "match-count", role: "status" });
@@ -184,7 +194,6 @@ export function filterList(page, entries, placeholder, choices, matches, render,
   }
   update();
   return h("section", { class: "collection" },
-    layout?.(update),
     h("div", { class: "filter-bar" }, h("label", { class: "search" }, icon("search", 18), input), segments, count), list);
 }
 

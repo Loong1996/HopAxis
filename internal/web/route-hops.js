@@ -5,11 +5,9 @@ import { field, line, pick, call } from "./shared.js";
 import { grid, input, numeric } from "./work-parts.js";
 import { request } from "./api.js";
 import { address } from "./ports.js";
-import { usable, mappedPort } from "./endpoints.js";
+import { routeAddresses, serverAddressID, mappedPort } from "./endpoints.js";
 import { editEntry } from "./server-address.js";
-import { editProfile } from "./work-inventory.js";
 
-const defaultID = "@server";
 const kinds = { public: "公网", private: "内网", client: "客户端" };
 
 export function routeHops(work, w, directory, modified) {
@@ -84,11 +82,7 @@ export function routeHops(work, w, directory, modified) {
   function configure(row) {
     const item = info(row);
     const id = item.server_id;
-    if (item.registered) {
-      editProfile({ reload: () => refreshOne(row) }, item);
-    } else {
-      editEntry(ctx, id === "local" ? null : machines.get(id), item.name, () => refreshOne(row));
-    }
+    editEntry(ctx, id === "local" ? null : machines.get(id), item.name, () => refreshOne(row));
   }
   function endpoints(row, i) {
     const item = info(row);
@@ -104,7 +98,7 @@ export function routeHops(work, w, directory, modified) {
         machines.get(id)?.role === "read" ? "仅可读，请更换服务器" : "已用于其他跳，请更换服务器";
       return;
     }
-    function fill(options, reason) {
+    function fill(options) {
       if (w.signal.aborted || version !== row.version || !rows.includes(row)) return;
       row.endpoints = options;
       row.address.replaceChildren(
@@ -125,14 +119,14 @@ export function routeHops(work, w, directory, modified) {
         row.initial = row.address.value;
         showEndpoint(row, i);
       } else if (ctx.owner) {
-        row.result.replaceChildren(button(reason || "设置地址", null, () => configure(row), "link"));
+        row.result.replaceChildren(button("设置地址", null, () => configure(row), "link"));
       }
     }
-    if (item.registered) {
-      fill(
-        (item.profile.addresses || []).filter((a) => (i ? a.kind !== "client" : a.kind !== "private")),
-        "补充线路地址",
-      );
+    const choices = entry => fill(routeAddresses(item.profile, entry)
+      .filter(a => i ? a.kind !== "client" : a.kind !== "private"));
+    const saved = item.profile.addresses;
+    if ((saved?.length && !saved.some(a => a.id === serverAddressID)) || (item.registered && !directory.server_address_ref)) {
+      choices("");
       return;
     }
     row.result.textContent = "正在读取地址…";
@@ -143,7 +137,7 @@ export function routeHops(work, w, directory, modified) {
       );
     const pending = cache.get(id);
     pending
-      .then((host) => fill(usable(host) ? [{ id: defaultID, host, kind: "entry" }] : []))
+      .then(choices)
       .catch(() => {
         if (cache.get(id) === pending) cache.delete(id);
         if (w.signal.aborted || version !== row.version || !rows.includes(row)) return;
@@ -173,7 +167,6 @@ export function routeHops(work, w, directory, modified) {
         line(
           h("strong", {}, heading),
           row.result,
-          ctx.owner && item && iconButton("设置第 " + number + " 跳地址", "globe", () => configure(row)),
           !lead &&
             iconButton("上移第 " + number + " 跳", "up", () => {
               rows.splice(i, 1);
@@ -246,7 +239,7 @@ export function routeHops(work, w, directory, modified) {
       const item = info(row);
       if (!item || !permitted(item, i))
         throw new Error("第 " + (i + 1) + " 跳不可用，请选择没有重复的可管理服务器。");
-      if (!row.address.value) throw new Error(item.name + " 缺少可用地址，请点这一跳的地球图标设置。");
+      if (!row.address.value) throw new Error(item.name + " 缺少可用地址，请在「服务器」中设置。");
       if (!portAt(i) && !item.profile.ports?.length) throw new Error("请填写 " + item.name + " 的监听端口。");
     }
   }

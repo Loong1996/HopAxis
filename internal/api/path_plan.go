@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,27 +26,21 @@ func sameEndpoint(x, y model.Rule) bool {
 }
 func synthetic(id string) bool { return strings.HasPrefix(id, "@") }
 
-// This ID cannot collide with user-defined address IDs. When a server has no
-// registered business profile, authorized callers may use its default
-// forwarding address directly. The node revision binds that choice to the
-// exact preview without implicitly creating a business profile.
-const serverAddressID = "@server"
+const serverAddressID = workflow.ServerAddressID
 
 func (b *pathBuilder) address(server, key string, entry bool) (workflow.Address, bool) {
-	if profile, registered := b.c.Profiles[server]; registered {
-		if key == serverAddressID {
-			key = ""
-		}
-		return profile.Address(key, entry)
+	profile, registered := b.c.Profiles[server]
+	if !registered {
+		profile = profile.ResolveAddresses(b.nodes[server].EntryHost)
+	} else if key == serverAddressID && !b.alloc[server].profile.UsesServerAddress() {
+		// Legacy profiles supplied their own ordered address list.
+		key = ""
 	}
-	if key != "" && key != serverAddressID {
-		return workflow.Address{}, false
-	}
-	host, err := ops.BusinessHost(b.nodes[server].EntryHost)
-	return workflow.Address{ID: serverAddressID, Kind: "public", Host: host}, err == nil
+	return profile.Address(key, entry)
 }
 
 func (b *pathBuilder) permit(server, id string) *planFault {
+	_, loaded := b.nodes[server]
 	if bad := b.node(server); bad != nil {
 		return bad
 	}
@@ -53,7 +48,27 @@ func (b *pathBuilder) permit(server, id string) *planFault {
 	if !g.Has("paths:write") || !g.Has("paths:read") || !g.Has("targets:read") || g.Mode == integration.ReadOnly || len(g.Paths) > 0 && !slices.Contains(g.Paths, id) {
 		return fault(403, "path_denied")
 	}
+	if profile, registered := b.c.Profiles[server]; registered && !loaded {
+		b.c.Profiles[server] = profile.ResolveAddresses(b.nodes[server].EntryHost)
+	}
 	return nil
+}
+
+// A verified old binding still refers to its original downstream host.
+// Check reuse and retirement against that endpoint, even after a rename.
+func (b *pathBuilder) priorDecision(path workflow.Path, i int, action string, rule model.Rule) workflow.Decision {
+	c := b.c
+	next := ""
+	if i+1 < len(path.Hops) {
+		hop := path.Hops[i+1]
+		next = hop.Server
+		if _, ok := c.Profiles[next]; ok && hop.Address == serverAddressID &&
+			rule.RemoteHost != b.nodes[next].EntryHost && b.alloc[next].profile.UsesServerAddress() {
+			c.Profiles = maps.Clone(c.Profiles)
+			c.Profiles[next] = b.alloc[next].profile.ResolveAddresses(rule.RemoteHost)
+		}
+	}
+	return c.Decide(b.p.Application, b.grants[path.Hops[i].Server], action, rule, next)
 }
 func (b *pathBuilder) decide(d workflow.Decision) *planFault {
 	if !d.Allowed() {
@@ -146,10 +161,12 @@ func (b *pathBuilder) prior(edit workflow.PathEdit) (*workflow.Path, *planFault)
 	if !ok || old.App != b.p.ID || old.Tenant != b.p.Tenant {
 		return nil, fault(404, "not_found")
 	}
-	for i, h := range old.Hops {
+	for _, h := range old.Hops {
 		if bad := b.permit(h.Server, old.ID); bad != nil {
 			return nil, bad
 		}
+	}
+	for i, h := range old.Hops {
 		g := b.grants[h.Server]
 		rule, ok := b.alloc[h.Server].used[h.Port]
 		if !ok || rule.ID != h.Rule || workflow.Fingerprint(rule) != h.Fingerprint {
@@ -161,11 +178,7 @@ func (b *pathBuilder) prior(edit workflow.PathEdit) (*workflow.Path, *planFault)
 		if !g.Sees(h.Rule) {
 			return nil, fault(403, "resource_denied")
 		}
-		next := ""
-		if i+1 < len(old.Hops) {
-			next = old.Hops[i+1].Server
-		}
-		if bad := b.decide(b.c.Decide(b.p.Application, g, "reuse", rule, next)); bad != nil {
+		if bad := b.decide(b.priorDecision(old, i, "reuse", rule)); bad != nil {
 			return nil, bad
 		}
 	}
@@ -373,6 +386,9 @@ func (b *pathBuilder) listener(index int, link workflow.Link, want model.Rule, n
 }
 
 func (b *planBuilder) paths(changes []workflow.PathEdit) *planFault {
+	// The policy evaluator and loop checks need the concrete addresses.
+	// Only this plan may project them onto the shared catalog snapshot.
+	b.c.Profiles = maps.Clone(b.c.Profiles)
 	x := pathBuilder{planBuilder: b, edited: map[string]bool{}, modified: map[string]model.Rule{}, edges: map[string]map[string]bool{}, paths: map[string]workflow.Path{}}
 	for id, p := range b.c.Paths {
 		x.paths[id] = p
@@ -438,17 +454,12 @@ func (b *planBuilder) paths(changes []workflow.PathEdit) *planFault {
 				continue
 			}
 			seen[key] = true
-			g := b.grants[h.Server]
 			rule, found := b.alloc[h.Server].used[h.Port]
 			o, ok := b.c.OwnerOf(h.Server, rule)
 			if !found || !ok || !o.PathManaged || o.App != b.p.ID {
 				continue
 			}
-			next := ""
-			if j+1 < len(prior.Hops) {
-				next = prior.Hops[j+1].Server
-			}
-			if bad := x.decide(b.c.Decide(b.p.Application, g, "delete", rule, next)); bad != nil {
+			if bad := x.decide(x.priorDecision(*prior, j, "delete", rule)); bad != nil {
 				return bad
 			}
 			id := h.Server

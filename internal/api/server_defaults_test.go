@@ -180,3 +180,79 @@ func TestPanelChecksUseOnlyCurrentBoundPath(t *testing.T) {
 		t.Fatal("panel setting applied to other app", state)
 	}
 }
+
+func TestServerAddressFollowsSettingsWithPortsAndNAT(t *testing.T) {
+	hub, relay := newNode(t), newNode(t)
+	relay.start()
+	id := strings.TrimPrefix(hub.pair(relay.issue("manage"), "中转"), "/api/peers/servers/")
+	set := func(n *node, host string) {
+		t.Helper()
+		if err := n.api.Engine.Store.Update(func(s *model.State) error { s.SetEntryHost(host); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(hub, "edge.example.org")
+	set(relay, "old.example.org")
+	appProfile(t, hub, "local", workflow.Profile{AllowApps: true, Ports: []integration.Range{{Start: 22000, End: 22999}}})
+	appProfile(t, hub, id, workflow.Profile{AllowApps: true, Addresses: []workflow.Address{
+		{ID: serverAddressID, Kind: "public", Mapping: []workflow.Mapping{{Listen: 24000, Port: 34000}}},
+		{ID: "lan", Kind: "private", Host: "10.0.0.25"},
+	}})
+	client := newClient(hub, fullGrant("local"), fullGrant(id))
+	path := hopPath("local", id, "follow", 22001, 24000)
+	path.Spec.Client, path.Spec.Hops[1].Address = serverAddressID, serverAddressID
+	in := workflow.Intent{Paths: []workflow.PathEdit{path}}
+	old := planned(t, client, "paths", in, 200)
+	set(relay, "relay.example.org")
+	submitTicket(t, client, "paths", in, old, integration.Random(12), 412)
+	reader := newClient(hub, integration.Grant{Server: id, Scopes: []string{"servers:read", "business:read"}})
+	var result struct{ Business workflow.Profile }
+	hub.getResult(reader.get(v1Root+"/servers/"+id, 200).Body.Bytes(), &result)
+	addresses := result.Business.Addresses
+	if len(addresses) != 1 || addresses[0].Host != "relay.example.org" || addresses[0].ID != serverAddressID || addresses[0].Port(24000) != 34000 {
+		t.Fatal("inconsistent discovery or leaked private address", addresses)
+	}
+	job := order(t, client, in)
+	c := hub.api.flows.Read()
+	p := c.Paths[job.Paths[0]]
+	if p.ClientHost != "edge.example.org" || p.Hops[0].Host != "relay.example.org" || p.Hops[0].Remote != 34000 {
+		t.Fatal("wrong hop or NAT mapping", p)
+	}
+	if len(c.Profiles["local"].Addresses) != 0 || c.Profiles[id].Addresses[0].Host != "" {
+		t.Fatal("copied a server address into the profile")
+	}
+	measure := func() workflow.Sample {
+		return hub.api.measureWith(context.Background(), c, p, time.Second, func(ctx context.Context, server string) (NodeSummary, model.LinkedServer, int) {
+			node, link, status := hub.api.loadNode(ctx, server)
+			node.Sync, node.RealmRunning = "now", true
+			node.Live.Rules = map[string]meter.Rule{}
+			for _, rule := range node.Rules {
+				node.Live.Rules[rule.ID] = meter.Rule{Listen: "ready"}
+			}
+			return node, link, status
+		})
+	}
+	if v := measure(); v.State != "unverified" {
+		t.Fatal(v)
+	}
+	set(relay, "moved.example.org")
+	if v := measure(); v.State != "drift" || v.Code != "next_changed" {
+		t.Fatal(v)
+	}
+	if hub.api.Engine.Store.Snapshot().Rules[0].RemoteHost != "relay.example.org" {
+		t.Fatal("changed a running rule without a new preview")
+	}
+	in.Paths[0].Action, in.Paths[0].ID = "update", p.ID
+	path.Spec.Hops[0].Port = 23000
+	planned(t, client, "paths", in, 403)
+	path.Spec.Hops[0].Port = 22001
+	order(t, client, in)
+	if r := hub.api.Engine.Store.Snapshot().Rules[0]; r.RemoteHost != "moved.example.org" || r.RemotePort != 34000 {
+		t.Fatal("explicit update failed", r)
+	}
+	set(relay, "")
+	order(t, client, workflow.Intent{Paths: []workflow.PathEdit{{Action: "delete", ID: p.ID}}})
+	if len(hub.api.Engine.Store.Snapshot().Rules)+len(relay.api.Engine.Store.Snapshot().Rules) != 0 {
+		t.Fatal("old binding could not be retired after clearing the address")
+	}
+}

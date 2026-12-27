@@ -50,8 +50,17 @@ export function usable(host) {
   );
 }
 
+export const serverAddressID = "@server";
+
+// Resolve references at selection time so port mappings follow a changed host.
+export function routeAddresses(profile, entry) {
+  const saved = profile?.addresses;
+  const rows = saved?.length ? saved : [{ id: serverAddressID, kind: "public" }];
+  return rows.flatMap(a => a.id !== serverAddressID ? [a] : usable(entry) ? [{ ...a, host: entry }] : []);
+}
+
 function businessAddresses(profile, entry, targets) {
-  const rows = (profile?.addresses || []).filter((a) => a.kind !== "client" && usable(a.host));
+  const rows = routeAddresses(profile, entry).filter(a => a.kind !== "client" && usable(a.host));
   const seen = new Set(rows.map((a) => a.host));
   const add = (host) => {
     if (usable(host) && !profile?.addresses?.some((a) => a.host === host) && !seen.has(host)) {
@@ -234,10 +243,8 @@ export function nextHopPicker({ ctx, signal, directory, host, port, protocol, re
       const endpoints = businessAddresses(profile, data.entry_host, data.targets);
       if (!endpoints.length) {
         state.replaceChildren(
-          hint("未登记可供中转的地址。请填写这台机器的业务 IP 或域名，或在服务器管理里设置对外地址。"),
+          hint("尚无中转地址。请在「服务器」点地球图标设置对外地址。"),
         );
-        const shortcut = sshHostShortcut(ctx, node, host, signal);
-        if (shortcut) state.append(shortcut);
         return;
       }
       const kinds = { public: "公网", private: "内网", entry: "对外地址" };
