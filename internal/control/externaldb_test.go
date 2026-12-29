@@ -25,6 +25,16 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// Only the isolated integration script supplies a fresh database for the
+// exact selected test. Keep local runs independent of operator settings.
+func selectFixtureStore(t *testing.T) {
+	t.Helper()
+	if "Test"+os.Getenv("HOPAXIS_RUNTIME_TEST") != t.Name() {
+		t.Setenv("HOPAXIS_DB_DRIVER", "")
+		t.Setenv("HOPAXIS_DB_DSN_FILE", "")
+	}
+}
+
 func TestExternalDBPrimary(t *testing.T) {
 	if os.Getenv("HOPAXIS_RUNTIME_TEST") != "ExternalDBPrimary" {
 		t.Skip("run scripts/test_database_runtime.sh")

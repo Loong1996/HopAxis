@@ -2,6 +2,7 @@ import { $, html, button, title, stamp, status, icon, notice, check, details } f
 import { canOpen } from './navigation.js'
 import { ui, request } from './state.js'
 import { open, close, ask, notify, guarded, copyField } from './sheet.js'
+import { planTools, planActions } from './assistant-plans.js'
 
 const examples = ['运行概览', '线路健康定位', '节点调度额度', '节点在线情况', '今天的入口流量', '近 7 天流量', '线路与监听', '最近变更']
 const topics = {
@@ -23,7 +24,7 @@ const pages = {activity:'节点诊断',resources:'节点管理',routes:'转发�
 function view() {
   const previous = $('#assistant-form')
   if (!previous) turns = []
-  return html`${title('AI 运维助手','只读查询当前控制器。每次提问都会重新读取数据。',button('assistant-settings','模型与 MCP','settings'))}
+  return html`${title('AI 运维助手','查询运行状态，或在「线路变更」中拟定计划。',button('assistant-settings','模型与 MCP','settings'))}
     <section class="surface block assistant-compose">
       <form id="assistant-form" autocomplete="off">
         <label class="field"><span>想了解什么？</span>
@@ -41,6 +42,7 @@ function view() {
         ${examples.map(q=>button('assistant-example',q,'','small plain',q))}
       </div>
     </section>
+    ${planTools()}
     <section class="assistant-history" aria-label="查询结果">
       <div class="between"><h2>本页记录</h2>${button('assistant-clear','清空','trash','plain small')}</div>
       <div id="assistant-followup">${followup()}</div>
@@ -242,6 +244,7 @@ async function settings() {
 export default {
   id:'assistant',label:'AI 运维助手',group:'运行与维护',icon:'assistant',view,mount,
   actions:{
+    ...planActions,
     'assistant-settings':settings,
     'assistant-export':exportReport,
     'assistant-example':question=>query(question),

@@ -22,7 +22,7 @@ const (
 )
 
 func (c *config) multiplexed() bool {
-	return c.Tunnel.Carrier == "mux-tls" || c.Tunnel.Carrier == "mux-wss"
+	return c.Tunnel.Carrier == "mux-tls" || c.Tunnel.Carrier == "mux-wss" || c.Tunnel.Carrier == "mux-tcp"
 }
 
 func (c *config) carrierPath() string {
@@ -35,10 +35,17 @@ func (c *config) carrierPath() string {
 	return ""
 }
 
-// TLS verification always finishes before a WebSocket upgrade, credentials,
-// or a mux handshake. The dial context expires once this connection is ready,
+// TLS carriers finish verification before sending credentials or upgrading
+// the connection. The dial context expires once this connection is ready,
 // so it must not own a live carrier, especially one shared by other clients.
 func (c *config) clientCarrier(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	if c.Tunnel.WireGuardCarrier() {
+		if c.wire == nil || !c.wire.CanDialGOST(c.Tunnel.Endpoint) || raw.RemoteAddr().String() != c.Tunnel.Endpoint {
+			raw.Close()
+			return nil, errors.New("GOST TCP peer mismatch")
+		}
+		return raw, nil
+	}
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	tc := tls.Client(raw, c.tls)
@@ -50,6 +57,12 @@ func (c *config) clientCarrier(ctx context.Context, raw net.Conn) (net.Conn, err
 }
 
 func (c *config) serverCarrier(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	if c.Tunnel.WireGuardCarrier() {
+		if c.wire == nil || !c.privateRelayPeer(raw) {
+			return nil, errors.New("GOST TCP requires an authorized WireGuard peer")
+		}
+		return raw, nil
+	}
 	tc := tls.Server(raw, c.tls)
 	if c.Tunnel.Carrier == "" || c.Tunnel.Carrier == "tls" {
 		// The original Relay path shares a deadline for TLS and CONNECT.

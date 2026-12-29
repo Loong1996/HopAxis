@@ -36,6 +36,12 @@ hopaxis controller --data /var/lib/hopaxis/pg-controller --password-file /secure
 - MySQL 使用 8.4 系列、InnoDB 和 `utf8mb4_0900_bin`，要求正常启用自动提交、外键和唯一检查。请为大目录调高服务端和驱动的单包上限。PostgreSQL 要求 17 或以上、UTF8、可写主库和专用 public 模式。容器已验证 MySQL 8.4、PostgreSQL 17。不要混用快照表、旧 SQLite 导出的 SQL 或其他应用表。MySQL 建表过程中断后若标识缺失，程序拒绝自动续建，请核对原因并重新准备专用空库。
 - 业务表、主外键、唯一限制与触发器在两个后端分别定义。行号排序使用显式自增列，PostgreSQL 作业编号使用 `RETURNING revision`。业务值通过参数绑定。启动时检查已知模块结构和登记过的语句，未登记语句或参数数量不符会被拒绝。升级涉及结构变化时请先在隔离副本预演，暂不提供自动跨版本表结构迁移。
 
+### 订单账单索引
+
+首次打开新库、升级旧库或恢复备份后，控制器会尝试为 `commerce_orders` 补建非唯一索引 `commerce_orders_account`。MySQL 和 PostgreSQL 按 `(account,rowid)` 排序。SQLite 的普通索引自带行号，只需索引 `account`，另用部分索引 `commerce_orders_pending_account` 加速翻页时的待处理订单计数。已有同名索引会保留。索引不改变订单、行号、v2.1.0 结构签名或外部归档格式，回滚无需删索引。MySQL 可能自动用新复合索引承担原先单列索引的外键检查。
+
+首次建索引会读取订单表并占用额外磁盘，订单较多时请预留启动时间，避开备份窗口。已有主库的运行账号缺少建索引权限或遇到锁冲突时，控制器会记录告警并继续使用原查询，下次启动再试。MySQL 仅尝试原地在线建索引。MySQL 的元数据锁和 PostgreSQL 的表锁在此次建索引时单次最多等待 1 秒，实际构建时间另计。连接中断、主库身份或结构校验失败仍会阻止启动。
+
 ### 外部运行主库的备份
 
 外部主库的面板备份和 SQLite 快照备份、恢复命令会被拒绝。请使用对应数据库的原生一致性备份，例如 MySQL `mysqldump --single-transaction --triggers` 或 PostgreSQL `pg_dump -Fc`。保留整个应用库、安装标识和编号生成器，另行保管启动配置、自有 TLS 凭据与数据目录。备份期间避免 DDL。恢复到独立库时先隔离原控制器，按原厂工具流程完整还原，核对身份指纹、目录版本、作业、节点状态和账户余额后再切换。原生库不执行 SQLite 的 `VACUUM`。目前不提供 SQLite 与外部主库之间或两种原生主库之间的在线转换。切换环境变量不会迁移历史数据。

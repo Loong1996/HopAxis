@@ -76,6 +76,10 @@ func openSession(path, driver, dsn string) (*sql.DB, error) {
 		s.Close()
 		return nil, err
 	}
+	if err = s.orderIndex(ctx, pg); err != nil {
+		s.Close()
+		return nil, err
+	}
 	p := new(pinned)
 	p.session.Store(s)
 	db := sql.OpenDB(p)

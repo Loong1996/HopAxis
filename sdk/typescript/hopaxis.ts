@@ -47,6 +47,8 @@ export type Node = {
   id: string
   name?: string
   address: string
+  primary_ipv4?: string
+  primary_ipv6?: string
   location?: Location
   limits?: NodeLimits
   reachable_from?: Record<string, string>
@@ -69,7 +71,8 @@ export type Mapping = {
   confirmed: boolean
   sources?: string[] | null
 }
-export type Carrier = 'tls' | 'wss' | 'mux-tls' | 'mux-wss'
+export type FXPV3Transport = 'tls' | 'http' | 'ws'
+export type Carrier = 'tls' | 'wss' | 'mux-tls' | 'mux-wss' | 'tcp' | 'mux-tcp'
 export type GroupPath = {
   entry?: ''
   hops?: string[] | null
@@ -96,6 +99,7 @@ export type Path = {
   mapping?: string
 }
 export type Template = {
+  fxp_v3_transport?: FXPV3Transport
   carrier?: Carrier
   entry_group?: string
   exit_group?: string
@@ -154,6 +158,7 @@ export type Catalog = {
   services: Service[] | null
 }
 export type FXPLink = {
+  v3_transport?: 'http' | 'ws'
   link_id: string
   protocol: Protocol
   endpoint?: string
@@ -349,6 +354,13 @@ function id(value: string) {
   return value
 }
 
+// Keep only Bearer status fields. Preserve the full editable catalog.
+function retain<T extends object>(value: T, fields: (keyof T)[]) {
+  for (const field of Object.keys(value) as (keyof T)[]) {
+    if (!fields.includes(field)) delete value[field]
+  }
+}
+
 export class Client {
   readonly #base: string
   readonly #token: string
@@ -367,7 +379,7 @@ export class Client {
     const response = await fetch(this.#base + path, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(this.#timeout),
       headers: {Authorization: 'Bearer ' + this.#token, 'Content-Type': 'application/json'},
-      body: body ? JSON.stringify(body) : undefined
+      ...(body ? {body: JSON.stringify(body)} : {})
     })
     const data = await response.json().catch(() => null)
     if (!data || response.status !== 200) {
@@ -390,9 +402,14 @@ export class Client {
   }
   async state() {
     const state = await this.#request<State>('state')
-    // Older controllers mix management capabilities into forwarding drivers.
+    retain(state, ['version', 'revision', 'catalog', 'plan', 'nodes', 'jobs', 'usage', 'history'])
+    state.keys = null
+    state.controller = state.fingerprint = ''
     for (const node of state.nodes ?? []) {
-      if (node.drivers) node.drivers = node.drivers.filter(d => d !== 'plugins-v1' && d !== 'bbr-write-v1')
+      retain(node, ['id', 'enrolled', 'online', 'last_seen', 'version', 'drivers', 'revision', 'error',
+        'diverged', 'meter_error', 'limits', 'exits', 'interfaces', 'rx_rate', 'tx_rate'])
+      if (node.drivers) node.drivers = node.drivers.filter(d =>
+        !['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1'].includes(d))
     }
     return state
   }

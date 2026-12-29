@@ -28,7 +28,15 @@ func bbrAuthorized() bool {
 
 // Opening without O_TRUNC checks both permissions before either value changes.
 func bbrWritable(root *os.Root) bool {
-	for _, path := range []string{bbrAlgorithm, bbrQdisc} {
+	return bbrCanWrite(root, bbrAlgorithm, bbrQdisc)
+}
+
+func bbrCanWrite(root *os.Root, paths ...string) bool {
+	for _, path := range paths {
+		info, err := root.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
 		f, err := root.OpenFile(path, os.O_WRONLY, 0)
 		if err != nil {
 			return false
@@ -40,29 +48,29 @@ func bbrWritable(root *os.Root) bool {
 	return true
 }
 
+func bbrPath(key string) string { return strings.ReplaceAll(key, ".", "/") }
+
 type bbrProc struct {
 	fs.FS
 	writable func() bool
+	canSet   func(string) bool
+	config   bbrConfig
 	set      func(string, string) error
 }
 
 func newBBRProc(root *os.Root) bbrProc {
-	return bbrProc{FS: root.FS(), writable: func() bool { return bbrWritable(root) }, set: func(path, value string) error {
-		switch path {
-		case bbrAlgorithm:
-			if !plugins.ValidAlgorithm(value) {
-				return errors.New("未知算法")
-			}
+	return bbrProc{FS: root.FS(), writable: func() bool { return bbrWritable(root) }, canSet: func(path string) bool {
+		return bbrCanWrite(root, path)
+	}, set: func(path, value string) error {
+		key := strings.ReplaceAll(path, "/", ".")
+		if bbrPath(key) != path || !plugins.ValidBBRValue(key, value) || !bbrCanWrite(root, path) {
+			return errors.New("不支持的参数或文件不可写")
+		}
+		if path == bbrAlgorithm {
 			data, err := root.ReadFile(bbrAvailable)
 			if err != nil || !slices.Contains(strings.Fields(string(data)), value) {
 				return errors.New("算法未加载")
 			}
-		case bbrQdisc:
-			if !plugins.ValidQdisc(value) {
-				return errors.New("未知队列")
-			}
-		default:
-			return errors.New("不支持的参数")
 		}
 		f, err := root.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {
@@ -76,9 +84,10 @@ func newBBRProc(root *os.Root) bbrProc {
 // Capture the baseline once across consecutive changes. Pending is persisted
 // before the first write. A restart never replays an interrupted mutation.
 type bbrJournal struct {
-	Original  *spec.BBRParameters
-	Pending   string
-	Completed []bbrResult
+	Config, NextConfig *spec.BBRParameters
+	Original           *spec.BBRParameters
+	Pending            string
+	Completed          []bbrResult
 }
 
 type bbrResult struct {
@@ -92,7 +101,11 @@ func (n *Node) loadBBR() (bbrJournal, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, nil
 	}
-	if j.Original != nil && !plugins.ValidBBR(*j.Original) || j.Original == nil && j.Pending != "" {
+	owned := j.Original != nil && j.Original.Persist
+	if j.Original != nil && !plugins.ValidBBR(*j.Original) || j.Original == nil && j.Pending != "" ||
+		j.Config != nil && (!owned || plugins.BBRFile(j.Config) == "") ||
+		j.NextConfig != nil && (!owned || j.Pending == "" || plugins.BBRFile(j.NextConfig) == "") ||
+		owned && j.Pending == "" && j.Config == nil {
 		return j, errors.New("无效 BBR 恢复记录")
 	}
 	return j, err
@@ -116,22 +129,122 @@ func (p bbrProc) inspect(id string) spec.PluginReceipt {
 	return inspectPlugin(p.FS, spec.PluginCommand{ID: id, Action: spec.PluginInspect})
 }
 
-// Never overwrite an unrelated new value while compensating a failed change.
-func (p bbrProc) compensate(before, target spec.BBRParameters) bool {
-	for _, k := range []struct{ path, old, next string }{
-		{bbrAlgorithm, before.Algorithm, target.Algorithm},
-		{bbrQdisc, before.Qdisc, target.Qdisc},
-	} {
-		if k.old == k.next {
-			continue
+func (p bbrProc) read(path string) string {
+	raw, err := fs.ReadFile(p.FS, path)
+	if err != nil || len(raw) > 128 {
+		return ""
+	}
+	value := strings.TrimSpace(string(raw))
+	if strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return strings.Join(strings.Fields(value), " ")
+}
+
+func (p bbrProc) snapshot(c spec.PluginCommand, j bbrJournal) spec.PluginReceipt {
+	r := p.inspect(c.ID)
+	if r.Current == nil {
+		return r
+	}
+	if !c.BBRProbe && j.Original != nil && plugins.ExtendedBBR(*j.Original) {
+		return spec.PluginReceipt{ID: c.ID, Error: "本机保留了扩展参数，请升级控制器及内置 BBR 插件后重新检查"}
+	}
+	r.Original, r.Recovery = j.Original, j.Pending != ""
+	if c.BBRProbe {
+		fields := plugins.BBRFields(r.Current)
+		for _, f := range fields[2:] {
+			v := p.read(bbrPath(f.Key))
+			if plugins.ValidBBRValue(f.Key, v) {
+				*f.Value = v
+			}
 		}
-		b, err := fs.ReadFile(p.FS, k.path)
-		if err == nil && strings.TrimSpace(string(b)) == k.next {
-			_ = p.set(k.path, k.old)
+		r.BBR = p.config.inspect(j)
+	}
+	return r
+}
+
+// The ordinary inspection route stays read-only even when the local operator
+// has granted write permissions. Extended details require explicit negotiation.
+func (n *Node) inspectBBR(c spec.PluginCommand, p bbrProc) spec.PluginReceipt {
+	fail := func(msg string) spec.PluginReceipt { return spec.PluginReceipt{ID: c.ID, Error: msg} }
+	if !c.IncludeBackup || (c.Action != spec.PluginInspect && c.Action != spec.PluginPlan) ||
+		plugins.ValidateAction(c.Action, c.Target) != nil || c.Target != nil && plugins.ExtendedBBR(*c.Target) && !c.BBRProbe {
+		return fail("BBR 检查请求无效，请核对版本和参数")
+	}
+	j, err := n.loadBBR()
+	if err != nil {
+		return fail("无法读取本机 BBR 恢复记录")
+	}
+	r := p.snapshot(c, j)
+	if r.Error != "" {
+		return r
+	}
+	if c.Target != nil {
+		if !slices.Contains(r.Available, c.Target.Algorithm) {
+			return fail("目标算法不在该节点的可用列表中，未保存方案")
+		}
+		if err = plugins.CheckBBRTarget(*r.Current, *c.Target, r.BBR, false); err != nil {
+			return fail(err.Error())
 		}
 	}
-	check := p.inspect("rollback")
-	return check.Current != nil && *check.Current == before
+	if plugins.CheckReceipt(c, r) != nil {
+		return fail("节点参数格式异常，未保存方案")
+	}
+	return r
+}
+
+// An optional parameter joins the baseline only when first selected. A later
+// restore must not reset unrelated sysctls to old inspection-time values.
+func bbrBaseline(original *spec.BBRParameters, before, target spec.BBRParameters) *spec.BBRParameters {
+	var baseline spec.BBRParameters
+	if original != nil {
+		baseline = *original
+	}
+	old, current := plugins.BBRFields(&baseline), plugins.BBRFields(&before)
+	for i, f := range plugins.BBRFields(&target) {
+		if *f.Value != "" && *old[i].Value == "" {
+			*old[i].Value = *current[i].Value
+		}
+	}
+	baseline.Persist = baseline.Persist || target.Persist
+	return &baseline
+}
+
+type bbrWrite struct {
+	path, old, next string
+}
+
+func (p bbrProc) changes(before, target spec.BBRParameters) ([]bbrWrite, error) {
+	var writes []bbrWrite
+	old := plugins.BBRFields(&before)
+	for i, f := range plugins.BBRFields(&target) {
+		if *f.Value == "" {
+			continue
+		}
+		path := bbrPath(f.Key)
+		if !p.canSet(path) {
+			return nil, errors.New(f.Key + " 不可写，已拒绝变更")
+		}
+		if *f.Value != *old[i].Value {
+			writes = append(writes, bbrWrite{path, *old[i].Value, *f.Value})
+		}
+	}
+	return writes, nil
+}
+
+// Never overwrite an unrelated new value while compensating a failed change.
+func (p bbrProc) compensate(writes []bbrWrite) bool {
+	ok := true
+	for i := len(writes) - 1; i >= 0; i-- {
+		w := writes[i]
+		if p.read(w.path) == w.next {
+			_ = p.set(w.path, w.old)
+		}
+		if p.read(w.path) != w.old {
+			ok = false
+		}
+	}
+	return ok
 }
 
 func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
@@ -154,7 +267,8 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 		}
 	}
 	target := *c.Target
-	if c.Action == spec.PluginRestore {
+	restore := c.Action == spec.PluginRestore
+	if restore {
 		if j.Original == nil || target != *j.Original {
 			return fail("本机无匹配的原参数，请重新检查")
 		}
@@ -164,7 +278,7 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 	if j.Pending == c.ID {
 		return fail("上次操作中断，请重新检查并确认恢复")
 	}
-	snapshot := p.inspect(c.ID)
+	snapshot := p.snapshot(c, j)
 	if snapshot.Error != "" {
 		return fail(snapshot.Error)
 	}
@@ -176,49 +290,87 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 		(j.Original != nil && !slices.Contains(snapshot.Available, j.Original.Algorithm)) {
 		return fail("目标或恢复算法未加载，未修改参数")
 	}
-	if c.Action == spec.PluginApply && before == target {
+	if err = plugins.CheckBBRTarget(before, target, snapshot.BBR, restore); err != nil {
+		return fail(err.Error())
+	}
+	if target.Persist && snapshot.BBR.ConfigHash != c.Approval.ConfigHash {
+		return fail("启动配置已变化，请重新检查并确认")
+	}
+	writes, err := p.changes(before, target)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if !restore && len(writes) == 0 && (!target.Persist || snapshot.BBR.Stored != nil && *snapshot.BBR.Stored == target) {
 		return fail("目标值已生效，无需重复应用")
 	}
 
 	prior := j
-	if j.Original == nil {
-		j.Original = &before
+	j.Original = bbrBaseline(j.Original, before, target)
+	j.NextConfig = j.Config
+	if target.Persist {
+		j.Config = snapshot.BBR.Stored
+		j.NextConfig = nil
+		if !restore {
+			j.NextConfig = &target
+		}
 	}
 	j.Pending = c.ID
 	if err = persist.Save(n.db, bbrJournalKey, j); err != nil {
 		return fail("无法持久记录原参数，已拒绝变更")
 	}
 
-	// Recheck after the durable commit. Do not overwrite a manual change
-	// that happened during the disk sync, or a compensating value we never set.
-	latest := p.inspect(c.ID)
-	if latest.Current == nil || *latest.Current != before || !time.Now().Before(c.Expires) {
+	// Recheck after committing the baseline, before writing any value.
+	latest := p.snapshot(c, prior)
+	if latest.Current == nil || *latest.Current != before || !time.Now().Before(c.Expires) ||
+		target.Persist && (latest.BBR.ConfigHash != c.Approval.ConfigHash ||
+			plugins.CheckBBRTarget(before, target, latest.BBR, restore) != nil) {
 		return n.finishBBR(prior, c, spec.PluginReceipt{ID: c.ID, Error: "参数发生变化或任务过期，未写入，请重新检查"})
 	}
-	attempted := before
-	if before.Qdisc != target.Qdisc {
-		attempted.Qdisc = target.Qdisc
-		err = p.set(bbrQdisc, target.Qdisc)
+
+	attempted := 0
+	for _, w := range writes {
+		if p.read(w.path) != w.old || !time.Now().Before(c.Expires) || os.Getenv("HOPAXIS_ALLOW_BBR") != "1" {
+			err = errors.New("运行参数或授权已变化")
+			break
+		}
+		attempted++
+		if err = p.set(w.path, w.next); err != nil || p.read(w.path) != w.next {
+			err = errors.New("写入或核验运行参数失败")
+			break
+		}
 	}
-	if err == nil && before.Algorithm != target.Algorithm {
-		attempted.Algorithm = target.Algorithm
-		err = p.set(bbrAlgorithm, target.Algorithm)
+	changed := false
+	if err == nil && target.Persist {
+		state := p.config.inspect(prior)
+		if !time.Now().Before(c.Expires) || state.ConfigHash != c.Approval.ConfigHash ||
+			plugins.CheckBBRTarget(before, target, state, restore) != nil {
+			err = errBBRConfig
+		} else {
+			changed, err = p.config.replace(j.Config, j.NextConfig)
+		}
 	}
-	after := p.inspect(c.ID)
-	if err == nil && after.Current != nil && *after.Current == target {
+
+	if err == nil {
 		finished := j
 		finished.Pending = ""
-		if c.Action == spec.PluginRestore {
+		finished.Config, finished.NextConfig = j.NextConfig, nil
+		if restore {
 			finished.Original = nil
 		}
-		after.Original = finished.Original
-		if plugins.CheckReceipt(c, after) == nil && n.finishBBR(finished, c, after) == nil {
+		after := p.snapshot(c, finished)
+		if after.Error == "" && plugins.CheckReceipt(c, after) == nil && n.finishBBR(finished, c, after) == nil {
 			return nil
 		}
 	}
-	// A failed commit of the result is a failed change too.
+
+	// A failed read-back or commit of the result is a failed change too.
+	fileOK := true
+	if changed {
+		_, err = p.config.replace(j.NextConfig, j.Config)
+		fileOK = err == nil
+	}
 	failure := spec.PluginReceipt{ID: c.ID, Error: "变更未完成，已回退并核对本次操作前的参数"}
-	if !p.compensate(before, attempted) {
+	if !p.compensate(writes[:attempted]) || !fileOK {
 		failure.Error = "变更失败，补偿未能确认。原参数已保留，请立即检查并恢复"
 		prior = j
 	}

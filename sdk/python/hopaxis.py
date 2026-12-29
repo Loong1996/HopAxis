@@ -78,6 +78,8 @@ class _Node(TypedDict):
 
 class Node(_Node, total=False):
     name: str
+    primary_ipv4: str
+    primary_ipv6: str
     location: Location
     limits: NodeLimits
     reachable_from: dict[str, str]
@@ -105,7 +107,10 @@ class Mapping(_Mapping, total=False):
     sources: list[str] | None
 
 
-Carrier = Literal['tls', 'wss', 'mux-tls', 'mux-wss']
+FXPV3Transport = Literal['tls', 'http', 'ws']
+
+
+Carrier = Literal['tls', 'wss', 'mux-tls', 'mux-wss', 'tcp', 'mux-tcp']
 
 
 class GroupPath(TypedDict, total=False):
@@ -153,6 +158,7 @@ class _Template(TypedDict):
 
 
 class Template(_Template, total=False):
+    fxp_v3_transport: FXPV3Transport
     carrier: Carrier
     entry_group: str
     exit_group: str
@@ -223,6 +229,7 @@ class _FXPLink(TypedDict):
 
 
 class FXPLink(_FXPLink, total=False):
+    v3_transport: Literal['http', 'ws']
     endpoint: str
 
 
@@ -475,7 +482,7 @@ class Client:
         self._token, self._timeout = token, timeout
         self._tls = ssl.create_default_context(cafile=ca_file)
 
-    def _request(self, path: str, payload: dict | None = None) -> dict[str, Any]:
+    def _request(self, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         conn = http.client.HTTPSConnection(
             self._host, self._port, context=self._tls, timeout=self._timeout
         )
@@ -514,12 +521,17 @@ class Client:
             conn.close()
 
     def state(self) -> State:
-        state = cast(State, self._request("state"))
-        # Older controllers mix management capabilities into forwarding drivers.
-        for node in state["nodes"] or []:
-            if node["drivers"] is not None:
-                node["drivers"] = [d for d in node["drivers"] if d not in ("plugins-v1", "bbr-write-v1")]
-        return state
+        # Keep only Bearer status fields. Preserve the full editable catalog.
+        raw = self._request("state")
+        state = {k: v for k, v in raw.items() if k in State.__annotations__}
+        state.update(keys=None, controller="", fingerprint="")
+        for node in state.get("nodes") or []:
+            for field in node.keys() - NodeStatus.__annotations__.keys():
+                del node[field]
+            if node.get("drivers") is not None:
+                node["drivers"] = [d for d in node["drivers"]
+                                   if d not in ("plugins-v1", "bbr-write-v1", "bbr-tuning-v1")]
+        return cast(State, state)
 
     def preview(self, revision: int, catalog: Catalog) -> Preview:
         if not all(k in catalog and (catalog.get(k) is None or isinstance(catalog.get(k), list))

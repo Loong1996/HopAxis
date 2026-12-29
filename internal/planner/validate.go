@@ -236,6 +236,9 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	if !validProtocol(t.Protocol) {
 		return t, fmt.Errorf("协议必须为 tcp、udp 或 both")
 	}
+	if t.FXPV3Transport, err = spec.NormalizeFXPV3(t.Driver, t.Protocol, t.FXPV3Transport); err != nil {
+		return t, err
+	}
 	if t.Driver == "external" {
 		if !spec.WireGuardName(t.ExternalProfile) || t.WireGuard != "" || t.Policy != nil || t.Transport != nil {
 			return t, fmt.Errorf("请选择有效的本机传输配置，不能混用隧道策略")
@@ -282,8 +285,21 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 			// Preserve the original listener IDs, ports and Node requirements.
 			t.Carrier = ""
 		case "wss", "mux-tls", "mux-wss":
+		case "tcp", "mux-tcp":
+			if !spec.WireGuardName(t.WireGuard) {
+				return t, fmt.Errorf("GOST 承载类型 %s 必须指定受管 WireGuard 专网", t.Carrier)
+			}
+			// A WG peer authenticates its adjacent Node only. Never let an
+			// intermediate act as the entry, including a future group member.
+			direct := func(p spec.Path) bool {
+				return p.Mapping == "" && len(p.HopCandidates) == 0 &&
+					(t.Policy == nil && len(p.Hops) == 1 || t.Policy != nil && len(p.Hops) == 0)
+			}
+			if t.GroupPath != nil && !direct(*t.GroupPath) || slices.ContainsFunc(t.Paths, func(p spec.Path) bool { return !direct(p) }) {
+				return t, fmt.Errorf("GOST 承载类型 %s 仅支持 WireGuard 入口直达自管出口，不能配置中间层、备选中转或商家映射", t.Carrier)
+			}
 		default:
-			return t, fmt.Errorf("GOST 承载类型必须为 tls、wss、mux-tls 或 mux-wss")
+			return t, fmt.Errorf("GOST 承载类型必须为 tls、wss、mux-tls、mux-wss 或 WireGuard 专用的 tcp、mux-tcp")
 		}
 	}
 	t.Paths = slices.Clone(t.Paths)

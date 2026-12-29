@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 import WebKit
 
 /// Simulator-only scene. Exercise the production Panel through its buttons and text fields.
@@ -55,20 +56,80 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
         precondition(currentWeb() == nil && Favorites().current == nil)
     }
 
+    private func mobileFeatures(_ mock: WKWebView, _ a: String, _ b: String) async {
+        let url = "https://github.com/Loong1996/HopAxis/releases/tag/v2.10.0"
+        let json = "{\"version\":\"v2.10.0\",\"ios\":\"v2.10.0\",\"url\":\"\(url)\"}"
+        let fixture = """
+        const location = {origin: actual};
+        const fetch = async (path, options) => {
+          if (origin !== actual || path !== '/api/v2/public/mobile' || options.method !== 'GET' ||
+              options.mode !== 'same-origin' || options.credentials !== 'omit' || options.redirect !== 'error' ||
+              options.cache !== 'no-store' || options.referrerPolicy !== 'no-referrer' ||
+              options.headers.Accept !== 'application/json' || !options.signal) throw new Error('unsafe request');
+          return new Response(payload, {status: code, headers: {'Content-Type': mime}});
+        };
+        """ + MobileUpdate.query
+        for (actual, status, mime, body) in [(a, 200, "application/json; charset=utf-8", json),
+                                            (a, 200, "application/json", String(repeating: "x", count: 4097)),
+                                            (b, 200, "application/json", json), (a, 302, "application/json", json),
+                                            (a, 401, "application/json", json), (a, 200, "text/html", json)] {
+            let answer = try! await mock.callAsyncJavaScript(fixture, arguments: [
+                "actual": actual, "origin": a, "code": status, "mime": mime, "payload": body
+            ], in: nil, contentWorld: .defaultClient)
+            if status == 200 && actual == a && mime.hasPrefix("application/json") && body == json {
+                precondition(answer as? String == json)
+                precondition(MobileUpdate(json, installed: "2.9.9") == .available("v2.10.0", URL(string: url)!))
+            } else { precondition(answer is NSNull || answer == nil) }
+        }
+
+        let theme = """
+        const location = {origin: actual};
+        const document = {documentElement: {dataset: {brandColor: 'custom'}, style: {getPropertyValue: () => value}}};
+        """ + ThemeIcon.query
+        for (actual, color) in [(a, "#005C59"), (a, "https://invalid.test"), (b, "#005C59")] {
+            let answer = try! await mock.callAsyncJavaScript(theme, arguments: [
+                "actual": actual, "origin": a, "value": color
+            ], in: nil, contentWorld: .defaultClient)
+            precondition((answer as? String).flatMap(ThemeIcon.suggested) == (actual == a && color == "#005C59" ? .tide : nil))
+        }
+
+        let files = Controller.legacyFileGuard + """
+        const input = document.createElement('input');
+        document.documentElement.append(input);
+        const tap = () => input.dispatchEvent(new MouseEvent('click', {cancelable:true,bubbles:true}));
+        const normal = tap();
+        input.type = 'file';
+        return normal && !tap();
+        """
+        let blocked = try! await mock.callAsyncJavaScript(files, arguments: [:], in: nil, contentWorld: .page)
+        precondition(blocked as? Bool == true)
+
+        for minutes in [1, 15, 60, 1440] {
+            let date = Date().addingTimeInterval(Double(minutes * 60))
+            let request = ReviewReminder.request(at: date)
+            let trigger = request.trigger as! UNCalendarNotificationTrigger
+            precondition(!trigger.repeats && abs(trigger.nextTriggerDate()!.timeIntervalSince(date)) < 1)
+            precondition(request.identifier == "review" && request.content.userInfo.isEmpty)
+            precondition(request.content.title == "HopAxis · 复查线路" && request.content.body == "打开控制台核对节点与变更状态。")
+        }
+        print("PASS: same-origin iOS update probe, theme hint, legacy file guard and private one-shot reminders")
+    }
+
     private func run() async {
         let args = ProcessInfo.processInfo.arguments
         let a = args[1], b = args[2]
         let site = Controller(a)!
         let mock = WKWebView()
+        await mobileFeatures(mock, a, b)
         let fixture = """
         const location = {origin: actual};
         const fetch = async (path, options) => {
           if (path !== '/api/v2/state' || options.method !== 'GET' || options.mode !== 'same-origin' ||
               options.credentials !== 'same-origin' || options.redirect !== 'error' || options.cache !== 'no-store')
             throw new Error('unexpected request');
-          return Response.json({revision:12, staff: restricted ? {permissions:['routes.read']} : null,
+          return new Response(JSON.stringify({revision:12, staff: restricted ? {permissions:['routes.read']} : null,
             keys:['private'], nodes:[{online:true,id:'secret'},{online:false}],
-            plan:{routes:[{destination:'private'}]}}, {status:code});
+            plan:{routes:[{destination:'private'}]}}), {status:code, headers:{'Content-Type':'application/json'}});
         };
         """ + OfflineSummary.query
         for (actual, code, restricted) in [(a, 401, false), (b, 200, false), (a, 200, true), (a, 200, false)] {
@@ -82,6 +143,11 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
             precondition(OfflineSummary(invalid) == nil)
         }
         let first = await connect("A", a)
+        let scripts = first.configuration.userContentController.userScripts
+        if #available(iOS 18.4, *) { precondition(scripts.isEmpty) }
+        else { precondition(scripts.count == 1 && scripts[0].source == Controller.legacyFileGuard) }
+        let actions = panel.navigationItem.rightBarButtonItems?.first?.menu?.children.compactMap { $0 as? UIAction }
+        precondition(actions?.map(\.title) == ["复查提醒", "桌面图标", "检查更新 · v1.0"])
         let summary = OfflineSummary("[12,1,2,1]")!
         Favorites().saveSummary(summary, for: site)
         precondition(Favorites().summary(for: site) == summary)

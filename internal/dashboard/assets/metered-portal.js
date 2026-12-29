@@ -15,6 +15,9 @@ export function meteredRows(data,admin=false){
     ${status(state,item.state==='active'&&!item.stop?'ok':item.end?'muted':'warn')}</div>
    ${admin&&html`<p>${name} · 授权号 ${item.id}</p>`}
    <p>${money(item.rate.price)} / GiB × ${item.rate.multiplier_milli/1000} 倍 · ${item.start} 起 ${item.end&&'至 '+item.end} · ${item.entries} 个入口</p>
+   ${item.inventory&&html`<p><span data-i18n>本账户持有规则</span> ${item.inventory.rules} / ${item.inventory.rule_limit||'不限'} ·
+    <span data-i18n>剩余账户名额</span> ${item.inventory.remaining<0?'不限':item.inventory.remaining}</p>
+    ${item.end&&notice('已停服，删除对应线路后释放规则占用。')}`}
    ${(item.endpoints||[]).map(ep=>html`<p><code>${ep}</code></p>`)}
    ${item.due>0&&notice('待扣 '+money(item.due)+'。请补足欠款并保留正余额。','warn')}
    ${item.state==='paused'&&!item.stop&&notice('账号启用且补扣后仍有余额，系统会自动尝试恢复。')}
@@ -28,6 +31,7 @@ export function meteredRows(data,admin=false){
     </div>`)}
    </details>`:notice('尚无入口上报，不估算流量。')}
    ${admin&&!item.stop&&!item.end&&item.state!=='failed'&&button('metered-stop','终止授权','pause','small red',item.id)}
+   ${admin&&item.end&&item.inventory&&button('metered-delete','删除已停服线路','trash','small red',item.id)}
   </article>`
  })}`
 }

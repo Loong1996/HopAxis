@@ -26,6 +26,7 @@ type commerceCommand struct {
 	Plan                commercePlan     `json:"plan"`
 	Code                commerceCode     `json:"code"`
 	Amount              int64            `json:"amount"`
+	ExpectedStock       *int             `json:"expected_stock"`
 	Text                string           `json:"text"`
 	Subject             string           `json:"subject"`
 	Coupon              string           `json:"coupon"`
@@ -204,6 +205,9 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 				}
 			case "offer":
 				result, e = commerceOffer(tx, cmd.Plan)
+			case "restock":
+				result, e = restockPlan(tx, cmd)
+				return e
 			case "listing":
 				_, e = tx.Exec("UPDATE commerce_plans SET enabled=? WHERE id=?", cmd.Enabled, cmd.ID)
 			case "grant":
@@ -289,6 +293,11 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	if e != nil {
 		return nil, e
 	}
+	now := time.Now().Unix()
+	counts, e := countSeats(tx, now)
+	if e != nil {
+		return nil, e
+	}
 	for _, row := range plans {
 		var pl commercePlan
 		if e = json.Unmarshal(row["body"].([]byte), &pl); e != nil {
@@ -296,6 +305,10 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 		}
 		currentHash, err := commerceBinding(cur.Catalog, pl)
 		row["valid"] = err == nil && identity.Matches(pl.Binding, currentHash)
+		row["inventory"], e = pl.inventory(tx, counts[pl.ID], admin)
+		if e != nil {
+			return nil, e
+		}
 		pl.Binding = ""
 		if !admin {
 			pl.Destination = ""
@@ -368,7 +381,6 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	for _, r := range cur.Plan.Routes {
 		endpoints[r.ServiceID] = append(endpoints[r.ServiceID], r.Endpoint)
 	}
-	now := time.Now().Unix()
 	for _, sub := range subs {
 		sid := sub["service"].(string)
 		stamp, _ := sub["v"].([]byte)

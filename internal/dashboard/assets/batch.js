@@ -4,6 +4,7 @@ import { indexServices, matchServices, isSubscription, managedBy } from './servi
 import { open, guarded } from './sheet.js'
 import { preview } from './changes.js'
 import { buildBatch, exportPayload, fileLimit, managers } from './batch-data.js'
+import { previewTask, openTasks, executionOptions } from './batch-tasks.js'
 
 const pageSize = 5
 const actions = {
@@ -94,7 +95,7 @@ function body(c,retry) {
   return html`<div id="batch" class="batch-stack">
     ${retry && html`<div class="batch-retry">上次变更已回退。${btn('retry','取回上次输入')}</div>`}
     <div class="tabs" role="group" aria-label="批量操作类型">
-      ${btn('manage','管理已有线路')}${btn('add','新增 / 导入')}
+      ${btn('manage','管理已有线路')}${btn('add','新增 / 导入')}${btn('tasks','后台任务')}
     </div>
     <div data-part="manage" class="batch-stack">
       <div class="batch-selectors">
@@ -128,6 +129,7 @@ function body(c,retry) {
       ${c.templates.length ? addFields(c) :
         html`${notice('请先创建线路模板，再批量新增或导入。')}<button type="button" class="btn" data-do="new-templates">新建模板</button>`}
     </div>
+    ${executionOptions()}
     <small id="batch-event" role="status" hidden></small>
   </div>`
 }
@@ -296,6 +298,9 @@ export function openBatch() {
       }
       const {draft,changed,ignored}=result
       const ny=config.op==='add' && config.addFormat==='ny'
+      if (config.execution==='background') {
+        return previewTask(config.op,items,result,ny,()=>{ previous=null })
+      }
       const label=ny?'导入 ny 线路':config.op==='add'?'新增线路':actions[config.op]
       const snapshot={mode,selected:[...selected],config:mode==='add' ? config : {...config,text:''}}
       await preview({
@@ -351,6 +356,8 @@ export function openBatch() {
     $('#batch-hint',root).innerHTML=warning[op]?notice(warning[op],'warn'):''
     $('#batch-hint',root).hidden=!warning[op]
     $('#batch-count').hidden=add
+    section('execution').hidden=add ? !c.templates.length : op==='export'
+    section('background').hidden=get('execution').value!=='background'
     button.hidden=add && !c.templates.length
     button.textContent=!add && op==='export'?'导出文件':'预览变更'
   }
@@ -381,6 +388,7 @@ export function openBatch() {
     $('#sheet-error').hidden=true
     feedback.hidden=true
     if (cmd==='manage'||cmd==='add') { mode=cmd; display() }
+    if (cmd==='tasks') guarded(()=>openTasks())
     if (cmd==='load') $('#batch-file',root).click()
     if (cmd==='retry' && retry) restore()
   })

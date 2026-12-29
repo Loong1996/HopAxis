@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,6 +76,23 @@ func Handler() http.Handler {
 		file, err := bundle.ReadFile(name)
 		if err != nil {
 			http.NotFound(w, r)
+			return
+		}
+		header.Add("Vary", "Accept-Encoding")
+		zip, plain := encoding(r)
+		if zip {
+			if body := compressed.encode(name, file); body != nil && (len(body) < len(file) || !plain) {
+				header.Set("Content-Encoding", "gzip")
+				header.Set("Content-Length", strconv.Itoa(len(body)))
+				if r.Header.Get("Range") != "" {
+					r = r.Clone(r.Context())
+					r.Header.Del("Range")
+				}
+				file = body
+			}
+		}
+		if !plain && header.Get("Content-Encoding") == "" {
+			http.Error(w, "No acceptable encoding", http.StatusNotAcceptable)
 			return
 		}
 		header.Set("Content-Type", mime.TypeByExtension(path.Ext(name)))

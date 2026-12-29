@@ -77,6 +77,8 @@ func ticketList(tx *sql.Tx, actor string, enabled bool, params url.Values) (any,
 			return nil, err
 		}
 		result["snippets"], result["snippets_version"] = snippets.Items, snippets.Version
+	} else {
+		result["account"] = actor
 	}
 	for _, row := range rows {
 		id, state := row["id"].(string), row["state"].(string)

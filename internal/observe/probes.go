@@ -50,40 +50,51 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 		if l.WireGuard != "" {
 			return spec.Listener{}, errors.New("WireGuard 监听禁止通过主机网络探测")
 		}
-		if c.Receive {
-			relay := c.NextPort != 0
-			if relay {
-				canRelay := l.Tunnel == nil || l.RelayHop && l.Tunnel.Protocol == "tcp" && l.Tunnel.Endpoint == ""
-				if c.Kind != "tcp-chain-rate" && c.Kind != "udp-chain-rate" || c.NextPort < 1024 || c.NextPort > 65535 || len(c.NextSecret) < 24 || !canRelay || !nextEndpoint(l, c.Endpoint) {
-					break
-				}
-			} else if c.Endpoint != "" {
+		// Legacy commands are limited to the original primary path. Only
+		// negotiated commands may name a configured alternative listener.
+		allowed := nextEndpoint(l, c.Endpoint)
+		if b := c.Speed; b != nil {
+			if !l.SpeedAllowed() || c.Trace != nil || b.Operation == "" || b.Generation <= 0 || c.ID == "" {
 				break
 			}
-			if l.Role != "transit" || c.Port != ProbePort() || c.Port < 1024 || c.Port > 65535 {
+			allowed = l.SpeedEndpoint(b.NextListener, c.Endpoint)
+			if c.Receive && c.NextPort == 0 && b.NextListener != "" {
 				break
 			}
-			ip, e := netip.ParseAddr(c.Peer)
-			if e != nil {
+		}
+		if !c.Receive {
+			if c.NextPort != 0 || c.NextSecret != "" || c.Peer != "" {
 				break
 			}
-			for _, s := range l.Allow {
-				p, e := netip.ParsePrefix(s)
-				if e == nil && p.Contains(ip) {
-					return l, nil
-				}
+			if allowed {
+				return l, nil
 			}
 			break
 		}
-		if nextEndpoint(l, c.Endpoint) {
-			return l, nil
+		if c.Port != ProbePort() || c.Port < 1024 || c.Port > 65535 || !l.SpeedSource(c.Peer) ||
+			slices.ContainsFunc(listeners, func(x spec.Listener) bool { return x.NodeID == node && x.Port == c.Port }) {
+			break
 		}
+		if c.NextPort == 0 {
+			if c.Endpoint != "" || c.NextSecret != "" {
+				break
+			}
+		} else {
+			canRelay := l.Tunnel == nil || l.RelayHop && l.Tunnel.Protocol == "tcp" && l.Tunnel.Endpoint == ""
+			if c.Kind != "tcp-chain-rate" && c.Kind != "udp-chain-rate" || c.NextPort < 1024 || c.NextPort > 65535 || len(c.NextSecret) < 24 || !canRelay || !allowed {
+				break
+			}
+		}
+		return l, nil
 	}
 	return spec.Listener{}, errors.New("测试目标与当前监听或来源授权不匹配")
 }
 func Run(ctx context.Context, c spec.ProbeCommand, node string, listeners []spec.Listener, report func(spec.ProbeResult)) {
 	r := spec.ProbeResult{ID: c.ID}
 	l, e := match(c, node, listeners)
+	if e == nil && c.Speed != nil && (c.Kind == "ping" || c.Kind == "tcp") {
+		e = errors.New("负载设置仅适用于带宽测试")
+	}
 	if e == nil {
 		switch c.Kind {
 		case "ping", "tcp":
@@ -97,20 +108,25 @@ func Run(ctx context.Context, c spec.ProbeCommand, node string, listeners []spec
 				e = errors.New("测速授权无效")
 				break
 			}
+			meter, err := newMeter(c, report)
+			if err != nil {
+				e = err
+				break
+			}
 			ready := func() { report(spec.ProbeResult{ID: c.ID, Status: "ready"}) }
 			var x *spec.Throughput
 			if c.Receive && c.NextPort != 0 {
 				if c.Kind == "tcp-chain-rate" {
-					r.Upload, r.Download, e = relayTCP(ctx, c, l, ready)
+					r.Upload, r.Download, e = relayTCP(ctx, c, l, ready, meter)
 				} else {
-					r.Upload, r.Download, e = relayUDP(ctx, c, l, ready)
+					r.Upload, r.Download, e = relayUDP(ctx, c, l, ready, meter)
 				}
 				break
 			}
 			if c.Kind == "tcp-rate" || c.Kind == "tcp-chain-rate" {
-				x, e = testTCP(ctx, c, l, ready)
+				x, e = testTCP(ctx, c, l, ready, meter)
 			} else {
-				x, e = testUDP(ctx, c, l, ready)
+				x, e = testUDP(ctx, c, l, ready, meter)
 			}
 			if c.Receive {
 				r.Upload = x
@@ -124,6 +140,16 @@ func Run(ctx context.Context, c spec.ProbeCommand, node string, listeners []spec
 	if e != nil {
 		r.Status = "failed"
 		r.Error = e.Error()
+		if c.Speed != nil {
+			switch {
+			case errors.Is(e, unix.EADDRINUSE):
+				r.Error = "测速端口已被占用，请检查专用端口设置"
+			case errors.Is(e, unix.ECONNREFUSED):
+				r.Error = "测速连接被拒绝，请检查相邻节点的专用端口映射和防火墙"
+			case ctx.Err() != nil || errors.Is(e, context.DeadlineExceeded):
+				r.Error = "测速已取消或超时，请检查管理连接、来源 IP 和防火墙"
+			}
+		}
 	} else {
 		r.Status = "done"
 	}

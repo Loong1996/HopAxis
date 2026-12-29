@@ -10,7 +10,8 @@ const integer=html`type="number" min="0" step="1"`
 const password=html`type="password" minlength="12" autocomplete="new-password" required`
 const labels=items=>items.map(i=>[i.id,i.name||i.id])
 const accountOptions=()=>data.accounts.map(a=>[a.id,a.email])
-const planOptions=()=>data.plans.filter(p=>p.enabled&&p.valid).map(p=>[p.id,p.body.name])
+const planOptions=account=>data.plans.filter(p=>p.enabled&&p.valid&&(p.inventory?.remaining!==0||
+ p.inventory.mode==='active'&&data.subscriptions.some(s=>s.account===account&&s.plan===p.id&&s.expires>Date.now()/1000))).map(p=>[p.id,p.body.name])
 function view(){
  return html`${title('用户与套餐','用户门户独立登录，按账户和订阅分配入口。',html`<div class="actions">
    <a class="btn" href="/portal" target="_blank" rel="noopener">用户中心</a>${button('biz-settings','设置','settings')}</div>`)}
@@ -33,9 +34,10 @@ function draw(){
       ${button('biz-account','管理','next','small',a.id)}`))}
     ${!data.accounts.length&&empty('先添加用户，或在设置中开放注册。')}`,
   plans:()=>html`<div class="between"><h3>销售方案</h3>${button('biz-offer','新建套餐','add','primary')}</div>
-    ${data.plans.map(({body:p,id,enabled,valid})=>row(html`${p.name}　${status(!enabled?'已下架':!valid?'需复核':p.public?'公开':'需授权',valid&&enabled?'ok':'warn')}`,
-       html`${planDetails(p)}<br>库存 ${p.stock||'不限'} · ${catalog().templates.find(t=>t.id===p.template)?.name||'模板缺失'} → ${catalog().destinations.find(d=>d.id===p.destination)?.name||'落地缺失'}`,
-       button('biz-listing',enabled?'下架':'上架',enabled?'pause':'play','small',id)))}
+    ${data.plans.map(({body:p,id,enabled,valid,inventory})=>row(html`${p.name}　${status(!enabled?'已下架':!valid?'需复核':p.public?'公开':'需授权',valid&&enabled?'ok':'warn')}`,
+       html`${planDetails(p,inventory)}<br>库存上限 ${p.stock||'不限'} · ${catalog().templates.find(t=>t.id===p.template)?.name||'模板缺失'} → ${catalog().destinations.find(d=>d.id===p.destination)?.name||'落地缺失'}`,
+       html`${inventory&&p.stock>0&&p.stock<(p.stock_mode==='sold'?1e9:5000)&&button('biz-restock','补货','add','small',id)}
+       ${button('biz-listing',enabled?'下架':'上架',enabled?'pause':'play','small',id)}`))}
     ${!data.plans.length&&empty('先创建带端口池的线路模板和落地资源，再上架套餐。')}`,
   orders:()=>html`${subscriptions(data,true)}${orderRows(data,true)}`,
   billing:()=>html`<div class="between"><h3>兑换与抵扣</h3>${button('biz-issue','发放券码','add')}</div>
@@ -127,8 +129,12 @@ const actions={
    ${input('每单最多购买期数','max_quantity',1,html`required type="number" min="1" max="3650"`,
      '默认仅购 1 期。按天销售可设 1 天一期。多期仅延长同一订阅，赠送和自动续费沿用上方默认周期。')}
    <div class="fields">
+   ${select('库存计算方式','stock_mode',[['active','在用订阅'],['sold','累计售出（按期）']],'active')}
+   ${input('库存上限','stock',0,html`type="number" min="0" max="1000000000" step="1" required`)}</div>
+   ${notice('在用订阅到期或停用后返还名额，上限 5000。累计售出按期数扣减，含续费和赠送，不随到期返还。发布后只可补货。')}
+   <div class="fields">
    ${input('上传 (Mbit/s)','up',0,integer)}${input('下载 (Mbit/s)','down',0,integer)}
-   ${input('最大在用订阅数','stock',0,integer)}${input('同时使用 IP 数','ip',0,integer)}
+   ${input('同时使用 IP 数','ip',0,integer)}
    ${input('并发连接数','conn',0,integer)}${input('每入口流量 (GiB)','quota',0,html`type="number" min="0" step="0.001"`)}
    ${select('流量重置','cycle',[['monthly','每月 1 日 UTC'],['never','不重置'],['weekly','每周一 UTC'],['daily','每日 UTC']])}</div>
    ${check('所有已登录用户均可购买','public',false,'默认需在账户详情授权。')}
@@ -136,6 +142,8 @@ const actions={
    confirm:d=>{
     const amount=d.get('quota')*1024**3
     const plan={name:d.get('name'),template:d.get('template'),destination:d.get('destination'),price:cents(d.get('price')),days:+d.get('days'),up:+d.get('up'),down:+d.get('down'),stock:+d.get('stock'),public:d.has('public'),limits:{max_ips:+d.get('ip'),max_connections:+d.get('conn'),quota_bytes:Math.round(amount),reset:amount?d.get('cycle'):''}}
+    if(d.get('stock_mode')==='sold')plan.stock_mode='sold'
+    else if(plan.stock>5000)throw new Error('最大在用订阅数为 5000。')
     const prices=d.getAll('period_price')
     const periods=d.getAll('period_days').map((days,i)=>({days:+days,price:cents(prices[i])}))
     if(new Set([plan.days,...periods.map(p=>p.days)]).size!==periods.length+1)throw new Error('各周期天数不能重复，包括默认周期。')
@@ -143,10 +151,21 @@ const actions={
     if(+d.get('max_quantity')>1)plan.max_quantity=+d.get('max_quantity')
     const t=templates.find(t=>t.id===plan.template), dest=destinations.find(x=>x.id===plan.destination)
     ask('确认发布',html`<h3>${plan.name}</h3><p>${planDetails(plan)}</p>
-     ${details([['配置版本',revision],['购买范围',plan.public?'所有登录用户':'仅指定用户'],['模板',t.name],['允许来源',t.allow.join('、')],['落地',dest.target]])}
+     ${details([['配置版本',revision],['库存计算方式',plan.stock_mode==='sold'?'累计售出（按期）':'在用订阅'],['库存上限',plan.stock||'不限'],['购买范围',plan.public?'所有登录用户':'仅指定用户'],['模板',t.name],['允许来源',t.allow.join('、')],['落地',dest.target]])}
      ${notice('用户购买后自动分配入口端口并提交配置。核实来源范围后再发布。','warn')}`,
      '发布套餐',()=>send({action:'offer',revision,plan},'套餐已发布'),false)
    }})
+ },
+ 'biz-restock':id=>{
+  const {body:p,inventory}=data.plans.find(item=>item.id===id),op=key()
+  const max=(inventory.mode==='sold'?1e9:5000)-p.stock
+  open({title:'套餐补货',apply:'核对补货',body:html`<h3 translate="no">${p.name}</h3><p>${planDetails(p,inventory)}</p>
+    ${input(inventory.mode==='sold'?'新增可购期数':'新增订阅名额','amount',1,html`type="number" min="1" max="${max}" step="1" required`)}`,
+    confirm:d=>{
+     const amount=Number(d.get('amount'))
+     ask('确认补货',details([['套餐',p.name],['库存上限',p.stock+' → '+(p.stock+amount)]]),'确认补货',
+       ()=>send({action:'restock',key:op,id,expected_stock:p.stock,amount},'已补货'),false)
+    }})
  },
  'biz-listing':id=>{
   const item=data.plans.find(p=>p.id===id), revision=ui.state.revision
@@ -154,12 +173,12 @@ const actions={
    ()=>send({action:'listing',id,enabled:!item.enabled,revision},'套餐状态已更新'),!!item.enabled)
  },
  'biz-gift':account=>{
-  const choices=planOptions(),op=key()
-  if (!choices.length) throw new Error('请先上架有效套餐。')
+  const choices=planOptions(account),op=key()
+  if (!choices.length) throw new Error('请核对已上架套餐和剩余库存。')
   // The chosen plan is only known at submit time. Freeze this account's
   // versions for the entire selector now, alongside its options.
   const versions=new Map(data.subscriptions.filter(s=>s.account===account).map(s=>[s.plan,s.version]))
-  open({title:'赠送给 '+person(data,account),apply:'确认赠送',body:html`${select('套餐','plan',choices)}${notice('确认后创建或续期一条独立线路，不扣余额。','warn')}`,
+  open({title:'赠送给 '+person(data,account),apply:'确认赠送',body:html`${select('套餐','plan',choices)}${notice('确认后创建或续期一条独立线路，不扣余额。累计售出模式下赠送也扣减 1 期。','warn')}`,
    confirm:d=>{
     const id=d.get('plan')
     return send({action:'gift',id,account,subscription_version:versions.has(id)?versions.get(id):'0',key:op},'已提交赠送，等待节点确认')

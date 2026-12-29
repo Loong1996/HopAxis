@@ -1,0 +1,109 @@
+/* Reuse the console's published accent, contrast settings and safe-area insets. */
+.portal-shell {
+  position:relative;
+  background:color-mix(in srgb,var(--surface) 79%,transparent);
+}
+.portal-shell .biz-account {
+  grid-template-columns:minmax(0,1fr) auto auto;
+  gap:14px 24px;
+  background:linear-gradient(110deg,var(--picked),transparent 76%);
+  border-radius:var(--radius) var(--radius) 0 0;
+}
+.portal-shell .biz-account .actions {grid-area:auto}
+.portal-identity,.portal-wallet {display:grid; gap:3px; min-width:0}
+.portal-identity strong {font-size:22px; letter-spacing:-.5px}
+.portal-wallet {text-align:end}
+.portal-shell #portal-balance {font-size:26px; margin:0; line-height:1.25}
+#portal-nav {background:color-mix(in srgb,var(--column) 65%,transparent)}
+#portal-nav .tabs {overflow:visible}
+[data-do=portal-skip]:not(:focus) {
+  position:absolute; width:1px; height:1px; min-height:0; padding:0; clip-path:inset(50%); overflow:hidden;
+}
+#portal [data-do=portal-skip]:focus {position:absolute; left:12px; top:8px; background:var(--surface); z-index:2}
+#portal-content h1 {font-size:23px; letter-spacing:-.5px; scroll-margin-top:20px}
+#portal-content h1:focus {outline-offset:4px; border-radius:4px}
+.portal-heading [data-do=portal-menu] {display:none}
+.portal-overview {
+  display:grid; grid-template-columns:1fr 1.1fr 1.6fr;
+  background:var(--recess); border:var(--line); border-radius:19px; padding-block:17px;
+}
+.portal-overview>div {display:flex; flex-direction:column; align-items:start; padding:0 16px; min-width:0}
+.portal-overview>div+div {border-left:var(--line)}
+.portal-overview strong {font-size:clamp(20px,2.3vw,26px); letter-spacing:-.5px; margin:4px 0}
+.portal-overview small {max-width:100%; align-content:center}
+#portal-content .portal-overview .btn {margin:-8px 0 -8px -5px; justify-content:start; text-align:start}
+.portal-overview bdi {white-space:nowrap}
+.portal-traffic {display:inline-flex; align-items:center; gap:3px; white-space:nowrap}
+.portal-traffic .icon {color:var(--accent); width:14px; height:14px; stroke-width:2.25}
+.portal-traffic+.portal-traffic {margin-inline-start:5px}
+#portal-content .portal-subscription {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:5px; align-items:start;
+}
+.portal-subscription strong {font-size:17px}
+.portal-subscription .status {font-size:13px}
+#portal-content .portal-subscription p {margin:0}
+.portal-subscription .biz-entries {gap:8px; margin-block:6px; align-items:center}
+.portal-subscription .biz-entries code {
+  min-width:0; justify-content:space-between; padding-inline:12px 4px; background:var(--picked); border-radius:12px;
+}
+.biz-entries bdi {min-width:0; overflow-wrap:anywhere}
+.portal-guide {min-height:0; gap:12px; padding:14px 0}
+.portal-guide .actions {justify-content:center}
+.portal-guide ol {
+  list-style:none; counter-reset:step; margin:0; display:grid; gap:16px;
+  max-width:49ch; text-align:start; padding:12px 0 16px;
+}
+.portal-guide li {counter-increment:step; display:grid; grid-template-columns:auto 1fr; gap:12px; line-height:1.6}
+.portal-guide li:before {
+  content:counter(step); border-radius:50%; width:26px; height:26px; color:var(--accent-ink);
+  background:var(--picked); font-weight:600; text-align:center; line-height:26px;
+}
+.portal-list,[data-records] {min-width:0; scroll-margin-top:12px}
+.portal-filters {
+  display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;
+  gap:10px; align-items:end; margin-bottom:8px;
+}
+.portal-filters .field {min-width:0; gap:5px}
+.portal-filters .btn {min-height:44px}
+.portal-filters .field input,.portal-filters select {min-height:44px; font-size:16px}
+.portal-results .btn {min-height:40px}
+.portal-results .actions:empty {display:none}
+.portal-results {margin-block:5px}
+.portal-rows .biz-row {column-gap:14px}
+.portal-rows .biz-row>div:first-child:not(.between) {flex:1 1 200px}
+#portal-billing [data-records]>.between {margin-bottom:10px}
+#portal-billing [data-records]+[data-records] {border-top:var(--line); padding-top:18px}
+#portal-funding[hidden] {display:none}
+@media(max-width:930px) {
+  .portal-overview {grid-template-columns:1fr 1fr}
+  .portal-overview>div:last-child {grid-column:1/-1; border:0; border-top:var(--line); padding-top:12px; margin-top:14px}
+  .portal-overview>div:last-child small {display:flex; flex-wrap:wrap; gap:5px}
+  .portal-traffic+.portal-traffic {margin:0}
+}
+@media(max-width:760px) {
+  .portal-shell .biz-account {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px}
+  .portal-wallet {text-align:start}
+  .portal-identity {grid-column:1/-1; gap:3px}
+  .portal-identity strong {font-size:19px}
+  .portal-shell #portal-balance {font-size:22px}
+  .portal-heading [data-do=portal-menu] {display:inline-flex}
+  #portal-content h1 {font-size:21px}
+  .portal-guide {padding:0}
+  .portal-overview>div {padding-inline:12px}
+  .portal-overview {padding-block:14px}
+  .portal-overview strong {font-size:20px}
+  .portal-subscription .biz-entries code {width:100%}
+  .portal-list .btn.small,#commerce-archive .btn.small {min-height:44px}
+  .portal-filters {grid-template-columns:minmax(0,1fr) auto; gap:8px}
+  .portal-filters .field:first-child {grid-column:1/-1}
+  .portal-filters .btn {padding-inline:8px}
+}
+@media(max-width:390px) {
+  .portal-shell .biz-account {gap:6px}
+  .portal-shell .biz-account .btn {padding-inline:8px}
+  .portal-overview>div {padding-inline:10px}
+  .portal-overview>div:last-child small {font-size:12px}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active) {
+  .portal-shell,#portal-nav {background:var(--surface); -webkit-backdrop-filter:none; backdrop-filter:none}
+}

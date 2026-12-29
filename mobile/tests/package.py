@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate unsigned application packages and platform security defaults."""
 from pathlib import Path
+import os
 import plistlib
 import sys
 import xml.etree.ElementTree as ET
@@ -12,7 +13,7 @@ which = sys.argv[1] if len(sys.argv) > 1 else "all"
 assert which in ("android", "ios", "all")
 
 if which != "ios":
-    with zipfile.ZipFile(out / "HopAxis-unsigned.apk") as apk:
+    with zipfile.ZipFile(Path(os.environ.get("HOPAXIS_ANDROID_OUT", out)) / "HopAxis-unsigned.apk") as apk:
         assert apk.testzip() is None
         assert apk.read("classes.dex").startswith(b"dex\n")
         assert b"Lio/hopaxis/mobile/MainActivity;" in apk.read("classes.dex")
@@ -32,7 +33,7 @@ if which != "ios":
     print("Android package passed")
 
 if which != "android":
-    with zipfile.ZipFile(out / "HopAxis-unsigned.ipa") as ipa:
+    with zipfile.ZipFile(Path(os.environ.get("HOPAXIS_IOS_OUT", out)) / "HopAxis-unsigned.ipa") as ipa:
         assert ipa.testzip() is None
         prefix = "Payload/HopAxis.app/"
         info = plistlib.loads(ipa.read(prefix + "Info.plist"))

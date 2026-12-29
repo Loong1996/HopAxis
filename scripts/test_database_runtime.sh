@@ -19,6 +19,9 @@ pw=$(openssl rand -hex 20)
 pg=$(docker run -d --network none -e POSTGRES_PASSWORD="$pw" postgres:17-alpine)
 my=$(docker run -d --network "container:$pg" -e MYSQL_ROOT_PASSWORD="$pw" mysql:8.4)
 docker cp "$work/runtime.test" "$pg:/tmp/runtime.test"
+docker exec "$pg" mkdir -p /tmp/acceptance/internal/control
+docker cp themes "$pg:/tmp/acceptance/themes"
+docker cp plugins "$pg:/tmp/acceptance/plugins"
 attempt=0
 until docker exec "$pg" pg_isready -q -h 127.0.0.1 -U postgres &&
       docker exec -e MYSQL_PWD="$pw" "$my" mysql -h127.0.0.1 -uroot -e 'SELECT 1' >/dev/null 2>&1
@@ -32,7 +35,9 @@ check() {
     engine=$1
     n=0
     failed=0
-    for test in ExternalDBPrimary Discovery NodeCapabilitiesAndLegacyRestart ReplayAndRevocation CommerceSettlement CommercePortalIsolation \
+    for test in ExternalDBPrimary PanelCertificateUpgrade PortalLedgerHistory PortalLedgerIsolation PaymentsPayPalAccountBinding \
+        PaymentsGMPayOrderToLedger/hosted PaymentsGMPayOrderToLedger/inline NoticeRulesSilenceRetryDelete NoticeRulesOverlapAndEdit NoticeRulesNoChannelsRetention \
+        Discovery NodeCapabilitiesAndLegacyRestart ReplayAndRevocation DivergedSnapshotPreservesOutbox DashboardRefreshConsistency CommerceSettlement CommercePortalIsolation \
         CommittedVersionAndConcurrency CancelAndCompensateUnknown HTTPNodeIdentityIsIndependentOfAdminSessions \
         ObserveAuthorizedWorkflow ExternalDBPluginRevoke ExternalDBConstraints NoticeDNSAndModuleAccess PortalFactorsAndAccountBinding LatencyScheduleBindsToRevision \
         NoticeChannelAPI NoticePartialRetryAndRecovery AdminFactorLifecycle AdminFactorConcurrentLogin \
@@ -46,7 +51,11 @@ check() {
         MemberRolloutRecoveryAndIsolation MemberRolloutFailureAndCompensation AccountLimitsHTTPAndMultiNodeQuota \
         CommercePeriodPurchase CommercePeriodRefund CommerceRenewalTieredPack \
         CustomerNoticePortal CommerceReports CheckinOrder TicketToolsIsolation StaffOperationLifecycle AccountAcceptanceRenewalNotice AccountAcceptanceMeteredPause \
-        AccountAcceptanceRenewalConfirmation/renew_then_purchase AccountAcceptanceRenewalConfirmation/pack_then_stop
+        AccountAcceptanceRenewalConfirmation/renew_then_purchase AccountAcceptanceRenewalConfirmation/pack_then_stop \
+        InventoryDatabaseLifecycle NodeVersionSelection UpdateCenterAuthority UpdateCenterBackupFence UpdateCenterFactorAndStaleRevision \
+        PrimaryIPCatalogHistoryAndBindings DNSSameMemberSwitchAndRetry NoticeRulesAPI NoticeRulesWindowAndHistory \
+        OnboardingIdentity OnboardingRestoresAssignmentOnce BatchTaskOperationsAndCancel BatchTaskSharedRelayAndAllocationOrder \
+        MarketHTTPWorkflow ThemeArchiveLifecycle PluginRuntimeLifecycle AssistantPlanLifecycle TargetPolicyAutoOfflineRetryAndKeep
     do
         n=$((n+1))
         db="runtime_$n"
@@ -60,6 +69,7 @@ check() {
         fi
         docker exec -e TEST_DSN="$dsn" -e HOPAXIS_DB_DRIVER="$engine" -e HOPAXIS_RUNTIME_TEST="$test" "$pg" sh -ec '
             umask 077
+            cd /tmp/acceptance/internal/control
             export HOPAXIS_DB_DSN_FILE="/tmp/$HOPAXIS_DB_DRIVER.dsn"
             printf "%s\n" "$TEST_DSN" > "$HOPAXIS_DB_DSN_FILE"
             /tmp/runtime.test -test.timeout=45s -test.run "^Test$HOPAXIS_RUNTIME_TEST$"
@@ -71,7 +81,19 @@ check() {
         else
             docker exec "$pg" psql -U postgres -d "$db" -c "$query" >/dev/null || failed=1
         fi
-        if [ "$n" = 1 ] && [ "$failed" = 1 ]; then return 1; fi
+        if [ "$n" = 1 ]; then
+            if [ "$engine" = mysql ]; then
+                cols=$(docker exec -e MYSQL_PWD="$pw" "$my" mysql -N -B -uroot "$db" -e \
+                    "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics WHERE table_schema=database() AND table_name='commerce_orders' AND index_name='commerce_orders_account'") || return 1
+                [ "$cols" = "account,rowid" ] || { echo "MySQL order index incomplete"; return 1; }
+            else
+                idx=$(docker exec "$pg" psql -X -t -A -U postgres -d "$db" -c \
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='commerce_orders' AND indexname='commerce_orders_account'") || return 1
+                case "$idx" in *"(account, rowid)"*) ;; *) echo "PostgreSQL order index incomplete"; return 1 ;; esac
+            fi
+            echo "[$engine] verified order index"
+            if [ "$failed" = 1 ]; then return 1; fi
+        fi
     done
     return "$failed"
 }

@@ -231,6 +231,7 @@ func (s *Server) saveNotices(c noticeSettings) error {
 }
 
 func (s *Server) noticeAPI(mux *http.ServeMux) {
+	s.noticeRuleAPI(mux)
 	s.adminRoute(mux, "GET /notifications", func(r *http.Request) (any, error) {
 		c, e := s.noticeConfig()
 		if e != nil {
@@ -413,21 +414,31 @@ func (s *Server) checkNotices(ctx context.Context) error {
 	}
 	defer noticeDispatch.Unlock()
 	c, e := s.noticeConfig()
-	if e != nil || !c.Enabled {
+	if e != nil {
 		return e
+	}
+	// Monitoring and history work even without a delivery channel.
+	if !c.Enabled {
+		rules, err := loadNoticeRules(s.db)
+		if err != nil || !rules.active() {
+			return err
+		}
 	}
 	st, e := s.state("", true)
 	if e != nil {
 		return e
 	}
 	now := time.Now().UTC()
-	next := noticeCondition(c, st, now)
-	alerts, err := s.observeAlerts()
-	if err != nil {
-		return err
-	}
-	for k, v := range alerts {
-		next[k] = v
+	next := map[string]string{}
+	if c.Enabled {
+		next = noticeCondition(c, st, now)
+		alerts, err := s.observeAlerts()
+		if err != nil {
+			return err
+		}
+		for k, v := range alerts {
+			next[k] = v
+		}
 	}
 	return s.deliverNotices(ctx, c, st, now, next, sendNotice)
 }
@@ -439,13 +450,21 @@ func noticeChanges(c noticeSettings, st spec.State, now time.Time, next map[stri
 	if prev.Pending != nil {
 		return prev.Pending
 	}
+	day, summary := prev.Day, ""
+	if c.Daily && now.Hour() >= c.Hour && prev.Day != now.Format(time.DateOnly) {
+		day, summary = now.Format(time.DateOnly), dailySummary(st, now)
+	}
+	return noticeDiff(prev.Open, next, day, summary)
+}
+
+func noticeDiff(open, next map[string]string, day, summary string) *noticeBatch {
 	var list []string
 	for key, val := range next {
-		if prev.Open[key] != val {
+		if open[key] != val {
 			list = append(list, "告警 · "+val)
 		}
 	}
-	for key, val := range prev.Open {
+	for key, val := range open {
 		if _, found := next[key]; !found {
 			list = append(list, "已解除 · "+val)
 		}
@@ -454,11 +473,9 @@ func noticeChanges(c noticeSettings, st spec.State, now time.Time, next map[stri
 	if len(list) > 18 {
 		list = append(list[:18], fmt.Sprintf("另有 %d 条状态变化，请查看面板。", len(list)-18))
 	}
-	day := prev.Day
-	if c.Daily && now.Hour() >= c.Hour && prev.Day != now.Format(time.DateOnly) {
+	if summary != "" {
 		// Preserve the report even if a large event batch is truncated.
-		list = append([]string{dailySummary(st, now)}, list...)
-		day = now.Format(time.DateOnly)
+		list = append([]string{summary}, list...)
 	}
 	if len(list) == 0 {
 		return nil
@@ -470,6 +487,10 @@ func noticeChanges(c noticeSettings, st spec.State, now time.Time, next map[stri
 // failure, and never hold a database transaction over a network request.
 func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.State, now time.Time, next map[string]string, send func(context.Context, notify.Target, string) error) error {
 	states, err := loadNoticeLedger(s.db, c)
+	if err != nil {
+		return err
+	}
+	muted, err := s.evaluateNoticeRules(st, now, next, states)
 	if err != nil {
 		return err
 	}
@@ -485,7 +506,8 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 			continue
 		}
 		d := ch.Destination
-		batch := noticeChanges(c, st, now, next, states[d.Kind])
+		prev := states[d.Kind]
+		batch := noticeChanges(c, st, now, muted.visible(next, prev.Open), prev)
 		if batch == nil {
 			continue
 		}

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, ac
 `
 
 type Options struct {
+	UpdateBridge, UpdateDir                                  string
 	ReleaseDir                                               string
 	Profile                                                  string
 	DataDir, Version, Advertise, Password, CertFile, KeyFile string
@@ -52,23 +53,27 @@ type preview struct {
 	next    snapshot
 }
 type Server struct {
-	sources       sourceStats
-	apps          appRegistry
-	accountLimits *accountLimitRuntime
-	inflight      *deployment
-	heartbeat     *heartbeatIndex
-	handoff       handoffState
-	stop          context.CancelFunc
-	workers       sync.WaitGroup
-	options       Options
-	db            *persist.Store
-	auth          credentials
-	fingerprint   string
-	tls           *tls.Config
-	mu            sync.Mutex
-	plans         map[string]preview
-	sessions      map[string]time.Time
-	attempts      map[string]attempt
+	settledUsage     map[string]meteredWindow
+	dashboard        dashboardIndex
+	externalServices map[string]externalServiceSnapshot
+	updates          updateRuntime
+	sources          sourceStats
+	apps             appRegistry
+	accountLimits    *accountLimitRuntime
+	inflight         *deployment
+	heartbeat        *heartbeatIndex
+	handoff          handoffState
+	stop             context.CancelFunc
+	workers          sync.WaitGroup
+	options          Options
+	db               *persist.Store
+	auth             credentials
+	fingerprint      string
+	tls              *tls.Config
+	mu               sync.Mutex
+	plans            map[string]preview
+	sessions         map[string]time.Time
+	attempts         map[string]attempt
 }
 type fail struct {
 	code int
@@ -115,6 +120,13 @@ func Open(o Options) (*Server, error) {
 		return nil, e
 	}
 	s.options.Password = ""
+	if settings, err := s.visibleUpdateSettings(); err == nil {
+		s.updateBadge(settings)
+	}
+	s.startWorkers()
+	return s, nil
+}
+func (s *Server) startWorkers() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
 	for _, m := range modules {
@@ -122,7 +134,6 @@ func Open(o Options) (*Server, error) {
 			s.workers.Go(func() { s.runModule(ctx, m) })
 		}
 	}
-	return s, nil
 }
 func (s *Server) Close() error {
 	if s.stop != nil {
@@ -131,8 +142,14 @@ func (s *Server) Close() error {
 	}
 	return s.db.Close()
 }
-func (s *Server) TLSConfig() *tls.Config { return s.tls.Clone() }
-func (s *Server) Fingerprint() string    { return s.fingerprint }
+func (s *Server) TLSConfig() *tls.Config {
+	cfg := s.tls.Clone()
+	if s.options.CertFile == "" {
+		identity.RefreshPanelTLS(cfg, s.auth.Root, time.Now)
+	}
+	return cfg
+}
+func (s *Server) Fingerprint() string { return s.fingerprint }
 func (s *Server) init(host string) error {
 	err := persist.Load(s.db, "auth", &s.auth)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -145,7 +162,7 @@ func (s *Server) init(host string) error {
 		if s.auth.Root, err = identity.Authority("HopAxis Management"); err != nil {
 			return err
 		}
-		if s.auth.Server, err = s.auth.Root.Server("HopAxis", "localhost", "127.0.0.1", "::1", "controller", host); err != nil {
+		if s.auth.Server, err = s.auth.Root.PanelServer("HopAxis", "localhost", "127.0.0.1", "::1", "controller", host); err != nil {
 			return err
 		}
 		err = s.db.Update(func(tx *sql.Tx) error {
@@ -161,9 +178,23 @@ func (s *Server) init(host string) error {
 	if err != nil {
 		return err
 	}
-	cert, e := s.auth.Server.TLS()
+	var cert tls.Certificate
+	var e error
 	if s.options.CertFile != "" || s.options.KeyFile != "" {
-		cert, e = tls.LoadX509KeyPair(s.options.CertFile, s.options.KeyFile)
+		cert, e = identity.LoadTLS(s.options.CertFile, s.options.KeyFile)
+	} else {
+		// Reissue older, overlong management leaves without replacing the
+		// CA or key pinned by deployed Nodes. Never modify an operator cert.
+		saved := s.auth.Server
+		if s.auth.Server, e = s.auth.Root.RenewPanel(saved, time.Now()); e != nil {
+			return e
+		}
+		if s.auth.Server != saved {
+			if err = persist.Save(s.db, "auth", s.auth); err != nil {
+				return err
+			}
+		}
+		cert, e = s.auth.Server.TLS()
 	}
 	if e != nil {
 		return e
@@ -188,11 +219,29 @@ func audit(db persist.DB, actor, action, object string) error {
 	return err
 }
 func read[T any](db persist.DB, q string, a ...any) (out T, err error) {
-	var b []byte
-	if err = db.QueryRow(q, a...).Scan(&b); err == nil {
-		err = json.Unmarshal(b, &out)
+	rows, err := db.Query(q, a...)
+	if err != nil {
+		return out, err
 	}
-	return
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+		return out, sql.ErrNoRows
+	}
+	// Decode before closing the row. RawBytes borrows the driver's buffer
+	// until Next, Scan or Close, avoiding a second copy of large snapshots.
+	var b sql.RawBytes
+	if err := rows.Scan(&b); err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(b, &out)
+	if closeErr := rows.Close(); closeErr != nil {
+		var zero T
+		return zero, closeErr
+	}
+	return out, err
 }
 func list[T any](db persist.DB, q string) ([]T, error) {
 	rows, e := db.Query(q)
@@ -299,24 +348,41 @@ func status(db persist.DB, id string) (spec.NodeStatus, error) {
 	if e != nil {
 		return n, e
 	}
-	if len(b) > 0 {
-		if e = json.Unmarshal(b, &n); e != nil {
-			return n, e
-		}
-	}
-	n.Enrolled = cert != ""
-	n.Online = n.Enrolled && n.LastSeen != nil && time.Since(*n.LastSeen) < 25*time.Second
-	return n, nil
+	e = decodeNodeStatus(&n, cert != "", b)
+	return n, e
 }
+
+type stateRead struct {
+	reuseCatalog bool
+	skipUsage    bool
+	day          string
+}
+
 func (s *Server) state(controller string, admin bool) (spec.State, error) {
+	return s.projectState(controller, admin, stateRead{})
+}
+
+func (s *Server) projectState(controller string, admin bool, view stateRead) (spec.State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, e := current(s.db)
 	if e != nil {
 		return spec.State{}, e
 	}
-	out := spec.State{Catalog: cur.Catalog, Plan: cur.Plan, Version: s.options.Version, Revision: cur.Revision}
+	return s.readState(controller, admin, cur, view)
+}
+
+// Server.mu is held by the caller throughout the projection.
+func (s *Server) readState(controller string, admin bool, cur snapshot, view stateRead) (spec.State, error) {
+	var e error
+	out := spec.State{Version: s.options.Version, Revision: cur.Revision}
+	if !view.reuseCatalog {
+		out.Catalog, out.Plan = cur.Catalog, cur.Plan
+	}
 	if admin {
+		if notice := s.updates.notice.Load(); notice != nil {
+			out.UpdateAvailable = *notice
+		}
 		out.DisabledPages = s.disabledPages()
 		out.HiddenPages = s.apps.value.Load().Hidden
 		out.ExternalDatabase = s.db.External()
@@ -326,34 +392,36 @@ func (s *Server) state(controller string, admin bool) (spec.State, error) {
 			return out, e
 		}
 	}
-	for _, node := range cur.Catalog.Nodes {
-		st, e := status(s.db, node.ID)
-		if e != nil {
-			return out, e
-		}
-		if !admin {
+	if out.Nodes, e = stateNodes(s.db, cur.Catalog.Nodes); e != nil {
+		return out, e
+	}
+	for i, node := range cur.Catalog.Nodes {
+		st := &out.Nodes[i]
+		st.GOSTWGGrants = nil
+		if admin {
+			setPrimaryStatus(node, st, time.Now())
+		} else {
 			st.Resources = nil
-			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool { return d == spec.PluginFeature || d == spec.PluginBBRWrite })
+			st.Update = nil
+			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
+				return d == spec.PluginFeature || d == spec.PluginBBRWrite || d == spec.PluginBBRFeature
+			})
 		}
-		out.Nodes = append(out.Nodes, st)
 	}
 	if out.Jobs, e = list[spec.Job](s.db, "SELECT body FROM jobs ORDER BY revision DESC LIMIT 50"); e != nil {
 		return out, e
 	}
-	if out.History, e = list[spec.History](s.db, "SELECT summary FROM versions ORDER BY revision DESC LIMIT 50"); e != nil {
-		return out, e
-	}
-	rows, e := s.db.Query("SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=date('now','-34 days') ORDER BY day DESC")
-	if e != nil {
-		return out, e
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var u spec.Usage
-		if e = rows.Scan(&u.Day, &u.NodeID, &u.Role, &u.ServiceID, &u.ListenerID, &u.RX, &u.TX, &u.Incomplete); e != nil {
+	if !view.reuseCatalog {
+		if out.History, e = list[spec.History](s.db, "SELECT summary FROM versions ORDER BY revision DESC LIMIT 50"); e != nil {
 			return out, e
 		}
-		out.Usage = append(out.Usage, u)
 	}
-	return out, rows.Err()
+	if !view.skipUsage {
+		if view.day != "" {
+			out.Usage, e = stateUsageDay(s.db, view.day)
+		} else {
+			out.Usage, e = stateUsage(s.db)
+		}
+	}
+	return out, e
 }

@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.hopaxis.mobile" android:versionCode="1" android:versionName="1.0">
+    package="io.hopaxis.mobile" android:versionCode="200010000" android:versionName="2.1.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="HopAxis" android:icon="@drawable/axis"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+    <application android:label="HopAxis" android:icon="@drawable/axis_launcher"
+        android:theme="@style/HopAxis"
         android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"

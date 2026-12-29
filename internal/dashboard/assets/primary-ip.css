@@ -1,0 +1,22 @@
+#primary-settings, #primary-settings .fields>div, #primary-settings .field, #primary-settings select,
+#dns-priority, #dns-priority .field, #dns-priority select {
+  min-width:0;
+  max-width:100%;
+}
+/* WebKit accounts for the full option text when measuring an IPv6 menu. */
+#primary-settings .field, #dns-priority .field {
+  grid-template-columns:minmax(0,1fr);
+  overflow:clip;
+  overflow-clip-margin:4px;
+}
+#primary-settings .fields>div {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-content:start;
+  justify-items:stretch;
+  gap:8px;
+}
+#primary-settings [data-primary-state] {overflow-wrap:anywhere}
+#primary-settings [data-primary-apply] {justify-self:start}
+#dns-clear, #dns-all, #dns-priority {margin-top:10px}
+#dns-all + .field, #dns-all>.check {margin-bottom:12px}

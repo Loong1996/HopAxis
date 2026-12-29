@@ -29,11 +29,15 @@ func init() { register(module{Schema: pluginSchema, Routes: (*Server).pluginRout
 func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	catalogs := configuredPluginCatalogs()
 	s.pluginRemoteRoutes(mux, catalogs)
+	s.pluginRuntimeRoutes(mux)
 	s.adminRoute(mux, "GET /plugins", func(*http.Request) (any, error) { return s.pluginStore() })
 	s.adminRoute(mux, "POST /plugins/sources", func(r *http.Request) (any, error) {
 		var p plugins.Package
 		if err := decode(r, &p); err != nil {
 			return nil, err
+		}
+		if catalogs.err != nil {
+			return nil, problem(409, "请先修复签名来源配置，再导入离线清单")
 		}
 		if catalogs.byID[p.Source] != nil {
 			return nil, problem(409, "该来源已配置公钥，请导入签名包或刷新签名目录")
@@ -42,21 +46,21 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	})
 	s.adminRoute(mux, "POST /plugins/manage", func(r *http.Request) (any, error) {
 		var req pluginChange
-		if err := decode(r, &req); err != nil {
+		if err := runtimeRequest(r, &req); err != nil {
 			return nil, err
 		}
 		return nil, s.changePlugin(req)
 	})
 	s.adminRoute(mux, "POST /plugins/prepare", func(r *http.Request) (any, error) {
 		var req bbrRequest
-		if err := decode(r, &req); err != nil {
+		if err := runtimeRequest(r, &req); err != nil {
 			return nil, err
 		}
 		return s.prepareBBR(req, pluginSession(r))
 	})
 	s.adminRoute(mux, "POST /plugins/actions", func(r *http.Request) (any, error) {
 		var req pluginAction
-		if err := decode(r, &req); err != nil {
+		if err := runtimeRequest(r, &req); err != nil {
 			return nil, err
 		}
 		req.session = pluginSession(r)
@@ -66,10 +70,12 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 
 type pluginItem struct {
 	plugins.Manifest
-	Source    string      `json:"source"`
-	SHA256    string      `json:"sha256"`
-	Installed *pluginItem `json:"installed,omitempty"`
-	Enabled   bool        `json:"enabled"`
+	Source      string             `json:"source"`
+	SHA256      string             `json:"sha256"`
+	Installed   *pluginItem        `json:"installed,omitempty"`
+	Enabled     bool               `json:"enabled"`
+	Blocked     string             `json:"blocked,omitempty"`
+	DataSummary *pluginDataSummary `json:"data_summary,omitempty"`
 }
 
 func pluginEntry(p plugins.Package) (pluginItem, error) {
@@ -158,7 +164,7 @@ func checkPluginSource(tx *sql.Tx, p plugins.Package, item pluginItem, signed bo
 		}
 		return "update", nil
 	case errors.Is(e, sql.ErrNoRows):
-		return "add", nil
+		return "add", checkRemovedPlugin(tx, item)
 	default:
 		return "", e
 	}
@@ -199,6 +205,8 @@ type pluginChange struct {
 	SHA256    string `json:"sha256"`
 	Operation string `json:"operation"`
 	Node      string `json:"node,omitempty"`
+	Purge     bool   `json:"purge,omitempty"`
+	Revision  string `json:"revision,omitempty"`
 }
 
 func (s *Server) changePlugin(req pluginChange) error {
@@ -216,7 +224,7 @@ func (s *Server) changePlugin(req pluginChange) error {
 		installed := e == nil
 		item := current
 		var source plugins.Package
-		if slices.Contains([]string{"install", "upgrade", "remove"}, op) {
+		if slices.Contains([]string{"install", "upgrade", "remove", "purge"}, op) {
 			source, e = pluginSource(tx, req.ID)
 			if e != nil {
 				return e
@@ -230,6 +238,10 @@ func (s *Server) changePlugin(req pluginChange) error {
 		}
 		if req.SHA256 != item.SHA256 || item.ID != req.ID || req.Source != "" && req.Source != item.Source {
 			return problem(409, "清单已变化，请刷新并重新核对")
+		}
+		note, err := s.applyPluginLifecycle(tx, req, item, installed)
+		if err != nil {
+			return err
 		}
 		switch op {
 		case "install", "upgrade":
@@ -263,6 +275,8 @@ func (s *Server) changePlugin(req pluginChange) error {
 			_, e = tx.Exec("UPDATE plugin_installed SET enabled=? WHERE id=?", op == "enable", item.ID)
 		case "uninstall":
 			_, e = tx.Exec("DELETE FROM plugin_installed WHERE id=?", item.ID)
+		case "purge":
+			// Data-only cleanup was performed by applyPluginLifecycle.
 		case "remove":
 			if installed || item.Source == plugins.BuiltinSource {
 				return problem(409, "仅能移除未安装的外部清单")
@@ -296,7 +310,7 @@ func (s *Server) changePlugin(req pluginChange) error {
 				return e
 			}
 		}
-		object := item.reference()
+		object := item.reference() + note
 		if req.Node != "" {
 			object += " " + req.Node
 		}

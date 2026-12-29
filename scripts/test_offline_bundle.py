@@ -13,7 +13,7 @@ import zipfile
 ARCH = {"amd64": ("x86_64", 2, 62), "arm64": ("aarch64_generic", 2, 183),
         "armv7": ("arm_cortex-a9_vfpv3-d16", 1, 40)}
 DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
-COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh",
+COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "join-node.sh", "setup-updates.sh",
           "hopaxis-controller.service", "hopaxis-node.service",
           *(f"hopaxis-linux-{a}" for a in ARCH)}
 LINUX = "hopaxis-dev-linux.tar.gz"
@@ -82,7 +82,9 @@ def linux_bundle(path, outer):
             else:
                 files[name] = digest(stream)
     require(files, SDK | {"README.md", "plugins/node-info.json", "licenses/LICENSE-Go",
-                          "docs/linux.md", "docs/docker.md", "docs/china-install.md"}, LINUX)
+                          "docs/linux.md", "docs/docker.md", "docs/china-install.md", "docs/update-center.md",
+                          "docs/portal.md", "docs/next-validation.md", "themes/harbor/theme.json",
+                          "modules/maintenance.json", "plugins/handover-v2.json"}, LINUX)
     check(inner, f"{LINUX} 缺少内层清单或清单为空")
     require(inner, COMMON | {f"drivers/{a}/{f}" for a in ARCH for f in DRIVERS}, "内层清单")
     for name, value in inner.items():
@@ -108,7 +110,7 @@ def image(path, arch, files):
     runtime = config["config"]
     check(config["os"] == "linux" and machine == arch and
           runtime["Labels"]["org.opencontainers.image.version"] == "dev" and
-          runtime["Entrypoint"] == ["/usr/local/bin/hopaxis"] and "/data" in runtime["Volumes"],
+          runtime["Entrypoint"] == ["/usr/local/bin/hopaxis"] and runtime["User"] == "65532:65532" and "/data" in runtime["Volumes"],
           f"{path.name} 平台、版本、入口或数据卷不匹配")
     expected = {f"usr/local/bin/{f}": files[f"drivers/{arch}/{f}"] for f in DRIVERS}
     expected["usr/local/bin/hopaxis"] = files[f"hopaxis-linux-{arch}"]
@@ -190,8 +192,16 @@ def verify(root, pin=None, complete=False):
             names = {name for name, _ in entries(archive)}
         prefixes = {name.removesuffix("cmd/hopaxis/main.go") for name in names
                     if name.endswith("cmd/hopaxis/main.go")}
-        check(any({prefix + file for file in ("go.mod", "scripts/package.sh", "install.sh")} <= names
+        check(any({prefix + file for file in ("go.mod", "scripts/package.sh", "install.sh", "scripts/join-node.sh",
+                                            "scripts/setup-updates.sh", "internal/updatecenter/host.go",
+                                            "internal/dashboard/assets/updates.js", "mobile/android/build.py",
+                                            "mobile/ios/App.swift", "docs/next-validation.md")} <= names
                   for prefix in prefixes), f"{SOURCE} 缺少源码入口、go.mod 或打包安装脚本")
+        forbidden = {"bin", "dist", "node_modules", ".git", "__pycache__"}
+        for name in names:
+            item = PurePosixPath(name)
+            check(not forbidden.intersection(item.parts) and item.suffix.lower() not in {".db", ".key", ".p12", ".jks", ".pem", ".log"},
+                  f"源码目录含生成物或敏感文件 {name}")
         print("PASS 开发版源码目录")
     return actual, files
 

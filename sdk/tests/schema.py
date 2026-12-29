@@ -24,8 +24,8 @@ public = set("""
 private = {
     "Tunnel": {"username", "password", "ca", "cert", "key", "server_name"},
     "FXPLink": {"key"},
-    "NodeStatus": {"resources"},
-    "State": {"external_database", "disabled_pages", "hidden_pages"},  # Administrator session only.
+    "NodeStatus": {"resources", "gost_wg_grants", "update"},
+    "State": {"external_database", "disabled_pages", "hidden_pages", "update_available"},  # Administrator session only.
 }
 routes = {
     "GET /state": "state",
@@ -103,7 +103,7 @@ def check_models():
         assert schemas["State"]["properties"][key]["const"] == ""
     assert schemas["GroupPath"]["properties"].keys() == schemas["Path"]["properties"].keys()
     assert set(schemas["Tunnel"]["properties"]) == {"relay_id", "endpoint", "protocol", "targets", "carrier"}
-    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol"}
+    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol", "v3_transport"}
     assert set(schemas["PublishedEndpoint"]["properties"]) == {"entry", "endpoint"}
     models.sync(schemas)
 
@@ -148,11 +148,32 @@ def check_examples():
     status = dict(id="n", enrolled=False, online=False, last_seen=None, version="", drivers=None,
                   revision=0, error="", interfaces=None, rx_rate=0, tx_rate=0)
     validator("NodeStatus").validate(status)
-    assert not validator("NodeStatus").is_valid(dict(status, resources=None))
+    for key in private["NodeStatus"] | {"primary"}:
+        assert not validator("NodeStatus").is_valid({**status, key: None}), key
+    assert not validator("Node").is_valid(dict(id="edge", address="edge.example.org", primary={}))
     assert not validator("Template").is_valid({
         "id": "tpl", "driver": "native", "protocol": "tcp", "paths": [{"entry": "n"}],
         "allow": ["127.0.0.1"], "wireguard": {"private_key": "hidden"},
     })
+
+
+def check_primary_ips():
+    example = (root / "docs/primary-ip.md").read_text().split("```json", 1)[1].split("```", 1)[0]
+    node = json.loads(example)
+    validator("Node").validate(node)
+    validator("Node").validate(dict(node, primary_ipv4="", primary_ipv6=""))
+    validator("Node").validate(dict(id="edge", address="edge.example.org"))
+    validator("Node").validate(dict(node, primary_ipv4="10.0.0.1", primary_ipv6="fd00::1"))
+    for v6 in ("ff::1", "fe8::1"):  # Short hextets have implicit leading zeroes.
+        validator("Node").validate(dict(node, primary_ipv6=v6))
+    for key, invalid in (
+        ("primary_ipv4", ["2001:db8::4", "edge.example.org", "192.0.2.7:443", "10.0.0.1/24", None,
+                          "0.0.0.0", "127.0.0.1", "169.254.0.10", "224.0.0.1", "255.255.255.255"]),
+        ("primary_ipv6", ["192.0.2.7", "edge.example.org", "2001:db8::4%eth0", "[2001:db8::4]", None,
+                          "::", "::1", "fe80::1", "ff02::1", "::ffff:192.0.2.7", "0:0:0:0:0:FFFF:c000:207"]),
+    ):
+        for value in invalid:
+            assert not validator("Node").is_valid({**node, key: value}), (key, value)
 
 
 def check_targets():
@@ -266,13 +287,71 @@ def check_links():
         assert not validator("Listener").is_valid(dict(linked, fxp=dict(link, key="hidden")))
 
 
+def check_transports():
+    features = set(schemas["NodeStatus"]["properties"]["drivers"]["examples"][0])
+    assert {"fxp-v3-http-v1", "fxp-v3-ws-v1", "gost-wg-tcp-v1"} <= features
+    assert not features & {"plugins-v1", "bbr-write-v1", "bbr-tuning-v1"}
+    template = dict(id="t", driver="fxp-v3", protocol="both", allow=["127.0.0.1"],
+                    paths=[dict(entry="edge", hops=["exit"])])
+    listener = dict(id="l", node_id="edge", driver="fxp-v3", bind="", target="127.0.0.1:443",
+                    port=443, protocol="both", allow=[], meter=False, service_id="svc", role="entry")
+    link = dict(link_id="exit", protocol="both", endpoint="10.0.0.2:23000")
+    for mode in ("tls", "http", "ws"):
+        fxp = dict(template, fxp_v3_transport=mode)
+        for protocol in ("tcp", "both"):
+            validator("Template").validate(dict(fxp, protocol=protocol))
+        assert not validator("Template").is_valid(dict(fxp, protocol="udp"))
+        for driver in ("fxp-v1", "fxp-v2udp", "gost", "native"):
+            assert not validator("Template").is_valid(dict(fxp, driver=driver))
+        linked = dict(listener, fxp=dict(link, v3_transport=mode))
+        if mode == "tls":
+            assert not validator("Listener").is_valid(linked)  # TLS is omitted on the wire.
+        else:
+            validator("Listener").validate(linked)
+            assert not validator("Listener").is_valid(dict(linked, driver="fxp-v1"))
+            assert not validator("Listener").is_valid(dict(linked, protocol="udp"))
+            assert not validator("FXPLink").is_valid(dict(linked["fxp"], protocol="udp"))
+            assert not validator("FXPLink").is_valid(dict(linked["fxp"], key="hidden"))
+    for mode in ("wss", "tcp", "HTTP", "ws ", None):
+        assert not validator("Template").is_valid(dict(template, fxp_v3_transport=mode))
+        assert not validator("FXPLink").is_valid(dict(link, v3_transport=mode))
+
+    policy = dict(strategy="failover", exits=["x", "y"])
+    for carrier in ("tcp", "mux-tcp"):
+        gost = dict(template, driver="gost", carrier=carrier)
+        assert not validator("Template").is_valid(gost)
+        gost["wireguard"] = "wg-site"
+        validator("Template").validate(gost)
+        grouped = dict(gost, entry_group="group", group_path=dict(hops=["exit"]))
+        validator("Template").validate(grouped)
+        for invalid in ({}, {"hops": ["mid", "exit"]}, {"hops": ["exit"], "mapping": "vendor"},
+                        {"hops": ["exit"], "hop_candidates": [[]]}):
+            assert not validator("Template").is_valid(dict(grouped, group_path=invalid))
+            assert not validator("Template").is_valid(dict(gost, paths=[dict(invalid, entry="edge")]))
+        direct = dict(grouped, group_path={}, paths=[{"entry": "edge"}], policy=policy)
+        validator("Template").validate(direct)
+        assert not validator("Template").is_valid(dict(gost, policy=policy))
+        assert not validator("Template").is_valid(dict(direct, group_path={"hops": ["mid"]}))
+        assert not validator("Template").is_valid(dict(direct, policy=dict(strategy="reverse", exits=["x"])))
+        tunnel = dict(relay_id="x", protocol="tcp", carrier=carrier, endpoint="10.0.0.2:23000")
+        l = dict(listener, driver="gost", protocol="tcp", tunnel=tunnel)
+        assert not validator("Listener").is_valid(l)
+        validator("Listener").validate(dict(l, wireguard="wg-site"))
+        other = "tcp" if carrier == "mux-tcp" else "mux-tcp"
+        mixed = dict(l, wireguard="wg-site", strategy="failover", alternatives=[dict(tunnel, carrier=other)])
+        assert not validator("Listener").is_valid(mixed)
+        assert not validator("RelayChain").is_valid([tunnel])
+
+
 if __name__ == "__main__":
     validate(doc)
     check_models()
     check_routes()
     check_examples()
+    check_primary_ips()
     check_targets()
     check_groups()
     check_nic_limits()
     check_links()
+    check_transports()
     print(f"PASS OpenAPI 3.1, {len(public)} Go models, {len(routes)} API key paths, Python/PHP/TypeScript types")

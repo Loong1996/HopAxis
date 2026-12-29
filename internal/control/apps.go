@@ -39,7 +39,7 @@ var appDefinitions = []appDefinition{
 	{"tickets", "工单支持", "客户支持、分类、指派与反馈。", []string{"commerce"}, nil},
 	{"bulletins", "客户公告", "可定时发布、指定账户和查看阅读反馈。", []string{"commerce"}, []string{"bulletins"}},
 	{"bots", "个人机器人", "门户绑定 Telegram、Discord 与本人查询。", []string{"commerce"}, nil},
-	{"assistant", "运维助手", "只读运维查询、授权模型分析和 MCP。", nil, []string{"assistant"}},
+	{"assistant", "运维助手", "运行诊断、人工确认线路变更和只读 MCP。", nil, []string{"assistant"}},
 }
 
 const appKey = "application-center/v1"
@@ -54,8 +54,9 @@ type appSnapshot struct {
 	changed chan struct{}
 }
 type appRegistry struct {
-	gate  sync.RWMutex
-	value atomic.Pointer[appSnapshot]
+	gate   sync.RWMutex
+	market sync.Mutex
+	value  atomic.Pointer[appSnapshot]
 }
 
 func appDefaults(profile string) appConfig {
@@ -192,6 +193,13 @@ func (s *Server) mountApps(core *http.ServeMux) http.Handler {
 	s.appRoutes(core)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if path == "/api/v2/state" || path == "/api/v2/logout" {
+			if s.appEnabled("commerce") {
+				w.Header().Set("X-HopAxis-Portal", "enabled")
+			} else {
+				w.Header().Set("X-HopAxis-Portal", "disabled")
+			}
+		}
 		if strings.HasPrefix(path, "/api/v2/node/") || path == "/api/v2/state" || strings.HasPrefix(path, "/assets/") {
 			core.ServeHTTP(w, r)
 			return
@@ -227,11 +235,30 @@ type appCommand struct {
 	Hidden   []string `json:"hidden"`
 }
 
-func appResponse(c appConfig) any {
+func appResponse(c appConfig) map[string]any {
 	return map[string]any{"revision": c.Revision, "status": c.Status, "hidden": c.Hidden, "apps": appDefinitions}
 }
 func (s *Server) appRoutes(mux *http.ServeMux) {
-	s.adminRoute(mux, "GET /apps", func(r *http.Request) (any, error) { return appResponse(s.apps.value.Load().appConfig), nil })
+	s.adminRoute(mux, "GET /apps", func(r *http.Request) (any, error) {
+		s.apps.gate.RLock()
+		defer s.apps.gate.RUnlock()
+		out := appResponse(s.apps.value.Load().appConfig)
+		v, err := loadMarket(s.db)
+		if err != nil {
+			return nil, err
+		}
+		var enabled []appDefinition
+		for id, m := range v.Modules {
+			if m.Status == "enabled" {
+				enabled = append(enabled, appDefinition{ID: id, Name: m.Package.Name, Description: m.Package.Description})
+			}
+		}
+		if len(enabled) != 0 {
+			slices.SortFunc(enabled, func(a, b appDefinition) int { return strings.Compare(a.ID, b.ID) })
+			out["modules"] = enabled
+		}
+		return out, nil
+	})
 	s.adminRoute(mux, "POST /apps", func(r *http.Request) (any, error) {
 		var cmd appCommand
 		if e := decode(r, &cmd); e != nil {
@@ -304,6 +331,9 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 			if n != 0 {
 				return problem(409, "已有客户账户，请保留用户与套餐应用。仅精简界面时请在菜单偏好中隐藏。")
 			}
+		}
+		if err := marketAppChange(tx, old.appConfig, cfg, cmd.Action == "light"); err != nil {
+			return err
 		}
 		if err := persist.Save(tx, appKey, cfg); err != nil {
 			return err

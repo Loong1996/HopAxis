@@ -26,6 +26,7 @@ type commercePlan struct {
 	Up          int                `json:"up"`
 	Down        int                `json:"down"`
 	Stock       int                `json:"stock"`
+	StockMode   string             `json:"stock_mode,omitempty"`
 	Public      bool               `json:"public"`
 	Limits      spec.ServiceLimits `json:"limits"`
 	Binding     string             `json:"binding,omitempty"`
@@ -157,7 +158,10 @@ func commerceOffer(tx *sql.Tx, p commercePlan) (any, error) {
 	if err := p.validatePeriods(); err != nil {
 		return nil, err
 	}
-	if !commerceText(p.Name, 56) || p.Price < 0 || p.Price > commerceMaxCents || p.Days < 1 || p.Days > 3650 || p.Stock < 0 || p.Stock > 5000 || min(p.Up, p.Down) < 0 || max(p.Up, p.Down) > 1000000 || p.Limits.ExpiresAt != "" {
+	if p.StockMode != "" && p.StockMode != "active" && p.StockMode != "sold" {
+		return nil, problem(422, "请选择按在用订阅或累计售出限制库存")
+	}
+	if !commerceText(p.Name, 56) || p.Price < 0 || p.Price > commerceMaxCents || p.Days < 1 || p.Days > 3650 || p.Stock < 0 || p.Stock > p.maxStock() || min(p.Up, p.Down) < 0 || max(p.Up, p.Down) > 1000000 || p.Limits.ExpiresAt != "" {
 		return nil, problem(422, "请检查套餐名称、价格、天数、库存和限速")
 	}
 	if err := p.Limits.Validate(); err != nil {
@@ -172,6 +176,11 @@ func commerceOffer(tx *sql.Tx, p commercePlan) (any, error) {
 	}
 	p.ID = identity.Random()
 	p.Enabled = true
+	if p.StockMode == "sold" {
+		if e = persist.Save(tx, soldKey(p.ID), soldInventory{}); e != nil {
+			return nil, e
+		}
+	}
 	b, e := json.Marshal(p)
 	if e != nil {
 		return nil, e
@@ -393,15 +402,6 @@ func commerceOrderTx(tx *sql.Tx, user string, p commercePurchase, kind string, q
 		if e != nil || !identity.Matches(binding, plan.Binding) {
 			return nil, problem(409, "套餐对应的线路配置已变更，请联系管理员复核")
 		}
-		if plan.Stock > 0 && oldUntil <= now.Unix() {
-			var total int
-			if err = tx.QueryRow("SELECT count(*) FROM commerce_subscriptions WHERE plan=? AND expires>?", plan.ID, now.Unix()).Scan(&total); err != nil {
-				return nil, err
-			}
-			if total >= plan.Stock {
-				return nil, problem(409, "该套餐库存不足")
-			}
-		}
 	} else if sid == "" || oldUntil == 0 {
 		return nil, problem(409, "没有可停用的订阅")
 	}
@@ -445,6 +445,9 @@ func commerceOrderTx(tx *sql.Tx, user string, p commercePurchase, kind string, q
 		order.Expires = time.Unix(max(now.Unix(), oldUntil), 0).UTC().AddDate(0, 0, order.Term.Days).Unix()
 		if order.Expires > now.AddDate(25, 0, 0).Unix() {
 			return nil, problem(422, "累计期限过长")
+		}
+		if err = plan.reserve(tx, order, oldUntil, now.Unix()); err != nil {
+			return nil, err
 		}
 		limits := plan.Limits
 		limits.ExpiresAt = time.Unix(order.Expires, 0).UTC().Format(time.RFC3339)
@@ -587,6 +590,9 @@ func commerceFinalize(tx *sql.Tx, o commerceOrder) error {
 		return nil
 	default:
 		return errors.New("订单对应的作业状态异常")
+	}
+	if e = settleInventory(tx, o); e != nil {
+		return e
 	}
 	row, e := tx.Exec("UPDATE commerce_orders SET state=? WHERE id=? AND state='pending'", o.State, o.ID)
 	if e != nil {

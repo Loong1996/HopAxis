@@ -82,10 +82,29 @@ func ticketAttach(tx *sql.Tx, c ticketCommand, p *ticketPolicy, m *ticketMeta, o
 	if used+added > 16<<20 || p.Bytes+added > 32<<20 {
 		return problem(413, "附件容量已满，请使用文字回复")
 	}
-	for _, f := range c.Files {
+	for i, f := range c.Files {
 		if !validTicketFile(f) {
 			return problem(422, "文件名或格式不符合要求，请使用 PNG、JPEG、普通 PDF 或 UTF-8 txt/log")
 		}
+		for _, previous := range c.Files[:i] {
+			if strings.EqualFold(previous.Name, f.Name) || bytes.Equal(previous.Data, f.Data) {
+				return problem(422, "本次附件名称或内容重复，请移除重复文件")
+			}
+		}
+		for _, previous := range m.Files {
+			if previous.Size != len(f.Data) || !strings.EqualFold(previous.Name, f.Name) {
+				continue
+			}
+			var data []byte
+			if err := persist.Load(tx, "ticket-file/v1/"+c.ID+"/"+previous.ID, &data); err != nil {
+				return err
+			}
+			if bytes.Equal(data, f.Data) {
+				return problem(422, "此工单已有同名且内容相同的附件，请移除重复文件")
+			}
+		}
+	}
+	for _, f := range c.Files {
 		id := identity.Random()
 		if err := persist.Save(tx, "ticket-file/v1/"+c.ID+"/"+id, f.Data); err != nil {
 			return err

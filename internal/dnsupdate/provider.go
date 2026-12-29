@@ -30,6 +30,10 @@ type Credential struct {
 	Region   string `json:"region"`
 }
 type Rule struct {
+	SameMember     bool     `json:"same_member,omitempty"`
+	ClearMissing   bool     `json:"clear_missing,omitempty"`
+	AllAddresses   bool     `json:"all_addresses,omitempty"`
+	InterfacesOnly bool     `json:"interfaces_only,omitempty"`
 	ID             string   `json:"id"`
 	Profile        string   `json:"profile"`
 	Zone           string   `json:"zone"`
@@ -70,6 +74,8 @@ func (r Rule) Valid() bool {
 	if r.Profile == "" || (len(r.Nodes) == 0) != (r.EntryGroup != "") || len(r.Nodes) > 16 ||
 		!slices.Contains([]string{"A", "AAAA", "A+AAAA"}, r.Family) || !strings.Contains(r.Zone, ".") || len(r.FQDN()) > 253 ||
 		r.MaxAnswers < 0 || r.MaxAnswers > 16 || r.FailSeconds < 0 || r.FailSeconds > 86400 || r.RecoverSeconds < 0 || r.RecoverSeconds > 86400 ||
+		(r.SameMember && (r.Family != "A+AAAA" || r.MaxAnswers > 1 && !r.AllAddresses)) ||
+		(r.ClearMissing && !r.SameMember) || (r.AllAddresses && r.MaxAnswers < 2) ||
 		(r.ServiceID == "" && (r.ManagedSet() || r.Probe != "" || r.EntryGroup != "")) ||
 		(r.ServiceID != "" && r.Probe != "tcp" && r.Probe != "ping") {
 		return false
@@ -133,40 +139,91 @@ func ApplySet(ctx context.Context, c Credential, r Rule, family string, ips []ne
 	case "huaweicloud":
 		p = &huaweicloud.Provider{AccessKeyId: c.Key, SecretAccessKey: c.Secret, RegionId: c.Region}
 	case "webhook":
-		u, e := url.Parse(c.Secret)
-		if e != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
-			return errors.New("仅支持 HTTPS Webhook")
-		}
-		payload := map[string]any{"zone": r.Zone, "name": r.Name, "type": family}
-		if r.ManagedSet() {
-			payload["owner"] = "hopaxis:" + r.ID
-			payload["addresses"] = ips
-		} else {
-			payload["address"] = ip.String()
-		}
-		body, _ := json.Marshal(payload)
-		req, e := http.NewRequestWithContext(ctx, "POST", u.String(), bytes.NewReader(body))
-		if e != nil {
-			return errors.New("Webhook 地址错误")
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if c.Key != "" {
-			req.Header.Set("Authorization", "Bearer "+c.Key)
-		}
-		rsp, e := dnsClient().Do(req)
-		if e != nil {
-			return errors.New("Webhook 连接失败")
-		}
-		rsp.Body.Close()
-		if rsp.StatusCode/100 != 2 {
-			return errors.New("Webhook 拒绝更新")
-		}
-		return nil
+		return sendWebhook(ctx, c, r, family, ips, nil)
 	default:
 		return errors.New("未知 DNS 服务商")
 	}
 	return syncRecord(ctx, p, r, ip)
 }
+
+type clearGuard struct {
+	expected []netip.Addr
+	family   string
+	active   []netip.Addr
+}
+
+// ClearMissing requires both the previously published values and the confirmed
+// replacement family. ApplySet always rejects empty writes, including for dual
+// stack rules. This separate path cannot clear the last usable family.
+func ClearMissing(ctx context.Context, c Credential, r Rule, family string, expected, active []netip.Addr) error {
+	other := "AAAA"
+	if family == "AAAA" {
+		other = "A"
+	}
+	valid := func(ips []netip.Addr, f string) bool {
+		if len(ips) == 0 || len(ips) > 16 {
+			return false
+		}
+		for i, ip := range ips {
+			if !Public(ip, f) || slices.Contains(ips[:i], ip) {
+				return false
+			}
+		}
+		return true
+	}
+	if !r.Valid() || !r.Enabled || !r.ClearMissing || r.ID == "" || c.Secret == "" ||
+		!valid(expected, family) || !valid(active, other) || len(active) > max(1, r.MaxAnswers) {
+		return errors.New("缺少清理授权、原值或已确认的新地址")
+	}
+	guard := &clearGuard{expected: expected, family: other, active: active}
+	switch c.Provider {
+	case "cloudflare":
+		return reconcileCloudflare(ctx, dnsClient(), c, r, family, nil, guard)
+	case "webhook":
+		return sendWebhook(ctx, c, r, family, []netip.Addr{}, guard)
+	default:
+		return errors.New("该供应商不支持缺族清理")
+	}
+}
+
+func sendWebhook(ctx context.Context, c Credential, r Rule, family string, ips []netip.Addr, clear *clearGuard) error {
+	u, e := url.Parse(c.Secret)
+	if e != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
+		return errors.New("仅支持 HTTPS Webhook")
+	}
+	payload := map[string]any{"zone": r.Zone, "name": r.Name, "type": family}
+	if r.ManagedSet() {
+		payload["owner"] = "hopaxis:" + r.ID
+		payload["addresses"] = ips
+		if clear != nil {
+			payload["clear"] = true
+			payload["expected"] = clear.expected
+			payload["require_type"] = clear.family
+			payload["require_addresses"] = clear.active
+		}
+	} else {
+		payload["address"] = ips[0].String()
+	}
+	body, _ := json.Marshal(payload)
+	req, e := http.NewRequestWithContext(ctx, "POST", u.String(), bytes.NewReader(body))
+	if e != nil {
+		return errors.New("Webhook 地址错误")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	rsp, e := dnsClient().Do(req)
+	if e != nil {
+		return errors.New("Webhook 连接失败")
+	}
+	rsp.Body.Close()
+	if rsp.StatusCode/100 != 2 {
+		return errors.New("Webhook 拒绝更新")
+	}
+	return nil
+}
+
 func dnsClient() *http.Client {
 	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

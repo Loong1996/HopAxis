@@ -19,6 +19,10 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		return nil, err
 	}
 	result := map[string]any{"account": account}
+	stock, err := meteredInventory(tx, cur.Catalog, grants)
+	if err != nil {
+		return nil, err
+	}
 	items := []map[string]any{}
 	taken := map[string]bool{}
 	for _, g := range grants {
@@ -35,6 +39,12 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		}
 		slices.SortFunc(rows, func(a, b meteredOrder) int { return strings.Compare(b.Day, a.Day) })
 		item := map[string]any{"id": g.ID, "name": g.Name, "rate": g.Rate, "orders": rows, "entries": len(g.Entries), "state": g.State, "start": g.Start, "end": g.End, "due": g.Due, "stop": g.Stop}
+		if r := stock.byGrant[g.ID]; r != nil {
+			item["inventory"] = map[string]any{"rules": r.byAccount[g.Account], "rule_limit": r.RuleLimit, "remaining": r.Remaining}
+			if account == "" {
+				item["template"] = r.Template
+			}
+		}
 		if account == "" {
 			item["account"] = g.Account
 			item["service"] = g.Service
@@ -58,6 +68,13 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 	result["items"] = items
 	if account == "" {
 		result["revision"] = cur.Revision
+		resources := []*meteredResource{}
+		for _, t := range cur.Catalog.Templates {
+			if r := stock.resources[t.ID]; r != nil {
+				resources = append(resources, r)
+			}
+		}
+		result["resources"] = resources
 		result["accounts"], err = commerceRows(tx, "SELECT id,email,enabled,invite,sponsor,cents,created FROM commerce_accounts ORDER BY rowid DESC")
 		if err != nil {
 			return nil, err

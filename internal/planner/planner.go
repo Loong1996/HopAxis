@@ -124,6 +124,10 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 	if t.WireGuard != "" {
 		policy = identity(policy, "wireguard", t.WireGuard)
 	}
+	if t.FXPV3Transport != "" {
+		// Keep distinct V3 outer connections on separate exits and keys.
+		policy = identity(policy, "fxp-v3", t.FXPV3Transport)
+	}
 	if t.Carrier != "" {
 		// Different wire formats must never share a listening port,
 		// credentials or an aggregate destination grant.
@@ -155,7 +159,13 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 		}
 		b.listeners[id] = l
 		if t.Driver == "gost" && (t.Policy != nil || len(p.Hops) > 0) {
-			route := b.expandRelay(t, p, l, policy)
+			scope := policy
+			if spec.GOSTWireGuardCarrier(t.Carrier) {
+				// The WireGuard peer replaces per-listener Relay credentials.
+				// Never aggregate grants across services or source Nodes.
+				scope = identity(policy, "wireguard-peer", id)
+			}
+			route := b.expandRelay(t, p, l, scope)
 			if p.Mapping != "" {
 				route.Target = s.Target
 				route.Via = []string{dest}
@@ -177,7 +187,7 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 		if downstream != "" {
 			b.next[id] = downstream
 			if spec.FXPDriver(t.Driver) {
-				l.FXP = &spec.FXPLink{LinkID: downstream, Protocol: t.Protocol}
+				l.FXP = &spec.FXPLink{LinkID: downstream, Protocol: t.Protocol, V3Transport: t.FXPV3Transport}
 			}
 		}
 		route := spec.Route{ServiceID: s.ID, Entry: p.Entry, Target: s.Target, ListenerIDs: ids, Via: []string{}}
@@ -214,7 +224,7 @@ func (b *builder) transit(t spec.Template, policy string, n, prev *node, dest, d
 			l.Tunnel = &spec.Tunnel{Protocol: t.Protocol, RelayID: id, Carrier: t.Carrier}
 		}
 		if spec.FXPDriver(t.Driver) {
-			l.FXP = &spec.FXPLink{LinkID: id, Protocol: t.Protocol}
+			l.FXP = &spec.FXPLink{LinkID: id, Protocol: t.Protocol, V3Transport: t.FXPV3Transport}
 			if t.Driver == "fxp-v2udp" {
 				l.Protocol = "udp"
 			}

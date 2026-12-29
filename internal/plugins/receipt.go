@@ -18,6 +18,9 @@ func CheckReceipt(c spec.PluginCommand, r spec.PluginReceipt) error {
 	if c.ID != r.ID || ValidateAction(c.Action, c.Target) != nil || IsWrite(c.Action) && !ValidApproval(c) {
 		return bad
 	}
+	if !validBBRReceipt(c, r) {
+		return bad
+	}
 	if r.Original != nil && (!ValidBBR(*r.Original) || r.Error != "" || c.Action == spec.PluginInfo) || r.Recovery && r.Original == nil {
 		return bad
 	}
@@ -47,7 +50,7 @@ func CheckReceipt(c spec.PluginCommand, r spec.PluginReceipt) error {
 	if c.Target != nil && !slices.Contains(r.Available, c.Target.Algorithm) {
 		return bad
 	}
-	if IsWrite(c.Action) && (*r.Current != *c.Target || r.Recovery || (r.Original != nil) != (c.Action == spec.PluginApply)) {
+	if IsWrite(c.Action) && (*r.Current != BBRRuntime(c.Approval.Expected, *c.Target) || r.Recovery || (r.Original != nil) != (c.Action == spec.PluginApply)) {
 		return bad
 	}
 	return nil

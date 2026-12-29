@@ -41,8 +41,22 @@ func (s *Server) telegramRoutes(mux *http.ServeMux) {
 	if secret == "" {
 		return
 	}
+	drafts := os.Getenv("HOPAXIS_TELEGRAM_ADMIN_ALLOW_DRAFTS") == "1" && !identity.Matches(secret, telegramSecret(tgSecretFile))
 	telegramWebhook(mux, telegramEndpoint, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
-		if sender != admin || !u.valid(admin, time.Now()) {
+		if sender != admin {
+			return "", nil
+		}
+		if question, draft := strings.CutPrefix(u.Message.Text, "/draft "); draft {
+			if !drafts || !s.appEnabled("assistant") {
+				return "", nil
+			}
+			admitted, err := s.telegramClaimUpdate(ctx, u.ID, u.Message.ID, time.Now().UTC())
+			if err != nil || !admitted {
+				return "", err
+			}
+			return s.assistantBotDraft(ctx, "telegram", question), nil
+		}
+		if !u.valid(admin, time.Now()) {
 			return "", nil
 		}
 		admitted, err := s.telegramClaim(ctx, u.ID, time.Now().UTC())
@@ -169,12 +183,19 @@ func (u telegramUpdate) sender(now time.Time) int64 {
 	return 0
 }
 
-type telegramReceipt struct{ ID, At int64 }
+type telegramReceipt struct {
+	ID, At  int64
+	Message int64 `json:",omitempty"`
+}
+
+func (s *Server) telegramClaim(ctx context.Context, id int64, now time.Time) (bool, error) {
+	return s.telegramClaimUpdate(ctx, id, 0, now)
+}
 
 // Count distinct accepted update IDs in a rolling minute, retaining receipts
 // for longer than the validity window. A monotonic high-water mark would drop
 // out-of-order deliveries and newly randomized update IDs after an idle week.
-func (s *Server) telegramClaim(ctx context.Context, id int64, now time.Time) (bool, error) {
+func (s *Server) telegramClaimUpdate(ctx context.Context, id, message int64, now time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -190,7 +211,7 @@ func (s *Server) telegramClaim(ctx context.Context, id int64, now time.Time) (bo
 		if r.At < now.Unix()-180 {
 			continue
 		}
-		if r.ID == id {
+		if r.ID == id || message != 0 && r.Message == message {
 			return false, nil
 		}
 		if r.At > now.Unix()-60 {
@@ -201,7 +222,7 @@ func (s *Server) telegramClaim(ctx context.Context, id int64, now time.Time) (bo
 	if recent >= 6 {
 		return false, nil
 	}
-	if err = persist.Save(tx, telegramCursorKey, append(keep, telegramReceipt{id, now.Unix()})); err != nil {
+	if err = persist.Save(tx, telegramCursorKey, append(keep, telegramReceipt{ID: id, At: now.Unix(), Message: message})); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

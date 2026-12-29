@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Store struct {
@@ -63,6 +64,12 @@ func Open(dir, role, schema string) (*Store, error) {
 	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v BLOB NOT NULL);" + schema); err != nil {
 		store.Close()
 		return nil, err
+	}
+	if role == "controller" && strings.Contains(schema, "commerce_orders") {
+		if err = sqliteOrderIndex(db); err != nil {
+			store.Close()
+			return nil, err
+		}
 	}
 	return store, nil
 }

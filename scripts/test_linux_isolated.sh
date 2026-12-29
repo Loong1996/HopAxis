@@ -24,7 +24,8 @@ mkdir -m 755 "$tmp/tests"
 echo "$image $id $platform"
 go version
 go test -mod=readonly -p 2 -tags hopaxis_isolated -c -o "$tmp/tests/" \
-    ./internal/control ./internal/driver ./internal/node ./internal/planner
+    ./internal/control ./internal/driver ./internal/node ./internal/planner \
+    ./internal/identity ./internal/wgtunnel ./internal/updater
 if [ -n "${HOPAXIS_TEST_BIN:-}" ]; then
     cp "$HOPAXIS_TEST_BIN/realm" "$HOPAXIS_TEST_BIN/gost" "$tmp/tests/"
 fi
@@ -59,6 +60,10 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
             grep -q "^--- PASS: Test$testname " /tmp/result || exit 1
         done
     }
+    run_suite identity PanelCertificateMigration PanelTLSConcurrentRenewal
+    run_suite wgtunnel PrivateDial WireGuardPeerPortIsolation WireGuardPeerValidation WireGuardPrivateFile GOSTWGRequiresExistingPeerPorts
+    run_suite driver WireGuardPrivateRelay WireGuardMultipleEntriesHopsAndExits GOSTWGCarriers \
+        GOSTWGPeerAndStreamRestrictions GOSTWGNeedsExplicitLocalGrant GOSTWGDirectAlternatives
     run_suite control IsolatedLinuxOffline NICLimitRequiresCapabilityAndReportedInterface \
         DispatchQuotaDirection DispatchQuotaWindows DispatchQuotaLifecycle DispatchQuotaFixedPaths \
         DispatchQuotaMeterError QuotaMasksOnlyAuthorizedDynamicExits AppLifecycle
@@ -75,4 +80,27 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
     else
         echo "未指定 HOPAXIS_TEST_BIN，未测试可选的外置 Realm 和 GOST"
     fi
+'
+
+# Recovery fixtures launch short-lived test children from a disposable, size-
+# limited filesystem. Never make the regular data directory executable.
+docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+    --security-opt=no-new-privileges --user 65534:65534 \
+    --tmpfs /recovery:rw,nosuid,nodev,exec,size=112m,mode=1777 \
+    --mount "type=bind,src=$tmp/tests/updater.test,dst=/updater.test,readonly" \
+    --env TMPDIR=/recovery --env GOMAXPROCS=2 --env HOPAXIS_TEST_RECOVERY_TMPFS=1 \
+    --entrypoint /bin/sh "$id" -ec '
+    test "$(id -u)" = 65534
+    test -z "$(ip route show)"
+    set -- NodeRecordBoundaries NodeProgramPermissionsAndPins NodeCandidateFailure NodeReadyPinsAndRetention \
+        NodeStageFromV210 NodeReplacedBase NodeDownloadedChild NodeLowSpace
+    pattern=$(IFS="|"; echo "$*")
+    if ! /updater.test -test.v -test.timeout=90s -test.run="^Test($pattern)$" > /recovery/result 2>&1; then
+        cat /recovery/result
+        exit 1
+    fi
+    cat /recovery/result
+    for testname do
+        grep -q "^--- PASS: Test$testname " /recovery/result || exit 1
+    done
 '

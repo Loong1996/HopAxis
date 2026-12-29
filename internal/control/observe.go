@@ -85,17 +85,20 @@ type probeStep struct {
 }
 type probeSummary struct {
 	probeInput
-	ID       string      `json:"id"`
-	Revision int64       `json:"revision"`
-	Created  time.Time   `json:"created"`
-	Expires  time.Time   `json:"expires"`
-	Steps    []probeStep `json:"steps"`
-	Finished bool        `json:"finished"`
+	Speed    *speedSummary `json:"speed,omitempty"`
+	ID       string        `json:"id"`
+	Revision int64         `json:"revision"`
+	Created  time.Time     `json:"created"`
+	Expires  time.Time     `json:"expires"`
+	Steps    []probeStep   `json:"steps"`
+	Finished bool          `json:"finished"`
 }
 type probeRun struct {
-	Summary     probeSummary
-	Commands    []spec.ProbeCommand
-	Fingerprint string
+	ExitListener string            `json:",omitempty"`
+	Versions     []speedAssignment `json:",omitempty"`
+	Summary      probeSummary
+	Commands     []spec.ProbeCommand
+	Fingerprint  string
 }
 
 func (run *probeRun) settle(reason string) {
@@ -125,6 +128,8 @@ func (run *probeRun) settle(reason string) {
 	run.Summary.Finished = done
 	if done {
 		run.Commands = nil
+		run.Versions = nil
+		run.ExitListener = ""
 	}
 }
 func (run *probeRun) persist(tx *sql.Tx) error {
@@ -166,7 +171,7 @@ func expireProbe(tx *sql.Tx, now time.Time) (probeRun, error) {
 }
 
 func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply) error {
-	reply.Features = append(reply.Features, spec.TraceFeature)
+	reply.Features = append(reply.Features, spec.TraceFeature, spec.SpeedFeature)
 	now := time.Now().UTC()
 	if e := sampleResources(tx, id, r.Status, now); e != nil {
 		return e
@@ -181,11 +186,20 @@ func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *sp
 	if e != nil || len(run.Commands) == 0 {
 		return e
 	}
+	if run.Summary.Speed != nil && run.Summary.Entry == id &&
+		(speedPaused(r.Status, run.Summary.ServiceID) || run.ExitListener != "" && slices.Contains(reply.BlockedRelays, run.ExitListener)) {
+		run.settle("线路或所选出口已暂停，测速已停止")
+		return run.persist(tx)
+	}
 	for i, step := range run.Summary.Steps {
 		if step.Node != id || step.Result.Status == "done" || step.Result.Status == "failed" {
 			continue
 		}
 		cmd := run.Commands[i]
+		if isSpeed(cmd.Kind) && !run.speedDispatch(i, r, reply) {
+			run.settle("节点的配置、授权、在线状态或测速端口已变化，测速已停止")
+			return run.persist(tx)
+		}
 		if cmd.Trace != nil {
 			if err := checkTraceDispatch(tx, run.Summary, cmd, r); err != nil {
 				run.settle("节点授权或已应用配置变化，诊断已停止")
@@ -197,27 +211,35 @@ func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *sp
 			if !validTraceResult(cmd, x) {
 				return problem(400, "路由诊断结果无效")
 			}
-			if x.Status != "done" && x.Status != "failed" && !(cmd.Receive && x.Status == "ready") {
+			if x.Status != "done" && x.Status != "failed" && !(cmd.Receive && x.Status == "ready") && !(cmd.Speed != nil && x.Status == "running") {
 				return problem(400, "测试状态不合法")
 			}
 			if x.Attempts < 0 || x.Attempts > 3 || x.Received < 0 || x.Received > x.Attempts {
 				return problem(400, "探测次数错误")
 			}
-			if (cmd.Receive && cmd.NextPort == 0 && x.Download != nil) || (!cmd.Receive && x.Upload != nil) {
-				return problem(400, "测速方向不合法")
+			if !validSpeedResult(cmd, step.Result, *x) {
+				return problem(400, "测速方向、状态或样本无效")
+			}
+			if x.Status == "failed" && cmd.Speed != nil {
+				if x.Upload == nil {
+					x.Upload = step.Result.Upload
+				}
+				if x.Download == nil {
+					x.Download = step.Result.Download
+				}
 			}
 			run.Summary.Steps[i].Result = *x
 			run.settle("")
 			if e = run.persist(tx); e != nil {
 				return e
 			}
-			if run.Summary.Finished || x.Status != "ready" {
+			if run.Summary.Finished || x.Status == "done" || x.Status == "failed" {
 				return nil
 			}
 		}
 		if !cmd.Receive && run.Commands[0].Receive {
 			for _, st := range run.Summary.Steps {
-				if st.Receiver && st.Result.Status != "ready" && st.Result.Status != "done" {
+				if st.Receiver && st.Result.Status != "ready" && st.Result.Status != "running" && st.Result.Status != "done" {
 					return nil
 				}
 			}
@@ -265,8 +287,22 @@ func (s *Server) observeHistory(r *http.Request) (any, error) {
 func (s *Server) observeTests(r *http.Request) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e := s.db.Update(func(tx *sql.Tx) error { _, e := expireProbe(tx, time.Now().UTC()); return e }); e != nil {
+	var active probeRun
+	if e := s.db.Update(func(tx *sql.Tx) error {
+		var err error
+		active, err = expireProbe(tx, time.Now().UTC())
+		return err
+	}); e != nil {
 		return nil, e
+	}
+	actor, _ := r.Context().Value(principalKey{}).(principal)
+	// Avoid loading 30 historical curves on every live refresh. Fall back
+	// to the full list when the requested measurement has settled.
+	if id := r.URL.Query().Get("live"); id != "" && id == active.Summary.ID && active.Summary.Speed != nil {
+		if actor.staff != nil {
+			active.Summary.Speed.Path = nil
+		}
+		return []probeSummary{active.Summary}, nil
 	}
 	rows, e := list[probeRun](s.db, "SELECT body FROM observe_tasks ORDER BY created DESC LIMIT 30")
 	if e != nil {
@@ -274,8 +310,14 @@ func (s *Server) observeTests(r *http.Request) (any, error) {
 	}
 	out := make([]probeSummary, 0, len(rows))
 	for _, v := range rows {
-		if p, _ := r.Context().Value(principalKey{}).(principal); p.staff != nil && isTrace(v.Summary.Kind) {
-			continue
+		if actor.staff != nil {
+			if isTrace(v.Summary.Kind) {
+				continue
+			}
+			if v.Summary.Speed != nil {
+				// Internal addresses and dedicated ports stay admin-only.
+				v.Summary.Speed.Path = nil
+			}
 		}
 		out = append(out, v.Summary)
 	}
@@ -284,13 +326,15 @@ func (s *Server) observeTests(r *http.Request) (any, error) {
 func (s *Server) observeStart(r *http.Request) (any, error) {
 	var req struct {
 		probeInput
-		Grant string `json:"grant"`
+		speedInput
+		Revision *int64 `json:"revision,omitempty"`
+		Grant    string `json:"grant"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
 	in := req.probeInput
-	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") {
+	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") || (!isSpeed(in.Kind) && (req.speedInput != (speedInput{}) || req.Revision != nil)) {
 		return nil, problem(400, "不支持额外的测试参数")
 	}
 	var run probeRun
@@ -323,13 +367,25 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		if count > 0 {
 			return problem(429, "请在上次测试发起 10 秒后再试")
 		}
+		if isSpeed(in.Kind) && ((req.Revision != nil && cur.Revision != *req.Revision) || req.Revision == nil && req.speedInput != (speedInput{})) {
+			return problem(409, "请刷新后确认当前配置版本与测速路径")
+		}
 		if isTrace(in.Kind) {
 			run, e = startTrace(tx, cur, in, req.Grant, now)
 		} else {
-			run, e = makeRun(tx, cur, in, now)
+			run, e = makeConfiguredRun(tx, cur, in, now, req.speedInput)
 		}
 		if e != nil {
 			return e
+		}
+		if run.Summary.Speed != nil && run.Summary.Speed.Exit != "" {
+			excluded, err := s.excludedNodes(tx, now)
+			if err != nil {
+				return err
+			}
+			if excluded[run.Summary.Speed.Exit] {
+				return problem(409, "所选出口已因调度配额暂停，请选择可用出口")
+			}
 		}
 		if _, e = tx.Exec("DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY created DESC LIMIT -1 OFFSET 299)", now.AddDate(0, 0, -7).Unix()); e != nil {
 			return e
@@ -337,14 +393,20 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		if e = run.persist(tx); e != nil {
 			return e
 		}
-		return audit(tx, "admin", "observe", in.Kind+" "+in.ServiceID+"/"+in.Entry)
+		detail := in.Kind + " " + in.ServiceID + "/" + in.Entry
+		if speed := run.Summary.Speed; speed != nil {
+			detail += fmt.Sprintf(" hop=%d relay_path=%d exit=%s %.1f Mbit/s %d B", in.Hop, speed.RelayPath, speed.Exit, speed.Mbps, speed.Bytes)
+		}
+		return audit(tx, "admin", "observe", detail)
 	})
 	return run.Summary, err
 }
 
 func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, error) {
-	chain := in.Kind == "tcp-chain-rate" || in.Kind == "udp-chain-rate"
-	speed := chain || in.Kind == "tcp-rate" || in.Kind == "udp-rate"
+	return makeConfiguredRun(tx, cur, in, now, speedInput{})
+}
+func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, options speedInput) (probeRun, error) {
+	speed := isSpeed(in.Kind)
 	if !speed && in.Kind != "ping" && in.Kind != "tcp" {
 		return probeRun{}, problem(400, "请选择已支持的测试类型")
 	}
@@ -353,7 +415,7 @@ func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, 
 		return probeRun{}, problem(404, "只能测试已启用的线路及其入口")
 	}
 	route := cur.Plan.Routes[routeIndex]
-	if len(route.ListenerIDs) == 0 || (chain && in.Hop != 0) || in.Hop < 0 || in.Hop >= len(route.ListenerIDs) || (speed && in.Hop+1 >= len(route.ListenerIDs)) {
+	if len(route.ListenerIDs) == 0 || in.Hop < 0 || in.Hop >= len(route.ListenerIDs) || (speed && in.Hop+1 >= len(route.ListenerIDs)) {
 		return probeRun{}, problem(400, "测速仅允许线路中相邻的自管节点")
 	}
 	ids := map[string]spec.Listener{}
@@ -372,6 +434,12 @@ func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, 
 		}
 	}
 	run := probeRun{Summary: probeSummary{probeInput: in, ID: identity.Random(), Revision: cur.Revision, Created: now, Expires: now.Add(30 * time.Second)}}
+	if speed {
+		if e := run.configureSpeed(tx, cur, route, ids, options); e != nil {
+			return probeRun{}, e
+		}
+		return run, nil
+	}
 	add := func(l spec.Listener, target string, c spec.ProbeCommand) error {
 		st, e := status(tx, l.NodeID)
 		if e != nil {
@@ -379,9 +447,6 @@ func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, 
 		}
 		if !st.Online || st.Diverged || st.Error != "" || st.Resources == nil {
 			return problem(409, fmt.Sprintf("节点 %s 未连接、版本不符或尚未上报监控能力", l.NodeID))
-		}
-		if chain && !st.Resources.Chain {
-			return problem(409, "请先升级所有参与节点以支持整链测速")
 		}
 		if st.Limits != nil {
 			for _, u := range st.Limits.Entries {
@@ -398,67 +463,15 @@ func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, 
 		run.Commands = append(run.Commands, c)
 		return nil
 	}
-	if speed {
-		begin, end := in.Hop, in.Hop+1
-		if chain {
-			begin, end = 0, len(route.ListenerIDs)-1
+	run.Fingerprint = routeFingerprint(route, ids)
+	for i, id := range route.ListenerIDs {
+		l := ids[id]
+		target := route.Target
+		if i < len(route.Via) {
+			target = route.Via[i]
 		}
-		if len(route.Via) < end {
-			return probeRun{}, problem(409, "缺少自管节点连接地址")
-		}
-		// Each intermediate node receives a separate upstream key and downstream
-		// key, and can only relay to the exact next endpoint in its local plan.
-		var downstream spec.ProbeCommand
-		for i := end; i > begin; i-- {
-			src, dst := ids[route.ListenerIDs[i-1]], ids[route.ListenerIDs[i]]
-			st, e := status(tx, dst.NodeID)
-			if e != nil {
-				return probeRun{}, e
-			}
-			if st.Resources == nil || st.Resources.ProbePort < 1024 || st.Resources.ProbePort > 65535 {
-				return probeRun{}, problem(409, "请先在接收和中转节点设置专用高位测速端口 HOPAXIS_OBSERVE_PORT")
-			}
-			port := st.Resources.ProbePort
-			for _, l := range cur.Plan.Listeners {
-				if l.NodeID == dst.NodeID && l.Port == port {
-					return probeRun{}, problem(409, "测速端口与业务监听冲突，请配置独立端口")
-				}
-			}
-			n, _ := getNode(cur.Catalog, src.NodeID)
-			ip := n.EgressIP
-			if ip == "" {
-				ip = n.Address
-			}
-			peer, err := netip.ParseAddr(ip)
-			if err != nil {
-				return probeRun{}, problem(409, "请为发送节点填写实际出口 IP")
-			}
-			secret := identity.Random() + identity.Random()
-			cmd := spec.ProbeCommand{Receive: true, Peer: peer.String(), Secret: secret, Port: port}
-			if i < end {
-				cmd.NextPort = downstream.Port
-				cmd.NextSecret = downstream.Secret
-				cmd.Endpoint = downstream.Endpoint
-			}
-			if e = add(dst, src.NodeID, cmd); e != nil {
-				return probeRun{}, e
-			}
-			downstream = spec.ProbeCommand{Endpoint: route.Via[i-1], Secret: secret, Port: port}
-		}
-		if err := add(ids[route.ListenerIDs[begin]], ids[route.ListenerIDs[begin+1]].NodeID, downstream); err != nil {
-			return probeRun{}, err
-		}
-	} else {
-		run.Fingerprint = routeFingerprint(route, ids)
-		for i, id := range route.ListenerIDs {
-			l := ids[id]
-			target := route.Target
-			if i < len(route.Via) {
-				target = route.Via[i]
-			}
-			if e := add(l, target, spec.ProbeCommand{Endpoint: target}); e != nil {
-				return probeRun{}, e
-			}
+		if e := add(l, target, spec.ProbeCommand{Endpoint: target}); e != nil {
+			return probeRun{}, e
 		}
 	}
 	return run, nil

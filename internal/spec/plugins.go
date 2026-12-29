@@ -3,26 +3,44 @@ package spec
 import "time"
 
 const (
-	PluginFeature  = "plugins-v1"
-	PluginInfo     = "node.info"
-	PluginInspect  = "bbr.inspect"
-	PluginPlan     = "bbr.plan"
-	PluginApply    = "bbr.apply"
-	PluginRestore  = "bbr.restore"
-	PluginBBRWrite = "bbr-write-v1"
+	PluginFeature    = "plugins-v1"
+	PluginInfo       = "node.info"
+	PluginInspect    = "bbr.inspect"
+	PluginPlan       = "bbr.plan"
+	PluginApply      = "bbr.apply"
+	PluginRestore    = "bbr.restore"
+	PluginBBRWrite   = "bbr-write-v1"
+	PluginBBRFeature = "bbr-tuning-v1"
 )
 
 // The wire format has no extension payload, executable, path or URL.
 type BBRParameters struct {
 	Algorithm string `json:"algorithm"`
 	Qdisc     string `json:"qdisc"`
+	// Empty strings leave optional parameters untouched. "0" is explicit.
+	TCPRmem       string `json:"tcp_rmem,omitempty"`
+	TCPWmem       string `json:"tcp_wmem,omitempty"`
+	TCPMTUProbing string `json:"tcp_mtu_probing,omitempty"`
+	TCPFastOpen   string `json:"tcp_fastopen,omitempty"`
+	// On a restore target, Persist means undo the owned startup file.
+	Persist bool `json:"persist,omitempty"`
+}
+
+// BBRStatus contains only the validated settings of a file owned by this
+// node. Other sysctl files, paths and their contents stay local.
+type BBRStatus struct {
+	State      string         `json:"state"`
+	ConfigHash string         `json:"config_hash,omitempty"`
+	Stored     *BBRParameters `json:"stored,omitempty"`
+	Conflicts  []string       `json:"conflicts,omitempty"`
 }
 
 // Only the controller sets this after consuming a session-bound confirmation.
 type BBRApproval struct {
-	Expected  BBRParameters `json:"expected"`
-	Digest    string        `json:"digest"`
-	Confirmed bool          `json:"confirmed"`
+	Expected   BBRParameters `json:"expected"`
+	Digest     string        `json:"digest"`
+	Confirmed  bool          `json:"confirmed"`
+	ConfigHash string        `json:"config_hash,omitempty"`
 }
 
 type PluginCommand struct {
@@ -33,6 +51,7 @@ type PluginCommand struct {
 	Expires       time.Time      `json:"expires"`
 	Approval      *BBRApproval   `json:"approval,omitempty"`
 	IncludeBackup bool           `json:"include_backup,omitempty"`
+	BBRProbe      bool           `json:"bbr_probe,omitempty"`
 }
 
 type PluginReceipt struct {
@@ -43,6 +62,7 @@ type PluginReceipt struct {
 	Available []string       `json:"available,omitempty"`
 	Original  *BBRParameters `json:"original,omitempty"`
 	Recovery  bool           `json:"recovery,omitempty"`
+	BBR       *BBRStatus     `json:"bbr,omitempty"`
 	Error     string         `json:"error,omitempty"`
 }
 

@@ -1,21 +1,38 @@
-import { $, $$, size, html, button, notice, status, input, select, stamp, details } from './ui.js'
+import { $, $$, size, html, button, notice, status, input, select, stamp, details, makeID, icon } from './ui.js'
 import { request } from './state.js'
+import { t } from './i18n.js'
 import { open, close, notify, ask } from './sheet.js'
 
 const categories={general:'一般咨询',service:'线路故障',billing:'订单与计费',account:'账户安全'}
 const priorities={normal:'普通',high:'紧急',low:'低'}
 const states={open:'待回复',answered:'已回复',closed:'已关闭'}
-const desks=new WeakMap()
+const desks=new WeakMap(),sessions=new WeakMap()
 const when=at=>stamp(at*1000)
 const scope=()=>desks.get($('#ticket-desk'))
+const live=s=>s.box.isConnected&&scope()===s
 const service=(s,id)=>s.data.plans.find(p=>p.id===id)?.body.name||'历史套餐'
 const field=(label,name,values,value)=>select(label,name,Object.entries(values),value)
-const text=html`<label class="field">内容<textarea name="text" maxlength="4000" required rows="5"></textarea></label>
- ${notice('请勿粘贴支付密钥、密码或令牌。')}`
 const options=t=>html`<div class="fields">${field('分类','category',categories,t?.category)}${field('优先级','priority',priorities,t?.priority)}</div>`
-const upload=enabled=>enabled&&html`<label class="field">附件（可选）
- <input type="file" name="file" multiple accept=".txt,.log,.png,.jpg,.jpeg,.pdf"><small>PNG、JPEG、普通 PDF 或 UTF-8 txt/log。图片最多 419 万像素。每个最多 2 MiB，每次最多 3 个、共 4 MiB，每张工单最多 6 个、共 8 MiB。请先移除凭据。</small></label>`
+const mismatch=()=>Object.assign(new Error('登录状态已变更，请重新登录。'),{status:401})
 
+// A transient state-read failure replaces #portal-content, and a background
+// console refresh replaces #commerce. Keep drafts in the current shell only.
+function workspace(box,admin,account){
+ const host=box.closest(admin?'#shell':'#portal')||box
+ let state=sessions.get(host)
+ if(!state||state.account!==account){
+  state?.observer.disconnect()
+  state={account,drafts:new Map(),filters:{},page:1}
+  sessions.set(host,state)
+  state.observer=new MutationObserver(()=>{
+   if(host.firstElementChild&&!$('#login,#portal-login',host))return
+   sessions.delete(host)
+   state.observer.disconnect()
+  })
+  state.observer.observe(host,{childList:true})
+ }
+ return state
+}
 export function ticketDesk(){
  return html`<div id="ticket-desk"><p role="status">正在读取工单…</p></div>`
 }
@@ -24,21 +41,45 @@ export async function mountTickets(data,refresh,admin=false){
  if(!box||!data.ticket_tools)return
  const account=admin?'':data.accounts[0].id
  const path=admin?'/commerce/tickets':'/portal/tickets'
- const result=await request(path+(admin?'':'?account='+encodeURIComponent(account)))
- if(!box.isConnected)return
- const s={box,data,admin,refresh,account,path,...result}
+ const state=workspace(box,admin,account)
+ const s={box,data,admin,refresh,account,path,state}
  desks.set(box,s)
+ // The basic portal action refreshes the customer snapshot directly.
+ if(state.creating){
+  const {subject,previous}=state.creating
+  state.recent=data.tickets.find(t=>t.subject===subject&&!previous.has(t.id))?.id
+  state.creating=null
+  state.drafts.delete('')
+ }
+ const {filters,page}=state
+ try{
+  await load(s,filters,page,state.recent)
+ }catch(e){
+  if(!live(s))return
+  if(!admin)throw e // The portal supplies its own retry and session handling.
+  if(e.status===401)return window.dispatchEvent(new Event('session-expired'))
+  box.innerHTML=html`<p role="alert" class="error">${e.message}</p>${button('ticket-reload','重试','refresh','small')}`
+ }
+}
+async function readList(s,filters,page){
+ const result=await request(s.path+'?'+new URLSearchParams({...filters,account:s.account,page}))
+ if(!s.admin&&(result.account!==s.account||result.items.some(t=>t.account!==s.account)))throw mismatch()
+ return result
+}
+function controls(s,filters){
+ const {box,admin}=s
  box.innerHTML=html`<div class="between"><h3>工单</h3>
   ${admin?html`<div class="actions">${button('ticket-library','管理快捷回复','edit','small')}${button('ticket-policy',s.attachments?'关闭附件':'开启附件','settings','small')}</div>`:
-   button('biz-new-ticket','提交工单','add','small primary')}</div>
-  <div class="ticket-filters">
-   ${input(admin?'主题、编号或邮箱':'主题或编号','q','',html`type="search" maxlength="100"`)}
-   ${field('状态','state',{'':'全部',unread:'未读',...states})}
-   ${field('分类','category',{'':'全部',...categories})}
-   ${field('优先级','priority',{'':'全部',...priorities})}
-   ${admin&&select('负责人','assignee',[['','全部'],['-','未指派'],...s.staff.map(name=>[name,name])])}
+   html`<div class="actions"><small data-draft=""></small>${button('biz-new-ticket','提交工单','add','small primary')}</div>`}</div>
+  <div class="ticket-filters" role="search" aria-label="工单">
+   ${input(admin?'主题、编号或邮箱':'主题或编号','q',filters.q,html`type="search" autocomplete="off" maxlength="100"`)}
+   ${field('状态','state',{'':'全部',unread:'未读',...states},filters.state)}
+   ${field('分类','category',{'':'全部',...categories},filters.category)}
+   ${field('优先级','priority',{'':'全部',...priorities},filters.priority)}
+   ${admin&&select('负责人','assignee',[['','全部'],['-','未指派'],...s.staff.map(name=>[name,name])],filters.assignee)}
    ${select('每页','limit',[['5','5 张'],['10','10 张'],['20','20 张']],String(s.limit))}
    ${button('ticket-search','搜索','search','small')}
+   ${button('ticket-reset','清除筛选','close','plain small')}
   </div><div class="ticket-results"></div>`
  box.onchange=e=>{
   if(e.target.matches('.ticket-filters select'))search(s,1)
@@ -46,62 +87,217 @@ export async function mountTickets(data,refresh,admin=false){
  box.onkeydown=e=>{
   if(e.target.name==='q'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();search(s,1)}
  }
- render(s)
 }
-async function search(s,page){
- const params=new URLSearchParams({account:s.account,page})
- for(const el of $$('.ticket-filters [name]',s.box))params.set(el.name,el.value)
+function reset(s,q){
+ for(const field of $$('.ticket-filters [name]',s.box)){
+  if(field.name!=='limit')field.value=field.name==='q'?q:''
+ }
+ return search(s,1)
+}
+function search(s,page){
+ const filters=Object.fromEntries($$('.ticket-filters [name]',s.box).map(el=>[el.name,el.value]))
+ return load(s,filters,page)
+}
+async function load(s,filters,page,recent){
  const token={}
  s.query=token
+ const current=()=>live(s)&&s.query===token
  const results=$('.ticket-results',s.box)
- results.textContent='正在查询…'
+ if(results)results.textContent='正在查询…'
  try{
-  const data=await request(s.path+'?'+params)
-  if(!s.box.isConnected||token!==s.query)return
-  Object.assign(s,data)
+  let data=await readList(s,filters,page)
+  if(!current())return
+  if(!data.items.length&&page>1)data=await readList(s,filters,1)
+  if(!current())return
+  // A write can move a ticket out of the active page (e.g. unread).
+  // Locate it separately without changing the filters or batch selection.
+  let pinned
+  if(recent&&!data.items.some(t=>t.id===recent)){
+   const match=await readList(s,{q:recent},1)
+   if(!current())return
+   pinned=match.items.find(t=>t.id===recent)
+  }
+  Object.assign(s,data,{pinned})
+  Object.assign(s.state,{filters,page:s.page,recent:null})
+  if(!results)controls(s,filters)
+  else if(s.admin)$('[data-do=ticket-policy]',s.box).innerHTML=html`${icon('settings')}${s.attachments?'关闭附件':'开启附件'}`
   render(s)
- }catch(e){if(token===s.query)results.textContent=e.message}
+  if(recent){
+   const target=$$('[data-do=biz-ticket]',s.box).find(el=>el.dataset.id===recent)
+   target?.focus({preventScroll:true})
+   target?.scrollIntoView({block:'nearest'})
+  }
+ }catch(e){
+  if(!current())return
+  if(!results)throw e
+  if(e.status===401)return window.dispatchEvent(new Event('session-expired'))
+  s.retry=()=>load(s,filters,page,recent)
+  results.innerHTML=html`<p class="error" role="alert">${e.message}</p>${button('ticket-retry','重试','refresh','small')}`
+ }
 }
+function markDrafts(s){
+ for(const el of $$('[data-draft]',s.box)){
+  const message=s.state.drafts.has(el.dataset.draft)?'有未发送草稿':''
+  if(el.textContent!==message)el.textContent=message
+ }
+}
+const summary=s=>'第 '+s.page+' 页 · 本页 '+s.items.length+' 张 · '+s.items.filter(t=>t.unread).length+' 张未读'
+const rowInfo=(s,t)=>html`<strong translate="no" dir="auto">${t.subject}</strong>
+  ${t.unread&&status('未读','warn')} ${status(states[t.state],t.state==='closed'?'muted':'ok')}
+  <small data-draft="${t.id}"></small>
+  <p translate="no">${[categories[t.category],priorities[t.priority],t.plan&&service(s,t.plan),t.rating&&t.rating+' / 5',when(t.updated)].filter(Boolean).join(' · ')}</p>
+  ${s.admin&&html`<small translate="no">${t.email} · ${t.assignee||'未指派'}</small>`}`
 function render(s){
  const list=s.items
+ const row=(t,pinned=false)=>html`<div class="biz-row"><div>
+   ${!pinned&&s.admin&&t.state!=='closed'&&html`<label class="check"><input name="selected" type="checkbox" value="${t.id}" aria-label="选择 ${t.subject}"><span>选择</span></label>`}
+   <div data-ticket-info>${rowInfo(s,t)}</div>
+   </div><div class="actions">${button('biz-ticket','查看','next','small',t.id)}
+    ${t.state!=='closed'&&button('ticket-quick','回复','edit','small',t.id)}</div></div>`
  $('.ticket-results',s.box).innerHTML=html`<div class="between">
-  <small role="status">第 ${s.page} 页 · 本页 ${list.length} 张 · ${list.filter(t=>t.unread).length} 张未读</small>
+  <small role="status">${summary(s)}</small>
   <div class="actions">
    ${s.admin&&list.some(t=>t.state!=='closed')&&button('ticket-bulk','批量关闭','','small')}
    ${s.page>1&&button('ticket-page','上一页','back','small',s.page-1)}
    ${s.has_more&&button('ticket-page','下一页','next','small',s.page+1)}
   </div></div>
-  ${list.map(t=>html`<div class="biz-row"><div>
-   ${s.admin&&t.state!=='closed'&&html`<label class="check"><input name="selected" type="checkbox" value="${t.id}" aria-label="选择 ${t.subject}"><span>选择</span></label>`}
-   <strong translate="no">${t.subject}</strong> ${t.unread&&status('未读','warn')} ${status(states[t.state],t.state==='closed'?'muted':'ok')}
-   <p translate="no">${[categories[t.category],priorities[t.priority],t.plan&&service(s,t.plan),t.rating&&t.rating+' / 5',when(t.updated)].filter(Boolean).join(' · ')}</p>
-   ${s.admin&&html`<small translate="no">${t.email} · ${t.assignee||'未指派'}</small>`}
-   </div>${button('biz-ticket','查看','next','small',t.id)}</div>`)}
+  ${s.pinned&&html`<aside>${notice('刚处理的工单不在当前页，单独显示在这里。')}${row(s.pinned,true)}</aside>`}
+  ${list.map(t=>row(t))}
   ${!list.length&&html`<div class="biz-empty">暂无匹配的工单。</div>`}`
+ markDrafts(s)
 }
-async function attach(form){
- const files=form.getAll('file').filter(f=>f.name)
- if(files.length>3||files.reduce((n,f)=>n+f.size,0)>4*1024*1024)throw new Error('一次最多 3 个文件，合计最多 4 MiB。')
+const composers=new WeakMap()
+function editorFields(enabled){
+ return html`<label class="field">内容<textarea name="text" maxlength="4000" required rows="5"></textarea></label>
+  <div class="between"><small data-progress></small>${button('ticket-discard','放弃草稿','trash','plain small')}</div>
+  <small>文字草稿暂存于当前页面，重新加载或退出后清除。附件需重新选择。请勿粘贴支付密钥、密码或令牌。</small>
+  ${enabled&&html`<label class="field">附件（可选）
+   <input type="file" name="file" multiple accept=".txt,.log,.png,.jpg,.jpeg,.pdf">
+   <small>PNG、JPEG、普通 PDF 或 UTF-8 txt/log。图片最多 419 万像素。每个最多 2 MiB，每次最多 3 个、共 4 MiB，每张工单最多 6 个、共 8 MiB。请先移除凭据。</small></label>`}
+  <div data-files aria-live="polite" hidden></div><div data-retry hidden></div>`
+}
+function bindComposer(s,id){
+ const form=$('#sheet form'),fields=form.elements
+ const drafts=s.state.drafts,draft=drafts.get(id)||{}
+ const files=[] // Only the live form holds File objects, never the workspace.
+ for(const name of ['subject','text','category','priority','plan']){
+  if(fields[name]&&draft[name]!=null)fields[name].value=draft[name]
+ }
+ const update=()=>{
+  draft.text=fields.text.value
+  if(!id)Object.assign(draft,{subject:fields.subject.value,category:fields.category.value,priority:fields.priority.value,plan:fields.plan?.value||''})
+  const dirty=draft.text||draft.subject||draft.plan||draft.attachments||draft.pending||
+   !id&&(draft.category!=='general'||draft.priority!=='normal')
+  if(dirty)drafts.set(id,draft)
+  else drafts.delete(id)
+  $('[data-progress]',form).textContent=(dirty?'未发送 · ':'')+draft.text.length+' / 4000'
+  markDrafts(s)
+ }
+ const showFiles=()=>{
+  $('[data-files]',form).hidden=!draft.attachments
+  $('[data-files]',form).innerHTML=html`${files.length>0&&html`<small>已选 ${files.length} 个 · ${size(files.reduce((n,f)=>n+f.size,0))}</small>
+   ${files.map((f,i)=>html`<div class="biz-row"><div translate="no">${f.name} · ${size(f.size)}</div>${button('ticket-remove-file','移除','close','small',i)}</div>`)}`}
+   ${!files.length&&draft.attachments&&html`${notice('草稿没有保存附件。请重新选择，或确认不带附件发送。','warn')}${button('ticket-remove-file','不带附件','','small')}`}`
+ }
+ const retry=()=>{
+  $('[data-retry]',form).hidden=!draft.pending
+  $('[data-retry]',form).innerHTML=draft.pending?.legacy?html`${notice('上次提交结果未知。请先核对列表，避免重复提交。','warn')}
+    ${button('ticket-check','按主题核对','search','small')}
+    <label class="check"><input type="checkbox" required>已确认未提交成功，允许重试</label>`:
+    draft.pending?notice('上次发送结果未知。保持原内容重试可避免重复提交。','warn'):''
+ }
+ form.addEventListener('input',e=>{if(e.target.name&&e.target.name!=='file')update()})
+ form.addEventListener('change',e=>{
+  if(e.target!==fields.file)return
+  for(const file of fields.file.files)files.push(file)
+  fields.file.value=''
+  draft.attachments=!!files.length
+  showFiles()
+  update()
+ })
+ composers.set(form,{s,id,draft,files,retry,update,remove(index){
+  if(index!=='')files.splice(Number(index),1)
+  draft.attachments=!!files.length
+  showFiles()
+  update()
+ }})
+ showFiles()
+ retry()
+ update()
+}
+async function attach(files){
+ if(files.length>3||files.reduce((n,f)=>n+f.size,0)>4*1024*1024)throw new Error(t('一次最多 3 个文件，合计最多 4 MiB。'))
  const uploads=[]
  for(const file of files){
-  if(!file.size||file.size>2*1024*1024||!/^([^.]+)\.(txt|log|png|jpe?g|pdf)$/i.test(file.name))throw new Error('请检查文件名、类型和大小。')
+  if(!file.size||file.size>2*1024*1024||!/^([^.]+)\.(txt|log|png|jpe?g|pdf)$/i.test(file.name))throw new Error(t('请检查文件名、类型和大小。'))
   const bytes=new Uint8Array(await file.arrayBuffer())
   let value=''
   for(let i=0;i<bytes.length;i+=8192)value+=String.fromCharCode(...bytes.subarray(i,i+8192))
-  uploads.push({name:file.name,data:btoa(value)})
+  const data=btoa(value)
+  if(uploads.some(f=>f.name.toLowerCase()===file.name.toLowerCase()||f.data===data))throw new Error(t('本次附件名称或内容重复，请移除重复文件。'))
+  uploads.push({name:file.name,data})
  }
  return uploads
 }
 async function call(s,command){
- if(!s?.box.isConnected)throw new Error('工单页面已更新，请重新打开。')
- return request(s.path,{...command,account:s.account})
+ if(!live(s))return
+ try{return await request(s.path,{...command,account:s.account})}
+ catch(e){if(live(s))throw e}
 }
 async function save(s,command,message){
- await call(s,command)
- if(!s.box.isConnected)return
+ const result=await call(s,command)
+ if(!live(s))return
+ if(command.action==='reply'||command.action==='create')s.state.drafts.delete(command.id||'')
+ s.state.recent=result?.id
  close()
  notify(message)
- await s.refresh()
+ try{await s.refresh()}
+ catch(e){
+  if(!live(s))return
+  if(e.status===401)throw e
+  s.box.innerHTML=html`<p class="error" role="alert">${message}，列表刷新失败。${e.message}</p>${button('ticket-reload','重试','refresh','small')}`
+ }
+}
+async function submitMessage(form,send){
+ const {s,id,draft,files,retry,update}=composers.get(form)
+ if(!live(s))return
+ update()
+ if(draft.attachments&&!files.length)throw new Error(t('请重新选择附件，或确认不带附件发送。'))
+ const inputs=$$('input,select,textarea',form)
+ for(const input of inputs)input.disabled=true
+ try{
+  const uploads=await attach(files)
+  if(!live(s)||!form.isConnected)return
+  const {subject,text,category,priority,plan}=draft
+  // Retain the basic portal action for legacy text-only creates. It lacks
+  // receipts, so an ambiguous result requires checking the list first.
+  const basic=!id&&!uploads.length&&!plan&&category==='general'&&priority==='normal'&&!draft.pending?.key
+  const pending=basic?{legacy:true,subject}:{key:draft.pending?.key||makeID('ticket-'),version:draft.pending?.version||s.current?.version}
+  try{
+   if(basic){
+    s.state.creating={subject,previous:new Set(s.data.tickets.map(t=>t.id))}
+    await send({action:'create',subject,text,account:s.account},'工单已提交')
+   }else{
+    const command=id?{action:'reply',id,version:pending.version}:{action:'create',subject,category,priority,plan}
+    await save(s,{...command,key:pending.key,text,files:uploads},id?'回复已发送':'工单已提交')
+   }
+  }catch(e){
+   if(!live(s))return
+   s.state.creating=null
+   if(!form.isConnected)throw e
+   if(!e.status||e.status>=500){
+    draft.pending=pending
+    retry()
+   }else if(e.status===409&&id&&draft.pending){
+    // Keep the key to guard against a duplicate, but allow a newly opened
+    // version to be used if the original request never reached the server.
+    delete draft.pending.version
+   }
+   throw e
+  }
+ }finally{
+  for(const input of inputs)input.disabled=false
+ }
 }
 export function newTicket(send){
  const s=scope(),a=s.data.accounts[0]
@@ -109,44 +305,107 @@ export function newTicket(send){
  open({title:'提交工单',apply:'提交',body:html`${details([['账户',a.email]])}
   ${input('主题','subject','',html`required maxlength="100"`)}
   ${options()}${plans.length>0&&select('关联订阅','plan',[['','不关联'],...plans])}
-  ${text}${upload(s.attachments)}`,confirm:async form=>{
-   const files=await attach(form)
-   if(!s.box.isConnected)return
-   const payload={action:'create',subject:form.get('subject'),text:form.get('text')}
-   const category=form.get('category'),priority=form.get('priority'),plan=form.get('plan')||''
-   if(!files.length&&!plan&&category==='general'&&priority==='normal')return send({...payload,account:a.id},'工单已提交')
-   return save(s,{...payload,plan,category,priority,files},'工单已提交')
-  }})
+  ${editorFields(s.attachments)}`,confirm:(_,form)=>submitMessage(form,send)})
+ bindComposer(s,'')
 }
-export async function openTicket(id){
- const s=scope(),item=s.items.find(t=>t.id===id)
- const result=await call(s,{action:'open',id})
- if(!s.box.isConnected)return
- // Use the same snapshot as the version, even if assignment changed after listing.
+function jump(target){
+ const el=$('#sheet '+target)
+ if(!el)return
+ el.focus({preventScroll:true})
+ el.scrollIntoView({block:el.matches('textarea')?'center':'start'})
+}
+function findItem(s,id){
+ return s.items.find(t=>t.id===id)||(s.pinned?.id===id?s.pinned:null)
+}
+function snippets(){
+ return html`<details class="fold"><summary>快捷回复</summary>
+  ${input('筛选快捷回复','snippetSearch','',html`type="search" maxlength="100"`)}
+  <div data-snippets></div></details>`
+}
+function filterSnippets(s){
+ const field=$('#sheet [name=snippetSearch]')
+ if(!field)return
+ const filter=()=>{
+  const q=field.value.trim().toLowerCase()
+  const matches=s.snippets.map((v,i)=>v.toLowerCase().includes(q)&&button('ticket-snippet',v.slice(0,60)+(v.length>60?'…':''),'','small',i)).filter(Boolean)
+  $('[data-snippets]',field.form).innerHTML=matches.length?html`${matches}`:'暂无匹配的快捷回复。'
+ }
+ field.oninput=filter
+ field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault()}
+ filter()
+}
+export async function openTicket(id,quick=false){
+ const s=scope(),item=findItem(s,id)
+ if(!item)return
+ const query=s.query
+ let result
+ try{result=await call(s,{action:'open',id})}
+ catch(e){
+  if(!live(s)||s.query!==query)return
+  if(e.status===401)throw e
+  const box=$('.ticket-results',s.box)
+  $('[data-open-error]',box)?.remove()
+  box.insertAdjacentHTML('afterbegin',html`<div data-open-error role="alert" class="error">${e.message}
+   ${button('ticket-retry','重试','refresh','small')}</div>`)
+  s.retry=()=>openTicket(id,quick)
+  $('[data-open-error]',box).scrollIntoView({block:'nearest'})
+  return
+ }
+ if(!live(s)||s.query!==query)return
+ if(result.id!==id||result.account!==item.account||!s.admin&&result.account!==s.account)throw mismatch()
+ // Update the snapshot without replacing the button that should regain focus.
  Object.assign(item,{version:result.version,unread:false,state:result.state,category:result.category,priority:result.priority,
   assignee:result.assignee,rating:result.rating})
- render(s)
- const current={id,version:result.version}
- s.current=current
- const active=result.state!=='closed',rate=!active&&!s.admin&&!result.rating
- open({title:item.subject,body:html`
-  <small translate="no">编号 ${id}</small>
-  <div class="biz-thread">${result.messages.map((msg,i)=>html`<article>
-   <small>${msg.actor==='admin'?'管理员':'用户'} · ${when(msg.at)}</small>
-   <p>${msg.body}</p>
-   ${result.files?.filter(f=>f.reply===i+1).map(f=>button('ticket-download','下载 '+f.name+' · '+size(f.size),'down','plain small',f.id))}
+ $('[data-open-error]',s.box)?.remove()
+ const row=$$('[data-do=biz-ticket]',s.box).find(el=>el.dataset.id===id).closest('.biz-row')
+ $('[data-ticket-info]',row).innerHTML=rowInfo(s,item)
+ if(item.state==='closed'){
+  $('.check',row)?.remove()
+  $('[data-do=ticket-quick]',row)?.remove()
+ }
+ markDrafts(s)
+ $('.ticket-results [role=status]',s.box).textContent=summary(s)
+ s.current={id,version:result.version}
+ const count=result.messages.length,active=result.state!=='closed',reply=active&&count<100,rate=!active&&!s.admin&&!result.rating
+ const long=Array.from(item.subject).length>28
+ open({title:long?'工单详情':item.subject,body:html`
+  ${long&&html`<strong dir="auto" translate="no">${item.subject}</strong>`}
+  <small translate="no">编号 ${id} · ${count} 条消息</small>
+  <div class="actions">
+   ${count>1&&button('ticket-last','最新消息','down','small')}
+   ${reply&&button('ticket-write','写回复','edit','small')}
+  </div>
+  <div class="biz-thread">${result.messages.map((msg,i)=>html`<article tabindex="-1">
+   <small>${msg.actor==='admin'?'管理员':'用户'} · ${when(msg.at)} · ${i+1} / ${count}</small>
+   <p translate="no" dir="auto">${msg.body}</p>
+   ${result.files?.filter(f=>f.reply===i+1).map(f=>html`<div translate="no">${button('ticket-download','下载 '+f.name+' · '+size(f.size),'down','plain small',f.id)}</div>`)}
   </article>`)}</div>
+  ${count>1&&button('ticket-first','首条消息','up','plain small')}
   ${s.admin&&html`<div class="actions">${button('ticket-assign','分类与指派','people','small',id)}
     ${button('ticket-note','添加内部备注','edit','small',id)}</div>
    ${result.notes?.map(note=>html`<div class="ticket-note" translate="no"><small>仅管理员可见 · ${when(note.at)}</small><p>${note.text}</p></div>`)}`}
-  ${active&&s.admin&&s.snippets.length>0&&html`<details class="fold"><summary>快捷回复</summary>${s.snippets.map((v,i)=>button('ticket-snippet',v.slice(0,60)+(v.length>60?'…':''),'','small',i))}</details>`}
-  ${active&&html`${text}${upload(result.attachments)}`}
+  ${reply&&s.admin&&s.snippets.length>0&&snippets()}
+  ${reply&&editorFields(result.attachments)}
+  ${count>=100&&notice('消息已满，请新建工单继续跟进。')}
+  ${!reply&&s.state.drafts.has(id)&&html`<label class="field">未发送草稿<textarea readonly rows="4">${s.state.drafts.get(id).text}</textarea></label>
+    ${button('ticket-discard','放弃草稿','trash','plain small',id)}`}
   ${rate&&select('满意度','rating',[['','请选择'],['5','5 分 · 非常满意'],['4','4 分'],['3','3 分'],['2','2 分'],['1','1 分 · 不满意']],'',html`required`)}
   ${rate&&html`<label class="field">评价（可选）<textarea name="comment" maxlength="500" rows="3"></textarea></label>`}
   ${result.rating>0&&details([['满意度',result.rating+' / 5'],['评价',result.comment||'未填写']])}`,
-  secondary:active?button('ticket-close','关闭工单','done','small'):result.messages.length<100&&button('ticket-reopen','重开工单','refresh','small'),
-  apply:active?'发送回复':'提交评价',confirm:active?async d=>save(s,{...current,action:'reply',text:d.get('text'),files:await attach(d)},'回复已发送'):
-   rate?d=>save(s,{...current,action:'rate',rating:Number(d.get('rating')),comment:d.get('comment').trim()},'评价已提交'):null})
+  secondary:active?button('ticket-close','关闭工单','done','small'):count<100&&button('ticket-reopen','重开工单','refresh','small'),
+  apply:reply?'发送回复':'提交评价',confirm:reply?(_,form)=>submitMessage(form):
+   rate?d=>save(s,{...s.current,action:'rate',rating:Number(d.get('rating')),comment:d.get('comment').trim()},'评价已提交'):null})
+ if(reply){
+  bindComposer(s,id)
+  filterSnippets(s)
+ }
+ if(quick&&reply)jump('[name=text]')
+ else{
+  // Reading should start at the subject without opening a mobile keyboard.
+  const title=$('#sheet-title')
+  title.tabIndex=-1
+  title.focus({preventScroll:true})
+ }
 }
 const editor=(v,i)=>html`<label class="field">回复 ${i+1}<textarea name="snippet" rows="3" maxlength="500">${v}</textarea></label>`
 function library(s,items){
@@ -162,6 +421,31 @@ export const ticketActions={
   box.insertAdjacentHTML('beforeend',editor('',box.children.length))
   box.lastElementChild.querySelector('textarea').focus()
  },
+ 'ticket-reload':()=>{
+  const s=scope()
+  return mountTickets(s.data,s.refresh,s.admin)
+ },
+ 'ticket-retry':()=>scope().retry(),
+ 'ticket-quick':id=>openTicket(id,true),
+ 'ticket-first':()=>jump('.biz-thread article:first-child'),
+ 'ticket-last':()=>jump('.biz-thread article:last-child'),
+ 'ticket-write':()=>jump('[name=text]'),
+ 'ticket-remove-file':index=>composers.get($('#sheet form')).remove(index),
+ 'ticket-discard':id=>{
+  const s=scope(),key=id||composers.get($('#sheet form')).id
+  ask('放弃草稿',notice('清除未发送的文字和当前选择的附件？'),'放弃草稿',()=>{
+   s.state.drafts.delete(key)
+   markDrafts(s)
+   close()
+  })
+ },
+ 'ticket-check':()=>{
+  const s=scope()
+  const subject=s.state.drafts.get('').pending.subject
+  close()
+  return reset(s,subject)
+ },
+ 'ticket-reset':()=>reset(scope(),''),
  'ticket-search':()=>search(scope(),1),
  'ticket-page':page=>search(scope(),page),
  'ticket-library':()=>library(scope(),scope().snippets),
@@ -187,7 +471,7 @@ export const ticketActions={
    apply:'保存备注',confirm:d=>save(s,{...s.current,action:'note',text:d.get('note')},'内部备注已保存')})
  },
  'ticket-assign':id=>{
-  const s=scope(),item=s.items.find(t=>t.id===id)
+  const s=scope(),item=findItem(s,id)
   open({push:true,title:'分类与指派',apply:'保存',body:html`${options(item)}
    ${select('负责人','assignee',[['','未指派'],...s.staff.map(v=>[v,v])],item.assignee)}
    ${notice('指派只记录跟进人，不会授予工单查看权限。')}`,
@@ -195,10 +479,12 @@ export const ticketActions={
  },
  'ticket-snippet':id=>{
   const field=$('#sheet [name=text]')
-  const value=field.value+(field.value?'\n':'')+scope().snippets[id]
-  if(value.length>field.maxLength)throw new Error('加入后超出回复字数限制。')
-  field.value=value
-  field.focus()
+  const {selectionStart:start,selectionEnd:end}=field
+  const value=(start&&field.value[start-1]!=='\n'?'\n':'')+scope().snippets[id]+(end<field.value.length&&field.value[end]!=='\n'?'\n':'')
+  if(field.value.length-(end-start)+value.length>field.maxLength)throw new Error('加入后超出回复字数限制。')
+  field.setRangeText(value,start,end,'end')
+  field.dispatchEvent(new Event('input',{bubbles:true}))
+  jump('[name=text]')
  },
  'ticket-policy':()=>{
   const s=scope()
@@ -208,7 +494,7 @@ export const ticketActions={
  'ticket-download':async file_id=>{
   const s=scope()
   const result=await call(s,{action:'download',id:s.current.id,file_id})
-  if(!s.box.isConnected)return
+  if(!live(s))return
   const binary=atob(result.data),bytes=new Uint8Array(binary.length)
   for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i)
   const blob=new Blob([bytes],{type:'application/octet-stream'})

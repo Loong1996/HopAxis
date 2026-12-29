@@ -2,13 +2,10 @@
 package plugins
 
 import (
-	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,9 +17,10 @@ import (
 )
 
 const (
-	BuiltinSource = "hopaxis"
-	BuiltinID     = "bbr"
-	builtinDigest = "233399ae71c11adbed756d2c19d041d66e011da0f4c11135ad5bcb3a584b6756"
+	BuiltinSource   = "hopaxis"
+	BuiltinID       = "bbr"
+	builtinDigest   = "6afef13bed5bd98b33e020fce8722d065a8a03fadfac3a5e6d31558d2e689d63"
+	LegacyBBRDigest = "233399ae71c11adbed756d2c19d041d66e011da0f4c11135ad5bcb3a584b6756"
 	// Keep the old read-only snapshot verifiable until the admin upgrades it.
 	readOnlyDigest = "da18255bc0be75a0e919627a1393671843c62413c57475c0808947bdfcd21f5a"
 )
@@ -31,12 +29,24 @@ const (
 var builtin string
 
 type Manifest struct {
-	Widgets     []string `json:"widgets,omitempty"`
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Description string   `json:"description"`
-	Actions     []string `json:"actions"`
+	Declaration
+	Guide []string       `json:"guide,omitempty"`
+	Data  []ResourceData `json:"data,omitempty"`
+}
+
+type Declaration struct {
+	Settings      []Setting    `json:"settings,omitempty"`
+	Resources     []Resource   `json:"resources,omitempty"`
+	Pages         []Page       `json:"pages,omitempty"`
+	Extensions    []Extension  `json:"extensions,omitempty"`
+	Requires      []Dependency `json:"requires,omitempty"`
+	MinController string       `json:"min_controller,omitempty"`
+	Widgets       []string     `json:"widgets,omitempty"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Version       string       `json:"version"`
+	Description   string       `json:"description"`
+	Actions       []string     `json:"actions"`
 }
 
 type Package struct {
@@ -73,66 +83,34 @@ func plain(s string, limit int) bool {
 	}) < 0
 }
 
-// Consume the exact key set once. encoding/json's normal object decoding
-// would accept duplicate keys and case-insensitive aliases.
-func parse(data []byte) (Manifest, error) {
-	var m Manifest
-	fields := map[string]any{"id": &m.ID, "name": &m.Name, "description": &m.Description, "version": &m.Version, "actions": &m.Actions, "widgets": &m.Widgets}
-	bad := errors.New("清单必须是单个 JSON 对象，字段须完整且不能重复或扩展")
-	d := json.NewDecoder(bytes.NewReader(data))
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return m, bad
-	}
-	for d.More() {
-		t, e := d.Token()
-		key, ok := t.(string)
-		if e != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
-			return m, bad
-		}
-		delete(fields, key)
-	}
-	delete(fields, "widgets") // Optional for all pre-dashboard packages.
-	if t, e := d.Token(); e != nil || t != json.Delim('}') || len(fields) != 0 || d.Decode(new(any)) != io.EOF {
-		return m, bad
-	}
-	return m, nil
-}
-
 func (p Package) Verify() (Manifest, error) {
 	var zero Manifest
-	if !slug.MatchString(p.Source) || len(p.Manifest) > 8192 || !utf8.ValidString(p.Manifest) {
-		return zero, errors.New("来源标识无效，或清单超出 8 KiB UTF-8 限制")
+	if !slug.MatchString(p.Source) || len(p.Manifest) > 32<<10 || !utf8.ValidString(p.Manifest) {
+		return zero, errors.New("来源标识无效，或离线包超出 32 KiB UTF-8 限制")
 	}
 	sum := sha256.Sum256([]byte(p.Manifest))
 	if p.SHA256 != hex.EncodeToString(sum[:]) {
 		return zero, errors.New("清单 SHA-256 与固定摘要不符")
 	}
-	m, e := parse([]byte(p.Manifest))
+	m, e := parse([]byte(p.Manifest), p.Source)
 	if e != nil {
 		return zero, e
 	}
 	if !slug.MatchString(m.ID) || !version.MatchString(m.Version) || !plain(m.Name, 96) || !plain(m.Description, 512) {
 		return zero, errors.New("请检查插件标识、三段版本号、名称和说明")
 	}
-	legacy := p.Source == BuiltinSource && m.ID == BuiltinID && p.SHA256 == readOnlyDigest
+	legacy := p.Source == BuiltinSource && m.ID == BuiltinID && (p.SHA256 == readOnlyDigest || p.SHA256 == LegacyBBRDigest)
 	if (p.Source == BuiltinSource || m.ID == BuiltinID) && p != Builtin() && !legacy {
 		return zero, errors.New("内置插件及来源不可替换")
 	}
-	if m.Actions == nil || (len(m.Actions) == 0 && len(m.Widgets) == 0) {
-		return zero, errors.New("清单需要明确的动作列表和至少一个动作或面板组件")
+	if m.Actions == nil || (len(m.Actions) == 0 && len(m.Widgets) == 0 && len(m.Pages) == 0 && len(m.Settings) == 0 && len(m.Resources) == 0) {
+		return zero, errors.New("须声明动作列表，并提供动作、组件、页面、设置或资源")
 	}
-	for i, key := range m.Widgets {
-		switch key {
-		case "nodes.health", "nodes.throughput", "routes.ix", "routes.disabled", "traffic.entries", "jobs.recent":
-		default:
-			return zero, errors.New("不支持的面板组件")
-		}
-		if slices.Contains(m.Widgets[:i], key) {
-			return zero, errors.New("不能重复添加同一面板组件")
-		}
+	if err := m.validate(); err != nil {
+		return zero, err
 	}
 	for i, a := range m.Actions {
-		if IsWrite(a) && p != Builtin() {
+		if IsWrite(a) && p != Builtin() && !(legacy && p.SHA256 == LegacyBBRDigest) {
 			return zero, errors.New("仅内置 BBR 插件可申请写入权限")
 		}
 		if !allowed(a) || slices.Contains(m.Actions[:i], a) {
@@ -140,6 +118,20 @@ func (p Package) Verify() (Manifest, error) {
 		}
 	}
 	return m, nil
+}
+
+func validateWidgets(widgets []string) error {
+	for i, key := range widgets {
+		switch key {
+		case "nodes.health", "nodes.throughput", "routes.ix", "routes.disabled", "traffic.entries", "jobs.recent":
+		default:
+			return errors.New("不支持的面板组件")
+		}
+		if slices.Contains(widgets[:i], key) {
+			return errors.New("不能重复添加同一面板组件")
+		}
+	}
+	return nil
 }
 
 func allowed(action string) bool {
@@ -154,13 +146,14 @@ func IsWrite(action string) bool {
 	return action == spec.PluginApply || action == spec.PluginRestore
 }
 
-func ValidAlgorithm(v string) bool       { return v == "bbr" || v == "cubic" || v == "reno" }
-func ValidQdisc(v string) bool           { return v == "fq" || v == "fq_codel" }
-func ValidBBR(p spec.BBRParameters) bool { return ValidAlgorithm(p.Algorithm) && ValidQdisc(p.Qdisc) }
+func ValidAlgorithm(v string) bool { return v == "bbr" || v == "cubic" || v == "reno" }
+func ValidQdisc(v string) bool     { return v == "fq" || v == "fq_codel" }
+func ValidBBR(p spec.BBRParameters) bool {
+	return ValidAlgorithm(p.Algorithm) && ValidQdisc(p.Qdisc) && validTuning(p)
+}
 
 func ValidApproval(c spec.PluginCommand) bool {
-	return IsWrite(c.Action) && c.Approval != nil && c.Approval.Confirmed && c.Approval.Digest == builtinDigest &&
-		ValidBBR(c.Approval.Expected) && c.Target != nil && ValidBBR(*c.Target)
+	return validBBRApproval(c)
 }
 
 // ValidateAction is called on both sides of the management connection.
@@ -169,8 +162,11 @@ func ValidateAction(action string, target *spec.BBRParameters) error {
 		return errors.New("未知插件动作")
 	}
 	if action == spec.PluginPlan || IsWrite(action) {
-		if target == nil || !ValidBBR(*target) {
+		if target == nil || !ValidAlgorithm(target.Algorithm) || !ValidQdisc(target.Qdisc) {
 			return errors.New("请选择 bbr、cubic 或 reno 和 fq 或 fq_codel")
+		}
+		if !validTuning(*target) {
+			return errors.New("TCP 缓冲须为递增或相等的三项字节值（4096 至 134217728），MTU 探测限 0 至 2，Fast Open 限 0 至 3")
 		}
 	} else if target != nil {
 		return errors.New("只读动作不接受参数")

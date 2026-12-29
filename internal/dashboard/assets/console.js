@@ -1,0 +1,242 @@
+import { html, $, $$, button, stamp, status } from './ui.js'
+import { ui, request, labels, find } from './state.js'
+import { open, close, back, copy, copyField, copyFrom, notify, guarded, report } from './sheet.js'
+import { themeTool } from './console-preferences.js'
+import './i18n.js'
+import { navigation, showSection, rememberPage, morePage, filterFeatures, canOpen, currentPage } from './navigation.js'
+import { jobFeedback, syncResult, dismissResult, leaveSection } from './feedback.js'
+import { routesPage, watchMaps, filterServices } from './routes.js'
+import { resourcesPage, inspect, enroll, revoke } from './resources.js'
+import { trafficPage, focusDay } from './traffic.js'
+import { activityPage, settingsPage, jobDetails, newKey, deleteKey, cancelJob, downloadBackup, protectedBackup } from './admin.js'
+import { edit, remove, toggle, rollback } from './changes.js'
+import { editPath, updateEditor } from './editor.js'
+import { modules, moduleById } from './modules.js'
+import { installStaffScope } from './staff-scope.js'
+import { adminFactorActions } from './admin-factor.js'
+import { openBatch } from './batch.js'
+
+const shell = $('#shell')
+export const syncStaff = installStaffScope(ui)
+let failed = false
+const pages = {
+  more:['更多','more',morePage],
+  ...Object.fromEntries(modules.map(m=>[m.id,[m.label,m.icon,m.view]])),
+  routes:['线路','routes',routesPage],
+  resources:['资源','stack',resourcesPage],
+  traffic:['流量','flow',trafficPage],
+  activity:['诊断','pulse',activityPage],
+  settings:['设置','settings',settingsPage],
+}
+
+export function unavailable() {
+  failed = true
+  render(true)
+}
+export function update(data) {
+  if (syncStaff(data)) return
+  const first=!ui.state
+  ui.state = data
+  if (first) showSection(location.hash.slice(1))
+  if (!canOpen(currentPage())) showSection('more')
+  if (ui.nodeFilter && !find('nodes',ui.nodeFilter)) ui.nodeFilter = ''
+  if (ui.serviceFilter && !find('services',ui.serviceFilter)) ui.serviceFilter = ''
+  failed = false
+  ui.updated = Date.now()
+  syncResult()
+  render(true)
+}
+
+export function render(keep = false, active = document.activeElement) {
+  if (!ui.state) return
+  const openSections = keep ? $$('main details').map(d=>d.open) : []
+  const navTop=$('.nav-scroll')?.scrollTop
+  const featureQuery=keep ? $('#feature-search')?.value : ''
+  const scroll = keep ? $$('.service-list,.map-scroll,.table-scroll').map(el=>[el.scrollLeft,el.scrollTop]) : []
+  const search = keep && active?.id==='search' && [active.selectionStart,active.selectionEnd]
+  const { version, revision, nodes } = ui.state
+  const online = nodes.filter(n=>n.online).length
+  const [label,,view] = pages[ui.page]
+  shell.innerHTML = html`<div class="console">
+    ${navigation(themeTool(),failed)}
+    <div class="content">
+      <aside id="unavailable" role="alert" hidden>无法同步控制器，正在显示上次获取的数据。${button('refresh','重试','refresh','small plain')}</aside>
+      ${jobFeedback()}
+      <main tabindex="-1">${view()}</main>
+      <footer>
+        <div>${nodes.length ? status(online + ' / ' + nodes.length + ' 个节点在线',online===nodes.length?'ok':'warn') : status('控制器已连接','ok')}
+          <span>${version}　配置版本 ${revision}</span></div>
+        <time title="${stamp(ui.updated)}">更新于 ${new Date(ui.updated).toLocaleTimeString('zh-CN',{hour12:false})}</time>
+      </footer>
+    </div>
+  </div>`
+  document.title = ($('main h1')?.textContent || label) + ' · HopAxis'
+  $('#unavailable').hidden = !failed
+  $$('main details').forEach((d,i)=>{if(openSections[i])d.open=true})
+  const rail=$('.nav-scroll')
+  if (navTop!=null) rail.scrollTop=navTop
+  const selected=$('[aria-current=page]',rail)
+  if (selected && (!keep || navTop==null)) {
+    const row=selected.getBoundingClientRect(), box=rail.getBoundingClientRect()
+    if (row.bottom>box.bottom) rail.scrollTop += row.bottom - box.bottom + 4
+    else if (row.top<box.top) rail.scrollTop -= box.top - row.top + 4
+  }
+  if (featureQuery && $('#feature-search')) {
+    $('#feature-search').value=featureQuery
+    filterFeatures(featureQuery)
+  }
+  $$('.service-list,.map-scroll,.table-scroll').forEach((el,i)=>{if (scroll[i]) el.scrollTo(...scroll[i])})
+  if (search && $('#search')) {
+    $('#search').focus({preventScroll:true})
+    $('#search').setSelectionRange(...search)
+  } else if (keep && active?.dataset.filter && !ui.editing) {
+    $$('select[data-filter]').find(el=>el.dataset.filter===active.dataset.filter)?.focus({preventScroll:true})
+  } else if (keep && active?.dataset.do && !ui.editing) {
+    const replacement = $$('button[data-do]').find(el => el.offsetWidth && el.dataset.do===active.dataset.do && el.dataset.id===active.dataset.id)
+    replacement?.focus({preventScroll:true})
+  }
+  document.documentElement.classList.toggle('staff-mode',!!ui.state.staff)
+  if(ui.state.staff) {
+    for(const el of $$('main button[data-do=activity],main button[data-do=page]')){
+      const id=el.dataset.id==='nodes'?'activity':el.dataset.id
+      if(!canOpen(id))el.hidden=true
+    }
+  }
+  watchMaps()
+  const currentModule=moduleById.get(ui.page)
+  if (currentModule?.mount) Promise.resolve().then(()=>currentModule.mount()).catch(e=>{
+    if (e.status===401) window.dispatchEvent(new Event('session-expired'))
+    else if (ui.page===currentModule.id) report(e)
+  })
+}
+function changePage(page,persist = true) {
+  if (!ui.state) return
+  close()
+  $('#toast').classList.remove('visible')
+  leaveSection()
+  showSection(page)
+  if (persist) rememberPage()
+  render()
+  window.scrollTo(0,0)
+  $('main').focus({preventScroll:true})
+}
+window.addEventListener('popstate',()=>{
+  if (ui.editing) { rememberPage(true); return }
+  changePage(location.hash.slice(1),false)
+})
+
+ui.redraw = ()=>render(true)
+ui.navigate = changePage
+
+export const actions = {
+  ...adminFactorActions,
+  ...Object.assign({},...modules.map(m=>m.actions)),
+  batch:openBatch,
+  'backup-encrypted':protectedBackup,
+  page:id=>changePage(id),
+  'back-to-list':()=>{ui.mobileDetail=false;render(true);window.scrollTo(0,0)},
+  'select-service':id=>{
+    leaveSection()
+    ui.current = id
+    ui.mobileDetail = true
+    ui.routeView = 'map'
+    render(true)
+    window.scrollTo(0,0)
+    $('.service-head h2')?.focus({preventScroll:true})
+  },
+  'route-view':id=>{ ui.routeView = id; ui.mobileDetail=false; render(true) },
+  'route-sort':id=>{
+    ui.descending = ui.sort===id ? !ui.descending : id==='usage'
+    ui.sort=id
+    render(true)
+  },
+  'route-filter':id=>{ui.routeFilter=id;ui.mobileDetail=false;render(true)},
+  'clear-search':()=>{ui.search='';ui.routeFilter='all';render();$('#search')?.focus()},
+  'service-usage':id=>{
+    ui.nodeFilter='';ui.traffic='entry';ui.serviceFilter=id;ui.period='month'
+    changePage('traffic')
+  },
+  'select-resource':id=>changePage(id==='nodes'?'resources':id),
+  'view-jobs':()=>changePage('jobs'),
+  'view-nodes':()=>changePage('resources'),
+  'view-templates':()=>changePage('templates'),
+  'use-template':id=>edit('services','',false,id),
+  'show-line':id=>{
+    ui.current = id
+    ui.routeFilter = 'all'
+    ui.search = ''
+    ui.routeView = 'map'
+    changePage('routes')
+    if (matchMedia('(max-width:800px)').matches) {ui.mobileDetail=true;render(true)}
+  },
+  'job-details':jobDetails,
+  'dismiss-result':dismissResult,
+  'hide-toast':()=>$('#toast').classList.remove('visible'),
+  day:(_,el)=>focusDay(el),
+  activity:id=>changePage(id==='nodes'?'activity':id),
+  back, close, copy:copyFrom,
+  'copy-address':async address=>{
+    const success = await copy(address)
+    if (success) notify('已复制入口地址')
+    else open({title:'复制入口地址',body:copyField('copy-endpoint','入口地址',address)})
+  },
+  'show-address':id=>open({title:'落地服务',body:copyField('copy-endpoint','落地地址',id)}),
+  enroll, revoke:id=>revoke(id,ui.refresh), toggle, rollback,
+  duplicate:id=>edit('services',id,true),
+  'view-audit':async()=>{
+    const events = await request('/audit')
+    const names = {
+      commit:'提交版本',apply:'应用变更',cancel:'取消作业',login:'登录',revoke:'撤销身份',
+      enroll_token:'签发凭据',enrolled:'节点接入',renew:'续期',rolled_back:'已回退',
+      create_key:'创建密钥',revoke_key:'撤销密钥',backup:'备份',
+    }
+    open({title:'最近的管理操作',wide:true,body:events?.length ? events.map(e=>html`<div class="record">
+      <div class="between"><strong>${Object.hasOwn(names,e.action) ? names[e.action] : e.action}</strong><small>${stamp(e.at)}</small></div>
+      <p>${e.actor}　${e.object}</p></div>`) : '暂无记录'})
+  },
+  'new-key':newKey,'delete-key':deleteKey,'cancel-job':cancelJob,
+}
+for (const kind in labels) {
+  actions['new-'+kind] = ()=>edit(kind)
+  actions['edit-'+kind] = id=>edit(kind,id)
+  actions['delete-'+kind] = id=>remove(kind,id)
+  actions['inspect-'+kind] = id=>inspect(kind,id)
+}
+for (const key of ['add-path','remove-path','add-hop','remove-hop']) {
+  actions[key] = (_,el)=>editPath(key,el)
+}
+
+document.addEventListener('click',event=>{
+  const backup = event.target.closest('a[data-backup]')
+  if (backup && ui.state) {
+    event.preventDefault()
+    guarded(()=>downloadBackup(backup))
+  }
+})
+matchMedia('(max-width: 800px)').addEventListener('change',()=>{
+  if (ui.page==='routes' && ui.state) render(true)
+})
+document.addEventListener('keydown', event=>{
+  if (event.isComposing || ui.busy || ui.editing || !ui.state || $('dialog[open]')) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') {
+    event.preventDefault()
+    if (ui.page!=='more') changePage('more')
+    $('#feature-search')?.select()
+  } else if (event.target.id==='feature-search' && event.key==='Enter') {
+    event.preventDefault()
+    $('.feature-groups .module-link:not([hidden])')?.click()
+  }
+})
+document.addEventListener('input',event=>{
+  if (event.target.id==='feature-search') filterFeatures(event.target.value)
+  if (event.target.id === 'search') {
+    ui.search = event.target.value
+    filterServices()
+  }
+})
+document.addEventListener('change',event=>{
+  const el = event.target
+  if (el.matches('select') && el.closest('.sheet-form')) updateEditor(el.form)
+})
+document.addEventListener('pointerover',event=>focusDay(event.target))
+document.addEventListener('focusin',event=>focusDay(event.target))

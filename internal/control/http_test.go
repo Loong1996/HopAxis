@@ -24,10 +24,25 @@ type webClient struct {
 	token  string
 }
 
+// httptest.StartTLS installs its own certificate if Certificates is empty,
+// even when a dynamic certificate provider was configured.
+func testTLSConfig(t *testing.T, s *Server) *tls.Config {
+	t.Helper()
+	cfg := s.TLSConfig()
+	if cfg.GetCertificate != nil {
+		cert, err := cfg.GetCertificate(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Certificates = []tls.Certificate{*cert}
+	}
+	return cfg
+}
+
 func testConsole(t *testing.T, s *Server) webClient {
 	t.Helper()
 	server := httptest.NewUnstartedServer(s.Handler())
-	server.TLS = s.TLSConfig()
+	server.TLS = testTLSConfig(t, s)
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	root, err := s.auth.Root.Root()

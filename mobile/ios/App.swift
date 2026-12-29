@@ -4,6 +4,21 @@ import Network
 import UserNotifications
 import WebKit
 
+extension ReviewReminder {
+    static func request(at time: Date) -> UNNotificationRequest {
+        let note = UNMutableNotificationContent()
+        note.title = "HopAxis · 复查线路"
+        note.body = "打开控制台核对节点与变更状态。"
+        note.sound = .default
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let fields: Set<Calendar.Component> = [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second]
+        let date = calendar.dateComponents(fields, from: time)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
+        return UNNotificationRequest(identifier: id, content: note, trigger: trigger)
+    }
+}
+
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication,
@@ -57,6 +72,9 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var site: Controller?
     private var generation = 0
     private var summaryTicket: UUID?
+    private weak var updateProgress: UIAlertController?
+    private var scheduling = false
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
     private let defaults = UserDefaults.standard
     private var authentication: LAContext?
     private var monitor: NWPathMonitor?
@@ -178,6 +196,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private func reset() {
         generation += 1
         summaryTicket = nil
+        updateProgress?.dismiss(animated: false)
+        updateProgress = nil
         monitor?.cancel()
         monitor = nil
         authentication?.invalidate()
@@ -201,6 +221,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         label.font = .preferredFont(forTextStyle: style)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
         return label
     }
 
@@ -222,7 +244,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         scroll.addSubview(stack)
         let bounds = scroll.contentLayoutGuide
         let width = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
-        width.priority = .defaultHigh
+        width.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: bounds.topAnchor, constant: 24),
             stack.bottomAnchor.constraint(equalTo: bounds.bottomAnchor, constant: -24),
@@ -235,6 +257,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private func configure() {
         guard !locked else { return }
         reset()
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "桌面图标",
+            style: .plain, target: self, action: #selector(chooseIcon))
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: lockEnabled ? "关闭设备锁" : "开启设备锁",
             style: .plain, target: self, action: #selector(toggleLock))
         let logo = UIImageView(image: UIImage(named: "Axis"))
@@ -346,8 +370,23 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         allowAutomaticRetry = automaticRetry
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "切换", style: .plain, target: self,
                                                              action: #selector(changeServer))
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
+            UIAction(title: "复查提醒", image: UIImage(systemName: "bell")) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.remind()
+            },
+            UIAction(title: "桌面图标", image: UIImage(systemName: "app")) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.chooseIcon()
+            },
+            UIAction(title: "检查更新 · v\(version)", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.checkUpdate()
+            }
+        ]))
+        more.accessibilityLabel = "更多"
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(title: "提醒", style: .plain, target: self, action: #selector(remind)),
+            more,
             UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refresh))
         ]
         let host = UIButton(type: .system)
@@ -366,6 +405,10 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             config.userContentController.add(rules)
+            if #unavailable(iOS 18.4) {
+                config.userContentController.addUserScript(WKUserScript(source: Controller.legacyFileGuard,
+                    injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+            }
             config.preferences.javaScriptCanOpenWindowsAutomatically = false
             let panel = WKWebView(frame: .zero, configuration: config)
             panel.allowsLinkPreview = false
@@ -483,14 +526,32 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if view === web { summaryTicket = nil }
+        if view === web {
+            summaryTicket = nil
+            updateProgress?.dismiss(animated: false)
+            updateProgress = nil
+        }
     }
 
     // Login belongs to the panel. Never reuse HTTP credentials or present a client certificate.
     func webView(_ view: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let trust = challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
-        completionHandler(view === web && trust ? .performDefaultHandling : .cancelAuthenticationChallenge, nil)
+        let space = challenge.protectionSpace
+        guard view === web, let root = site?.root, root.host?.lowercased() == space.host.lowercased(),
+              (root.port ?? 443) == space.port else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        switch space.authenticationMethod {
+        case NSURLAuthenticationMethodServerTrust:
+            completionHandler(.performDefaultHandling, nil)
+        case NSURLAuthenticationMethodClientCertificate:
+            // The controller also accepts mTLS Nodes. Browsers authenticate
+            // with a web session, so continue without offering a device key.
+            completionHandler(.useCredential, nil)
+        default:
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -544,46 +605,194 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func alert(_ text: String) {
+        guard presentedViewController == nil else { return }
         let box = UIAlertController(title: "HopAxis", message: text, preferredStyle: .alert)
         box.addAction(UIAlertAction(title: "好", style: .default))
         present(box, animated: true)
     }
 
-    private func cancelReminder() {
-        center.removePendingNotificationRequests(withIdentifiers: ["review"])
-        center.removeDeliveredNotifications(withIdentifiers: ["review"])
+    private func checkUpdate() {
+        guard !locked, presentedViewController == nil else { return }
+        guard let site, let web, !web.isLoading, site.allows(web.url) else {
+            alert("请等控制台加载完成后再检查更新。")
+            return
+        }
+        let progress = UIAlertController(title: "正在检查更新", message: "当前版本 v\(version)\n\(site.origin)",
+                                         preferredStyle: .alert)
+        updateProgress = progress
+        progress.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in self?.updateProgress = nil })
+        present(progress, animated: true) { [weak self, weak progress, weak web] in
+            guard let self, let web, let progress, self.updateProgress === progress else { return }
+            web.callAsyncJavaScript(MobileUpdate.query, arguments: ["origin": site.origin],
+                                    in: nil, in: .defaultClient) { [weak self, weak progress, weak web] result in
+                guard let self, let progress, self.updateProgress === progress else { return }
+                self.updateProgress = nil
+                progress.dismiss(animated: true) { [weak self, weak web] in
+                    guard let self, let web, self.web === web, !self.locked, self.presentedViewController == nil,
+                          !web.isLoading, site.allows(web.url) else { return }
+                    guard case .success(let value) = result, let json = value as? String,
+                          let update = MobileUpdate(json, installed: self.version) else {
+                        self.alert("未能验证 iOS 版本信息，请检查网络和控制器版本。")
+                        return
+                    }
+                    self.showUpdate(update)
+                }
+            }
+        }
     }
 
-    @objc private func remind() {
-        let menu = UIAlertController(title: "提醒我复查线路", message: nil, preferredStyle: .alert)
-        for minutes in [15, 60] {
-            menu.addAction(UIAlertAction(title: "\(minutes) 分钟后", style: .default) { [weak self] _ in
-                self?.schedule(minutes)
+    private func showUpdate(_ update: MobileUpdate) {
+        switch update {
+        case .unavailable:
+            alert("当前版本 v\(version)。控制器未提供 iOS 发布包信息，请确认已启用版本检查。")
+        case .current:
+            alert("当前版本 v\(version)。控制器暂未发现更新的 iOS 版本。")
+        case .available(let tag, let url):
+            let box = UIAlertController(title: "发现 iOS \(tag)", message:
+                "当前版本 v\(version)。即将离开控制台，前往 github.com 查看发布说明。未签名 IPA 需自行签名，不能直接安装。开启设备锁后返回需重新登录。",
+                preferredStyle: .alert)
+            let ticket = generation
+            box.addAction(UIAlertAction(title: "查看 GitHub 发布页", style: .default) { [weak self] _ in
+                guard let self, self.generation == ticket, !self.locked else { return }
+                UIApplication.shared.open(url)
+            })
+            box.addAction(UIAlertAction(title: "稍后", style: .cancel))
+            present(box, animated: true)
+        }
+    }
+
+    @objc private func chooseIcon() {
+        guard !locked, presentedViewController == nil else { return }
+        guard UIApplication.shared.supportsAlternateIcons else {
+            alert("当前设备不支持更换桌面图标。")
+            return
+        }
+        guard let site, let web, !web.isLoading, site.allows(web.url) else { showIcons(nil); return }
+        web.callAsyncJavaScript(ThemeIcon.query, arguments: ["origin": site.origin],
+                                in: nil, in: .defaultClient) { [weak self, weak web] result in
+            guard let self, let web, self.web === web, !self.locked, self.presentedViewController == nil,
+                  !web.isLoading, site.allows(web.url) else { return }
+            let color = (try? result.get()) as? String
+            self.showIcons(color.flatMap(ThemeIcon.suggested))
+        }
+    }
+
+    private func showIcons(_ suggested: ThemeIcon?) {
+        let current = UIApplication.shared.alternateIconName
+        let box = UIAlertController(title: "桌面图标", message: "仅更改本机应用图标，切换控制器后仍保留。",
+                                    preferredStyle: .alert)
+        let ticket = generation
+        for icon in ThemeIcon.allCases {
+            let title = (icon.name == current ? "✓ " : "") + icon.title + (icon == suggested ? " · 面板同色" : "")
+            let choice = UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self, self.generation == ticket, !self.locked else { return }
+                UIApplication.shared.setAlternateIconName(icon.name) { [weak self] error in
+                    DispatchQueue.main.async {
+                        guard let self, self.generation == ticket, error != nil else { return }
+                        self.alert("未能更换桌面图标，请稍后重试。")
+                    }
+                }
+            }
+            choice.isEnabled = icon.name != current
+            box.addAction(choice)
+        }
+        box.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(box, animated: true)
+    }
+
+    private func cancelReminder() {
+        center.removePendingNotificationRequests(withIdentifiers: [ReviewReminder.id])
+        center.removeDeliveredNotifications(withIdentifiers: [ReviewReminder.id])
+    }
+
+    private func remind() {
+        guard !locked, site != nil, presentedViewController == nil else { return }
+        guard !scheduling else { alert("正在保存提醒，请稍后再试。"); return }
+        let ticket = generation
+        Task {
+            let settings = await center.notificationSettings()
+            let pending = await center.pendingNotificationRequests().first { $0.identifier == ReviewReminder.id }
+            guard generation == ticket, !scheduling, presentedViewController == nil else { return }
+            showReminder(pending, denied: settings.authorizationStatus == .denied)
+        }
+    }
+
+    private func showReminder(_ pending: UNNotificationRequest?, denied: Bool) {
+        let ticket = generation
+        var status = pending == nil ? "暂无提醒" : "已设置一次提醒"
+        if let trigger = pending?.trigger as? UNCalendarNotificationTrigger, let time = trigger.nextTriggerDate() {
+            status = "下次提醒 · " + time.formatted(date: .abbreviated, time: .shortened)
+        }
+        let hint = denied ? "系统已关闭通知。可在设置中允许通知后再试。" :
+            "本机一次性通知，仅显示固定文案。新提醒会替换旧提醒，切换控制器会取消提醒。"
+        let menu = UIAlertController(title: "复查线路", message: status + "\n\n" + hint, preferredStyle: .alert)
+        if denied {
+            menu.addAction(UIAlertAction(title: "打开通知设置", style: .default) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                let settings: String
+                if #available(iOS 16.0, *) { settings = UIApplication.openNotificationSettingsURLString }
+                else { settings = UIApplication.openSettingsURLString }
+                if let url = URL(string: settings) { UIApplication.shared.open(url) }
+            })
+        } else {
+            for minutes in [15, 60] {
+                menu.addAction(UIAlertAction(title: "\(minutes) 分钟后", style: .default) { [weak self] _ in
+                    guard self?.generation == ticket else { return }
+                    self?.schedule(minutes)
+                })
+            }
+            menu.addAction(UIAlertAction(title: "自定义时长", style: .default) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.customReminder()
             })
         }
-        menu.addAction(UIAlertAction(title: "取消已有提醒", style: .destructive) { [weak self] _ in
-            self?.cancelReminder()
-        })
+        if pending != nil {
+            menu.addAction(UIAlertAction(title: "取消已有提醒", style: .destructive) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.cancelReminder()
+                self?.alert("已取消本机复查提醒。")
+            })
+        }
         menu.addAction(UIAlertAction(title: "返回", style: .cancel))
         present(menu, animated: true)
     }
 
-    private func schedule(_ minutes: Int) {
-        guard !locked, site != nil else { return }
+    private func customReminder() {
         let ticket = generation
+        let box = UIAlertController(title: "多少分钟后提醒？", message: "可设置 1 至 1440 分钟。", preferredStyle: .alert)
+        let save = UIAlertAction(title: "设置提醒", style: .default) { [weak self, weak box] _ in
+            guard self?.generation == ticket, let minutes = ReviewReminder.minutes(box?.textFields?.first?.text ?? "") else { return }
+            self?.schedule(minutes)
+        }
+        save.isEnabled = false
+        box.addTextField { field in
+            field.keyboardType = .numberPad
+            field.placeholder = "分钟"
+            field.addAction(UIAction { [weak field] _ in
+                save.isEnabled = ReviewReminder.minutes(field?.text ?? "") != nil
+            }, for: .editingChanged)
+        }
+        box.addAction(save)
+        box.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(box, animated: true)
+    }
+
+    private func schedule(_ minutes: Int) {
+        guard !locked, site != nil, !scheduling else { return }
+        let ticket = generation
+        scheduling = true
         Task {
+            defer { scheduling = false }
             do {
                 let granted = try await center.requestAuthorization(options: [.alert, .sound])
                 guard generation == ticket else { return }
                 guard granted else { alert("请在系统设置中允许通知。"); return }
-                let note = UNMutableNotificationContent()
-                note.title = "HopAxis · 复查线路"
-                note.body = "打开控制台核对节点与变更状态。"
-                note.sound = .default
-                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(minutes * 60), repeats: false)
-                try await center.add(UNNotificationRequest(identifier: "review", content: note, trigger: trigger))
-                if generation == ticket { alert("已设置 \(minutes) 分钟后复查。") }
-                else { cancelReminder() }
+                let time = Date().addingTimeInterval(Double(minutes * 60))
+                try await center.add(ReviewReminder.request(at: time))
+                if generation == ticket {
+                    center.removeDeliveredNotifications(withIdentifiers: [ReviewReminder.id])
+                    alert("已设置本机复查提醒\n" + time.formatted(date: .abbreviated, time: .shortened))
+                } else { cancelReminder() }
             } catch {
                 if generation == ticket { alert("未能设置提醒，请检查通知权限。") }
             }

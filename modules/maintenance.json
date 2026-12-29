@@ -1,0 +1,30 @@
+{
+  "kind": "module",
+  "id": "mod-maintenance",
+  "name": "维护工时登记",
+  "description": "登记维护申请，核定预计工时，执行后结单。按状态汇总待办和已完成工时。",
+  "version": "1.0.0",
+  "min_host": "2.1.0",
+  "before_host": "3.0.0",
+  "permissions": ["records.read", "records.create", "records.update", "records.transition", "records.delete"],
+  "fields": [
+    {"id": "title", "label": "维护事项", "type": "text", "required": true},
+    {"id": "owner", "label": "负责人", "type": "text", "required": true},
+    {"id": "window", "label": "计划日期", "type": "date", "required": true},
+    {"id": "severity", "label": "优先级", "type": "select", "options": ["常规", "紧急"], "required": true},
+    {"id": "hours", "label": "工时", "type": "integer", "required": true},
+    {"id": "notes", "label": "处理说明", "type": "note"}
+  ],
+  "states": [
+    {"id": "pending", "label": "待核定", "next": ["approved", "cancelled"]},
+    {"id": "approved", "label": "执行中", "next": ["done", "cancelled"]},
+    {"id": "done", "label": "已完成"},
+    {"id": "cancelled", "label": "已取消"}
+  ],
+  "cards": [
+    {"label": "待核定", "state": "pending"},
+    {"label": "执行中", "state": "approved"},
+    {"label": "已完成", "state": "done"},
+    {"label": "完成工时", "state": "done", "sum": "hours"}
+  ]
+}

@@ -86,6 +86,9 @@ export function settingsPage() {
           ['配置版本',ui.state.revision],['管理指纹',ui.state.fingerprint],
         ])}
         <div class="between">
+          <h3>版本管理</h3>${button('page',ui.state.update_available?'发现新版本':'更新中心','up','small plain','updates')}
+        </div>
+        <div class="between">
           <h3>外观</h3>${tabs('theme',{system:'自动',light:'浅色',dark:'深色'},ui.theme,'界面外观')}
         </div>
       </section>

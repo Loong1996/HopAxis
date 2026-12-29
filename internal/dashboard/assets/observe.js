@@ -1,5 +1,6 @@
 import {html, $, title, options, button, tabs, status, size, stamp, notice, empty, details} from './ui.js'
 import {ui, name, node, nodeStatus, request, rate} from './state.js'
+import {changeSpeed,speedPlan,speedSelectors,speedControls,speedBudget,speedConfirm,speedReport,exportSpeed} from './observe-speed.js'
 import {ask, close, notify} from './sheet.js'
 
 const kinds={tcp:'TCPing', ping:'Ping', 'tcp-rate':'分段 TCP 测速', 'udp-rate':'分段 UDP 测速','tcp-chain-rate':'整链 TCP 测速','udp-chain-rate':'整链 UDP 测速'}
@@ -7,7 +8,7 @@ Object.assign(kinds,{traceroute:'Traceroute 路由追踪',mtr:'MTR 路由报告'
 const kindsList=Object.entries(kinds)
 const trace=()=>kind==='traceroute'||kind==='mtr'
 let selected='', path='', kind='tcp', hop=0, mode='cpu'
-let poll, generation=0
+let poll, generation=0, running=false, records=[]
 const speed = () => kind.endsWith('-rate')
 const chain = () => kind.endsWith('-chain-rate')
 const intervalOptions=[['0','关闭'],['5','每 5 分钟'],['15','每 15 分钟'],['30','每 30 分钟'],['60','每小时']]
@@ -82,10 +83,14 @@ function route(){return ui.state.plan.routes.find(r=>pathKey(r)===path)}
 function inputs(){
   const routes=ui.state.plan.routes
   if(!routes.length)return empty('routes','没有可测试的线路','启用线路后可检查每一段的连接状态。',button('page','查看线路','routes','plain','routes'))
-  if(!route())path=pathKey(routes[0])
+  if(!route()){
+    path=pathKey(routes[0])
+    changeSpeed('route')
+  }
   const ids=route().listener_ids
-  const hops=ids.map(key=>ui.state.plan.listeners.find(l=>l.id===key)?.node_id)
-  if(hop<0||hop+1>=hops.length)hop=0
+  if(hop<0||hop+1>=ids.length)hop=0
+  const plan=speed()?speedPlan(route(),kind,hop):null
+  const hops=plan?.hops||ids.map(key=>ui.state.plan.listeners.find(l=>l.id===key)?.node_id)
   const reverse=ui.state.plan.listeners.find(l=>l.id===ids[0])?.strategy==='reverse'
   const wg=ui.state.plan.listeners.some(l=>ids.includes(l.id)&&l.wireguard)
   const tools=node(hops[hop])?.resources?.linux_tools
@@ -95,23 +100,20 @@ function inputs(){
     policy&&(!fixed||hop!==0)?'多出口策略仅支持固定中转链的第一跳。':
     !tools?.trace_enabled?'发起节点尚未设置 HOPAXIS_OBSERVE_TRACE。':
     !tools[kind]?'发起节点未检测到对应的 Linux 工具。':''
-  const receiver=node(hops[hop+1])
-  const unsupported=chain()&&hops.some(id=>!node(id).resources?.chain)
-  const receiving=chain()?hops.slice(1):hops.slice(hop+1,hop+2)
-  const missing=receiving.filter(id=>!node(id)?.resources?.probe_port)
-  const supported=hops.length>1&&!unsupported&&!missing.length
-  const advice=hops.length<2?'这条路径没有相邻的自管节点。':unsupported?'请将参与节点升级到支持整链测速的版本。':'请为 '+missing.map(id=>name('nodes',id)).join('、')+' 设置 HOPAXIS_OBSERVE_PORT，并放行相邻上游来源。'
+  const invalid=wg||reverse||trace()&&traceIssue||plan?.error
   return html`<div class="observe-select">
       ${choose('线路与入口','route',routes.map(r=>[pathKey(r),name('services',r.service_id)+' · '+name('nodes',r.entry)+' ('+r.port+')']),path)}
       ${choose('检查方式','kind',kindsList,kind)}
+      ${plan&&speedSelectors(plan,choose)}
       ${(trace()||speed()&&!chain())&&hops.length>1&&choose('自管节点区段','hop',hops.slice(1).map((n,i)=>[String(i),name('nodes',hops[i])+' → '+name('nodes',n)]),String(hop))}
     </div>
+    ${plan&&!wg&&!reverse&&speedControls(plan,choose)}
     ${trace()&&!wg&&!reverse&&hops.length>1&&(!policy||(fixed&&hop===0))&&html`<div class="observe-leg"><small>核实下一跳属于自管节点后，在发起节点配置下列授权值。只允许固定 IP，每分钟最多一次。</small>
       <code class="observe-grant">HOPAXIS_OBSERVE_TRACE=${ids[hop]}@${hops[hop+1]}@${route().via[hop]}</code></div>`}
     <div class="between">
-      ${wg?notice('WireGuard 监听禁止通过主机网络探测。','warn'):reverse?notice('反向隧道不支持正向检测。','warn'):trace()?(traceIssue?notice(traceIssue,'warn'):html`<p>最多 12 跳，运行上限 15 秒。结果仅管理员可见。</p>`):speed()?(!supported?notice(advice,'warn'):html`<p>${chain()?hops.map(id=>name('nodes',id)).join(' → ')+' · 经过全部自管区段':'测速端口 '+receiver.resources.probe_port}。使用独立测试流，不包含业务落地或商家内部。${route().exits?.length?'多出口线路只测主出口。':''}</p>`):
+      ${wg?notice('WireGuard 监听禁止通过主机网络探测。','warn'):reverse?notice('反向隧道不支持正向检测。','warn'):trace()?(traceIssue?notice(traceIssue,'warn'):html`<p>最多 12 跳，运行上限 15 秒。结果仅管理员可见。</p>`):plan?(hops.length<2?notice(plan.error,'warn'):html`<p>仅测试所选自管区段，先上传后下载。不经过业务内核、商家内部或最终落地，不切换业务路径。</p>`):
         html`<p>每个自管节点向自己的下一跳检测 3 次。${kind==='tcp'?'只检查 TCP 建连，未验证应用响应。':'ICMP 需要系统允许，超时不能直接认定业务不可用。'}</p>`}
-      <button type="button" class="btn primary" data-do="observe-run" ${wg||reverse||trace()&&traceIssue||speed()&&!supported?'disabled':''}>${trace()?'授权并诊断':'开始测试'}</button>
+      <button type="button" class="btn primary" data-do="observe-run" ${invalid||running?'disabled':''}>${running?'测试中…':trace()?'授权并诊断':'开始测试'}</button>
     </div>`
 }
 function throughput(result,udp){
@@ -126,13 +128,13 @@ function leg(step,row){
   const count=r.attempts||0, received=r.received||0
   const incomplete=received<count
   return html`<div class="observe-leg"><div class="inline"><strong>${label}</strong>
-    ${status(fail?'失败':ok?(incomplete?'部分成功':'已完成'):r.status==='ready'?'接收端就绪':'等待结果',fail?'bad':incomplete?'warn':ok?'ok':'muted')}</div>
+    ${status(fail?'失败':ok?(incomplete?'部分成功':'已完成'):r.status==='ready'?'接收端就绪':r.status==='running'?'测速中':'等待结果',fail?'bad':incomplete?'warn':ok?'ok':'muted')}</div>
     ${count>0&&html`<small>${received}/${count} 成功 · ${row.kind==='ping'?'丢包率':'建连失败率'} ${pct(100*(count-received)/count)}
       ${received>0 && html` · 平均 ${num(r.average_ms||0)} ms · 最快 ${num(r.min_ms||0)} ms · 最慢 ${num(r.max_ms||0)} ms`}</small>`}
     ${r.error&&html`<small class="bad">${r.error}</small>`}
     ${r.output&&html`<pre class="observe-trace" tabindex="0" aria-label="路由诊断报告">${r.output}</pre><small>星号或中间跳丢包可能由限流造成，完成仅表示工具正常退出。</small>`}
-    ${r.upload&&html`上传 ${throughput(r.upload,row.kind.startsWith('udp-'))}`}
-    ${r.download&&html`下载 ${throughput(r.download,row.kind.startsWith('udp-'))}`}
+    ${r.upload&&html`上传 ${throughput(r.upload,ok&&row.kind.startsWith('udp-'))}`}
+    ${r.download&&html`下载 ${throughput(r.download,ok&&row.kind.startsWith('udp-'))}`}
   </div>`
 }
 function record(row){
@@ -140,6 +142,7 @@ function record(row){
   return html`<article class="observe-result">
     <div class="between"><strong>${name('services',row.service_id)} · ${pair} · ${kinds[row.kind]}</strong>
       <small>${stamp(row.created)} · 版本 ${row.revision}</small></div>
+    ${row.kind.endsWith('-rate')&&speedReport(row)}
     ${row.steps.map(s=>leg(s,row))}
   </article>`
 }
@@ -154,6 +157,7 @@ export function observePage(){
       <div id="observe-inputs">${inputs()}</div>
       <div id="observe-latency" hidden></div>
       <h3>最近测试</h3>
+      <div id="observe-sync" hidden role="status"></div>
       <div id="observe-results" aria-live="polite">读取记录中…</div>
      </section>
     </div>`
@@ -167,7 +171,10 @@ function changed(event){
   const el=event.target
   switch(el.dataset.observe){
     case 'node':selected=el.value;return redraw()
-    case 'route':path=el.value;hop=0;break
+    case 'route':path=el.value;hop=0;changeSpeed('route');break
+    case 'relay':case 'exit':case 'load':case 'seconds':
+      changeSpeed(el.dataset.observe,el.value,kind)
+      break
     case 'kind':kind=el.value;break
     case 'hop':hop=Number(el.value);break
     default:return
@@ -175,6 +182,14 @@ function changed(event){
   $('#observe-inputs').innerHTML=inputs()
   reloadLatency(generation)
   $('[data-observe="'+el.dataset.observe+'"]')?.focus({preventScroll:true})
+}
+function adjustRate(event){
+  const el=event.target
+  if(el.dataset.observe!=='mbps'||!speed())return
+  changeSpeed('mbps',el.value,kind)
+  const plan=speedPlan(route(),kind,hop)
+  $('#observe-budget').innerHTML=speedBudget(plan)
+  $('[data-do="observe-run"]').disabled=running||!!plan.error
 }
 function redraw(){
   const main=$('#observe-page')?.closest('main')
@@ -188,27 +203,57 @@ function report(error,where,turn){
   const target=$(where)
   if(target)target.innerHTML=notice(error.message,'bad')
 }
-async function results(turn){
-  const rows=await request('/observe/tests')
+async function results(turn,activeID=''){
+  if(turn!==generation||!$('#observe-page'))return
+  const rows=await request('/observe/tests'+(activeID?'?live='+encodeURIComponent(activeID):''))
   const dest=$('#observe-results')
   if(turn!==generation||!dest)return
-  dest.innerHTML=rows.length?html`${rows.map(record)}`:html`<small>暂无测试记录。</small>`
-  const busy=rows.some(r=>!r.finished)
-  if(!busy)reloadLatency(turn)
-  const run=$('[data-do="observe-run"]')
-  if(run && busy){run.disabled=true;run.textContent='测试中…'}
-  else if(run && run.textContent==='测试中…')$('#observe-inputs').innerHTML=inputs()
-  if(busy)poll=setTimeout(()=>results(turn).catch(e=>report(e,'#observe-results',turn)),1800)
+  $('#observe-sync').hidden=true
+  const partial=activeID&&rows.length===1&&rows[0].id===activeID&&!rows[0].finished&&records[0]?.id===activeID&&dest.firstElementChild
+  if(partial){
+    if(JSON.stringify(records[0])!==JSON.stringify(rows[0])){
+      records[0]=rows[0]
+      dest.firstElementChild.outerHTML=record(rows[0])
+    }
+  }else{
+    records=rows
+    dest.innerHTML=rows.length?html`${rows.map(record)}`:html`<small>暂无测试记录。</small>`
+  }
+  const active=rows.find(r=>!r.finished)
+  const changed=running!==!!active
+  running=!!active
+  if(changed)$('#observe-inputs').innerHTML=inputs()
+  if(!active){
+    if(changed)reloadLatency(turn)
+    return
+  }
+  const live=active.speed?.live
+  poll=setTimeout(()=>readResults(turn,live?active.id:''),live?400:1800)
+}
+function readResults(turn,activeID=''){
+  results(turn,activeID).catch(e=>{
+    const error=$('#observe-sync')
+    if(turn!==generation||!error)return
+    if(e.status===401||e.status===403||e.status===404){
+      records=[]
+      return report(e,'#observe-results',turn)
+    }
+    error.hidden=false
+    error.innerHTML=notice(e.message+' 正在重试读取测试状态，未重复发起测试。','warn')
+    poll=setTimeout(()=>readResults(turn,activeID),2000)
+  })
 }
 export function mountObserve(){
   const turn=++generation
   clearTimeout(poll)
+  records=[]
   const root=$('#observe-page')
   if(!root)return
   root.onchange=changed
+  root.oninput=adjustRate
   reloadLatency(turn)
   history(turn).catch(e=>report(e,'#observe-chart',turn))
-  results(turn).catch(e=>report(e,'#observe-results',turn))
+  readResults(turn)
 }
 async function start(){
   const r=route()
@@ -217,6 +262,8 @@ async function start(){
   async function run(payload=submission){
     await request('/observe/tests',payload)
     close()
+    running=true
+    if($('#observe-inputs'))$('#observe-inputs').innerHTML=inputs()
     notify('已提交链路测试')
     mountObserve()
   }
@@ -229,12 +276,14 @@ async function start(){
     },false)
   }
   if(!speed())return run()
-  const estimate=kind.startsWith('udp-')?'每方向 1,000 个 1,200 字节的数据报，约 9.6 Mbit/s':'每方向 8 MiB，发送上限约 100 Mbit/s'
-  ask('确认临时带宽测试',notice(estimate+'。本次测试独立占用专用端口和带宽，不受线路限速控制，可能计入主机用量。','warn'),'开始测速',()=>run(),false)
+  const plan=speedPlan(r,kind,hop)
+  if(plan.error)throw new Error(plan.error)
+  ask('确认临时带宽测试',speedConfirm(plan),'开始测速',()=>run({...submission,...plan.request}),false)
 }
 export const observeActions={
   'observe-mode':id=>{mode=id;redraw()},
   'observe-run':start,
+  'observe-export':id=>exportSpeed(records.find(r=>r.id===id)),
   'observe-schedule':schedule,
   'observe-quality':id=>{
     if(!qualityData||!Object.hasOwn(qualityModes,id))return

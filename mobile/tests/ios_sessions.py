@@ -34,9 +34,9 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as a, socket.socket()
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
     subprocess.run(["xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk,
-                    "-target", platform.machine() + "-apple-ios18.4-simulator",
+                    "-target", platform.machine() + "-apple-ios15.4-simulator",
                     "-module-name", module, "-module-cache-path", tmp + "/modules", ios / "App.swift",
-                    ios / "Controller.swift", pathlib.Path(__file__).with_suffix(".swift"),
+                    ios / "Controller.swift", ios / "Mobile.swift", pathlib.Path(__file__).with_suffix(".swift"),
                     "-o", app / module], check=True)
     subprocess.run(["xcrun", "simctl", "install", device, app], check=True, timeout=60)
     try:

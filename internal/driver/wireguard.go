@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"strings"
 
@@ -11,6 +12,9 @@ import (
 
 func (m *Manager) prepareWG(c *config) error {
 	if c.WireGuard == "" {
+		if c.Tunnel.WireGuardCarrier() {
+			return errors.New("GOST TCP 必须使用受管 WireGuard 专网")
+		}
 		return nil
 	}
 	n := m.wire[c.WireGuard]
@@ -20,13 +24,17 @@ func (m *Manager) prepareWG(c *config) error {
 	c.wire = n
 	switch {
 	case c.Driver == "native" && c.Role == "entry" && c.Tunnel == nil:
-		if !n.CanDial(c.Target) {
+		// Do not expose a dedicated Relay port as a raw TCP target.
+		if !n.CanDial(c.Target) || n.CanDialGOST(c.Target) && c.Protocol != "udp" {
 			return errors.New("未授权 WireGuard 私网落地")
 		}
 	case c.Driver == "gost" && c.Role == "entry" && c.Tunnel != nil && !c.exit():
 		// Direct choices all need a local grant. Nested endpoints are
 		// dialed by the immediately preceding relay, never by this entry.
 		check := func(address string, adjacent bool) bool {
+			if c.Tunnel.WireGuardCarrier() {
+				return adjacent && n.CanDialGOST(address)
+			}
 			ep, err := netip.ParseAddrPort(address)
 			return err == nil && spec.WireGuardIP(ep.Addr()) && ep.Addr().BitLen() == n.Local.BitLen() &&
 				ep.Port() != 0 && (!adjacent || n.CanDialPeer(address))
@@ -64,13 +72,13 @@ func (m *Manager) prepareWG(c *config) error {
 			return errors.New("WireGuard 监听地址须匹配本机私网，来源须逐个指定对端 IP")
 		}
 		for source := range c.hosts {
-			if !n.CanAccept(source, c.address.Port()) {
+			if !n.CanAccept(source, c.address.Port()) || c.Tunnel.WireGuardCarrier() && !n.CanAcceptGOST(source, c.address.Port()) {
 				return errors.New("WireGuard 私网监听端口未授权给所有指定对端")
 			}
 		}
 		if c.RelayHop {
 			for _, endpoint := range c.Tunnel.Targets {
-				if !n.CanDialPeer(endpoint) {
+				if !n.CanDialPeer(endpoint) || n.CanDialGOST(endpoint) {
 					return errors.New("WireGuard 中转的下一跳未获本机授权")
 				}
 			}
@@ -81,9 +89,13 @@ func (m *Manager) prepareWG(c *config) error {
 	return nil
 }
 
+func (c *config) privateRelayPeer(conn net.Conn) bool {
+	from, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	return err == nil && c.accepts(from.Addr()) && c.wire.CanAcceptGOST(from.Addr(), c.address.Port())
+}
+
 // Only a WireGuard peer explicitly authorized in the local file may reach
-// the relay. Its TLS handshake, relay credentials and destinations are
-// checked by the same path as an ordinary relay, before any outbound dial.
+// the relay. Check the current listener ACL separately from local grants.
 func (w *worker) acceptPrivate() {
 	for {
 		conn, e := w.private.Accept()

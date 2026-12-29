@@ -25,7 +25,7 @@ var (
 )
 
 type externalProfile struct {
-	name, target, protocol, local string
+	name, target, protocol, local, health string
 }
 
 // Match exact field names and reject duplicates, including escaped aliases.
@@ -50,6 +50,8 @@ func (p *externalProfile) UnmarshalJSON(raw []byte) error {
 			v = &p.protocol
 		case "local":
 			v = &p.local
+		case "health":
+			v = &p.health
 		default:
 			return errExternalJSON
 		}
@@ -64,6 +66,11 @@ func (p *externalProfile) UnmarshalJSON(raw []byte) error {
 }
 
 func (p externalProfile) valid() bool {
+	// Active health checks require explicit local opt-in, never a command
+	// from the controller. A TCP check cannot establish UDP availability.
+	if p.health != "" && (p.health != "tcp" || p.protocol == "udp") {
+		return false
+	}
 	if !spec.WireGuardName(p.name) || p.protocol != "tcp" && p.protocol != "udp" && p.protocol != "both" {
 		return false
 	}
@@ -97,7 +104,7 @@ func loadExternalProfiles() (map[string]externalProfile, error) {
 		return nil, errors.New("本机外部传输清单读取失败或超过 128 KiB")
 	}
 	var rows []externalProfile
-	if json.Unmarshal(raw, &rows) != nil || len(rows) == 0 || len(rows) > 256 {
+	if json.Unmarshal(raw, &rows) != nil || len(rows) == 0 || len(rows) > spec.MaxExternalServices {
 		return nil, errExternalJSON
 	}
 	profiles := make(map[string]externalProfile, len(rows))
@@ -125,7 +132,7 @@ func externalAvailable() bool {
 func (m *Manager) prepareExternal(c *config) error {
 	if c.Driver != "external" || c.Role != "entry" || c.Transport != nil || c.Targets != nil ||
 		c.WireGuard != "" || c.Tunnel != nil || c.FXP != nil || c.Strategy != "" ||
-		c.RelayHop || len(c.RelayChain) != 0 || len(c.Alternatives) != 0 {
+		c.RelayHop || len(c.RelayChain) != 0 || len(c.RelayPaths) != 0 || len(c.Alternatives) != 0 {
 		return errors.New("外部传输仅支持固定直达入口，不支持传输选项、隧道或目标组")
 	}
 	profiles, err := loadExternalProfiles()
@@ -147,6 +154,17 @@ func (m *Manager) prepareExternal(c *config) error {
 	return nil
 }
 
+func (p externalProfile) matches(c *config) bool {
+	return p.name == c.ExternalProfile && p.protocol == c.Protocol && p.local == c.Target && c.targets[p.target]
+}
+
+func (p externalProfile) endpoint() *config {
+	addr := netip.MustParseAddrPort(p.local)
+	peer := &config{address: addr}
+	peer.Port, peer.Protocol = int(addr.Port()), p.protocol
+	return peer
+}
+
 // Recheck the whole revision against one snapshot, including monitor retries.
 // A managed listener must never stand in for an absent loopback service.
 func validateExternalListeners(next map[string]*config) error {
@@ -165,14 +183,11 @@ func validateExternalListeners(next map[string]*config) error {
 			reserved = map[int][]*config{}
 		}
 		p, ok := profiles[c.ExternalProfile]
-		if !ok || p.protocol != c.Protocol || p.local != c.Target || !c.targets[p.target] {
+		if !ok || !p.matches(c) {
 			return errExternalGrant
 		}
-		addr := netip.MustParseAddrPort(p.local)
-		port := int(addr.Port())
-		peer := &config{address: addr}
-		peer.Port, peer.Protocol = port, p.protocol
-		reserved[port] = append(reserved[port], peer)
+		peer := p.endpoint()
+		reserved[peer.Port] = append(reserved[peer.Port], peer)
 	}
 	if reserved != nil {
 		for _, c := range next {

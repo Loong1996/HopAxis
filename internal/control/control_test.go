@@ -24,6 +24,9 @@ func fixture(t *testing.T) (*Server, spec.Catalog) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { s.Close() })
+	if "Test"+os.Getenv("HOPAXIS_RUNTIME_TEST") == t.Name() && !s.db.External() {
+		t.Fatal("fixture did not open the requested external database")
+	}
 	c := spec.Catalog{Nodes: []spec.Node{{ID: "a", Address: "10.1.0.1"}, {ID: "ix", Address: "10.1.0.2", Pool: "20001-20003"}}}
 	j := submit(t, s, c, 0)
 	if j.Status != "succeeded" {

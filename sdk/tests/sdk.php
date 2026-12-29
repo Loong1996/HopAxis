@@ -4,6 +4,10 @@ require dirname(__DIR__) . '/php/NodeInject.php';
 
 use HopAxis\{Client, APIError, NodeInject};
 
+set_error_handler(static function(int $severity, string $message): never {
+    throw new ErrorException($message, 0, $severity);
+});
+
 function check(bool $pass): void {
     if (!$pass) throw new RuntimeException('assertion failed');
 }
@@ -11,11 +15,14 @@ function check(bool $pass): void {
 $reader = new Client(getenv('SDK_ORIGIN'), getenv('SDK_READ'), getenv('SDK_CA'));
 $writer = new Client(getenv('SDK_ORIGIN'), getenv('SDK_WRITE'), getenv('SDK_CA'));
 $fixture = new Client(getenv('SDK_FIXTURE'), 'fixture', getenv('SDK_CA'));
-check($fixture->state()['plan']['listeners'] === json_decode(getenv('SDK_EXPECTED'), true));
+check($fixture->state() === json_decode(getenv('SDK_EXPECTED'), true, 512, JSON_THROW_ON_ERROR));
 $state = $reader->state();
 check($state['keys'] === null && !array_key_exists('resources', $state['nodes'][0]));
 check(!array_key_exists('staff', $state));
-check(!array_intersect($state['nodes'][0]['drivers'], ['plugins-v1', 'bbr-write-v1']));
+check(!array_key_exists('gost_wg_grants', $state['nodes'][0]));
+check($state['catalog']['nodes'][0]['primary_ipv4'] === '192.0.2.7');
+check($state['catalog']['nodes'][0]['primary_ipv6'] === '2001:db8::7');
+check(!array_intersect($state['nodes'][0]['drivers'], ['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1']));
 check($state['catalog']['services'][0]['groups'] === ['测试', '本地']);
 check($state['catalog']['services'][1]['targets']['strategy'] === 'ip_hash');
 check($state['catalog']['destinations'][0]['id'] === 'land');
@@ -52,6 +59,32 @@ check(count($links) === 2 && $links[1]['fxp']['endpoint'] === '192.0.2.8:25001')
 check($links[1]['fxp']['link_id'] === $links[0]['id']);
 foreach ($links as $link) {
     check(!array_key_exists('key', $link['fxp']));
+    check(!array_key_exists('v3_transport', $link['fxp']));
+}
+foreach (['tls', 'http', 'ws'] as $mode) {
+    $variant['templates'][0]['fxp_v3_transport'] = $mode;
+    $v3 = $writer->preview($state['revision'], $variant)['plan']['listeners'];
+    if ($mode === 'tls') {
+        check($v3 === $links);
+    } else {
+        check(count($v3) === 2 && $v3[1]['fxp']['link_id'] === $v3[0]['id']);
+        foreach ($v3 as $listener) {
+            check($listener['fxp']['v3_transport'] === $mode && !array_key_exists('key', $listener['fxp']));
+        }
+    }
+}
+unset($variant['templates'][0]['fxp_v3_transport']);
+$variant['nodes'][0]['egress_ip'] = '10.0.0.1';
+$variant['nodes'][1]['address'] = '10.0.0.2';
+$variant['templates'][0]['driver'] = 'gost';
+$variant['templates'][0]['wireguard'] = 'wg-test';
+foreach (['tcp', 'mux-tcp'] as $carrier) {
+    $variant['templates'][0]['carrier'] = $carrier;
+    $private = $writer->preview($state['revision'], $variant)['plan']['listeners'];
+    check(count($private) === 2 && $private[1]['tunnel']['endpoint'] === '10.0.0.2:25001');
+    foreach ($private as $listener) {
+        check($listener['wireguard'] === 'wg-test' && $listener['tunnel']['carrier'] === $carrier);
+    }
 }
 try {
     $reader->preview($state['revision'], $state['catalog']);

@@ -64,8 +64,7 @@ func TestPaymentsPayPalAccountBinding(t *testing.T) {
 	old := http.DefaultTransport
 	http.DefaultTransport = provider
 	defer func() { http.DefaultTransport = old }()
-	t.Setenv("HOPAXIS_DB_DRIVER", "")
-	t.Setenv("HOPAXIS_DB_DSN_FILE", "")
+	selectFixtureStore(t)
 	file := filepath.Join(t.TempDir(), "payments.json")
 	t.Setenv("HOPAXIS_PAYMENT_FILE", file)
 	cfg, _ := json.Marshal(payments.Config{Origin: "https://panel.invalid", Channels: map[string]payments.Channel{

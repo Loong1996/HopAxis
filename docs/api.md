@@ -28,9 +28,9 @@
 | POST `/jobs/{id}/cancel` | 发送 `{}` 请求取消待执行或执行中的变更。继续查作业，确认回退结果 |
 | POST `/history/{revision}/preview` | 发送 `{}`，以历史目录生成新预览，仍需确认应用 |
 
-使用任一密钥读取 `/state` 时，`keys` 为 `null`，`controller` 和 `fingerprint` 为 `""`，不返回 `staff`、`disabled_pages`、`hidden_pages`、`external_database` 和 `nodes[].resources`。未报告的资源或限额读数不能按零处理。[子管理员权限](staff.md)、用户登录与双因素认证、插件管理、[调度流量额度](dispatch-quota.md)、节点采样与维护命令均在此契约之外。节点上报的流量批次走单独的认证通道，SDK 读取汇总后的 `usage`。
+使用任一密钥读取 `/state` 时，`keys` 为 `null`，`controller` 和 `fingerprint` 为 `""`。接口不返回 `staff`、`disabled_pages`、`hidden_pages`、`external_database`、`update_available`、`nodes[].resources` 或 WireGuard 对端授权摘要。未报告的资源或限额读数不能按零处理。[子管理员权限](staff.md)、用户登录与双因素认证、插件管理、[调度流量额度](dispatch-quota.md)、节点采样与维护命令均在此契约之外。节点上报的流量批次走单独的认证通道，SDK 读取汇总后的 `usage`。
 
-SDK 的 `state()` 还会从 `drivers` 过滤控制器可能混入的插件与内核写入能力标识。预览、历史回退预览和已提交计划里的隧道只含 `relay_id`、`protocol` 和可选的 `endpoint`、`targets`、`carrier`。这一限制适用于监听的 `tunnel`、`alternatives[]`、`relay_chain[]`，以及备用路径 `relay_paths[]` 的 `relay_chain[]` 和 `exits[]`。`fxp` 只含 `link_id`、业务 `protocol` 和入口侧的 `endpoint`。接口不返回 FXP 密钥、隧道凭据或节点会话的 `blocked_relays`。WireGuard 只传节点本地的配置名。
+SDK 的 `state()` 仅保留契约中的顶层字段和节点状态字段，并从 `drivers` 过滤插件、内核写入和 BBR 调优能力标识。预览、历史回退预览和已提交计划里的隧道只含 `relay_id`、`protocol` 和可选的 `endpoint`、`targets`、`carrier`。这一限制适用于监听的 `tunnel`、`alternatives[]`、`relay_chain[]`，以及备用路径 `relay_paths[]` 的 `relay_chain[]` 和 `exits[]`。`fxp` 只含 `link_id`、业务 `protocol`、入口侧的 `endpoint` 和可选的 `v3_transport`。接口不返回 FXP 密钥、隧道凭据或节点会话的 `blocked_relays`。WireGuard 只传节点本地的配置名。
 
 ## 写入规则
 
@@ -93,11 +93,12 @@ print(preview["id"], preview["plan"]["changes"])
 
 | 目录字段 | 预览与状态 |
 | --- | --- |
+| `nodes[].primary_ipv4`、`nodes[].primary_ipv6` | [双栈主地址](primary-ip.md)按地址族独立保存网卡单播 IP 偏好。提交空字符串或省略对应字段会清除该族偏好。不会改写业务地址、NAT、`egress_ip` 或 `reachable_from`。Bearer 接口不提供实时选中地址、候选列表和回退状态 |
 | `nodes[].limits` | 节点共享 `max_ips`、`max_connections` 和动态限速 `dynamic`。监听的 `node_limits` 为节点配置，状态的 `nodes[].limits` 提供上下行限速标志及连接数 |
 | `nodes[].limits.dynamic.interface` | 按指定网卡调整双向共享上限。需 Linux 节点具备 `nic-limit-v1`，网卡名须在 `nodes[].interfaces` 状态列表中。方向 `direction` 可用 `tx`（默认）、`rx` 或 `max`。`burst_ms` 为 1 至 100 毫秒，0 使用默认 5 毫秒。`step_mbps` 不超过触发值与临时限速之差，0 表示自动。状态 `nodes[].limits.nic` 的 `rx_rate`、`tx_rate` 单位为字节/秒，`cap_mbps` 为当前共享上限。省略网卡及相关参数时，沿用上下行独立限速。见[网卡反馈](limits.md#按出口网卡的实际收发调节) |
 | `services[].limits` | 每个入口独立执行连接限制、有效期和字节额度。时间使用带时区的 RFC 3339。方向和 UTC 重置周期要求先设置额度。状态的 `limits.entries[]` 按线路列出用量、暂停原因及下次重置时间。见[限额说明](limits.md) |
 | `services[].targets` | `addresses` 包含 2 至 11 个不重复的地址，第一项与 `target` 一致。`strategy` 可选 `failover`、`round_robin`、`random` 或 `ip_hash`。支持 `native` 直连或正向 `gost` 自管隧道（含多跳、多出口和 WireGuard 承载），不支持 `destination_id`、商家映射、私网直达或反向隧道。见[目标组](targets.md) |
-| `templates[].carrier` | [正向 GOST 自管隧道](gost-carriers.md)默认使用 `tls`。改用 `wss`、`mux-tls` 或 `mux-wss` 时，入口、所有中转、备选和出口都须具备 `gost-carrier-v1` 和 `gost-relay`。反向、无自管出口的直连及其他驱动请省略该字段 |
+| `templates[].carrier` | [正向 GOST 自管隧道](gost-carriers.md)默认使用 `tls`。改用 `wss`、`mux-tls`、`mux-wss`、`tcp` 或 `mux-tcp` 时，所有相关节点都须具备 `gost-carrier-v1` 和 `gost-relay`。后两种仅用于受管 WireGuard 入口直达自管出口，另需逐对授权。反向、无自管出口的直连及其他驱动请省略该字段 |
 | `templates[].transport` | 非内核 NAT 的 TCP 入口可配置 PROXY 接收和可信来源、发送版本、Fast Open、TLS 校验名及 WSS 路径。仅入口监听应用这些选项。见[传输说明](transports.md) |
 | `templates[].external_profile` | 使用 `external` 时必填。节点本机[已授权的固定传输配置名](managed-transport.md)，不能与隧道、商家映射或多目标组并用 |
 | `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳、备用中转或多入口多出口。逐跳使用同地址族的私网 IP。不可与反向隧道并用 |
@@ -105,6 +106,21 @@ print(preview["id"], preview["plan"]["changes"])
 | `templates[].paths[].hop_candidates` | 仅正向 GOST。二维节点 ID 数组，为同位置的中转增加有序备用节点。每级最多 7 个备选，空数组保留固定层级，固定末级出口不能设置备用。将每层的主节点数 1 加上备选数后逐层相乘，含主路径最多 8 种组合。见[备用中转](policies.md#显式备用中转) |
 | `templates[].policy` | GOST 的 `failover`、`round_robin`、`latency` 要求按顺序指定 2 至 8 个出口。各入口可在 `paths[].hops` 中设置 0 至 8 级固定中转。`reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
 | `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。每条入口路径在 `hops` 指定一个自管出口，不可与商家映射、WireGuard、目标组或出口策略并用 |
+| `templates[].fxp_v3_transport` | 仅 `fxp-v3` 的 `tcp` 或 `both` 可指定 `tls`、`http`、`ws`。默认 TLS。纯 UDP 和其他驱动请省略此字段。双协议中的 UDP 仍使用 FXP 数据报 |
+
+### FXP V3 与 GOST 专网承载
+
+**FXP V3 的 HTTP 和 WebSocket 升级握手没有外层 TLS。** 仅在可信隔离网络并完成[两端本机授权](fxp.md)后使用。连接失败不会改用其他类型。切换类型会更换出口链路标识和密钥，已有连接可能中断。
+
+| 模板 `fxp_v3_transport` | 两端 `listeners[].fxp.v3_transport` | 两端 `nodes[].drivers` 均须具备 |
+| --- | --- | --- |
+| 省略或 `tls` | 省略，TCP 默认使用 TLS | `fxp-v3` |
+| `http` | `http` | `fxp-v3`、`fxp-v3-http-v1` |
+| `ws` | `ws` | `fxp-v3`、`fxp-v3-ws-v1` |
+
+显式提交的 `tls` 可保留在目录里，生成的监听与省略时相同。读取旧计划时需同时检查 `driver` 与 `fxp.protocol`，仅 V3 的 TCP 部分可按默认 TLS 解释。
+
+GOST 的 `tcp`、`mux-tcp` 由用户态 WireGuard 提供节点间加密与身份验证。模板须填写 `wireguard`。固定出口用 `hops: ["exit"]`，多出口用正向 `policy` 并留空 `hops`。每条路径和 `group_path` 都不能有中间层、备选中转或商家映射。每个入口在各出口独占端口，预览后核对 `tunnel.endpoint` 和各 `alternatives[].endpoint`。两端除 GOST 能力外还需 `wireguard-v1` 与 `gost-wg-tcp-v1`，并在本机[逐对授权内层端口](gost-carriers.md)。单凭能力标识无法确认授权匹配。确认应用时若任一端缺少所需能力或双方授权不匹配，控制器返回 409。
 
 ### 核对计划和节点能力
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an unsigned APK or a separate locally signed Android test app."""
+"""Build an unsigned APK, isolated development APK or verify an externally signed release."""
 import argparse
 import base64
 import hashlib
@@ -11,10 +11,13 @@ import secrets
 import struct
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "mobile/android/src/main"
+MANIFEST = SRC / "AndroidManifest.xml"
+DEFAULT_TAG = "v" + ET.parse(MANIFEST).getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"]
 DASHBOARD = ROOT / "internal/dashboard"
 GOOGLE = "https://dl.google.com/dl/android/maven2/com/android/tools"
 PLATFORM = "https://android.googlesource.com/platform/prebuilts/sdk/+/refs/tags/android-15.0.0_r1"
@@ -71,6 +74,36 @@ def sign_debug(work, cache, offline=False):
     return work / "debug.apk"
 
 
+def version_code(tag):
+    if not re.fullmatch(r"v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})", tag):
+        raise ValueError("Expected v2.MINOR.PATCH, each component 0 through 9999")
+    _, minor, patch = tag.split(".")
+    return 200_000_000 + int(minor) * 10_000 + int(patch)
+
+
+def verify_release(work, cache, offline, signed_apk, pin):
+    # Snapshot before verification. Never reopen a caller-controlled path for export.
+    candidate = work / "signed.apk"
+    candidate.write_bytes(signed_apk.read_bytes())
+    run("java", "-cp", signing_tool(cache, offline), SRC.parents[1] / "ReleaseCheck.java", candidate, pin)
+    # Signatures authenticate the producer. Also bind the delivered payload to this
+    # build, including the manifest, compiled client, resources and bundled dashboard.
+    with zipfile.ZipFile(candidate) as signed, zipfile.ZipFile(work / "app.apk") as built:
+        if signed.namelist() != built.namelist():
+            raise ValueError("Signed APK entries differ from this build")
+        for item in signed.infolist():
+            if (item.compress_type != zipfile.ZIP_STORED or
+                    item.file_size != built.getinfo(item.filename).file_size or
+                    signed.read(item) != built.read(item.filename)):
+                raise ValueError(f"Signed APK differs from this build: {item.filename}")
+            # Alignment depends on the local header, not the central directory extra data.
+            signed.fp.seek(item.header_offset + 26)
+            name_size, extra_size = struct.unpack("<HH", signed.fp.read(4))
+            if (item.header_offset + 30 + name_size + extra_size) % 4:
+                raise ValueError(f"Unaligned signed APK entry: {item.filename}")
+    return candidate
+
+
 def dashboard():
     # Never package an API response, a developer dotfile, or a link outside the tree.
     files = {"index.html": DASHBOARD / "index.html"}
@@ -89,7 +122,14 @@ def dashboard():
     return entries, digest.hexdigest()
 
 
-def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False):
+def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False,
+          version=DEFAULT_TAG, signed_apk=None, cert_sha256=None):
+    code = version_code(version)
+    if signed_apk is not None:
+        if debug or not re.fullmatch(r"[0-9a-fA-F]{64}", cert_sha256 or ""):
+            raise ValueError("External signing requires a pinned SHA-256 certificate and a production package")
+    elif cert_sha256 is not None:
+        raise ValueError("--cert-sha256 requires --signed-apk")
     cache.mkdir(parents=True, exist_ok=True)
     android = artifact(cache, "android.jar",
                        "ee568219aa3754977207a8fd849fdbf3a299658dd26dd0907d39ca830587f8aa",
@@ -109,8 +149,11 @@ def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False):
     (gen / "PanelVersion.java").write_text(
         'package io.hopaxis.mobile; final class PanelVersion { static final String SHA256 = "'
         + fingerprint + '"; }\n', encoding="ascii")
+    (gen / "AppVersion.java").write_text(
+        'package io.hopaxis.mobile; final class AppVersion { static final String TAG = "'
+        + version + '"; static final boolean DEV = ' + str(debug).lower() + '; }\n', encoding="ascii")
     run(aapt, "compile", "--dir", SRC / "res", "-o", work / "resources.zip")
-    manifest = SRC / "AndroidManifest.xml"
+    manifest = MANIFEST
     options = []
     if debug:
         options = ["--rename-manifest-package", "io.hopaxis.mobile.debug"]
@@ -118,12 +161,15 @@ def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False):
         manifest = work / "AndroidManifest.xml"
         manifest.write_text(label, encoding="utf-8")
     run(aapt, "link", "-I", android, "--manifest", manifest, "--java", gen, *options,
+        "--replace-version", "--version-name", version[1:], "--version-code", str(code),
         "-o", work / "base.apk", work / "resources.zip")
     run("javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-g:none",
-        "-classpath", android, "-d", classes, *sorted(SRC.rglob("*.java")), *gen.rglob("*.java"))
+        "-classpath", android, "-d", classes, *sorted(SRC.rglob("*.java")), *sorted(gen.rglob("*.java")))
     run("java", "-cp", r8, "com.android.tools.r8.D8", "--release", "--min-api", "28",
         "--lib", android, "--output", work, *sorted(classes.rglob("*.class")))
     dest = output / ("HopAxis-debug.apk" if debug else "HopAxis-unsigned.apk")
+    if signed_apk is not None:
+        dest = output / "HopAxis-android.apk"
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Fixed timestamps, stable order and four-byte alignment for uncompressed resources.
     with zipfile.ZipFile(work / "base.apk") as base, zipfile.ZipFile(work / "app.apk", "w") as apk:
@@ -136,7 +182,10 @@ def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False):
             if padding:
                 item.extra = struct.pack("<HH", 0xFFFF, padding) + bytes(padding)
             apk.writestr(item, content)
-    result = sign_debug(work, cache, offline) if debug else work / "app.apk"
+    if signed_apk is not None:
+        result = verify_release(work, cache, offline, signed_apk, cert_sha256)
+    else:
+        result = sign_debug(work, cache, offline) if debug else work / "app.apk"
     run(aapt, "dump", "badging", result)
     with tempfile.NamedTemporaryFile(dir=output, delete=False) as tmp:
         tmp.write(result.read_bytes())
@@ -147,10 +196,14 @@ def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--debug", action="store_true", help="build isolated app with a fresh test signature")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--debug", action="store_true", help="build isolated app with a fresh test signature")
+    mode.add_argument("--signed-apk", type=Path, help="verify an external signature on this build and export HopAxis-android.apk")
+    parser.add_argument("--cert-sha256", help="independently pinned release certificate SHA-256 (64 hex digits)")
+    parser.add_argument("--version", default=DEFAULT_TAG, help="release tag v2.MINOR.PATCH (default %(default)s)")
     parser.add_argument("--offline", action="store_true", help="use only verified HOPAXIS_ANDROID_CACHE tools")
     parser.add_argument("--output", type=Path, default=ROOT / "bin/mobile")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         build(Path(directory), Path(os.environ.get("HOPAXIS_ANDROID_CACHE", directory)),
-              args.debug, args.output, args.offline)
+              args.debug, args.output, args.offline, args.version, args.signed_apk, args.cert_sha256)

@@ -33,6 +33,7 @@ type Manager struct {
 	accountLimits accountLimitSet
 	readInterface func(string) (uint64, uint64, error)
 	wire          wgtunnel.Networks
+	gostWGGrants  map[string]string
 	mu            sync.Mutex
 	limitDB       *sql.DB
 	quotaReady    bool
@@ -92,10 +93,15 @@ func New(opt Options) (*Manager, error) {
 		return nil, e
 	}
 	m.wire = wire
+	m.gostWGGrants = wire.GOSTWGGrants()
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stop = cancel
 	go m.monitor(ctx)
 	return m, nil
+}
+
+func (m *Manager) GOSTWGGrants() map[string]string {
+	return maps.Clone(m.gostWGGrants)
 }
 
 func (m *Manager) Capabilities() []string {
@@ -106,11 +112,17 @@ func (m *Manager) Capabilities() []string {
 	if m.binaries["fxp-v2udp"] != "" && fxpStreamAvailable() {
 		result = append(result, "fxp-v2-stream-v1")
 	}
+	if m.binaries["fxp-v3"] != "" && fxpV3PlaintextAvailable() {
+		result = append(result, spec.FXPV3HTTPFeature, spec.FXPV3WSFeature)
+	}
 	if externalAvailable() {
 		result = append(result, "external")
 	}
 	if len(m.wire) > 0 {
 		result = append(result, "wireguard-v1", "wireguard-mesh-v1")
+	}
+	if len(m.gostWGGrants) > 0 {
+		result = append(result, spec.GOSTWireGuardFeature)
 	}
 	if hasTFO() {
 		result = append(result, "fastopen")

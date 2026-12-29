@@ -1,3 +1,4 @@
+import './inventory-en.js'
 import {ticketDesk, ticketActions, openTicket} from './tickets.js'
 import { html,button,notice,input,select,tabs,status,details,stamp,makeID,size } from './ui.js'
 import { open,close,notify,ask } from './sheet.js'
@@ -13,16 +14,23 @@ export const amount = (label,key='amount',min='0.01')=>input(label,key,'',html`t
 export const cents = raw=>Math.round(Number(raw)*100)
 export const key = ()=>makeID('o')
 export const words={metered:'按流量计费',order:'订单预扣',refund:'回退返还',payment:'在线充值',commission:'邀请奖励',withdraw:'提现申请',release:'提现退回',adjust:'人工调账',redeem:'余额兑换'}
-const captions={checkin:'签到赠流量',renew:'自动续费',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
+export const captions={checkin:'签到赠流量',renew:'自动续费',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
 const balanceNote='金额按人民币结算。仅下发成功的订单发放权益，失败后回退并返还余额。'
-const stateLabel={pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
+export const stateLabel={pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
 function badge(k){return status(stateLabel[k]||k,['failed','rejected'].includes(k)?'bad':['pending','open'].includes(k)?'warn':'ok')}
-export function planDetails(p) {
+function stockDetails(inv){
+  if(!inv)return ''
+  const sold=inv.mode==='sold'
+  return html`<br><span data-i18n>${sold?'剩余可购期数':'剩余新购名额'}</span> ${inv.remaining<0?html`<span data-i18n>不限</span>`:inv.remaining}
+    ${inv.used!=null&&html` · <span data-i18n>${sold?'累计售出':'在用订阅'}</span> ${inv.used} · <span data-i18n>预占</span> ${inv.reserved}`}`
+}
+export function planDetails(p,inventory) {
   return html`${money(p.price)} / ${p.days} 天 · 上传 ${p.up?p.up+' Mbit/s':'不限'} · 下载 ${p.down?p.down+' Mbit/s':'不限'}
     ${p.limits?.quota_bytes>0 && ' · 各入口 '+size(p.limits.quota_bytes)}${p.limits?.max_ips>0 && ' · '+p.limits.max_ips+' 个 IP'}
     ${p.limits?.max_connections>0 && ' · '+p.limits.max_connections+' 个连接'}
     ${!!p.periods?.length&&html`<br>可选周期 · ${p.periods.map(v=>money(v.price)+' / '+v.days+' 天').join(' · ')}`}
-    ${p.max_quantity>1&&html`<br>每单最多 ${p.max_quantity} 期，仅延长有效期`}`
+    ${p.max_quantity>1&&html`<br>每单最多 ${p.max_quantity} 期，仅延长有效期`}
+    ${p.stock_mode==='sold'&&html`<br><span data-i18n>新购和续费均按期数扣减库存。</span>`}${stockDetails(inventory)}`
 }
 export function subscriptions(data,admin){
   return html`<h3>${admin?'订阅管理':'我的入口'}</h3>
@@ -37,15 +45,15 @@ export function subscriptions(data,admin){
       </div>`
     })}${!data.subscriptions.length&&empty('暂无订阅。')}`
 }
-export function orderRows(data,admin) {
- return html`<div class="between"><h3>最近订单</h3>${archiveLink(data,'orders')}</div><p>${balanceNote}</p>
-  ${data.orders.map(o=>row(html`${captions[o.kind]} · ${product(data,o.plan)} · ${money(o.charged)}`,
-   [admin?person(data,o.account):null,when(o.created),o.term?o.term.period_days+' 天 × '+o.term.quantity+' · '+money(o.term.unit_price)+' / 期':null,o.id.slice(0,12)].filter(Boolean).join(' · '),badge(o.state)))}
+export function orderRows(data,admin,onlyRows=false) {
+ return html`${!onlyRows&&html`<div class="between"><h3 data-i18n>最近订单</h3>${archiveLink(data,'orders')}</div><p data-i18n>${balanceNote}</p>`}
+  ${data.orders.map(o=>row(html`<span data-i18n>${captions[o.kind]||o.kind}</span> · <span translate="no">${product(data,o.plan)}</span> · ${money(o.charged)}`,
+   [admin?person(data,o.account):null,when(o.created),o.term?o.term.period_days+' 天 × '+o.term.quantity+' · '+money(o.term.unit_price)+' / 期':null,admin?o.id.slice(0,12):o.id].filter(Boolean).join(' · '),badge(o.state)))}
   ${!data.orders.length&&empty('暂无订单。')}`
 }
-export function ledger(data,admin){
- return html`<div class="between"><h3>余额流水</h3>${archiveLink(data,'ledger')}</div>${data.ledger.map(l=>row(
-  html`${words[l.kind]||l.kind} · ${l.note}`,
+export function ledger(data,admin,onlyRows=false){
+ return html`${!onlyRows&&html`<div class="between"><h3 data-i18n>余额流水</h3>${archiveLink(data,'ledger')}</div>`}${data.ledger.map(l=>row(
+  html`<span data-i18n>${words[l.kind]||l.kind}</span> · <span translate="no">${l.note}</span>`,
   [admin?person(data,l.account):null,when(l.at),'余额 '+money(l.balance)].filter(Boolean).join(' · '),
   html`<strong class="${l.delta>0?'ok':''}">${l.delta>0?'＋':''}${money(l.delta)}</strong>`))}
   ${!data.ledger.length&&empty('暂无余额变动。')}`
@@ -76,7 +84,7 @@ export async function thread(t,admin,send){
 }
 
 const histories=new WeakMap()
-async function archivePage(data,admin,type,pages=[''],account=admin?'':data.accounts[0].id){
+async function archivePage(data,admin,type,pages=[''],account=admin?'':data.accounts[0].id,search){
  const sheetTitle=type==='orders'?'历史订单':'历史流水'
  const render=async()=>{
    const box=document.getElementById('commerce-archive')
@@ -84,15 +92,16 @@ async function archivePage(data,admin,type,pages=[''],account=admin?'':data.acco
    const q=new URLSearchParams({type,account,before:pages.at(-1)})
    const result=await request((admin?'/commerce':'/portal')+'/history?'+q)
    if(!box.isConnected)return
-   if(result.account!==account)throw Object.assign(new Error('登录状态已变更，请重新登录。'),{status:401})
+   if(result.account!==account||!admin&&result.items.some(row=>row.account!==account))throw Object.assign(new Error('登录状态已变更，请重新登录。'),{status:401})
    const pageData={...data,[type]:result.items,history_enabled:false}
    const controls=()=>html`<div class="between">
      ${pages.length>1?button('biz-history-page','上一页','back','small','prev'):html`<span></span>`}
      <span>${pages.length}</span>
      ${result.next?button('biz-history-page','下一页','next','small','next'):html`<span></span>`}
    </div>`
-   box.innerHTML=html`${controls()}${type==='orders'?orderRows(pageData,admin):ledger(pageData,admin)}${controls()}`
-   histories.set(box,dir=>archivePage(data,admin,type,dir==='prev'?pages.slice(0,-1):[...pages,result.next],account))
+   if(search)search(box,pageData,controls())
+   else box.innerHTML=html`${controls()}${type==='orders'?orderRows(pageData,admin):ledger(pageData,admin)}${controls()}`
+   histories.set(box,dir=>archivePage(data,admin,type,dir==='prev'?pages.slice(0,-1):[...pages,result.next],account,search))
  }
  const options=admin?[['','全部账户'],...data.accounts.map(a=>[a.id,a.email])]:[]
  open({title:sheetTitle,wide:true,apply:'筛选',body:html`
@@ -105,13 +114,21 @@ function archiveLink(data,type){
  return data.history_enabled&&button('biz-history',type==='orders'?'历史订单':'历史流水','history','small',type)
 }
 
-export function commonActions(get,send,admin){
+export function commonActions(get,send,admin,historySearch){
  return {
-  'biz-history':type=>archivePage(get(),admin,type),
+  'biz-history':type=>archivePage(get(),admin,type,[''],admin?'':get().accounts[0].id,historySearch?.(type)),
   'biz-history-page':dir=>histories.get(document.getElementById('commerce-archive'))?.(dir),
-  'biz-copy':async value=>{
-   try{await navigator.clipboard.writeText(value);notify('已复制')}
-   catch{open({title:'请手动复制',body:html`<textarea rows="2" readonly>${value}</textarea>`})}
+  'biz-copy':async (value,btn)=>{
+   try{await navigator.clipboard.writeText(value)}
+   catch{
+    if(btn&&!btn.isConnected)return
+    open({title:'请手动复制',body:html`<textarea aria-labelledby="sheet-title" rows="3" readonly spellcheck="false">${value}</textarea>`})
+    const field=document.querySelector('#sheet textarea')
+    field.focus()
+    field.select()
+    return
+   }
+   if(!btn||btn.isConnected)notify('已复制')
   },
   ...ticketActions,
   'biz-ticket':id=>get().ticket_tools?openTicket(id):thread(get().tickets.find(t=>t.id===id),admin,send),

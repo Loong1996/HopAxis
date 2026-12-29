@@ -8,6 +8,7 @@ const (
 )
 
 type State struct {
+	UpdateAvailable  string       `json:"update_available,omitempty"`
 	DisabledPages    []string     `json:"disabled_pages,omitempty"`
 	HiddenPages      []string     `json:"hidden_pages,omitempty"`
 	ExternalDatabase bool         `json:"external_database,omitempty"`
@@ -36,6 +37,7 @@ type APIKey struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type NodeStatus struct {
+	Update     *UpdateState `json:"update,omitempty"`
 	Exits      []ExitStatus `json:"exits,omitempty"`
 	Resources  *Resources   `json:"resources,omitempty"`
 	Limits     *LimitReport `json:"limits,omitempty"`
@@ -52,6 +54,9 @@ type NodeStatus struct {
 	Interfaces []string     `json:"interfaces"`
 	RXRate     uint64       `json:"rx_rate"`
 	TXRate     uint64       `json:"tx_rate"`
+
+	// Controller-only evidence for opting into GOST on a specific WG edge.
+	GOSTWGGrants map[string]string `json:"gost_wg_grants,omitempty"`
 }
 type Job struct {
 	ID        string    `json:"id"`

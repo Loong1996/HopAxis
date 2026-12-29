@@ -78,6 +78,9 @@ type node struct {
 }
 
 func newNode(r spec.Node) (*node, error) {
+	if err := r.ValidatePrimary(); err != nil {
+		return nil, err
+	}
 	n := &node{Node: r, excluded: make(map[int]bool), nat: make(map[int]int), inverse: make(map[int]int), used: make(map[int]occupied)}
 	if err := bandwidth(r.UpMbps, r.DownMbps); err != nil {
 		return nil, err

@@ -1,4 +1,4 @@
-import { pauseSummary } from './limits.js'
+import { pauseSummary } from './console-limits.js'
 import { html, stamp, status, size, icon } from './ui.js'
 
 export const ui = {
@@ -9,7 +9,7 @@ export const ui = {
 }
 
 export const labels = { nodes: '节点', destinations:'落地资源', mappings: '商家映射', templates: '线路模板', services: '线路' }
-export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', 'fxp-v1':'FXP V1','fxp-v2udp':'FXP V2 · UDP FEC','fxp-v3':'FXP V3 · TLS', nftables: 'nftables', iptables:'iptables', nginx:'Nginx Stream', socat:'socat', external:'本机传输服务' }
+export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', 'fxp-v1':'FXP V1','fxp-v2udp':'FXP V2 · UDP FEC','fxp-v3':'FXP V3', nftables: 'nftables', iptables:'iptables', nginx:'Nginx Stream', socat:'socat', external:'本机传输服务' }
 export const protocols = { both: 'TCP + UDP', tcp: 'TCP', udp: 'UDP' }
 export const activeJob = () => ui.state.jobs.find(j => ['pending', 'rolling_back'].includes(j.status))
 export const catalog = () => ui.state.catalog
@@ -119,16 +119,52 @@ export function speed(n) {
 }
 export const lastSeen = n => n.last_seen ? stamp(n.last_seen) : '尚未上报'
 
-export async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
+// A cursor lives only as long as the successfully rendered state. Capturing
+// the base before fetch also isolates overlapping refreshes and tab changes.
+const stateCursors = new WeakMap()
+export async function loadState(background = false) {
+  const base = background ? ui.state : null
+  const known = base && stateCursors.get(base)
+  const empty = base && !base.catalog?.nodes?.length && !base.nodes?.length && !base.usage?.length && base.history?.length<=1
+  const opt = known ? 'pulse-v1 ' + known : empty ? '' : 'pulse-v1'
+  const next = await request('/state', undefined, 'GET', opt)
+  const sync = next.refresh
+  if (!sync) return normalize(next) // Older controller, staff or full API response.
+  delete next.refresh
+  if (sync.mode !== 'full') {
+    if (!known || !sync.token || base.revision !== next.revision || next.staff ||
+        known.split('.')[0] !== sync.token.split('.')[0] ||
+        !['unchanged','today'].includes(sync.mode) ||
+        (sync.mode === 'unchanged' && known !== sync.token) ||
+        (sync.mode === 'today' && (!sync.day || (next.usage||[]).some(v=>v.day!==sync.day)))) {
+      // A stale intermediary or a changed account cannot produce a partial view.
+      return normalize(await request('/state'))
+    }
+    next.catalog = base.catalog
+    next.plan = base.plan
+    next.history = base.history
+    next.usage = sync.mode === 'unchanged' ? base.usage :
+      [...(next.usage||[]), ...base.usage.filter(row=>row.day!==sync.day)]
+  }
+  const state = normalize(next)
+  if (sync.token) stateCursors.set(state,sync.token)
+  return state
+}
+
+export async function request(path, payload, method = payload === undefined ? 'GET' : 'POST', opt = '') {
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), 30000)
   let result, data
   try {
     result = await fetch('/api/v2' + path, {
       method, cache: 'no-store', signal: abort.signal, credentials: 'same-origin', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(opt && path==='/state' ? {'X-HopAxis-State':opt} : {}) },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
+    if (path==='/state'||path==='/logout') {
+      const portal = result.headers?.get?.('X-HopAxis-Portal')
+      if (portal==='enabled'||portal==='disabled') ui.portal = portal==='enabled'
+    }
     data = result.status === 204 ? {} : await result.json()
   } catch {
     throw new Error(abort.signal.aborted

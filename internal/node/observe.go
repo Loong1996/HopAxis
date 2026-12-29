@@ -18,9 +18,14 @@ type observation struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	result chan spec.ProbeResult
+	wake   chan struct{}
 	latest *spec.ProbeResult
 	id     string
 }
+
+// Only the management loop reads or replaces wake. A worker captures the
+// channel for its own task so a cancelled test cannot wake a later one.
+func (o *observation) wakeup() <-chan struct{} { return o.wake }
 
 func (o *observation) close() {
 	if o.cancel != nil {
@@ -32,9 +37,11 @@ func (o *observation) close() {
 func (n *Node) observeReport(r *spec.Report) {
 	o := &n.observer
 	sample := *o.sample.Read(n.o.Driver.DataDir)
-	if slices.Contains(n.features, spec.TraceFeature) {
+	sample.Speed = slices.Contains(n.features, spec.SpeedFeature)
+	if sample.Speed || slices.Contains(n.features, spec.TraceFeature) {
 		sample.AppliedGeneration = n.applied.Generation
-	} else if sample.LinuxTools != nil {
+	}
+	if !slices.Contains(n.features, spec.TraceFeature) && sample.LinuxTools != nil {
 		tools := *sample.LinuxTools
 		tools.TraceEnabled = false
 		sample.LinuxTools = &tools
@@ -45,6 +52,11 @@ func (n *Node) observeReport(r *spec.Report) {
 		case result := <-o.result:
 			o.latest = &result
 		default:
+			// Never replay v2 samples to a controller that has rolled back.
+			if v := o.latest; v != nil && !sample.Speed && (v.Upload != nil && len(v.Upload.Samples) > 0 ||
+				v.Download != nil && len(v.Download.Samples) > 0) {
+				return
+			}
 			r.Probe = o.latest
 			return
 		}
@@ -61,6 +73,7 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 		if o.cancel != nil {
 			o.cancel()
 			o.cancel = nil
+			o.wake = nil
 		}
 	}
 	if reply.Target != nil || task == nil || task.ID == o.id {
@@ -68,18 +81,43 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 	}
 	o.id = task.ID
 	o.latest = nil
-	result := make(chan spec.ProbeResult, 3)
+	// One immutable snapshot replaces the previous one. A slow or offline
+	// controller must never block the transfer or retain an unbounded queue.
+	result := make(chan spec.ProbeResult, 1)
+	var wake chan struct{}
+	if task.Speed != nil {
+		wake = make(chan struct{}, 1)
+		o.wake = wake
+	}
+	publish := func(r spec.ProbeResult) {
+		select {
+		case <-result:
+		default:
+		}
+		result <- r
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 	o.result = result
 	timeout := min(time.Until(task.Expires), 28*time.Second)
 	child, cancel := context.WithTimeout(ctx, timeout)
 	o.cancel = cancel
 	applied := n.applied
+	allowSpeed := slices.Contains(n.features, spec.SpeedFeature)
+	blocked := task.Speed != nil && slices.Contains(n.blockedRelays, task.Speed.NextListener)
 	o.wg.Go(func() {
 		defer cancel()
+		if b := task.Speed; b != nil && (!allowSpeed || blocked || task.Trace != nil || b.Operation == "" ||
+			b.Operation != applied.Operation || b.Generation <= 0 || b.Generation != applied.Generation || timeout <= 0) {
+			publish(spec.ProbeResult{ID: task.ID, Status: "failed", Error: "测速授权已过期、出口已暂停或本机已应用的配置不符"})
+			return
+		}
 		if task.Trace != nil || task.Kind == "traceroute" || task.Kind == "mtr" {
 			result <- o.trace.Run(child, *task, n.o.ID, applied)
 			return
 		}
-		observe.Run(child, *task, n.o.ID, applied.Listeners, func(r spec.ProbeResult) { result <- r })
+		observe.Run(child, *task, n.o.ID, applied.Listeners, publish)
 	})
 }

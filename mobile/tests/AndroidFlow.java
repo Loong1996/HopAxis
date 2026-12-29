@@ -1,9 +1,12 @@
 package io.hopaxis.mobile;
 
 import android.webkit.WebViewClient;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Locale;
+import java.util.TimeZone;
 
 public class AndroidFlow {
     public static void main(String[] args) {
@@ -67,6 +70,18 @@ public class AndroidFlow {
         assert ConnectionError.network(WebViewClient.ERROR_FAILED_SSL_HANDSHAKE).contains("证书");
         assert ConnectionError.http(403).contains("权限");
         assert ConnectionError.http(503).contains("稍后重试");
+        SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.ROOT);
+        clock.setTimeZone(TimeZone.getTimeZone("UTC"));
+        long review = ReviewTime.deadline(500, 15);
+        long replacement = ReviewTime.deadline(500, 60);
+        assert ReviewTime.deadline(500, -1) == 0 && ReviewTime.deadline(500, 61) == 0;
+        assert ReviewTime.status(review, true, 500, 0, clock).equals("预计 00:15 提醒");
+        assert ReviewTime.status(replacement, true, 500, 0, clock).equals("预计 01:00 提醒");
+        assert ReviewTime.status(review, true, review + 1, 0, clock).contains("等待");
+        assert ReviewTime.status(review, false, 0, 0, clock).contains("暂无"); // reboot
+        assert !ReviewTime.matches(0, 0) && !ReviewTime.matches(0, review);
+        assert !ReviewTime.matches(replacement, review) && ReviewTime.matches(replacement, replacement);
+        System.out.println("Android review times, delayed, replaced, cancelled and stale reminders passed");
         System.out.println("Android favorites, switching, retry and error messages passed");
     }
 }

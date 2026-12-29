@@ -1,0 +1,77 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
+)
+
+func (n *Node) updateService() (updatecenter.Status, bool) {
+	dir := n.o.UpdateBridge
+	if dir == "" {
+		return updatecenter.Status{}, false
+	}
+	host, err := updatecenter.Read(dir, updatecenter.Node)
+	return host, err == nil && host.Fresh(time.Now()) && host.Mode == updatecenter.Docker
+}
+func (n *Node) updateBackup(ctx context.Context, id string) (string, error) {
+	name, e := updatecenter.SQLiteBackup(ctx, n.db.DB, n.o.Driver.DataDir, updatecenter.Node, id)
+	if e != nil {
+		log.Printf("无法为版本更新备份 Node 数据: %v", e)
+		return "", errors.New("节点更新前备份失败，版本未切换")
+	}
+	return name, nil
+}
+
+// Readiness requires a successful mTLS round trip after restoring listeners.
+// Staging and switching are executed entirely by the host's local service.
+func (n *Node) dockerHealth(ctx context.Context, reply spec.Reply) {
+	h, ok := n.updateService()
+	if !ok || !h.CanProve(n.o.UpdateBridge, n.o.Version) {
+		return
+	}
+	var err error
+	var backup string
+	if h.Phase == updatecenter.Prepare {
+		task := reply.Maintenance
+		if task == nil || task.ID != h.Task.ID || task.Node != n.o.ID || task.Action != h.Task.Action ||
+			((task.Action == "upgrade" || task.Version != "") && task.Version != h.Task.Target) || !time.Now().Before(task.Expires) || reply.Target != nil {
+			err = errors.New("未收到有效的节点维护任务")
+		} else {
+			backup, err = n.updateBackup(ctx, task.ID)
+		}
+	} else if n.lastError != "" || n.driver.Health() != nil {
+		return
+	}
+	if e := updatecenter.Acknowledge(n.o.UpdateBridge, h, n.o.Version, backup, err); e != nil {
+		log.Printf("更新回执不可用: %v", e)
+	}
+}
+
+func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceReceipt) bool {
+	h, ok := n.updateService()
+	if !ok {
+		result.Error = "本机 Docker 更新程序未连接"
+		return true
+	}
+	if r, found := h.Find(task.ID); found {
+		if r.Status != "succeeded" {
+			result.Error = r.Detail
+		} else if r.Target != n.o.Version {
+			result.Error = "实际节点版本与回执不匹配"
+		}
+		return true
+	}
+	if h.Task != nil && h.Task.ID == task.ID {
+		return false
+	}
+	if err := updatecenter.Submit(n.o.UpdateBridge, updatecenter.Node, n.o.Version, task.Action, task.Version, task.ID, h.Generation); err != nil {
+		result.Error = err.Error()
+		return true
+	}
+	return false
+}

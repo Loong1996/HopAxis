@@ -111,6 +111,7 @@ type bbrPreview struct {
 	bbrRequest
 	Current      spec.BBRParameters `json:"current"`
 	Target       spec.BBRParameters `json:"target"`
+	BBR          *spec.BBRStatus    `json:"bbr,omitempty"`
 	Confirmation string             `json:"confirmation"`
 	Expires      int64              `json:"expires"`
 }
@@ -130,9 +131,13 @@ func (p bbrPreview) proof(session string) string {
 	return identity.Hash(session + string(b))
 }
 
+func bbrWriteManifest(digest string) bool {
+	return digest == plugins.Builtin().SHA256 || digest == plugins.LegacyBBRDigest
+}
+
 func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) {
 	p := bbrPreview{bbrRequest: req}
-	if session == "" || req.ID != plugins.BuiltinID || !plugins.IsWrite(req.Action) || req.SHA256 != plugins.Builtin().SHA256 {
+	if session == "" || req.ID != plugins.BuiltinID || !plugins.IsWrite(req.Action) || !bbrWriteManifest(req.SHA256) {
 		return p, problem(403, "只允许管理员确认内置 BBR 插件的参数变更")
 	}
 	s.mu.Lock()
@@ -165,7 +170,11 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 		if !plugins.ValidBBR(*r.Current) {
 			return problem(409, "原算法或队列不在恢复白名单内，保持只读")
 		}
-		p.Current = *r.Current
+		p.Current, p.BBR = *r.Current, r.BBR
+		probe := req.SHA256 == plugins.Builtin().SHA256 && slices.Contains(n.Drivers, spec.PluginBBRFeature)
+		if probe != (p.BBR != nil) {
+			return problem(409, "节点参数能力已变化，请重新检查")
+		}
 		if req.Action == spec.PluginRestore {
 			if r.Original == nil {
 				return problem(409, "该节点没有可恢复的原参数")
@@ -180,9 +189,16 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 				return problem(409, "请先为该节点核对并保存参数方案")
 			}
 			p.Target = plans[index].Target
-			if p.Target == p.Current {
-				return problem(409, "节点参数已符合方案")
-			}
+		}
+		if plugins.ExtendedBBR(p.Target) && !probe {
+			return problem(409, "请先升级内置 BBR 插件和节点，再重新检查")
+		}
+		if err := plugins.CheckBBRTarget(p.Current, p.Target, p.BBR, req.Action == spec.PluginRestore); err != nil {
+			return problem(409, err.Error())
+		}
+		if req.Action == spec.PluginApply && plugins.BBRRuntime(p.Current, p.Target) == p.Current &&
+			(!p.Target.Persist || p.BBR.Stored != nil && *p.BBR.Stored == p.Target) {
+			return problem(409, "节点参数已符合方案")
 		}
 		if !plugins.ValidBBR(p.Target) || !slices.Contains(r.Available, p.Target.Algorithm) || !slices.Contains(r.Available, p.Current.Algorithm) {
 			return problem(409, "目标或恢复参数不可用，请重新检查")
@@ -194,7 +210,8 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 		if e = persist.Save(tx, bbrChecksKey, checks); e != nil {
 			return e
 		}
-		return audit(tx, "admin", "plugin_prepare", p.Node+" "+p.Action+" "+p.Target.Algorithm+" "+p.Target.Qdisc)
+		target, _ := json.Marshal(p.Target)
+		return audit(tx, "admin", "plugin_prepare", p.Node+" "+p.Action+" "+string(target))
 	})
 	return p, err
 }
@@ -203,7 +220,7 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 // transaction. A rollback therefore cannot leave a runnable half-approved job.
 func confirmBBR(tx *sql.Tx, req pluginAction) (*spec.BBRApproval, error) {
 	invalid := problem(409, "确认已失效或参数发生变化，请重新核对节点与参数")
-	if req.session == "" || req.Confirmation == "" || len(req.Confirmation) > 80 || req.ConfirmNode != req.Node || req.ID != plugins.BuiltinID || req.Target == nil {
+	if req.session == "" || req.Confirmation == "" || len(req.Confirmation) > 80 || req.ConfirmNode != req.Node || req.ID != plugins.BuiltinID || req.Target == nil || req.ConfirmPersist != req.Target.Persist {
 		return nil, invalid
 	}
 	p := bbrPreview{bbrRequest: bbrRequest{ID: req.ID, Node: req.Node, Action: req.Action, SHA256: req.SHA256}, Confirmation: req.Confirmation, Target: *req.Target}
@@ -211,9 +228,16 @@ func confirmBBR(tx *sql.Tx, req pluginAction) (*spec.BBRApproval, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Current, p.Expires = *check.Receipt.Current, check.ConfirmUntil
+	p.Current, p.Expires, p.BBR = *check.Receipt.Current, check.ConfirmUntil, check.Receipt.BBR
 	if p.Expires <= time.Now().Unix() || !identity.Matches(check.Proof, p.proof(req.session)) {
 		return nil, invalid
 	}
-	return &spec.BBRApproval{Expected: p.Current, Confirmed: true, Digest: req.SHA256}, nil
+	approval := &spec.BBRApproval{Expected: p.Current, Confirmed: true, Digest: req.SHA256}
+	if p.Target.Persist {
+		if p.BBR == nil || p.BBR.ConfigHash == "" {
+			return nil, invalid
+		}
+		approval.ConfigHash = p.BBR.ConfigHash
+	}
+	return approval, nil
 }

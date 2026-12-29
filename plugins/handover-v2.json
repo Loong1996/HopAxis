@@ -1,0 +1,37 @@
+{
+  "format": "hopaxis.plugin.v1",
+  "source": "example",
+  "manifest": {
+    "id": "handover",
+    "name": "运维交接簿",
+    "version": "1.1.0",
+    "description": "在控制器记录交班事项，结合当前节点健康和最近作业查看值班情况。",
+    "actions": [],
+    "requires": [{"source":"example","id":"node-info","min_version":"1.0.0","max_version":"1.9.9"}],
+    "settings": [
+      {"key":"team","label":"值班组","type":"text","default":"一组"},
+      {"key":"shift","label":"班次","type":"select","options":["早班","晚班"],"default":"早班"},
+      {"key":"minutes","label":"复核间隔（分钟）","type":"integer","min":5,"max":120,"default":30},
+      {"key":"reviewed","label":"已完成复核","type":"boolean","default":false},
+      {"key":"contact","label":"交接岗位","type":"text","default":"值班主管"}
+    ],
+    "resources": [
+      {"key":"notes","label":"交班事项","limit":12}
+    ],
+    "pages": [
+      {"key":"desk","title":"当班情况","widgets":["nodes.health"],"settings":["team","shift","minutes","reviewed","contact"]},
+      {"key":"log","title":"交接记录","widgets":["jobs.recent"],"resources":["notes"]}
+    ],
+    "extensions": [
+      {"point":"store","page":"desk"},
+      {"point":"jobs","page":"log"}
+    ]
+  },
+  "guide": [
+    "请先安装并启用同来源的节点平台插件。本版新增交接岗位，原班次和交班事项将保留。",
+    "在商店打开当班情况，或在任务回执中打开交接记录。示例记录可以修改或删除。"
+  ],
+  "data": [
+    {"resource":"notes","records":[{"key":"check","value":"交班前复查最近作业和新接入节点。"}]}
+  ]
+}

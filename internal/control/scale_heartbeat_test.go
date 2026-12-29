@@ -17,6 +17,7 @@ func TestHeartbeatProjectionAndLegacyAssignment(t *testing.T) {
 		{ID: "entry", Address: "192.0.2.1", Pool: "20000", Interfaces: []string{"eth0"}},
 		{ID: "x", Address: "192.0.2.2", Pool: "20000"},
 		{ID: "y", Address: "192.0.2.3", Pool: "20000"},
+		{ID: "z", Address: "192.0.2.4", Pool: "20000"},
 	}}
 	base := submit(t, s, c, 0)
 	peers := map[string]*x509.Certificate{}
@@ -43,11 +44,18 @@ func TestHeartbeatProjectionAndLegacyAssignment(t *testing.T) {
 	}
 	c.Nodes[0].Interfaces = []string{"eth1"}
 	c.Templates = []spec.Template{{ID: "exits", Driver: "gost", Protocol: "tcp", Allow: []string{"192.0.2.0/24"},
-		Paths: []spec.Path{{Entry: "entry"}}, Policy: &spec.ExitPolicy{Strategy: "failover", Exits: []string{"x", "y"}}}}
+		Paths: []spec.Path{{Entry: "entry"}}, Policy: &spec.ExitPolicy{Strategy: "failover", Exits: []string{"x", "y", "z"}}}}
 	c.Services = []spec.Service{{ID: "svc", TemplateID: "exits", Target: "198.51.100.1:443"}}
 	j := submit(t, s, c, base.Revision)
 	var blocked string
 	for _, id := range j.Nodes {
+		if id == "entry" {
+			// Force a rebuild while the new snapshot is pinned but uncommitted.
+			if s.inflight == nil || s.inflight.Next.Revision != j.Revision {
+				t.Fatal("expected an indexed deployment")
+			}
+			s.heartbeat = nil
+		}
 		reply := exchange(id)
 		a := reply.Target
 		if a == nil || len(a.Listeners) != 1 {

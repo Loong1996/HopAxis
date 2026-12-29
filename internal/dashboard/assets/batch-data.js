@@ -302,7 +302,9 @@ export function buildBatch(catalog,selected,config,assigned,listeners=[]) {
     }
     draft.services=next
   }
-  ensure(changed.length>0,config.op==='restart'?'所选线路均已停用，没有可重启的入口。':'所选线路均无变化，请调整输入或选择范围。')
-  conflictCheck(draft,labels)
+  if (config.execution!=='background') {
+    ensure(changed.length>0,config.op==='restart'?'所选线路均已停用，没有可重启的入口。':'所选线路均无变化，请调整输入或选择范围。')
+    conflictCheck(draft,labels)
+  }
   return {draft,changed,ignored}
 }

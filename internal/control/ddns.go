@@ -21,15 +21,18 @@ import (
 var dnsLock sync.Mutex
 
 type dnsState struct {
-	Rule    dnsupdate.Rule       `json:"rule"`
-	Last    time.Time            `json:"last"`
-	Address string               `json:"address"`
-	Error   string               `json:"error"`
-	Checked time.Time            `json:"checked"`
-	Results map[string]dnsFamily `json:"results,omitempty"`
+	ActiveMember string               `json:"active_member,omitempty"`
+	Rule         dnsupdate.Rule       `json:"rule"`
+	Last         time.Time            `json:"last"`
+	Address      string               `json:"address"`
+	Error        string               `json:"error"`
+	Checked      time.Time            `json:"checked"`
+	Results      map[string]dnsFamily `json:"results,omitempty"`
 }
 
 type dnsFamily struct {
+	Cleared   bool        `json:"cleared,omitempty"`
+	Note      string      `json:"note,omitempty"`
 	Published []dnsAnswer `json:"published,omitempty"`
 	Members   []dnsMember `json:"members,omitempty"`
 	Last      time.Time   `json:"last"`
@@ -152,12 +155,26 @@ func (s *Server) dnsRoutes(mux *http.ServeMux) {
 				return problem(404, "未找到 DNS 任务")
 			} else if p := prior.Rule; p.Profile == rule.Profile && p.Zone == rule.Zone && p.Name == rule.Name && p.Family == rule.Family && p.ManagedSet() == rule.ManagedSet() && p.ServiceID == rule.ServiceID && p.Probe == rule.Probe && p.Enabled && rule.Enabled {
 				next = prior
+				if p.SameMember != rule.SameMember || p.AllAddresses != rule.AllAddresses || p.InterfacesOnly != rule.InterfacesOnly {
+					// Re-observe the new source policy without losing known ownership
+					// of a previously published address.
+					next.ActiveMember = ""
+					next.Checked = time.Time{}
+					for family, f := range next.Results {
+						f.Members, f.Note = nil, ""
+						next.Results[family] = f
+					}
+				}
 			}
 			next.Rule = rule
 			if saveDNS(tx, next) != nil {
 				return problem(409, "同名记录已被其他任务管理")
 			}
-			return audit(tx, "admin", "ddns_config", rule.ID)
+			event := rule.ID
+			if rule.ClearMissing {
+				event += " clear_missing"
+			}
+			return audit(tx, "admin", "ddns_config", event)
 		})
 		return rule, e
 	})
@@ -264,20 +281,6 @@ func guardDNSRemoval(db persist.DB, old, next spec.Catalog) error {
 	return nil
 }
 
-func dnsAddresses(n spec.Node, st spec.NodeStatus, now time.Time) []netip.Addr {
-	addrs := []string{n.Address}
-	if x := st.Resources; x != nil && !x.SampledAt.After(now) && now.Sub(x.SampledAt) < 3*time.Minute {
-		addrs = append(addrs, x.Public...)
-	}
-	var out []netip.Addr
-	for _, raw := range addrs {
-		if ip, e := netip.ParseAddr(raw); e == nil {
-			out = append(out, ip)
-		}
-	}
-	return out
-}
-
 // Legacy address-only selection remains independent of business probes.
 func chooseAddress(r dnsupdate.Rule, st spec.State) (netip.Addr, error) {
 	for _, id := range r.Nodes {
@@ -288,6 +291,9 @@ func chooseAddress(r dnsupdate.Rule, st spec.State) (netip.Addr, error) {
 		for _, info := range st.Nodes {
 			if info.ID != id || !info.Enrolled || !info.Online || info.Diverged || info.Error != "" {
 				continue
+			}
+			if r.InterfacesOnly {
+				n.Address = ""
 			}
 			for _, ip := range dnsAddresses(n, info, time.Now()) {
 				if dnsupdate.Public(ip, r.Family) {
@@ -446,7 +452,7 @@ func (s *Server) dnsSources(tx *sql.Tx, r dnsupdate.Rule, now time.Time) ([]dnsS
 				d.reason = "节点未接入、离线或运行异常"
 				continue
 			}
-			d.ips = dnsAddresses(n, st, now)
+			d.loadAddresses(n, st, r, now)
 			continue
 		}
 		route := routes[id]
@@ -500,7 +506,7 @@ func (s *Server) dnsSources(tx *sql.Tx, r dnsupdate.Rule, now time.Time) ([]dnsS
 				break
 			}
 			if j == 0 {
-				d.ips = dnsAddresses(n, st, now)
+				d.loadAddresses(n, st, r, now)
 			}
 		}
 		if d.reason == "" {
@@ -518,7 +524,7 @@ func (d dnsSource) observe(family string, r dnsupdate.Rule, prev dnsMember, publ
 	m := dnsMember{dnsAnswer: dnsAnswer{Node: d.node}, Signature: d.signature, ProbeAt: d.probeAt, Since: now, Reason: d.reason}
 	if m.Reason == "" {
 		for _, ip := range d.ips {
-			if dnsupdate.Public(ip, family) && (!d.bind.IsValid() || (d.bind.BitLen() == ip.BitLen() && (d.bind.IsUnspecified() || d.bind == ip))) {
+			if d.matches(ip, family) {
 				m.Address = ip
 				break
 			}
@@ -543,41 +549,6 @@ func (d dnsSource) observe(family string, r dnsupdate.Rule, prev dnsMember, publ
 		m.Reason += "，故障观察中"
 	}
 	return m
-}
-
-func (f *dnsFamily) selectAnswers(sources []dnsSource, family string, r dnsupdate.Rule, checked, now time.Time) []dnsAnswer {
-	previous := map[string]dnsMember{}
-	// A controller outage must not count as continuous observation.
-	if !now.Before(checked) && now.Sub(checked) <= 150*time.Second {
-		for _, m := range f.Members {
-			previous[m.Node] = m
-		}
-	}
-	f.Members = nil
-	for _, d := range sources {
-		f.Members = append(f.Members, d.observe(family, r, previous[d.node], f.Published, now))
-	}
-	var selected []dnsAnswer
-	seen := map[netip.Addr]bool{}
-	add := func(m dnsMember) {
-		if m.Eligible && !seen[m.Address] && len(selected) < max(1, r.MaxAnswers) {
-			selected = append(selected, m.dnsAnswer)
-			seen[m.Address] = true
-		}
-	}
-	if r.NoFailback {
-		for _, a := range f.Published {
-			for _, m := range f.Members {
-				if m.Node == a.Node {
-					add(m)
-				}
-			}
-		}
-	}
-	for _, m := range f.Members {
-		add(m)
-	}
-	return selected
 }
 
 func (s *Server) syncDNS(ctx context.Context, id string, profiles map[string]dnsupdate.Credential) error {
@@ -608,42 +579,22 @@ func (s *Server) runDNS(ctx context.Context, id string, profiles map[string]dnsu
 	}
 	old := x.Error
 	var issues, addresses []string
-	wrote := false
+	event := id
+	choice := x.selectDNS(sources, now)
+	wrote := s.publishDNS(ctx, &x, choice, profiles[x.Rule.Profile], now, force)
 	for _, family := range x.Rule.Families() {
 		f := x.Results[family]
-		next := f.selectAnswers(sources, family, x.Rule, x.Checked, now)
-		healthy := slices.ContainsFunc(f.Members, func(m dnsMember) bool { return m.Healthy && slices.Contains(next, m.dnsAnswer) })
-		switch {
-		case len(next) == 0:
-			f.Error = "无可发布的健康地址，保留 DNS 原值"
-		case !healthy:
-			f.Error = "故障观察中，保留 DNS 原值"
-		case !force && slices.Equal(next, f.Published) && f.Error == "" && !now.Before(f.Last) && now.Sub(f.Last) < 30*time.Minute:
-			// Keep observing members, including backups, without a provider write.
-		default:
-			ips := make([]netip.Addr, len(next))
-			for i, a := range next {
-				ips[i] = a.Address
-			}
-			limit, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := dnsupdate.ApplySet(limit, profiles[x.Rule.Profile], x.Rule, family, ips)
-			cancel()
-			if err != nil {
-				f.Error = err.Error()
-			} else {
-				f.Error = ""
-				f.Last = now
-				f.Published = next
-				wrote = true
-			}
+		if f.Cleared && f.Last.Equal(now) {
+			event += " cleared=" + family
 		}
 		if f.Error != "" {
 			issues = append(issues, family+" "+f.Error)
 		}
 		for _, a := range f.Published {
-			addresses = append(addresses, a.Address.String())
+			if !x.Rule.SameMember || a.Node == x.ActiveMember {
+				addresses = append(addresses, a.Address.String())
+			}
 		}
-		x.Results[family] = f
 	}
 	x.Error = strings.Join(issues, " · ")
 	x.Checked = now
@@ -658,7 +609,7 @@ func (s *Server) runDNS(ctx context.Context, id string, profiles map[string]dnsu
 			return err
 		}
 		if wrote || old != x.Error {
-			return audit(tx, "system", "ddns_sync", id+" "+strings.Join(addresses, ",")+" "+x.Error)
+			return audit(tx, "system", "ddns_sync", event+" "+strings.Join(addresses, ",")+" "+x.Error)
 		}
 		return nil
 	}); err != nil {

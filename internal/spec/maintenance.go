@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+// Only nodes that have negotiated this capability expose local version
+// metadata. Locations, package URLs and verification material remain local.
+const UpdateStateFeature = "update-state-v1"
+
+type UpdateState struct {
+	Previous string `json:"previous,omitempty"`
+	Busy     bool   `json:"busy,omitempty"`
+}
+
 type Maintenance struct {
 	ID      string    `json:"id"`
 	Node    string    `json:"node"`

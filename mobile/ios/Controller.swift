@@ -53,6 +53,24 @@ struct Controller: Equatable {
         ]
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
+
+    // Older WebKit has no public open-panel delegate. Suppress standard picker entry points.
+    static let legacyFileGuard = """
+    (() => {
+      const input = HTMLInputElement.prototype;
+      const show = input.showPicker;
+      if (show) Object.defineProperty(input, 'showPicker', {
+        value: function() { if (this.type !== 'file') return show.call(this); }
+      });
+      window.addEventListener('click', event => {
+        const target = event.composedPath()[0];
+        if (target instanceof HTMLInputElement && target.type === 'file') {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      }, true);
+    })();
+    """
 }
 
 struct Favorite: Equatable {
@@ -79,12 +97,18 @@ struct OfflineSummary: Codable, Equatable {
 
     static let query = """
     if (location.origin !== origin) return null;
-    const response = await fetch('/api/v2/state', {
-      method: 'GET', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
-      cache: 'no-store', signal: AbortSignal.timeout(15000), headers: {Accept:'application/json'}
-    });
-    if (response.status !== 200 || !/^application\\/json(?:;|$)/i.test(response.headers.get('content-type'))) return null;
-    const {revision, nodes, plan, staff} = await response.json();
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 15000);
+    let state;
+    try {
+      const response = await fetch('/api/v2/state', {
+        method: 'GET', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+        cache: 'no-store', signal: abort.signal, headers: {Accept:'application/json'}
+      });
+      if (response.status !== 200 || !/^application\\/json(?:;|$)/i.test(response.headers.get('content-type'))) return null;
+      state = await response.json();
+    } finally { clearTimeout(timer); }
+    const {revision, nodes, plan, staff} = state;
     if (staff && (!Array.isArray(staff.permissions) || !staff.permissions.includes('observe.read') ||
         !staff.permissions.includes('routes.read'))) return null;
     const list = nodes === null ? [] : nodes;

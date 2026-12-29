@@ -2,13 +2,13 @@
 
 本目录由当前源码在本机生成，程序版本为 `dev`。正式版安装脚本和默认下载地址对应 v2.1.0。请在独立测试主机或独立目录使用开发版，保留生产控制器和 Node 的数据、证书及卷。不要将本地开发包作为正式升级源。
 
-- `hopaxis-dev-linux.tar.gz` 包含 Linux 三架构程序、可选的 Realm 和 GOST、文档、SDK、插件示例、服务模板与许可。
+- `hopaxis-dev-linux.tar.gz` 包含 Linux 三架构程序、可选的 Realm 和 GOST、文档、SDK、独立模块、主题与插件示例、服务模板与许可。
 - 三个 `hopaxis-docker-linux-*.tar.gz` 是 Docker 整镜像，各自同时包含控制器和 Node 两个运行角色。按 Docker 服务端架构选择一个。使用本目录的 `compose.yaml`，项目名 `hopaxis-dev`，镜像标签 `hopaxis:dev`。
 - `hopaxis-manage.sh` 用于在 Linux 宿主机管理已存在的本机服务。Android 的 `HopAxis-debug.apk` 仅供开发试用，使用一次性签名，后续安装可能需要先卸载。未签名 APK 和 IPA 需自行签名。OpenWrt ipk 仅用于架构与包管理器匹配的设备。
 
 ## 首次启动
 
-开发版全新控制器只启用核心功能。打开「系统运维 → 应用中心」选择需要的应用。只做转发可以保持轻量模式。使用国内服务器时，可在得到可信文件后完全离线部署。安装开发包必须显式选择 dev。完整部署与恢复步骤见归档内的 `docs/deployment-cn.md`。
+开发版全新控制器只启用核心功能。打开「系统运维 → 应用中心」选择需要的应用。开启「用户与套餐」后可从同一站点的 `/portal` 访问用户前台。开发版可以查看更新中心，正式版本切换需要受管的 Linux 正式发行程序。要亲手试用升级和回滚，请在源码目录运行 `python3 -B scripts/demo_update_center.py --mode docker` 或选用 `--mode native`，准备条件见归档中的 `docs/update-center.md`。演练独立于常驻实例。只做转发可以保持轻量模式。使用国内服务器时，可在得到可信文件后完全离线部署。安装开发包必须显式选择 dev。完整部署与恢复步骤见归档内的 `docs/deployment-cn.md`。
 
 在已验证的完整开发包目录中，可在专用 Linux 机器上执行以下任一命令。安装原生服务只准备文件，尚需配置地址、信任和登记令牌。
 

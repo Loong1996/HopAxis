@@ -1,0 +1,10 @@
+{
+  "kind": "theme",
+  "id": "custom-harbor",
+  "name": "海港",
+  "description": "深蓝与浅蓝的高对比配色，由主题市场管理发布。",
+  "version": "1.0.0",
+  "min_host": "2.1.0",
+  "before_host": "3.0.0",
+  "theme": {"revision": 1, "light": "#174572", "dark": "#9fcafa"}
+}

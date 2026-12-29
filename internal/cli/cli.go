@@ -21,6 +21,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/node"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/persist/backends"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 	"github.com/Loong1996/HopAxis/v2/internal/updater"
 )
 
@@ -37,6 +38,8 @@ func Run(ctx context.Context, version string, args []string) error {
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet("hopaxis "+cmd, flag.ContinueOnError)
 	switch cmd {
+	case "update-host":
+		return dockerUpdateHost(ctx, fs, args)
 	case "mirror":
 		return distribution.Run(ctx, args, os.Stdout)
 	case "version", "--version", "-v":
@@ -45,6 +48,7 @@ func Run(ctx context.Context, version string, args []string) error {
 	case "help", "--help", "-h":
 		fmt.Println(`HopAxis · 多入口与多跳转发管理
   hopaxis mirror       校验、签名并分发国内镜像
+  hopaxis update-host  仅在宿主机监管一个明确授权的 Compose 服务
   hopaxis controller   启动 HTTPS 管理面板和控制器
   hopaxis node         连接控制器并执行本机转发
   hopaxis handoff      在线迁移与受控交接
@@ -60,6 +64,9 @@ func Run(ctx context.Context, version string, args []string) error {
 		return nil
 	case "controller":
 		var o control.Options
+		updates := fs.Bool("allow-updates", env("ALLOW_UPDATES", "") == "1", "允许更新中心监督 Linux 原生控制器升级与回滚")
+		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "与本机 Docker 更新服务通信的专用目录")
+		fs.StringVar(&o.UpdateDir, "package-dir", env("PACKAGE_DIR", ""), "仅从本机受信版本目录检查与升级")
 		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
 		fs.StringVar(&o.Profile, "profile", env("PROFILE", "light"), "全新控制器的初始模式 light 或 full，已有数据库保持已保存的应用设置")
 		o.Version = version
@@ -71,6 +78,22 @@ func Run(ctx context.Context, version string, args []string) error {
 		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动管理员密码文件，仅 SQLite 会自动生成")
 		if err := parse(fs, args); err != nil {
 			return err
+		}
+		if *updates && o.UpdateBridge != "" {
+			return errors.New("请只选择原生自升级或容器更新服务中的一种")
+		}
+		if *updates {
+			if !updatecenter.ControllerChild() {
+				return updatecenter.Supervise(ctx, o.DataDir, version, o.UpdateDir, append([]string{"controller"}, args...))
+			}
+			abs, err := filepath.Abs(o.DataDir)
+			if err != nil {
+				return err
+			}
+			o.UpdateBridge = updatecenter.NativeBridge(abs)
+		}
+		if o.UpdateBridge != "" && !filepath.IsAbs(o.UpdateBridge) || o.UpdateDir != "" && !filepath.IsAbs(o.UpdateDir) {
+			return errors.New("更新服务目录和版本目录须为绝对路径")
 		}
 		o.Advertise = strings.TrimSuffix(o.Advertise, "/")
 		if err := os.MkdirAll(o.DataDir, 0700); err != nil {
@@ -101,6 +124,9 @@ func Run(ctx context.Context, version string, args []string) error {
 		srv := &http.Server{Handler: ctl.Handler(), TLSConfig: ctl.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
 		closed := make(chan error, 1)
 		go func() { closed <- srv.ServeTLS(listener, "", "") }()
+		if o.UpdateBridge != "" {
+			defer watchController(ctx, ctl, listener.Addr())()
+		}
 		log.Printf("HopAxis %s Controller https://%s  公钥指纹 %s", version, listener.Addr(), ctl.Fingerprint())
 		select {
 		case <-ctx.Done():
@@ -112,6 +138,7 @@ func Run(ctx context.Context, version string, args []string) error {
 		}
 	case "node":
 		var o node.Options
+		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "本机受管容器更新目录")
 		o.Version = version
 		fs.BoolVar(&o.Updates, "allow-updates", env("ALLOW_UPDATES", "") == "1", "显式允许控制器请求已发布的 HopAxis 升级")
 		fs.StringVar(&o.PackageDir, "package-dir", env("PACKAGE_DIR", ""), "仅使用本机受信发布目录中的离线程序与校验清单")
@@ -131,6 +158,9 @@ func Run(ctx context.Context, version string, args []string) error {
 			return e
 		}
 		o.Controller = strings.TrimSuffix(o.Controller, "/")
+		if o.UpdateBridge != "" && (o.Updates || !filepath.IsAbs(o.UpdateBridge)) {
+			return errors.New("容器更新目录须为绝对路径，不能同时启用原生自升级")
+		}
 		if o.Updates && !updater.Managed() {
 			return updater.Supervise(ctx, o.Driver.DataDir, append([]string{"node"}, args...))
 		}

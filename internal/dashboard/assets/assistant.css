@@ -27,3 +27,11 @@
 .assistant-diff small,.assistant-turn>small {display:block;margin:6px 0;overflow-wrap:anywhere}
 .assistant-checks {padding-left:32px;border-left:3px solid var(--accent)}
 .assistant-checks li+li {margin-top:6px}
+.assistant-plans {margin-top:16px}
+.assistant-plans h2 {font-size:18px}
+.assistant-plans p {margin:8px 0 0;color:var(--hint);font-size:14px;line-height:1.6}
+.assistant-samples {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.assistant-plan,.assistant-review {display:grid;gap:8px;overflow-wrap:anywhere;line-height:1.6}
+.assistant-review {padding:14px 16px;border-radius:14px;background:var(--recess)}
+.assistant-review p {margin:0;color:var(--accent);font-weight:600}
+.assistant-review + .details dd {overflow-wrap:anywhere}

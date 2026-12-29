@@ -25,6 +25,7 @@ type discordBot struct {
 	server     *Server
 	app, admin string
 	key        ed25519.PublicKey
+	drafts     bool
 }
 
 func discordID(id string) bool {
@@ -37,6 +38,7 @@ func (s *Server) discordRoutes(mux *http.ServeMux) {
 	key, err := hex.DecodeString(os.Getenv("HOPAXIS_DISCORD_PUBLIC_KEY"))
 	if discordID(bot.app) && err == nil && len(key) == ed25519.PublicKeySize && string(key) != string(make([]byte, ed25519.PublicKeySize)) {
 		bot.key = key
+		bot.drafts = discordID(bot.admin) && os.Getenv("HOPAXIS_DISCORD_ADMIN_ALLOW_DRAFTS") == "1"
 		mux.HandleFunc("POST /api/v2/bots/discord", bot.interaction)
 	}
 	// Keep revocation available even if the operator has disabled the endpoint.
@@ -133,6 +135,15 @@ func (b discordBot) interaction(w http.ResponseWriter, r *http.Request) {
 	}
 	opts := in.Data.Options
 	switch in.Data.Name {
+	case "draft":
+		if !b.drafts || in.User.ID != b.admin || !b.server.appEnabled("assistant") {
+			discordReply(w, "不支持此命令。")
+			return
+		}
+		if len(opts) != 1 || opts[0].Type != 3 || opts[0].Name != "change" || opts[0].Value == "" {
+			discordReply(w, "请在 change 中填写一条线路的变更描述。")
+			return
+		}
 	case "bind":
 		if len(opts) != 1 || opts[0].Type != 3 || opts[0].Name != "code" || len(opts[0].Value) < 20 || len(opts[0].Value) > 80 {
 			discordReply(w, "请在用户中心生成绑定码后使用 /bind。")
@@ -199,11 +210,15 @@ func (b discordBot) handle(ctx context.Context, in discordInteraction) (string, 
 	if msg, err := discordClaim(tx, in.ID, user, now); err != nil || msg != "" {
 		return msg, err
 	}
-	// Only a locally designated ID may request aggregate node counts. Do not
+	// Only a locally designated ID may request admin operations. Do not
 	// trust Discord roles, app_permissions or an account name for privilege.
-	if in.Data.Name == "status" && in.User.ID == b.admin {
+	if in.User.ID == b.admin && (in.Data.Name == "status" || in.Data.Name == "draft" && b.drafts) {
+		// Commit the replay receipt and release the writer before previewing.
 		if err = tx.Commit(); err != nil {
 			return "", err
+		}
+		if in.Data.Name == "draft" {
+			return b.server.assistantBotDraft(ctx, "discord", in.Data.Options[0].Value), nil
 		}
 		report, err := b.server.assistantQuery(ctx, assistant.Query{Topic: assistant.Nodes})
 		if err != nil {

@@ -3,10 +3,8 @@ package control
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"time"
 
-	"github.com/Loong1996/HopAxis/v2/internal/plugins"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -37,27 +35,14 @@ func (s *Server) pluginStore() (pluginStoreView, error) {
 	var out pluginStoreView
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	packages, err := list[plugins.Package](s.db, "SELECT body FROM plugin_sources ORDER BY id")
-	if err != nil {
-		return out, err
-	}
+	var err error
 	if out.Plans, err = list[pluginPlan](s.db, "SELECT body FROM plugin_plans ORDER BY plugin,node"); err != nil {
 		return out, err
 	}
 	err = s.db.Update(func(tx *sql.Tx) error {
-		for _, p := range append([]plugins.Package{plugins.Builtin()}, packages...) {
-			item, e := pluginEntry(p)
-			if e != nil {
-				return e
-			}
-			current, e := installedPlugin(tx, item.ID)
-			if e == nil {
-				item.Installed = &current
-				item.Enabled = current.Enabled
-			} else if !errors.Is(e, sql.ErrNoRows) {
-				return e
-			}
-			out.Items = append(out.Items, item)
+		var e error
+		if out.Items, e = s.describePlugins(tx); e != nil {
+			return e
 		}
 		rows, e := tx.Query("SELECT plugin,digest,created,status,command,receipt FROM plugin_jobs ORDER BY rowid DESC LIMIT 100")
 		if e != nil {

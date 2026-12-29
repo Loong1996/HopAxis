@@ -26,7 +26,7 @@ type deployment struct {
 	Deadline time.Time
 }
 
-const deadlineReason = "套餐开通超时，正在撤销下发，节点确认后解除预扣"
+const deadlineReason = "开通任务超时，正在撤销下发，请等待节点确认后核对账单"
 
 func (d *deployment) expired(now time.Time) bool {
 	return d.Job.Status == "pending" && !d.Deadline.IsZero() && !now.Before(d.Deadline)
@@ -52,7 +52,7 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 		return out, e
 	}
 	if rollback != nil {
-		old, err := read[snapshot](s.db, "SELECT body FROM versions WHERE revision=?", *rollback)
+		old, err := read[struct{ Catalog spec.Catalog }](s.db, "SELECT body FROM versions WHERE revision=?", *rollback)
 		if err != nil {
 			return out, err
 		}
@@ -140,6 +140,7 @@ func listeners(p spec.Plan, id string) []spec.Listener {
 }
 
 func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
+	fxpExits := fxpV3PeerChecks(before, after)
 	order := slices.Clone(after.Order)
 	for _, p := range []spec.Plan{after, before} {
 		for _, l := range p.Listeners {
@@ -148,15 +149,28 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			}
 		}
 	}
+	// Never start a new assignment for a node that may be about to stop.
+	// Query once for the whole plan rather than adding a round-trip per node.
+	var maintaining map[string]bool
+	if len(order) > 0 {
+		var err error
+		if maintaining, err = pendingMaintenance(tx); err != nil {
+			return nil, err
+		}
+	}
 	var ids []string
 	for _, id := range order {
 		next, previous := listeners(after, id), listeners(before, id)
-		if reflect.DeepEqual(previous, next) {
+		unchanged := reflect.DeepEqual(previous, next)
+		if unchanged && !slices.ContainsFunc(next, func(l spec.Listener) bool { return fxpExits[l.ID] }) {
 			continue
 		}
 		n, e := status(tx, id)
 		if e != nil {
 			return nil, e
+		}
+		if maintaining[id] || n.Update != nil && n.Update.Busy {
+			return nil, problem(409, fmt.Sprintf("节点 %s 正在维护，请等任务结束后再下发", id))
 		}
 		if n.Diverged {
 			return nil, problem(409, fmt.Sprintf("节点 %s 版本与控制器不一致，请先核对恢复数据", id))
@@ -173,6 +187,12 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			}
 		}
 		for _, l := range next {
+			if unchanged && !fxpExits[l.ID] {
+				continue
+			}
+			if feature := l.FXP.V3Feature(); feature != "" && !slices.Contains(n.Drivers, feature) {
+				return nil, problem(409, "节点 "+id+" 缺少 "+feature+"，请核对 FXP 运行时和两端的明文外层授权")
+			}
 			if token, ok := prior[l.ID]; ok && token != l.RestartToken {
 				return nil, problem(409, "节点 "+id+" 需升级后才能重启线路")
 			}
@@ -200,6 +220,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.Tunnel != nil && l.Tunnel.Carrier != "" && l.Tunnel.Carrier != "tls" && !slices.Contains(n.Drivers, "gost-carrier-v1") {
 				return nil, problem(409, "节点 "+id+" 需升级后才能使用所选 GOST 承载方式")
 			}
+			if l.Tunnel.WireGuardCarrier() && !slices.Contains(n.Drivers, spec.GOSTWireGuardFeature) {
+				return nil, problem(409, "节点 "+id+" 未上报 "+spec.GOSTWireGuardFeature+"，请核对 WireGuard 双方授权")
+			}
 			if l.Driver == "fxp-v2udp" && l.FXP != nil && l.FXP.Protocol != "udp" && !slices.Contains(n.Drivers, "fxp-v2-stream-v1") {
 				return nil, problem(409, "节点 "+id+" 的 FXP 运行时不支持 V2 TCP 承载")
 			}
@@ -223,7 +246,12 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 				return nil, problem(409, fmt.Sprintf("节点 %s 未提供 %s 驱动", id, driver))
 			}
 		}
-		ids = append(ids, id)
+		if !unchanged {
+			ids = append(ids, id)
+		}
+	}
+	if err := checkGOSTWGPeers(tx, after, ids); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
@@ -449,6 +477,12 @@ func hydrateTunnel(tx *sql.Tx, t *spec.Tunnel) error {
 	key := t.RelayID
 	if key == "" {
 		return errors.New("找不到隧道出口")
+	}
+	if t.WireGuardCarrier() {
+		if t.HasCredentials() {
+			return errors.New("WireGuard 专用承载不能包含 Relay 凭据")
+		}
+		return nil
 	}
 	t.ServerName = "relay.hopaxis.internal"
 	var secret relaySecret

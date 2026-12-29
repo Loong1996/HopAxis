@@ -2,9 +2,11 @@ package control
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -14,6 +16,45 @@ import (
 const ticketBodyLimit = 6 << 20
 
 var ticketTransfers = make(chan struct{}, 2)
+
+var ticketRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+
+// The receipt commits with the message, attachments and quota counters. A
+// retry after losing the response must succeed even if the thread advanced.
+// Never persist another copy of the message or the attachment bodies.
+func ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
+	if c.Key == "" {
+		return ticketChange(tx, actor, c, policy)
+	}
+	if (c.Action != "create" && c.Action != "reply") || !ticketRequestKey.MatchString(c.Key) {
+		return nil, problem(422, "请检查工单提交标识")
+	}
+	key := "ticket-receipt/v1/" + actor + "/" + c.Key
+	var receipt struct {
+		ID     string
+		Digest [sha256.Size]byte
+	}
+	if err := ticketLoad(tx, key, &receipt); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(raw)
+	if receipt.ID != "" {
+		if receipt.Digest != digest {
+			return nil, problem(409, "该提交标识已使用，请先核对已发送的工单或回复")
+		}
+		return map[string]string{"id": receipt.ID}, nil
+	}
+	result, err := ticketChange(tx, actor, c, policy)
+	if err != nil {
+		return nil, err
+	}
+	receipt.ID, receipt.Digest = result.(map[string]string)["id"], digest
+	return result, persist.Save(tx, key, receipt)
+}
 
 // Bound element counts during decoding, before allocating a potentially huge
 // slice from a request containing millions of empty objects.

@@ -100,8 +100,18 @@ func (n *Node) changeProxy(ctx context.Context, addr string) error {
 }
 func (n *Node) maintenanceReport(r *spec.Report) {
 	r.Status.Drivers = append(r.Status.Drivers, "maint-v1")
+	showVersions := slices.Contains(n.features, spec.UpdateStateFeature)
+	if h, ok := n.updateService(); ok {
+		r.Status.Drivers = append(r.Status.Drivers, "updates-v1", "docker-updates-v1")
+		if showVersions {
+			r.Status.Update = &spec.UpdateState{Previous: h.Previous, Busy: h.Phase != "idle" || h.Version != n.o.Version}
+		}
+	}
 	if n.o.Updates {
 		r.Status.Drivers = append(r.Status.Drivers, "updates-v1")
+		if showVersions {
+			r.Status.Update = updater.Versions(n.o.Driver.DataDir)
+		}
 		// Report configuration only. Mirror addresses and trust settings
 		// stay on the node and cannot be supplied by maintenance requests.
 		if n.o.PackageDir == "" && strings.TrimSpace(os.Getenv("HOPAXIS_MIRRORS")) != "" {
@@ -142,6 +152,12 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 			}
 		}
 	case "upgrade", "rollback":
+		if n.o.UpdateBridge != "" {
+			if !n.dockerUpdate(task, &result) {
+				return nil
+			}
+			break
+		}
 		if !n.o.Updates {
 			result.Error = "本机未授权升级"
 			break
@@ -150,6 +166,8 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 			result.Error = outcome
 		} else if task.Action == "upgrade" && task.Version == n.o.Version {
 			// A restart can race the controller's first acknowledgement.
+		} else if _, err := n.updateBackup(ctx, task.ID); err != nil {
+			result.Error = err.Error()
 		} else if err := updater.Stage(ctx, n.o.Driver.DataDir, n.o.PackageDir, n.o.Version, *task, n.proxy); err != nil {
 			result.Error = err.Error()
 		} else {

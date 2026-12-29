@@ -96,6 +96,9 @@ func guardMetered(db persist.DB, old, next spec.Catalog) error {
 		a, ok := meteredService(old, g.Service)
 		b, exists := meteredService(next, g.Service)
 		if g.End != "" {
+			if ok && a.Owner == "metered-"+g.ID && exists && (b.Owner != a.Owner || b.TemplateID != a.TemplateID) {
+				return problem(409, "请先删除已终止的按量线路，不能直接变更归属或模板")
+			}
 			if exists && b.Owner == "metered-"+g.ID && (!b.Disabled || !ok || a.Owner != b.Owner) {
 				return problem(409, "已终止的计费线路不能通过回退重新启用")
 			}
@@ -176,6 +179,9 @@ func (g *meteredGrant) deploy(tx *sql.Tx, cur snapshot, svc spec.Service, openin
 		return err
 	}
 	d := deployment{Job: j, Previous: cur, Next: snapshot{Revision: j.Revision, Catalog: next, Plan: plan}}
+	if opening {
+		d.Deadline = j.CreatedAt.Add(5 * time.Minute)
+	}
 	if err = audit(tx, j.Actor, "apply", j.ID); err != nil {
 		return err
 	}
@@ -193,19 +199,27 @@ func (g *meteredGrant) deploy(tx *sql.Tx, cur snapshot, svc spec.Service, openin
 }
 
 type meteredCommand struct {
-	Action   string      `json:"action"`
-	ID       string      `json:"id"`
-	Account  string      `json:"account"`
-	Key      string      `json:"key"`
-	Revision int64       `json:"revision"`
-	Service  string      `json:"service"`
-	Rate     meteredRate `json:"rate"`
+	Action       string      `json:"action"`
+	ID           string      `json:"id"`
+	Account      string      `json:"account"`
+	Key          string      `json:"key"`
+	Revision     int64       `json:"revision"`
+	Service      string      `json:"service"`
+	Rate         meteredRate `json:"rate"`
+	Template     string      `json:"template,omitempty"`
+	StockVersion string      `json:"stock_version,omitempty"`
+	Stock        *int        `json:"stock,omitempty"`
+	RuleLimit    *int        `json:"rule_limit,omitempty"`
+	Amount       int         `json:"amount,omitempty"`
 }
 
 func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	grants, err := meteredLoad(tx)
 	if err != nil {
 		return "", err
+	}
+	if cmd.Action == "inventory" || cmd.Action == "restock" {
+		return changeMeteredInventory(tx, cmd, grants)
 	}
 	if cmd.Action == "stop" {
 		for _, g := range grants {
@@ -228,7 +242,7 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	}
 	for _, g := range grants {
 		if g.Request == cmd.Key {
-			if cmd.Account != g.Account || cmd.Service != g.Service || cmd.Rate != g.Rate {
+			if cmd.Account != g.Account || cmd.Service != g.Service || cmd.Rate != g.Rate || cmd.StockVersion != g.StockVersion {
 				return "", problem(409, "请求标识已用于其他授权")
 			}
 			return g.ID, nil
@@ -252,6 +266,13 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	if !ok || !meteredEligible(cur.Catalog, svc) {
 		return "", problem(422, "请选择无归属、无有效期且启用入口计量的普通线路")
 	}
+	stock, err := meteredInventory(tx, cur.Catalog, grants)
+	if err != nil {
+		return "", err
+	}
+	if err = stock.resources[svc.TemplateID].checkGrant(cmd); err != nil {
+		return "", err
+	}
 	wallet, err := meteredBalance(tx, cmd.Account)
 	if err != nil {
 		return "", err
@@ -260,6 +281,7 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 		return "", problem(409, "需要已启用且余额为正的用户")
 	}
 	g := &meteredGrant{ID: identity.Random(), Account: cmd.Account, Name: svc.Name, Service: svc.ID, Rate: cmd.Rate, Start: time.Now().UTC().Format(time.DateOnly), Request: cmd.Key}
+	g.Template, g.StockVersion = svc.TemplateID, cmd.StockVersion
 	// A fresh owner creates fresh entry identities, even on the same UTC day.
 	svc.Owner = "metered-" + g.ID
 	svc.Disabled = false

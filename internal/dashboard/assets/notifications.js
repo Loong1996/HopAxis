@@ -1,11 +1,19 @@
-import {html,$,input,select,check,button,title,stamp,notice,empty,status} from './ui.js'
-import {request} from './state.js'
+import {html,$,input,select,check,button,title,stamp,notice,empty,status,tabs} from './ui.js'
+import {request,ui} from './state.js'
 import {open,close,notify,ask} from './sheet.js'
+import {mountRules,ruleActions,resetHistory} from './notify-rules.js'
 
 const modes = {telegram:'Telegram',discord:'Discord',smtp:'SMTP 邮件',webhook:'HTTPS Webhook'}
+let panel='delivery'
+function switchPanel(id,ruleID='') {
+ panel=id
+ if(id==='history')resetHistory(ruleID)
+ ui.redraw()
+}
 function view() {
- return html`${title('通知与日报','跟踪节点上下线、资源超限、动态限速、计量异常和本月用量。',button('notice-edit','配置通知','settings','primary'))}
- <section id="notification-center" class="surface block"><p>正在读取通知记录…</p></section>`
+ return html`${title('通知与日报','跟踪节点上下线、资源超限、动态限速、计量异常和本月用量。',button('notice-edit','配置通知','settings',panel==='delivery'?'primary':''))}
+ <div class="sb-root"><div class="between">${tabs('notice-panel',{delivery:'通知渠道',rules:'告警规则',history:'告警历史'},panel,'通知与日报')}</div>
+ <section id="notification-center" class="surface block"><p>正在读取通知记录…</p></section></div>`
 }
 function channelList(c){
  return c.channels || (c.destination?.kind ? [{enabled:c.enabled,destination:c.destination}] : [])
@@ -13,6 +21,7 @@ function channelList(c){
 async function mount() {
  const box=$('#notification-center')
  if(!box)return
+ if(panel!=='delivery')return mountRules(box,panel)
  const {config:c,events,status:reports={}}=await request('/notifications')
  if(!box.isConnected)return
  const channels=channelList(c)
@@ -54,7 +63,7 @@ async function settings(selected){
  <div id="notify-fields">${fields()}</div>
  <div class="fields">${input('资源预警百分比','threshold',c.threshold,html`type="number" min="1" max="100" required`)}${input('日报小时 (UTC)','hour',c.hour,html`type="number" min="0" max="23" required`)}</div>
  ${check('发送每日用量报告','daily',c.daily)}
- ${notice('可切换渠道分别配置，阈值和日报时间由所有启用的渠道共用。')}
+ ${notice('渠道共用默认阈值和日报时间。已启用的告警规则优先于相同节点和指标的默认预警。')}
  ${notice('通知记录和配置保存在控制器。密钥会随备份一起导出，请加密保管。')}`,
  confirm:async data=>{
   update(data)
@@ -76,6 +85,6 @@ async function settings(selected){
  }
 }
 export default {id:'notifications',label:'通知与日报',icon:'bell',group:'运行与维护',view,mount,
- actions:{'notice-edit':settings,'notice-channel':settings,'notice-test':(kind,el)=>ask('发送测试通知',html`<strong>${modes[kind]}</strong>${notice('将向已配置的接收方实际发送一条测试消息。')}`,'确认发送',async()=>{
+ actions:{...ruleActions(switchPanel),'notice-panel':id=>switchPanel(id),'notice-edit':settings,'notice-channel':settings,'notice-test':(kind,el)=>ask('发送测试通知',html`<strong>${modes[kind]}</strong>${notice('将向已配置的接收方实际发送一条测试消息。')}`,'确认发送',async()=>{
   await request('/notifications/test',{kind,version:+el.dataset.version});close();notify('通知已发送');await mount()
  },false)}}

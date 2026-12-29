@@ -1,6 +1,9 @@
 import { html, $, $$, button, tool, options, select, notice } from './ui.js'
 import { catalog, name, strategyNames, ui } from './state.js'
 
+export const privateGOST = mode => mode==='tcp' || mode==='mux-tcp'
+export const privateGOSTNote = '只允许入口直达自管出口。WireGuard 负责节点间加密和身份验证，不叠加 TLS。双方须在本机为同一端口配置 gost_tcp。'
+
 export const groupByID = (kind,id,c=catalog()) => (c[kind]||[]).find(g=>g.id===id)
 export const nodeLabel = id => name('nodes',id) || '待选择'
 
@@ -35,10 +38,18 @@ export function templatePreview(t,c,prior) {
   const now = new Set(paths.map(p=>p.entry))
   const removed = [...before].filter(id=>!now.has(id))
   const strategy = t.policy?.strategy
+  const wg = t.driver==='gost' && privateGOST(t.carrier)
+  const peers = wg ? new Set([...paths.flatMap(p=>[p.entry,...(p.hops||[])]),...(exit?.nodes||t.policy?.exits||[])]) : []
+  const missing = [...peers].filter(id=>{
+    const n = ui.state.nodes.find(n=>n.id===id)
+    return !n?.online || !['gost-relay','gost-carrier-v1','wireguard-v1','gost-wg-tcp-v1'].every(f=>n.drivers?.includes(f))
+  })
   return html`<div class="group-review">
     <strong>${entry?'入口组「'+entry.name+'」':'手动入口'} · ${paths.length} 个入口</strong>
     ${t.driver==='gost' && (strategy || paths.some(p=>p.hops?.length)) &&
-      html`<small>GOST 承载 · ${t.carrier && t.carrier!=='tls'?t.carrier:'TLS 1.3（默认）'}</small>`}
+      html`<small><span data-i18n>GOST 承载</span> · ${t.carrier && t.carrier!=='tls'?t.carrier:html`<span data-i18n>TLS 1.3（默认）</span>`}${wg && ' · WireGuard '+t.wireguard}</small>`}
+    ${wg && html`<small data-i18n>${privateGOSTNote}</small>`}
+    ${missing.length>0 && notice(html`<span data-i18n>节点离线或未上报 gost-wg-tcp-v1</span> · ${missing.map(nodeLabel).join('、')}`,'warn')}
     ${prior?.entry_group && !entry && html`<small>解除入口组引用，以本次路径为准。</small>`}
     ${removed.length>0 && notice('将移除入口 '+removed.map(nodeLabel).join('、'),'warn')}
     ${entry && html`<small>新增成员 · ${t.group_path?pathText(t.group_path,t.policy):'需逐一指定路径'}</small>`}
@@ -208,23 +219,32 @@ export function readPaths(form,driver,policy) {
   return result
 }
 
-export function updateRow(row,driver,strategy) {
+export function updateRow(row,driver,strategy,carrier) {
   const hops=$$('.hop-row',row)
   const add=$('[data-do=add-hop]',row)
-  add.disabled = hops.length>=Math.min(8,catalog().nodes.length-1) || strategy==='reverse'
   const forward=driver==='gost' && strategy!=='reverse'
+  const wg=forward && privateGOST(carrier)
+  add.disabled = hops.length>=Math.min(8,catalog().nodes.length-1) || strategy==='reverse' || wg && (!!strategy || hops.length>0)
   let invalid=false
   hops.forEach((hop,i)=>{
     const fixed=forward && !strategy && i===hops.length-1
     const count=$$('.group-candidate',hop).length
     const button=$('[data-do=add-candidate]',hop)
-    button.hidden=!forward || fixed
+    button.hidden=!forward || fixed || wg
     button.disabled=count>=7
     invalid ||= button.hidden && count>0
     $('.group-depth',hop).textContent='第 '+(i+1)+' 级 · '+(fixed?'固定出口':'中转')
     $$('[name=hop_candidate]',hop).forEach((el,j)=>el.setAttribute('aria-label','第 '+(i+1)+' 级备选 '+(j+1)))
   })
   const hint=$('.group-hint',row)
+  hint.toggleAttribute('data-i18n',wg)
+  if (wg) {
+    invalid ||= hops.length>(strategy?0:1) || !!$('[name=mapping]',row)?.value
+    hint.classList.toggle('warn',invalid)
+    hint.textContent=invalid?'WireGuard 专用 TCP 仅支持入口直达自管出口，请移除中间层、备选中转和商家映射。':
+      '每个入口在各出口独占一个 WireGuard 内层 TCP 端口。'
+    return
+  }
   const count=combinations(readRow(row))
   hint.classList.toggle('warn',invalid || count>8)
   hint.textContent=invalid?'仅正向 GOST 中转可设备选。请移除不适用的备选。':
@@ -254,7 +274,7 @@ export function updatePaths(form,driver,strategy) {
     $('[data-do=add-path]',box).disabled=rows.length>=catalog().nodes.length
     for (const row of rows) $('[data-do=remove-path]',row).hidden=rows.length<=1
   }
-  for (const row of $$('.path-row',box)) updateRow(row,driver,strategy)
+  for (const row of $$('.path-row',box)) updateRow(row,driver,strategy,form.elements.carrier?.value)
 }
 
 export function changePath(action,el) {

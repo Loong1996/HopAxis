@@ -59,6 +59,19 @@
   max-width:100%; white-space:normal; text-wrap:balance; overflow-wrap:anywhere
 }
 :root:lang(en) .service-item>span {flex-wrap:wrap}
+/* Keep translated controls within the available column. Long profile names
+   and addresses may still be copied or selected in full. */
+:root:lang(en) .service-actions {margin-inline:0}
+:root:lang(en) :is(#updates,#external-services,#notification-center,#theme-market,#batch-tasks,.sheet-body) .status {
+  max-width:100%; white-space:normal; overflow-wrap:anywhere
+}
+:root:lang(en) :is(#external-services,#ticket-desk,#batch-tasks,.theme-editor,#observe-inputs) :is(.field,select) {
+  min-width:0; max-width:100%
+}
+:root:lang(en) :is(#external-services,#batch-tasks,.theme-editor) .field {grid-template-columns:minmax(0,1fr)}
+:root:lang(en) :is(.up-copy,#join-install,#join-progress,#handoff-source,.observe-budget,[data-retry],[data-files]) {
+  min-width:0; overflow-wrap:anywhere
+}
 @media(max-width:600px) {
   :root:lang(en) .tab-bar button {font-size:11px}
   :root:lang(en) .tabs button {padding-inline:6px}
@@ -66,6 +79,14 @@
   :root:lang(en) .biz-page .actions {flex-wrap:wrap}
   :root:lang(en) :is(#customer-inbox,#metered-portal,#tg-portal,#discord-portal) .between {flex-wrap:wrap; row-gap:8px}
   :root:lang(en) #staff-picker .staff-option .inline {gap:8px 14px}
+  :root:lang(en) :is(#batch,#batch-tasks,.plugin-pages,#portal-nav) .tabs button {
+    min-width:0; max-width:100%; overflow-wrap:anywhere
+  }
+  :root:lang(en) :is(#updates,#notification-center,#ticket-desk,#theme-market,.sheet-body) .btn {
+    white-space:normal; overflow-wrap:anywhere; text-wrap:balance
+  }
+  :root:lang(en) #external-services .between > .field {width:100%}
+  :root:lang(en) #batch-running {align-items:flex-start}
 }
 @media(forced-colors:active) {
   .language-options input:checked + span {outline:2px solid Highlight; outline-offset:-4px}

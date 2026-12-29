@@ -14,7 +14,28 @@
 
 在收藏页点「开启设备验证锁」，用系统屏幕锁验证。冷启动和从后台返回时，点「验证设备并解锁」。取消、验证失败、验证中进程被回收或设备已移除屏幕锁时保持锁定。请先在系统设置中恢复屏幕锁。关闭此功能也需系统验证。应用暂停时遮挡界面，进入后台后销毁页面，未提交的编辑会丢失，解锁后仍需重新登录。设备验证只证明能解锁本机，不代替控制器登录或二次验证。
 
-交接设备前在面板退出，再点顶栏主机名和「切换账号」。应用保留同一地址，销毁原 WebView，清除历史、缓存、网站存储、提醒与 Cookie，等清除回调完成才载入新页面。应用关闭 DOM 存储和面板的系统自动填充，主题、语言等浏览器偏好可能只在本页有效。原生偏好只持久化名称、地址、当前选择和设备锁开关。收藏在本机共享，请勿填入敏感数据。
+交接设备前在面板退出，再点顶栏主机名和「切换账号」。应用保留同一地址，销毁原 WebView，清除历史、缓存、网站存储、提醒与 Cookie，等清除回调完成才载入新页面。应用关闭 DOM 存储和面板的系统自动填充，主题、语言等浏览器偏好可能只在本页有效。原生偏好保存名称、地址、当前选择、设备锁开关和复查提醒的到期时间。收藏在本机共享，请勿填入敏感数据。
+
+### 检查 Android 版本
+
+收藏页和顶栏主机名弹窗显示当前版本及开发包标记。每次连上控制器，首页加载完成后，客户端自动检查一次。发现更高的 Android 正式版本时，顶栏下方出现更新提示。点提示查看版本和目标地址，点「稍后再说」可收起本次提示。随时可点顶栏主机名，再点「检查更新」。检查只读取控制器已缓存的发布信息，不触发控制器回源。
+
+客户端仅向当前 HTTPS 源发送 `GET /api/v2/public/mobile`，不读取 WebView Cookie，不附加登录凭据，不跟随重定向。接受最多 4096 字节的 `application/json` 平面对象。下例中的版本仅用于说明格式。
+
+```json
+{"version":"v2.1.1","android":"v2.1.1","url":"https://github.com/Loong1996/HopAxis/releases/tag/v2.1.1"}
+```
+
+- `android` 必须与 `version` 和发布页标签完全一致，`ios` 可省略。按数字比较主次版本和补丁号。只有较新的正式版本会自动提示。
+- `{}`、只有 iOS 的发布、旧面板返回的 404 或 HTML、超时、异常链接均不影响登录。没有有效的 Android 更新时，手动检查仍可前往固定的 [HopAxis 最新发布页](https://github.com/Loong1996/HopAxis/releases/latest) 自行核对。切换控制器、账号或锁定后，旧请求结果失效。
+- 只有点「打开发布页」才会离开应用。原生代码根据固定仓库与校验过的标签拼出链接，交给系统浏览器或关联应用。控制器不能指定任意下载地址。客户端不下载 APK、不申请安装权限，也不会绕过 WebView 的下载限制。启用设备锁时，请先保存编辑。
+- 请从正式发布页选择 **HopAxis-android.apk**，核对发布者提供的摘要和签名证书。覆盖安装由 Android 校验签名。遇到冲突应核实来源和证书，不要卸载现有正式版来绕过校验。开发测试包使用独立包名，收藏不会自动迁移。
+
+### 外观与复查提醒
+
+原生收藏页、顶栏和对话框随系统切换明暗配色。桌面图标使用自适应图层，Android 13 及以上在支持的启动器中开启「主题图标」后，可使用系统着色的单色图标。面板内部配色由面板控制。
+
+点「提醒」查看预计送达时间，选择 15 分钟或 1 小时后提醒，新选择替换旧提醒。省电策略可能延迟送达。权限或「线路复查」通知类别被关闭时，可通过「通知设置」检查权限，返回后重新设置。「取消已有提醒」也会清除已显示的通知。设备重启后需重新设置。通知只显示固定文案和应用标志，点按仍按设备锁设置进入控制台。
 
 ### 包内控制台与版本兼容
 
@@ -26,7 +47,7 @@
 
 ## 本地开发包
 
-需要 JDK 21（含 keytool）、Python 3.9+ 和 curl。使用与未签名构建相同的 AOSP 编译桩、AAPT2 和 D8。开发签名另用 Google Maven 的 `com.android.tools.build:apksig:8.9.1`，仅在构建主机运行。脚本对下载和缓存的工具校验固定 SHA-256。可设置 `HOPAXIS_ANDROID_CACHE` 复用工具，私钥不会写入缓存。
+需要 JDK 21（含 keytool）、Python 3.9+，联网准备依赖时还需 curl。使用与未签名构建相同的 AOSP 编译桩、AAPT2 和 D8。开发签名和正式验签另用 Google Maven 的 `com.android.tools.build:apksig:8.9.1`，仅在构建主机运行。脚本对下载和缓存的工具校验固定 SHA-256。可设置 `HOPAXIS_ANDROID_CACHE` 复用工具，私钥不会写入缓存。
 
 在仓库根目录执行以下命令。
 
@@ -47,7 +68,7 @@ python3 mobile/android/build.py
 python3 mobile/tests/package.py android
 ```
 
-### 离线复验
+### 离线复验与主线 CI
 
 将同平台已校验的 `android.jar`、`r8.jar`、`aapt-osx.jar`（Linux 用 `aapt-linux.jar`）和 `apksig.jar` 放在同一目录。`--offline` 遇到缺件或摘要不符即失败，不尝试下载。用独立目录保留开发包。
 
@@ -59,39 +80,40 @@ python3 mobile/android/build.py --offline --debug --output "$out"
 python3 mobile/tests/android.py --offline --debug-apk "$out/HopAxis-debug.apk"
 ```
 
-不传 `--debug-apk` 会在临时目录构建两种包。测试覆盖包内文件指纹、请求范围、版本回退、设备验证状态、同主机不同端口与同地址切换的旧回调失效。
+主线 CI 只运行 `mobile/test.sh android` 和 `python3 mobile/tests/android.py --offline` 即可完成专项测试。省略 `--debug-apk` 会在临时目录构建开发包、未签名包，并用另一把一次性测试密钥模拟外部签名。测试涵盖模拟 HTTPS 版本检查、异常链接和旧面板、提醒时间与失效、主题图标、面板指纹、设备锁和会话切换。测试会比对两次构建和同一测试密钥两次签名的结果，拒绝错误证书、错误包名、开发证书、未签名、篡改或内容与重建结果不符的包。模拟签名产物随临时目录删除。
+
+两个 Python 入口均支持 `--version v2.1.1`。省略时读取 Android 清单，默认 `v2.1.0`。发布时传入实际的 `v2.MINOR.PATCH` 标签，两个数字均为 0 到 9999，不带多余前导零。清单中的 `versionName` 去掉前缀 `v`，`versionCode` 为 `200000000 + MINOR × 10000 + PATCH`。客户端版本和更新检查同步使用该标签。复验请固定源码、面板资源、平台、Python、JDK 补丁版本及工具缓存。不同构建的开发包使用不同证书，摘要会变化。
 
 ## 由发布密钥持有人正式签名
 
-先在清单中核对包名 `io.hopaxis.mobile`，按发布计划递增 `versionCode` 并更新 `versionName`。以下命令由密钥持有人在隔离构建机执行。设置 `ANDROID_BUILD_TOOLS` 指向已安装的 Android SDK Build Tools 目录，`RELEASE_KEYSTORE` 和 `RELEASE_ALIAS` 指向仓库外自有密钥库及别名，`RELEASE_CERT_SHA256` 使用事先独立保存的发布证书指纹（64 位十六进制，无冒号）。密码只在签名工具交互提示中输入。不要将密钥、密码、签名包交给开发脚本或提交仓库。
+构建脚本只接收外部签好的 APK 和事先独立固定的证书 SHA-256（64 位十六进制，无冒号）。请勿从待验包本身取值作为信任依据。没有外部签名条件时保留未签名包供交接，或使用明确标记的开发测试包，不能将它们改名为正式版。
+
+先设置 `HOPAXIS_ANDROID_CACHE` 并完成离线复验。为本次发布创建空目录，设置 `VERSION` 为实际发布标签。
 
 ```sh
-(
-  set -eu
-  out="$(mktemp -d)"
-  tools="${ANDROID_BUILD_TOOLS:?}"
-  apk="$out/HopAxis-release.apk"
-  python3 mobile/android/build.py --offline --output "$out"
-  "$tools/zipalign" -f 4 "$out/HopAxis-unsigned.apk" "$out/aligned.apk"
-  "$tools/apksigner" sign --ks "${RELEASE_KEYSTORE:?}" --ks-key-alias "${RELEASE_ALIAS:?}" \
-    --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
-    --v4-signing-enabled false --out "$apk" "$out/aligned.apk"
-  "$tools/zipalign" -c 4 "$apk"
-  "$tools/apksigner" verify --verbose --print-certs "$apk"
-  "$tools/aapt2" dump badging "$apk" | grep "^package: name='io.hopaxis.mobile' "
-  java -cp "$HOPAXIS_ANDROID_CACHE/apksig.jar" mobile/android/ReleaseCheck.java "$apk" "${RELEASE_CERT_SHA256:?}"
-  shasum -a 256 "$apk"
-)
+out="$(mktemp -d)"
+python3 mobile/android/build.py --offline --version "${VERSION:?}" --output "$out"
 ```
 
-签名前应先跑上述离线开发测试，核实工具摘要。验签要求单个签名人、证书有效、v2 与 v3 均通过、指纹一致。最后一行是安装包本身的摘要和完整路径。发生错误请弃用该次产物。签名后不可再修改包。以上过程不上传商店。
+将已四字节对齐的 `$out/HopAxis-unsigned.apk` 交给外部签名方。由持有人在隔离环境使用 Android Build Tools 的 `apksigner` 或既有签名服务，以同一个正式证书签署 v2 和 v3，关闭 v1 和 v4，保持归档内容、顺序和对齐。签名服务自行保管密钥，构建机无需密钥库、密码或账号。
+
+在原构建环境中设置 `SIGNED_APK` 指向签名结果，`RELEASE_CERT_SHA256` 对应预先批准的证书。执行以下命令。
+
+```sh
+python3 mobile/android/build.py --offline --version "${VERSION:?}" --output "$out" \
+  --signed-apk "${SIGNED_APK:?}" --cert-sha256 "${RELEASE_CERT_SHA256:?}"
+```
+
+脚本重新构建，检查正式包名 `io.hopaxis.mobile`、不可调试、v2 和 v3 各有同一个有效签名人、指纹一致、全部归档条目和对齐与预期相符。只有命令成功后才可取用 `$out/HopAxis-android.apk`。最后一行给出 APK 文件摘要和完整路径。脚本不上传产物。当前流程不支持密钥轮换。
 
 ## 发布前真机清单
 
 使用专用测试机和隔离 HTTPS 站点，记录机型、Android 与 WebView 版本、包摘要和逐项结果。JVM 通过不能替代下列检查。
 
 - [ ] Android 9 及较新系统分别安装，核对包名、图标、安全区域、旋转和软键盘。另用相同正式签名检查升级与收藏迁移。
-- [ ] 相同指纹显示「内置」，应用中心可打开，站点仅收到版本探测和业务 API。移除或变更指纹后刷新显示「在线」，无混用。
+- [ ] 相同指纹显示「内置」，应用中心可打开。移除或变更指纹后刷新显示「在线」，无混用。
+- [ ] 用模拟接口分别返回新版本、同版、空对象、404 和异常链接，核对当前版本、更新条和手动检查。确认切换后旧请求不弹窗，未确认时不打开外部页面。
+- [ ] 切换系统明暗主题，在支持的启动器上核对主题图标。检查通知图标、预计时间、通知类别关闭时的引导和取消后的状态。
 - [ ] 自签、错误主机和过期证书全部拒绝。断网重试不重放表单。明文地址、跨域导航、下载均受限。
 - [ ] 账号 A 退出后切到同站点账号 B，再切到同主机另一端口，检查登录页、历史、表单、提醒和应用权限不串用。快速切换和冷启动重复验证。
 - [ ] 验证锁开启、取消、关闭、退后台、锁屏、通知唤起及进程重建时检查遮挡、重验与重登录。检查收藏和改名对话框没有出现在多任务预览中。

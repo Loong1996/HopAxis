@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manual signing with preinstalled assets. The default mode only prints the export plan."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
 import plistlib
@@ -16,7 +17,7 @@ def options(args):
         "bundle": r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+",
         "profile": r"[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}",
         "certificate": r"[0-9A-F]{40}",
-        "version": r"[0-9]+(?:\.[0-9]+){1,2}",
+        "version": r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){1,2}",
         "build": r"[1-9][0-9]*",
     }
     for field, pattern in formats.items():
@@ -28,15 +29,32 @@ def options(args):
                 manageAppVersionAndBuildNumber=False)
 
 
+def verify_rights(args, rights):
+    if (rights.get("com.apple.developer.team-identifier") != args.team
+            or rights.get("application-identifier") != args.team + "." + args.bundle
+            or rights.get("get-task-allow", False) is not False):
+        raise SystemExit("签名权限、团队或应用标识不符")
+
+
 def verify_metadata(args, info, rights):
     expected = {"CFBundleIdentifier": args.bundle, "CFBundleShortVersionString": args.version,
                 "CFBundleVersion": args.build, "DTPlatformName": "iphoneos"}
     if any(info.get(k) != v for k, v in expected.items()) or "NSAppTransportSecurity" in info:
         raise SystemExit("归档的标识、版本、平台或网络策略不符")
-    if (rights.get("com.apple.developer.team-identifier") != args.team
-            or rights.get("application-identifier") != args.team + "." + args.bundle
-            or rights.get("get-task-allow", False) is not False):
-        raise SystemExit("签名权限、团队或应用标识不符")
+    verify_rights(args, rights)
+
+
+def verify_profile(args, profile, certificate):
+    verify_rights(args, profile.get("Entitlements", {}))
+    # plistlib decodes Apple property list dates as naive UTC.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if (profile.get("UUID", "").upper() != args.profile
+            or profile.get("TeamIdentifier") != [args.team]
+            or certificate not in profile.get("DeveloperCertificates", [])
+            or profile.get("ExpirationDate", datetime.min) <= now
+            or bool(profile.get("ProvisionedDevices")) != (args.method == "release-testing")
+            or profile.get("ProvisionsAllDevices")):
+        raise SystemExit("描述文件、证书、有效期或分发方式不符")
 
 
 def verify(args, ipa, work):
@@ -48,13 +66,12 @@ def verify(args, ipa, work):
     verify_metadata(args, plistlib.loads((app / "Info.plist").read_bytes()), rights)
     subprocess.run(["codesign", "-d", "--extract-certificates", app], cwd=work, check=True)
     # Match Xcode's identity selector, not a content-integrity checksum.
-    if hashlib.sha1((work / "codesign0").read_bytes()).hexdigest().upper() != args.certificate:
+    certificate = (work / "codesign0").read_bytes()
+    if hashlib.sha1(certificate).hexdigest().upper() != args.certificate:
         raise SystemExit("分发证书指纹不符")
     profile = plistlib.loads(subprocess.check_output(
         ["security", "cms", "-D", "-i", app / "embedded.mobileprovision"]))
-    if profile["UUID"].upper() != args.profile or bool(profile.get("ProvisionedDevices")) != (
-            args.method == "release-testing") or profile.get("ProvisionsAllDevices"):
-        raise SystemExit("描述文件或分发方式不符")
+    verify_profile(args, profile, certificate)
 
 
 def main():
@@ -64,7 +81,8 @@ def main():
     parser.add_argument("--bundle", required=True)
     parser.add_argument("--profile", required=True, type=str.upper, help="已安装的分发描述文件 UUID")
     parser.add_argument("--certificate", required=True, type=str.upper, help="分发证书 SHA-1 指纹，40 位十六进制")
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version", required=True, type=lambda value: value.removeprefix("v"),
+                        help="应用版本号，可直接传入发布标签，如 v2.1.0")
     parser.add_argument("--build", required=True)
     parser.add_argument("--export-to", type=Path, help="显式执行本地签名并导出到新目录")
     args = parser.parse_args()

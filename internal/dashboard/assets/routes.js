@@ -1,3 +1,4 @@
+import { themeParts } from './theme-runtime.js'
 import { routeTable } from './route-columns.js'
 import { bindPages, pageControls, positionPage, servicePage } from './route-pages.js'
 import { indexServices, matchServices, groupRows, isSubscription, managedBy } from './service-index.js'
@@ -185,34 +186,41 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
     </div>
     ${managedBy(service)==='commerce' && notice('此线路由套餐订阅管理。请在「订阅与订单」中查看账户或停用订阅。')}
     ${!service.disabled && alerts.length > 0 && notice('请检查节点 ' + alerts.map(id=>name('nodes',id)).join('、') + ' 的管理连接和执行状态。','warn')}
-    ${routes.length && template ? topology(routes,service,template) : notice(service.disabled ? '此线路已停用。重新启用时会重新检查端口。' : '尚未分配路径。')}
-    ${template?.policy && details([
-      ['出口策略',html`<span data-i18n>${strategyNames[template.policy.strategy]}</span>`],
-      ...routes.filter(r=>r.exits?.length).map(r=>{
-        const state=exitReport(service,node(r.entry),r)
-        const last = !node(r.entry).online?'入口离线':!state?'等待上报':template.policy.strategy==='reverse'?(state.connected?'回连已就绪':'等待回连'):
-          state.branch>=0&&r.exits[state.branch]?('上次连接 '+name('nodes',r.exits[state.branch].node_id)+' · '+state.latency_ms+' ms'):'暂无连接样本'
-        return [name('nodes',r.entry)+' 出口',last]
-      })
-    ])}
-    ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')]])}
-    ${limitStatus('services',service)}
-    <div class="service-summary">
-      <div><small>入口监听端口</small><strong>${routes[0]?.port || service.port || '自动分配'}</strong></div>
-      <div><small>入口数量</small><strong>${template?.paths?.length || 0}</strong></div>
-      <div><small>上传 / 下载限速</small><strong class="rate-limit">${service.up_mbps || service.down_mbps ? html`${service.up_mbps||'不限'} / ${service.down_mbps||'不限'} <em>Mbit/s</em>` : '不限速'}</strong></div>
-      <div><small>本月入口用量</small>${!canOpen('traffic') ? html`<strong>—</strong>` : meter ? html`<button type="button" class="usage-link" data-do="service-usage" data-id="${id}" title="查看此线路流量"><strong>${stats ? serviceUsage(service,stats) : service.disabled?'暂无用量':'待上报'}</strong>${icon('next')}</button>` : html`<strong>未采集</strong>`}</div>
-    </div>
-    ${warning ? notice('本月入口用量已达到 ' + size(service.warn_bytes) + ' 的预警值。','warn') : ''}
-    ${routes.length > 0 && html`<h3>连接地址</h3>${routeList(routes,r=>name('nodes',r.entry))}`}
-    <details class="fold">
-      <summary>访问权限与更多参数</summary>
-      ${details([
-        ['线路 ID',id],['分组',service.groups?.join('、')||'未分组'],['归属',service.owner || '未指定'],['落地地址',service.target],
-        ['允许来源',template?.allow?.join('、')],['各入口限速',limitText(service)],
-        ['月用量预警',service.warn_bytes ? size(service.warn_bytes) : '关闭'],
-      ])}
-    </details>
+    ${themeParts('route_sections',{
+      topology:html`
+        ${routes.length && template ? topology(routes,service,template) : notice(service.disabled ? '此线路已停用。重新启用时会重新检查端口。' : '尚未分配路径。')}
+        ${template?.policy && details([
+          ['出口策略',html`<span data-i18n>${strategyNames[template.policy.strategy]}</span>`],
+          ...routes.filter(r=>r.exits?.length).map(r=>{
+            const state=exitReport(service,node(r.entry),r)
+            const last = !node(r.entry).online?'入口离线':!state?'等待上报':template.policy.strategy==='reverse'?(state.connected?'回连已就绪':'等待回连'):
+              state.branch>=0&&r.exits[state.branch]?('上次连接 '+name('nodes',r.exits[state.branch].node_id)+' · '+state.latency_ms+' ms'):'暂无连接样本'
+            return [name('nodes',r.entry)+' 出口',last]
+          })
+        ])}
+        ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')]])}
+        ${limitStatus('services',service)}`,
+      summary:html`<div class="service-summary">
+        ${themeParts('route_fields',{
+          port:html`<div data-theme-field="port"><small>入口监听端口</small><strong>${routes[0]?.port || service.port || '自动分配'}</strong></div>`,
+          entries:html`<div data-theme-field="entries"><small>入口数量</small><strong>${template?.paths?.length || 0}</strong></div>`,
+          rate:html`<div data-theme-field="rate"><small>上传 / 下载限速</small><strong class="rate-limit">${service.up_mbps || service.down_mbps ? html`${service.up_mbps||'不限'} / ${service.down_mbps||'不限'} <em>Mbit/s</em>` : '不限速'}</strong></div>`,
+          usage:html`<div data-theme-field="usage"><small>本月入口用量</small>${!canOpen('traffic') ? html`<strong>—</strong>` : meter ? html`<button type="button" class="usage-link" data-do="service-usage" data-id="${id}" title="查看此线路流量"><strong>${stats ? serviceUsage(service,stats) : service.disabled?'暂无用量':'待上报'}</strong>${icon('next')}</button>` : html`<strong>未采集</strong>`}</div>`,
+          target:html`<div data-theme-field="target"><small>落地地址</small><strong translate="no">${service.target}</strong></div>`,
+          protocol:html`<div data-theme-field="protocol"><small>协议</small><strong>${protocolName(template?.protocol)}</strong></div>`,
+        })}
+      </div>
+      ${warning ? notice('本月入口用量已达到 ' + size(service.warn_bytes) + ' 的预警值。','warn') : ''}`,
+      addresses:routes.length > 0 && html`<h3>连接地址</h3>${routeList(routes,r=>name('nodes',r.entry))}`,
+      details:html`<details class="fold">
+        <summary>访问权限与更多参数</summary>
+        ${details([
+          ['线路 ID',id],['分组',service.groups?.join('、')||'未分组'],['归属',service.owner || '未指定'],['落地地址',service.target],
+          ['允许来源',template?.allow?.join('、')],['各入口限速',limitText(service)],
+          ['月用量预警',service.warn_bytes ? size(service.warn_bytes) : '关闭'],
+        ])}
+      </details>`,
+    })}
   </section>`
 }
 

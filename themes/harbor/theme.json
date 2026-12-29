@@ -1,0 +1,26 @@
+{
+  "format": "hopaxis.theme.v1",
+  "package": {
+    "id": "custom-wharf",
+    "name": "港湾",
+    "version": 1,
+    "light": "#005c59",
+    "dark": "#72ebd7",
+    "brand": "港湾网络",
+    "layout": "compact",
+    "design": {
+      "login": "港湾网络 · 运维中心",
+      "shape": "square",
+      "pages": {
+        "login": {"light": "#5f389e", "dark": "#ceb6ff"},
+        "portal": {"light": "#0750aa", "dark": "#9ccaff"},
+        "pay": {"light": "#913c17", "dark": "#ffbc8e"},
+        "status": {"light": "#006259", "dark": "#57d2c6"}
+      },
+      "node_fields": ["version", "address", "last_seen", "pool"],
+      "route_fields": ["usage", "port", "protocol", "target"],
+      "route_sections": ["summary", "addresses", "topology", "details"],
+      "portal_sections": ["entries", "summary", "help"]
+    }
+  }
+}

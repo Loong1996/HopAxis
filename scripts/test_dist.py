@@ -45,11 +45,12 @@ def package(work):
     source = work / "project"
     for name in ("install.sh", "compose.yaml", "README.md", "deploy/docker/load-image.sh",
                  "scripts/package.sh", "scripts/fetch-drivers.sh", "scripts/hopaxis-manage.sh",
+                 "scripts/join-node.sh", "scripts/setup-updates.sh",
                  "deploy/systemd/hopaxis-node.service", "deploy/systemd/hopaxis-controller.service",
                  "docs/api.md", f"docs/releases/{VERSION}.md"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, source / name)
-    for folder in ("licenses", "sdk", "plugins", "bin"):
+    for folder in ("licenses", "sdk", "plugins", "bin", "modules", "themes"):
         (source / folder).mkdir()
     for arch in MACHINES:
         (source / "bin" / f"hopaxis-linux-{arch}").write_bytes(program(arch))

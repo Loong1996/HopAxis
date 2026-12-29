@@ -61,7 +61,11 @@ func cfRequest(ctx context.Context, client *http.Client, token, method, path str
 }
 
 func syncCloudflare(ctx context.Context, client *http.Client, c Credential, r Rule, family string, ips []netip.Addr) error {
-	if len(ips) == 0 || !r.ManagedSet() || r.ID == "" || !slices.Contains(r.Families(), family) {
+	return reconcileCloudflare(ctx, client, c, r, family, ips, nil)
+}
+
+func reconcileCloudflare(ctx context.Context, client *http.Client, c Credential, r Rule, family string, ips []netip.Addr, clear *clearGuard) error {
+	if (len(ips) == 0) != (clear != nil) || !r.ManagedSet() || r.ID == "" || !slices.Contains(r.Families(), family) {
 		return errors.New("缺少非空的已授权 Cloudflare 记录集")
 	}
 	var zones []cfRecord
@@ -79,20 +83,38 @@ func syncCloudflare(ctx context.Context, client *http.Client, c Credential, r Ru
 			return nil, err
 		}
 		records := map[netip.Addr]string{}
+		confirmed := map[netip.Addr]bool{}
 		seen := map[string]bool{}
 		for _, v := range rows {
 			if !strings.EqualFold(v.Name, r.FQDN()) || v.Type == "CNAME" || seen[v.ID] {
 				return nil, errors.New("同名 CNAME 或 Cloudflare 记录冲突")
 			}
 			seen[v.ID] = true
-			if v.Type != family {
+			if v.Type != family && (clear == nil || v.Type != clear.family) {
 				continue
 			}
 			ip, err := netip.ParseAddr(v.Content)
-			if err != nil || !Public(ip, family) || !cfID.MatchString(v.ID) || records[ip] != "" || v.Proxied || v.Comment != owner+ip.String() {
+			if err != nil || !Public(ip, v.Type) || !cfID.MatchString(v.ID) || records[ip] != "" || confirmed[ip] || v.Proxied || v.Comment != owner+ip.String() {
 				return nil, errors.New("同名同类型存在未授权、已修改、重复或代理记录，拒绝接管")
 			}
+			if clear != nil {
+				// Recheck both sets in the same response immediately before each
+				// delete. A retry may encounter a subset of the known old records.
+				if v.Type == clear.family {
+					if !slices.Contains(clear.active, ip) {
+						return nil, errors.New("活动地址已变更，停止清理")
+					}
+					confirmed[ip] = true
+					continue
+				}
+				if !slices.Contains(clear.expected, ip) {
+					return nil, errors.New("缺失地址族的原值已变更，停止清理")
+				}
+			}
 			records[ip] = v.ID
+		}
+		if clear != nil && len(confirmed) != len(clear.active) {
+			return nil, errors.New("活动地址未全部确认，停止清理")
 		}
 		return records, nil
 	}

@@ -3,6 +3,90 @@ import { ui, activeJob } from './state.js'
 
 const sizes = [25,50,100]
 
+// Keep the search input mounted through composition and page changes.
+// Only a refresh of this same directory inherits the old DOM's position.
+function directoryPosition(kind) {
+  const nav = $('#catalog-pages')
+  if (nav?.dataset.kind!==kind) return {query:'',page:1}
+  return {query:$('input',nav).value,page:Number($('select',nav).value)}
+}
+
+export function catalogRows(kind,items,render) {
+  const size = 50
+  if (items.length<=size) return items.map(render)
+  const {query,page} = directoryPosition(kind)
+  const groups = kind==='entry_groups' || kind==='exit_groups'
+  let terms
+  function filter(value) {
+    const words = value.trim().toLowerCase().split(/\s+/u).filter(Boolean)
+    if (!words.length) return items
+    if (!terms) {
+      const nodes = new Map()
+      if (groups || kind==='templates') {
+        for (const n of ui.state.catalog.nodes) nodes.set(n.id,[n.id,n.name,n.address].join(' '))
+      }
+      terms = items.map(item=>{
+        const ids = item.nodes || (item.paths||[]).flatMap(p=>[p.entry,...p.hops||[]])
+        const hosts = [...ids,...item.policy?.exits||[]].map(id=>nodes.get(id)||id)
+        return [item.name,item.id,item.address,item.target,item.endpoint,item.pool,item.driver,item.protocol,...hosts]
+          .join(' ').toLowerCase()
+      })
+    }
+    return items.filter((_,i)=>words.every(word=>terms[i].includes(word)))
+  }
+  let matches = filter(query)
+  function slice(number) {
+    const pages = Math.max(1,Math.ceil(matches.length/size))
+    const current = Math.min(pages,Math.max(1,number))
+    const start = (current-1)*size
+    const rows = matches.slice(start,start+size)
+    return {
+      prev:current===1,next:current===pages,
+      range:rows.length ? (start+1)+'–'+(start+rows.length)+' / '+matches.length : '0 / 0',
+      choices:options(Array.from({length:pages},(_,i)=>[i+1,(i+1)+' / '+pages]),current),
+      body:html`${rows.map(render)}`,
+    }
+  }
+  const initial = slice(page)
+  // Bind to this render only. Leaving the section or logging out removes
+  // both the controls and their references to the snapshot.
+  queueMicrotask(()=>{
+    const nav = $('#catalog-pages')
+    if (nav?.dataset.kind!==kind) return
+    const search = $('input',nav), picker = $('select',nav)
+    const prev = $('[data-catalog-step=prev]',nav), next = $('[data-catalog-step=next]',nav)
+    const results = $('#catalog-results')
+    function draw(number) {
+      const view = slice(number)
+      results.innerHTML=view.body
+      $('small',nav).textContent=view.range
+      picker.innerHTML=html`${view.choices}`
+      prev.disabled=view.prev
+      next.disabled=view.next
+      // The compact toolbar may be sticky halfway down the previous page.
+      const box = nav.getBoundingClientRect()
+      if (box.top<0) nav.scrollIntoView({block:'start'})
+      else if (box.top===0) window.scrollBy(0,Math.min(0,results.getBoundingClientRect().top-box.bottom))
+    }
+    search.oninput=()=>{matches=filter(search.value);draw(1)}
+    picker.onchange=()=>draw(Number(picker.value))
+    prev.onclick=()=>draw(Number(picker.value)-1)
+    next.onclick=()=>draw(Number(picker.value)+1)
+  })
+  const step = (key,label,glyph,disabled)=>html`<button class="tool" type="button" data-catalog-step="${key}"
+    title="${label}" aria-label="${label}" ${disabled && 'disabled'}>${icon(glyph)}</button>`
+  return html`<nav id="catalog-pages" class="route-pages route-toolbar" data-kind="${kind}" aria-label="${groups?'分组类型':'资源类型'}">
+    <label class="search">${icon('search')}<input type="search" autocomplete="off" aria-label="搜索资源" placeholder="搜索资源" value="${query}"></label>
+    <small role="status" aria-atomic="true">${initial.range}</small>
+    <div class="route-jump">
+      ${step('prev','上一页','back',initial.prev)}
+      <select aria-label="页码">${initial.choices}</select>
+      ${step('next','下一页','next',initial.next)}
+    </div>
+  </nav>
+  <div id="catalog-results" class="${groups?'group-list':''}">${initial.body}</div>`
+}
+
 // Keep only lightweight navigation state across polls. The selected service
 // can move to a different page when the plan changes or a list opens its map.
 export function servicePage(rows, map) {

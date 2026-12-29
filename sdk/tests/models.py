@@ -17,7 +17,7 @@ def declarations(schemas, lang):
     blocks = {}
     # Partial constraints (e.g. DirectPath) are applied to existing records.
     names = {name for name, spec in schemas.items() if spec.get("type") == "object" and name != "Error"}
-    names.update(("Driver", "Protocol", "WireGuard", "Carrier", "NICDirection"))
+    names.update(("Driver", "Protocol", "WireGuard", "Carrier", "FXPV3Transport", "NICDirection"))
     union = "|" if lang == "php" else " | "
 
     def field_type(spec):

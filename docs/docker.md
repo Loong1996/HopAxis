@@ -2,6 +2,10 @@
 
 控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
 
+## 受管更新
+
+下方 v2.1.0 示例适用手工部署。迁到包含[更新中心](update-center.md)的版本后，可在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
+
 ## 选择可选组件
 
 v2.1.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
@@ -91,7 +95,7 @@ docker compose --profile node logs --tail=20 node
 
 在面板中确认节点在线、驱动列表正确。后续重启保留 Node 卷即可。只运行转发的服务器也用上面带 `--no-deps node` 的启动命令，避免启动额外的控制器。
 
-Node 默认采用 [Linux 主机网络](https://docs.docker.com/engine/network/drivers/host/)，业务监听直接占用主机端口，无需逐个添加 Docker 端口映射。建议使用高位端口，避开管理端口与其他服务。主机若位于 NAT 后，还需在上游开放对应映射。镜像以 UID 65532 运行，默认移除 Linux capabilities，根文件系统只读，内置 `native`、`gost-relay`，并包含 Realm 和 GOST 两个外置程序。默认容器不提供 nftables。限速和计量说明见[转发驱动](drivers.md)。
+Node 默认采用 [Linux 主机网络](https://docs.docker.com/engine/network/drivers/host/)，业务监听直接占用主机端口，无需逐个添加 Docker 端口映射。建议使用高位端口，避开管理端口与其他服务。主机若位于 NAT 后，还需在上游开放对应映射。Compose 与接入脚本会移除 Linux capabilities 并将根文件系统设为只读。自行使用 `docker run` 时要显式传入这些限制。镜像以 UID 65532 运行，内置 `native`、`gost-relay`，并包含 Realm 和 GOST 两个外置程序。默认容器不提供 nftables。限速和计量说明见[转发驱动](drivers.md)。
 
 ## 备份、恢复与升级
 

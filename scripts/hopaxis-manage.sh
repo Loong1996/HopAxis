@@ -1,6 +1,8 @@
 #!/bin/sh
-# Manage one existing HopAxis role on this host. Never source project files.
+# Manage one HopAxis role on this host. Never source project files.
+set +x +v +a
 set -eu
+umask 077
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 unset CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_TLS \
@@ -13,6 +15,7 @@ usage() {
         '用法  hopaxis-manage.sh [--compose 目录 --project 项目名] controller|node [操作]' \
         '查看  status（默认）、logs [行数 1–200]、version' \
         '维护  start、stop、restart，必须在交互终端确认具体服务。' \
+        'Node 向导  node menu，可选 install、retry、repair、upgrade、uninstall（保留配置与数据）。' \
         '默认使用本机 systemd。Compose 模式只管理本机现有容器。'
 }
 
@@ -35,11 +38,32 @@ role=${1:-}
 case $role in controller|node) ;; *) usage >&2; exit 2 ;; esac
 action=${2:-status}
 case $action in
+    menu|install|retry|repair|upgrade|uninstall)
+        [ "$role" = node ] && [ -z "$directory" ] && [ "$#" -eq 2 ] ||
+            fail '本机向导仅适用于 node，不能操作 Compose 项目。'
+        [ -t 0 ] && [ -t 2 ] || fail '请从交互式 SSH 终端运行向导。'
+        if [ "$action" = menu ]; then
+            printf '%s\n' 'HopAxis Node · 本机维护' \
+                '1  安装并登记新机      2  原机重试登记' \
+                '3  修复并启动          4  从发布包升级' \
+                '5  卸载服务并保留数据  6  查看状态' \
+                '7  日志摘要            8  停止' \
+                '9  启动                0  退出' >&2
+            IFS= read -r choice || exit 1
+            case "$choice" in
+                1) action=install ;; 2) action=retry ;; 3) action=repair ;;
+                4) action=upgrade ;; 5) action=uninstall ;; 6) action=status ;;
+                7) action=logs ;; 8) action=stop ;; 9) action=start ;;
+                0|'') exit 0 ;; *) fail '无效选项。' ;;
+            esac
+        fi ;;
+esac
+case $action in
     logs)
         [ "$#" -le 3 ] || fail '请只提供一个行数。'
         lines=${3:-30}
         case $lines in [1-9]|[1-9][0-9]|1[0-9][0-9]|200) ;; *) fail '行数须为 1 到 200。' ;; esac ;;
-    status|version|start|stop|restart) [ "$#" -le 2 ] || fail '多余的参数。' ;;
+    status|version|start|stop|restart|install|retry|repair|upgrade|uninstall) [ "$#" -le 2 ] || fail '多余的参数。' ;;
     *) usage >&2; exit 2 ;;
 esac
 
@@ -117,6 +141,118 @@ recent_logs() {
         if (hidden) print "已隐藏其他日志行数", hidden
     }'
 }
+
+sha() { result=$(sha256sum <"$1") || exit 1; printf '%s\n' "${result%% *}"; }
+prompt() { printf '%s\n' "$1" >&2; IFS= read -r answer || fail '已取消。'; }
+
+# Execute only a verified companion, never a script discovered via PATH.
+node_wizard() {
+    [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] || fail '请在 Linux 上以 root 运行。'
+    here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+    helper=$here/join-node.sh
+    [ -f "$helper" ] && [ ! -L "$helper" ] || fail '请在同一目录准备经核验的 join-node.sh。'
+    work=$(mktemp -d /tmp/hopaxis-manage.XXXXXXXX)
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' INT TERM HUP
+    cp "$helper" "$work/join-node.sh"
+    helper=$work/join-node.sh
+    if [ -f "$here/SHA256SUMS" ] && [ ! -L "$here/SHA256SUMS" ]; then
+        expected=$(awk '
+            {sub(/^\*/, "", $2); sub(/^\.\//,"",$2)}
+            $2=="join-node.sh" {if(++n>1 || NF!=2)exit 1;print tolower($1)}
+            END{if(n!=1)exit 1}' "$here/SHA256SUMS") || fail '请核对发布包清单。'
+    else
+        prompt '请输入从可信渠道取得的 join-node.sh SHA-256 摘要'
+        expected=$answer
+    fi
+    [ "${#expected}" -eq 64 ] && [ "$(sha "$helper")" = "$expected" ] || fail '接入脚本校验失败。'
+    set -- "$action"
+    if [ "$action" = install ]; then
+        prompt '部署方式（回车为 native，或输入 docker）'
+        deployment=${answer:-native}
+        case "$deployment" in native|docker) ;; *) fail '部署方式无效。' ;; esac
+        prompt '节点 ID'
+        node_id=$answer
+        prompt '管理地址（https://主机:端口）'
+        address=$answer
+        case "$address" in *[[:space:][:cntrl:]]*) fail '管理地址包含空白或控制字符。' ;; esac
+        printf '%s\n' "$address" | grep -Eq '^https://([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?$' ||
+            fail '管理地址仅允许 HTTPS 主机和端口，不得包含凭据。'
+        prompt '控制器公钥指纹（64 位十六进制）'
+        set -- "$deployment" --id "$node_id" --controller "$address" --fingerprint "$answer"
+    fi
+    if [ "$action" != retry ]; then
+        if [ -z "${HOPAXIS_VERSION:-}" ]; then
+            prompt '发布版本（v2.x.y，开发包输入 dev）'
+            HOPAXIS_VERSION=$answer
+            export HOPAXIS_VERSION
+        fi
+        if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then
+            prompt '已核验的离线发布目录（回车为脚本所在目录）'
+            set -- "$@" --offline "${answer:-$here}"
+        fi
+        if [ "$1" != docker ]; then
+            prompt '同时安装外置 Realm 和 GOST？输入 yes 开启，回车跳过'
+            if [ "$answer" = yes ]; then set -- "$@" --drivers; fi
+        fi
+    fi
+    if [ "$action" != upgrade ]; then
+        prompt '设置首次接入管理代理？输入 yes 开启，回车跳过'
+        if [ "$answer" = yes ]; then set -- "$@" --proxy; fi
+    fi
+    /bin/sh "$helper" "$@"
+    exit 0
+}
+
+managed_file() {
+    record=/etc/hopaxis/.installed-${1##*/}
+    [ -f "$1" ] && [ ! -L "$1" ] && [ ! -L "$record" ] && [ -f "$record" ] &&
+        [ "$(sha "$1")" = "$(cat "$record")" ] || fail '缺少校验记录或已被手工修改，拒绝删除。'
+}
+can_remove_binary() {
+    [ "$(systemctl --system show hopaxis-controller.service --property=LoadState --value)" = not-found ] || return 1
+    [ ! -e /etc/systemd/system/hopaxis-controller.service ] && [ ! -e /etc/hopaxis/.installed-hopaxis-controller.service ] || return 1
+    [ -d /proc/self ] || return 1
+    for process in /proc/[0-9]*/exe; do
+        if [ "$process" -ef /usr/local/bin/hopaxis ]; then return 1; fi
+    done
+    return 0
+}
+uninstall_node() {
+    [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] || fail '请在 Linux 上以 root 运行。'
+    file=/etc/systemd/system/$unit
+    [ ! -L /etc/hopaxis ] && [ "$(stat -c '%u:%a' /etc/hopaxis)" = 0:700 ] || fail '请核实本机配置目录权限。'
+    resolve
+    show_status
+    case "$state" in inactive|failed) ;; *) fail '请先用 node stop 停止服务。' ;; esac
+    managed_file "$file"
+    printf '%s\n' '仅卸载 Node 单元。保留私有数据、代理、配置、覆盖项和驱动。请在控制器单独撤销不再使用的身份。' >&2
+    prompt "请输入 uninstall $unit 确认"
+    [ "$answer" = "uninstall $unit" ] || fail '操作已取消。'
+    original=$state
+    resolve
+    [ "$state" = "$original" ] && [ "$(system_unit show --property=FragmentPath --value)" = "$file" ] ||
+        fail '服务目标或状态已变化。'
+    managed_file "$file"
+    system_unit disable >/dev/null || fail '无法禁用服务。'
+    managed_file "$file"
+    rm "$file" "$record"
+    systemctl --system daemon-reload
+    printf '%s\n' '已卸载 Node 服务，保留节点数据。'
+    if [ -f /usr/local/bin/hopaxis ] && can_remove_binary; then
+        prompt '如确认没有其他使用者，输入 remove hopaxis 删除共享主程序，回车保留'
+        if [ "$answer" = 'remove hopaxis' ]; then
+            can_remove_binary || fail '主程序仍有其他使用者，已保留。'
+            managed_file /usr/local/bin/hopaxis
+            rm /usr/local/bin/hopaxis "$record"
+            printf '%s\n' '已删除主程序。'
+        fi
+    fi
+}
+case "$action" in
+    install|retry|repair|upgrade) node_wizard ;;
+    uninstall) uninstall_node; exit 0 ;;
+esac
 
 id=
 resolve

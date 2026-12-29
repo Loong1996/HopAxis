@@ -1,5 +1,9 @@
 package spec
 
+// HoldHeader lets a node opt in to a liveness-only reply on divergent
+// snapshots. A legacy node needs an HTTP error to retain its local policy.
+const HoldHeader = "X-HopAxis-Hold-Policy"
+
 // Generation increases monotonically across failed changes and compensations.
 type Assignment struct {
 	Operation  string     `json:"operation"`
@@ -19,18 +23,21 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
-	Sources       *SourceReport       `json:"sources,omitempty"`
-	AccountLimits *AccountReport      `json:"account_limits,omitempty"`
-	Plugin        *PluginReceipt      `json:"plugin,omitempty"`
-	Maintenance   *MaintenanceReceipt `json:"maintenance,omitempty"`
-	Probe         *ProbeResult        `json:"probe,omitempty"`
-	Operation     string              `json:"operation"`
-	Status        NodeStatus          `json:"status"`
-	Applied       int64               `json:"applied"`
-	Rejected      int64               `json:"rejected"`
-	Batch         *Batch              `json:"batch,omitempty"`
+	ExternalServices *ExternalServiceReport `json:"external_services,omitempty"`
+	Sources          *SourceReport          `json:"sources,omitempty"`
+	AccountLimits    *AccountReport         `json:"account_limits,omitempty"`
+	Plugin           *PluginReceipt         `json:"plugin,omitempty"`
+	Maintenance      *MaintenanceReceipt    `json:"maintenance,omitempty"`
+	Probe            *ProbeResult           `json:"probe,omitempty"`
+	Operation        string                 `json:"operation"`
+	Status           NodeStatus             `json:"status"`
+	Applied          int64                  `json:"applied"`
+	Rejected         int64                  `json:"rejected"`
+	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	// A stale controller may record liveness, but cannot consume receipts.
+	Diverged      bool           `json:"diverged,omitempty"`
 	Sources       *SourcePolicy  `json:"sources,omitempty"`
 	AccountLimits []AccountLimit `json:"account_limits,omitempty"`
 	BlockedRelays []string       `json:"blocked_relays,omitempty"`

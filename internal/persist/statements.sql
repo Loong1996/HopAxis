@@ -104,6 +104,9 @@ SELECT body FROM commerce_plans WHERE id=?
 SELECT body FROM jobs WHERE id=?
 SELECT count(*) FROM commerce_grants WHERE account=? AND plan=?
 SELECT count(*) FROM commerce_subscriptions WHERE plan=? AND expires>?
+SELECT plan,count(*) FROM commerce_subscriptions WHERE expires>? GROUP BY plan
+SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state='pending' AND o.kind IN ('purchase','gift','renew') AND NOT EXISTS (SELECT 1 FROM commerce_subscriptions s WHERE s.account=o.account AND s.plan=o.plan AND s.expires>?) GROUP BY o.plan
+UPDATE commerce_plans SET body=? WHERE id=?
 SELECT digest,id,account,plan,service,kind,charged,expires,created,state,commission FROM commerce_orders WHERE id=?
 SELECT enabled FROM commerce_plans WHERE id=?
 SELECT enabled,sponsor FROM commerce_accounts WHERE id=?
@@ -190,6 +193,8 @@ SELECT count(*) FROM nodes WHERE id=?
 UPDATE jobs SET body=? WHERE id=?
 
 -- maintenance.go
+SELECT count(*) FROM maintenance WHERE status='pending' AND expires>?
+SELECT node FROM maintenance WHERE status='pending' AND expires>?
 INSERT INTO maintenance(id,node,action,version,created,expires,status,request) VALUES(?,?,?,?,?,?,'pending',?)
 SELECT id,node,action,version,created,expires,status,result FROM maintenance ORDER BY rowid DESC LIMIT 100
 SELECT request FROM maintenance WHERE node=? AND status='pending' AND expires>?
@@ -313,6 +318,12 @@ SELECT body FROM api_keys ORDER BY rowid DESC
 SELECT body FROM jobs ORDER BY revision DESC LIMIT 50
 SELECT body FROM versions ORDER BY revision DESC LIMIT 1
 SELECT cert,status FROM nodes WHERE id=?
+SELECT id,cert<>'',status FROM nodes
+SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day=?
+  mysql SELECT day,node,role,service,listener,rx,tx,incomplete FROM `usage` WHERE day=?
+SELECT COUNT(*) FROM usage WHERE day>=date('now','-34 days')
+  mysql SELECT COUNT(*) FROM `usage` WHERE day>=DATE_FORMAT(UTC_DATE()-INTERVAL 34 DAY,'%Y-%m-%d')
+  postgres SELECT COUNT(*) FROM usage WHERE day>=to_char((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-INTERVAL '34 days','YYYY-MM-DD')
 SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=date('now','-34 days') ORDER BY day DESC
   mysql SELECT day,node,role,service,listener,rx,tx,incomplete FROM `usage` WHERE day>=DATE_FORMAT(UTC_DATE()-INTERVAL 34 DAY,'%Y-%m-%d') ORDER BY day DESC
   postgres SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=to_char((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-INTERVAL '34 days','YYYY-MM-DD') ORDER BY day DESC
@@ -345,3 +356,11 @@ SELECT count(*) FROM commerce_ledger WHERE kind='order' AND account=?
 SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k='ticket/v1/' || t.id WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Category'),'general')=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Priority'),'normal')=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Assignee'),'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN json_extract(CAST(v AS TEXT),'$.SeenAdmin') ELSE json_extract(CAST(v AS TEXT),'$.SeenUser') END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?
   mysql SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k=CONCAT('ticket/v1/',t.id) WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Category')) COLLATE utf8mb4_0900_bin,'general')=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Priority')) COLLATE utf8mb4_0900_bin,'normal')=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Assignee')) COLLATE utf8mb4_0900_bin,'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.SeenAdmin')) AS UNSIGNED) ELSE CAST(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.SeenUser')) AS UNSIGNED) END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?
   postgres SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k='ticket/v1/' || t.id WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Category'),'general')=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Priority'),'normal')=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Assignee'),'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN (convert_from(v,'UTF8')::json->>'SeenAdmin')::integer ELSE (convert_from(v,'UTF8')::json->>'SeenUser')::integer END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?
+
+-- portal_ledger.go
+SELECT COUNT(*) FROM commerce_orders WHERE account=? AND state='pending' AND rowid<=?
+SELECT COUNT(*),COALESCE(MAX(rowid),0), COALESCE(SUM(CASE WHEN state='completed' THEN charged ELSE 0 END),0), COALESCE(SUM(CASE WHEN state='pending' THEN charged ELSE 0 END),0) FROM commerce_orders WHERE account=? AND created>=? AND created<? AND charged BETWEEN ? AND ? AND (?='' OR state=?)
+SELECT commerce_orders.rowid,id,plan,kind,charged,created,expires,state,v FROM commerce_orders LEFT JOIN kv ON k='commerce-term/' || id WHERE account=? AND created>=? AND created<? AND charged BETWEEN ? AND ? AND (?='' OR state=?) AND commerce_orders.rowid<=? ORDER BY commerce_orders.rowid DESC LIMIT ?
+  mysql SELECT commerce_orders.rowid,id,plan,kind,charged,created,expires,state,v FROM commerce_orders LEFT JOIN kv ON k=CONCAT('commerce-term/',id) WHERE account=? AND created>=? AND created<? AND charged BETWEEN ? AND ? AND (?='' OR state=?) AND commerce_orders.rowid<=? ORDER BY commerce_orders.rowid DESC LIMIT ?
+SELECT COUNT(*),COALESCE(MAX(seq),0), COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0), COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) FROM commerce_ledger WHERE account=? AND at>=? AND at<? AND ABS(delta) BETWEEN ? AND ? AND delta BETWEEN ? AND ?
+SELECT seq,kind,delta,balance,note,at FROM commerce_ledger WHERE account=? AND at>=? AND at<? AND ABS(delta) BETWEEN ? AND ? AND delta BETWEEN ? AND ? AND seq<=? ORDER BY seq DESC LIMIT ?

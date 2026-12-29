@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"regexp"
@@ -17,20 +18,37 @@ import (
 const themeKey = "theme-market/v1"
 
 type themePackage struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Version int    `json:"version"`
-	Light   string `json:"light"`
-	Dark    string `json:"dark"`
+	ID      string       `json:"id"`
+	Name    string       `json:"name"`
+	Version int          `json:"version"`
+	Light   string       `json:"light"`
+	Dark    string       `json:"dark"`
+	Brand   string       `json:"brand,omitempty"`
+	Layout  string       `json:"layout,omitempty"`
+	Design  *themeDesign `json:"design,omitempty"`
 }
 
 // Installation pins an immutable copy. Shipping a new binary never changes
 // the active palette until its owner explicitly upgrades it.
 var themeCatalog = []themePackage{
-	{"tide", "潮汐", 2, "#005c59", "#72ebd7"},
-	{"iris", "鸢尾", 1, "#5f389e", "#ceb6ff"},
-	{"copper", "赤铜", 1, "#913c17", "#ffbc8e"},
-	{"glacier", "冰川", 1, "#0750aa", "#9ccaff"},
+	{ID: "tide", Name: "潮汐", Version: 2, Light: "#005c59", Dark: "#72ebd7"},
+	{ID: "iris", Name: "鸢尾", Version: 1, Light: "#5f389e", Dark: "#ceb6ff"},
+	{ID: "copper", Name: "赤铜", Version: 1, Light: "#913c17", Dark: "#ffbc8e"},
+	{ID: "glacier", Name: "冰川", Version: 1, Light: "#0750aa", Dark: "#9ccaff"},
+}
+
+type themeOrigin struct {
+	Source      string `json:"source"`
+	Fingerprint string `json:"fingerprint"`
+	Release     string `json:"release"`
+	Version     int    `json:"version"`
+	SHA256      string `json:"sha256"`
+}
+
+type themeMedia struct {
+	Slot       int    `json:"slot"`
+	Logo       string `json:"logo,omitempty"`
+	Background string `json:"background,omitempty"`
 }
 
 type themeConfig struct {
@@ -39,14 +57,19 @@ type themeConfig struct {
 	Active    string                  `json:"active"`
 	Brand     string                  `json:"brand"`
 	Layout    string                  `json:"layout"`
+	Design    *themeDesign            `json:"design,omitempty"`
+	Media     map[string]themeMedia   `json:"media,omitempty"`
+	Origins   map[string]themeOrigin  `json:"origins,omitempty"`
 }
 type themeCommand struct {
 	Revision int64         `json:"revision"`
 	Action   string        `json:"action"`
 	ID       string        `json:"id"`
-	Package  *themePackage `json:"package"`
+	Package  *themePackage `json:"package,omitempty"`
 	Brand    string        `json:"brand"`
 	Layout   string        `json:"layout"`
+	Design   *themeDesign  `json:"design,omitempty"`
+	SHA256   string        `json:"sha256,omitempty"`
 }
 
 var (
@@ -73,7 +96,12 @@ func themeLuminance(hex string) float64 {
 }
 func (p themePackage) valid() bool {
 	return validThemeName(p.Name, 32) && p.Version > 0 && p.Version <= 999999 &&
-		themeHex.MatchString(p.Light) && themeHex.MatchString(p.Dark) &&
+		(p.Brand == "" || validThemeName(p.Brand, 24)) &&
+		slices.Contains([]string{"", "classic", "compact", "top"}, p.Layout) &&
+		p.Design.valid() && (themePalette{p.Light, p.Dark}).valid()
+}
+func (p themePalette) valid() bool {
+	return themeHex.MatchString(p.Light) && themeHex.MatchString(p.Dark) &&
 		(themeLuminance("#f1f5fb")+0.05)/(themeLuminance(p.Light)+0.05) >= 4.5 &&
 		(themeLuminance(p.Dark)+0.05)/(themeLuminance("#263950")+0.05) >= 4.5
 }
@@ -89,11 +117,21 @@ func loadThemes(db persist.DB) (themeConfig, error) {
 	return c, err
 }
 
+func (c themeConfig) publishedDesign() *themeDesign {
+	if c.Design != nil {
+		return c.Design
+	}
+	return c.Installed[c.Active].Design
+}
+
 func (c *themeConfig) change(cmd themeCommand) error {
 	if c.Revision != cmd.Revision {
 		return problem(409, "主题设置已更新，请刷新后重试")
 	}
 	old, ok := c.Installed[cmd.ID]
+	if cmd.Action != "publish" && (cmd.Brand != "" || cmd.Layout != "" || cmd.Design != nil) {
+		return problem(422, "仅发布时可覆盖站点外观")
+	}
 	if cmd.Package != nil && cmd.Action != "install" && cmd.Action != "upgrade" {
 		return problem(422, "此操作不接受主题包")
 	}
@@ -135,12 +173,12 @@ func (c *themeConfig) change(cmd themeCommand) error {
 		if !ok || !old.valid() {
 			return problem(422, "请选择有效的已安装主题")
 		}
-		if !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top"}, cmd.Layout) {
+		if !cmd.Design.valid() || !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top"}, cmd.Layout) {
 			return problem(422, "品牌名称或导航布局无效")
 		}
-		c.Active, c.Brand, c.Layout = cmd.ID, cmd.Brand, cmd.Layout
+		c.Active, c.Brand, c.Layout, c.Design = cmd.ID, cmd.Brand, cmd.Layout, cmd.Design
 	case "reset":
-		c.Active, c.Brand, c.Layout = "", "", "classic"
+		c.Active, c.Brand, c.Layout, c.Design = "", "", "classic", nil
 	default:
 		return problem(400, "未知主题操作")
 	}
@@ -154,56 +192,156 @@ func themeResponse(c themeConfig) any {
 		Catalog []themePackage `json:"catalog"`
 	}{c, themeCatalog}
 }
+
+// Each installed package owns at most one bounded slot. Reusing the slot
+// avoids an unbounded sequence of image keys after repeated installations.
+func themeImageKey(slot int) string { return fmt.Sprintf("theme-images/v1/%d", slot) }
+func (c themeConfig) images(db persist.DB, id string) (themeImages, error) {
+	var images themeImages
+	ref, ok := c.Media[id]
+	if !ok {
+		return images, nil
+	}
+	err := persist.Load(db, themeImageKey(ref.Slot), &images)
+	if err == nil && (themeDigest(images.Logo) != ref.Logo || themeDigest(images.Background) != ref.Background) {
+		err = errors.New("主题图片与清单不符")
+	}
+	return images, err
+}
+
+func (c *themeConfig) setImages(tx *sql.Tx, id string, images themeImages) error {
+	ref, ok := c.Media[id]
+	if len(images.Logo)+len(images.Background) == 0 {
+		if !ok {
+			return nil
+		}
+		delete(c.Media, id)
+		return persist.Save(tx, themeImageKey(ref.Slot), themeImages{})
+	}
+	if !ok {
+		busy := [32]bool{}
+		for _, r := range c.Media {
+			if r.Slot < 0 || r.Slot >= len(busy) {
+				return errors.New("主题图片索引无效")
+			}
+			busy[r.Slot] = true
+		}
+		ref.Slot = slices.Index(busy[:], false)
+		if ref.Slot < 0 {
+			return problem(409, "主题图片已达到容量上限")
+		}
+	}
+	if c.Media == nil {
+		c.Media = map[string]themeMedia{}
+	}
+	ref.Logo, ref.Background = themeDigest(images.Logo), themeDigest(images.Background)
+	c.Media[id] = ref
+	return persist.Save(tx, themeImageKey(ref.Slot), images)
+}
+
+func (s *Server) publicTheme(w http.ResponseWriter, r *http.Request) {
+	public := map[string]any{}
+	if s.appEnabled("themes") {
+		c, err := loadThemes(s.db)
+		if err != nil {
+			write(w, nil, err)
+			return
+		}
+		if p, ok := c.Installed[c.Active]; ok && p.valid() && validThemeName(c.Brand, 24) {
+			public = map[string]any{"brand": c.Brand, "layout": c.Layout, "light": p.Light, "dark": p.Dark}
+			if d := c.publishedDesign(); d != nil && d.valid() {
+				public["design"] = d
+			}
+			ref := c.Media[c.Active]
+			if ref.Logo != "" {
+				public["logo"] = ref.Logo
+			}
+			if ref.Background != "" {
+				public["background"] = ref.Background
+			}
+		}
+	}
+	write(w, public, nil)
+}
+
+func (s *Server) publicThemeImage(w http.ResponseWriter, r *http.Request) {
+	notFound := problem(404, "未发布此主题图片")
+	role, hash := r.PathValue("role"), r.PathValue("hash")
+	if len(hash) != 64 || role != "logo" && role != "background" {
+		write(w, nil, notFound)
+		return
+	}
+	var data []byte
+	err := s.db.Update(func(tx *sql.Tx) error {
+		c, err := loadThemes(tx)
+		if err != nil {
+			return err
+		}
+		ref, ok := c.Media[c.Active]
+		if !ok || c.Active == "" || role == "logo" && hash != ref.Logo || role == "background" && hash != ref.Background {
+			return notFound
+		}
+		images, err := c.images(tx, c.Active)
+		if err != nil {
+			return err
+		}
+		data = images.Logo
+		if role == "background" {
+			data = images.Background
+		}
+		return nil
+	})
+	if err != nil {
+		write(w, nil, err)
+		return
+	}
+	mime := http.DetectContentType(data)
+	if mime != "image/png" && mime != "image/jpeg" {
+		write(w, nil, notFound)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	_, _ = w.Write(data)
+}
+
 func init() {
 	register(module{App: "themes", Routes: func(s *Server, mux *http.ServeMux) {
-		s.adminRoute(mux, "GET /themes", func(r *http.Request) (any, error) {
+		svc := newMarketService(s)
+		s.adminRoute(mux, "GET /themes", func(*http.Request) (any, error) {
 			c, err := loadThemes(s.db)
 			return themeResponse(c), err
 		})
 		s.adminRoute(mux, "POST /themes", func(r *http.Request) (any, error) {
 			var cmd themeCommand
-			r.Body = http.MaxBytesReader(nil, r.Body, 8192)
-			if err := decode(r, &cmd); err != nil {
+			if err := readThemeRequest(r, 8192, &cmd); err != nil {
 				return nil, err
 			}
-			var c themeConfig
+			return svc.applyTheme(cmd, themeImages{})
+		})
+		s.adminRoute(mux, "POST /themes/archive", svc.themeArchive)
+		s.adminRoute(mux, "GET /themes/media/{id}", func(r *http.Request) (any, error) {
+			var images themeImages
 			err := s.db.Update(func(tx *sql.Tx) error {
-				var err error
-				c, err = loadThemes(tx)
+				c, err := loadThemes(tx)
 				if err != nil {
 					return err
 				}
-				if err = c.change(cmd); err != nil {
-					return err
+				id := r.PathValue("id")
+				if _, ok := c.Installed[id]; !ok {
+					return problem(404, "主题尚未安装")
 				}
-				if err = persist.Save(tx, themeKey, c); err != nil {
-					return err
-				}
-				id := cmd.ID
-				if cmd.Action == "reset" {
-					id = ""
-				}
-				return audit(tx, "admin", "theme_"+cmd.Action, id)
+				images, err = c.images(tx, id)
+				return err
 			})
-			return themeResponse(c), err
+			return images, err
 		})
+		mux.HandleFunc("GET /api/v2/public/theme/{role}/{hash}", s.publicThemeImage)
 	}})
-	// Always answer on the login page, even in light mode. Expose only
-	// published display tokens, never the private inventory or its revision.
+	// Always answer on the login page, even when themes are disabled.
 	register(module{Routes: func(s *Server, mux *http.ServeMux) {
-		mux.HandleFunc("GET /api/v2/public/theme", func(w http.ResponseWriter, r *http.Request) {
-			public := map[string]string{}
-			if s.appEnabled("themes") {
-				c, err := loadThemes(s.db)
-				if err != nil {
-					write(w, nil, err)
-					return
-				}
-				if p, ok := c.Installed[c.Active]; ok && p.valid() && validThemeName(c.Brand, 24) {
-					public = map[string]string{"brand": c.Brand, "layout": c.Layout, "light": p.Light, "dark": p.Dark}
-				}
-			}
-			write(w, public, nil)
-		})
+		mux.HandleFunc("GET /api/v2/public/theme", s.publicTheme)
 	}})
 }

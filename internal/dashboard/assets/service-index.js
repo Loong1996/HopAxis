@@ -15,6 +15,7 @@ const collator = new Intl.Collator('zh-CN',{numeric:true})
 // changed. Live health, port assignments and usage belong to that snapshot.
 const indexes = new WeakMap()
 const orders = new WeakMap()
+const matches = new WeakMap()
 export function indexServices() {
   const month = isoDay(Date.now()).slice(0,7)
   const cached = indexes.get(ui.state)
@@ -38,8 +39,10 @@ export function indexServices() {
       return [mapping?.name,mapping?.endpoint,...nodeTerms(p.entry),...(p.hops||[]).flatMap(nodeTerms)]
     })
     const policy = template.policy
+    // All services on a template share its node and policy text. Tokens
+    // never span fields because the query is split on whitespace.
     const terms = [template.name,template.protocol,protocolName(template.protocol),driverName(template.driver),
-      ...names,...(policy?.exits||[]).flatMap(nodeTerms),policy?.strategy,strategyNames[policy?.strategy]].join(' ')
+      ...names,...(policy?.exits||[]).flatMap(nodeTerms),policy?.strategy,strategyNames[policy?.strategy]].join(' ').toLowerCase()
     labels.set(template.id,{template,terms})
   }
   const transfer = new Map()
@@ -59,15 +62,23 @@ export function indexServices() {
     const [text,tone,category] = routeHealth(item,template,getNode,paths,changing)
     const stats = transfer.get(item.id)
     const usage = template?.meter ? stats?.total : undefined
-    const endpoints = paths.flatMap(r=>[r.endpoint,...r.via||[],...(r.exits||[]).map(b=>b.endpoint)])
-    // Zero is an allocation request. The user sees (and searches) the
-    // assigned port, or no number at all while a port is unassigned.
-    const terms = [...item.groups||[],item.name,item.target,...(item.targets?.addresses||[]),item.owner,port||'',
-      label?.terms,...endpoints].join(' ').toLowerCase()
-    return {item,template,paths,port,terms,category,text,tone,stats,usage,missing:stats?.missing}
+    return {item,template,paths,port,templateTerms:label?.terms||'',terms:null,
+      category,text,tone,stats,usage,missing:stats?.missing}
   })
   indexes.set(ui.state,{month,rows})
   return rows
+}
+
+// Polls without a search need no per-service text. Index only the rows
+// that survive status/group filters and need more than a template match.
+function serviceTerms({item,port,paths}) {
+  // A zero port requests allocation. Only search the assigned number.
+  const fields = [...item.groups||[],item.name,item.target,...item.targets?.addresses||[],item.owner,port||'']
+  for (const path of paths) {
+    fields.push(path.endpoint,...path.via||[])
+    for (const exit of path.exits||[]) fields.push(exit.endpoint)
+  }
+  return fields.join(' ').toLowerCase()
 }
 
 function sortRows(all) {
@@ -87,19 +98,31 @@ function sortRows(all) {
 }
 
 // The regular view and batch picker share the same searchable fields,
-// health categories, sort order and grouping. Do not mutate the source rows.
+// health categories, sort order and grouping. Preserve the catalog order.
 export function matchServices(all, {query=ui.search, category=ui.routeFilter, group='', selected}={}) {
   const list = ui.routeView==='list' && !matchMedia('(max-width: 800px)').matches
+  const source = list ? sortRows(all) : all
+  // Keep only the most recent filter per ordering. Batch selection is
+  // mutable even when its Set identity and size stay the same.
+  const cached = matches.get(source)
+  if (cached && cached.query===query && cached.group===group && cached.category===category) return cached.result
   const words = query.trim().toLowerCase().split(/\s+/u).filter(Boolean)
-  const rows = (list ? sortRows(all) : all).filter(({item,terms,category:health})=>{
+  const rows = source.filter(row=>{
+    const {item,category:health} = row
     if (group==='none' && item.groups?.length) return false
     if (group && group!=='none' && !item.groups?.includes(group.slice(1))) return false
     if (category==='selected' ? !selected?.has(item.id) : category && category!=='all' && health!==category) return false
-    return words.every(q=>terms.includes(q))
+    for (const word of words) {
+      if (row.templateTerms.includes(word)) continue
+      row.terms ??= serviceTerms(row)
+      if (!row.terms.includes(word)) return false
+    }
+    return true
   })
-  if (list) return {rows}
-  const groups = groupRows(rows)
-  return {rows:groups.flat(), groups}
+  const groups = list ? null : groupRows(rows)
+  const result = list ? {rows} : {rows:groups.flat(),groups}
+  if (category!=='selected') matches.set(source,{query,group,category,result})
+  return result
 }
 
 export function groupRows(rows) {

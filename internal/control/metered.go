@@ -24,22 +24,24 @@ type meteredRate struct {
 }
 
 type meteredGrant struct {
-	ID      string
-	Request string
-	Account string
-	Service string
-	Name    string
-	Start   string
-	End     string
-	Rate    meteredRate
-	Binding string
-	Entries map[string]string         // authorized node -> fresh listener
-	Ports   map[string]spec.EntryPort `json:",omitempty"`
-	Job     string
-	State   string
-	Stop    bool
-	Paused  bool
-	Due     int64
+	ID           string
+	Request      string
+	Account      string
+	Service      string
+	Template     string `json:",omitempty"`
+	StockVersion string `json:",omitempty"`
+	Name         string
+	Start        string
+	End          string
+	Rate         meteredRate
+	Binding      string
+	Entries      map[string]string         // authorized node -> fresh listener
+	Ports        map[string]spec.EntryPort `json:",omitempty"`
+	Job          string
+	State        string
+	Stop         bool
+	Paused       bool
+	Due          int64
 }
 
 type meteredOrder struct {
@@ -197,15 +199,29 @@ func (s *Server) meteredReconcile() error {
 	return s.meteredScan("")
 }
 
+// A fast scan only needs to open a grant's historical orders when the
+// authoritative sample changed or there is money still outstanding. Keep
+// exactly two days, never balances or authorization decisions. The cache
+// is local to this controller process and is published only after commit.
+type meteredWindow struct {
+	account, service, day string
+	rate                  meteredRate
+	yesterday, today      meteredOrder
+}
+
 func (s *Server) meteredScan(since string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.db.Update(func(tx *sql.Tx) error {
+	var settled map[string]meteredWindow
+	err := s.db.Update(func(tx *sql.Tx) error {
 		grants, err := meteredLoad(tx)
 		if err != nil || len(grants) == 0 {
 			return err
 		}
-		today := time.Now().UTC().Format(time.DateOnly)
+		now := time.Now().UTC()
+		today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+		const maxCached = spec.MaxServices
+		settled = make(map[string]meteredWindow, min(len(grants), maxCached))
 		d, err := active(tx)
 		if err != nil {
 			return err
@@ -268,11 +284,24 @@ func (s *Server) meteredScan(since string) error {
 					return err
 				}
 			}
+			day := samples[g.ID]
+			window := meteredWindow{g.Account, g.Service, today, g.Rate, day[yesterday], day[today]}
+			// Full reconciliation always reads historical orders, including
+			// late records, and clears any stale grant or debt information.
 			due := g.Due
-			if err := g.settle(tx, samples[g.ID], wallets[g.Account]); err != nil {
-				return err
+			if since != yesterday || due != 0 || s.settledUsage[g.ID] != window {
+				if err := g.settle(tx, day, wallets[g.Account]); err != nil {
+					return err
+				}
+			}
+			if g.Due == 0 && (since == yesterday || since == "") && len(settled) < maxCached {
+				settled[g.ID] = window
 			}
 			dirty = dirty || due != g.Due
+		}
+		holds, err := targetMeteredHolds(tx)
+		if err != nil {
+			return err
 		}
 		busy := d.Job.ID != ""
 		for _, g := range grants {
@@ -282,7 +311,7 @@ func (s *Server) meteredScan(since string) error {
 			}
 			old := g.State
 			w := wallets[g.Account]
-			stop := g.Stop || g.Due > 0 || !w.enabled || w.balance == 0
+			stop := g.Stop || g.Due > 0 || !w.enabled || w.balance == 0 || holds[g.Service]
 			switch {
 			case g.Stop && svc.Disabled:
 				g.End, g.State = today, "closed"
@@ -314,6 +343,12 @@ func (s *Server) meteredScan(since string) error {
 		}
 		return nil
 	})
+	if err == nil {
+		s.settledUsage = settled
+	} else {
+		s.settledUsage = nil
+	}
+	return err
 }
 
 func init() {

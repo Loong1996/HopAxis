@@ -75,8 +75,7 @@ func testGMPayLedger(t *testing.T, inline bool) {
 	c := payments.Channel{Merchant: "1000", Secret: secret, Live: true, Endpoint: gateway.URL, CallbackVersion: 2}
 	file := filepath.Join(t.TempDir(), "payments.json")
 	t.Setenv("HOPAXIS_PAYMENT_FILE", file)
-	t.Setenv("HOPAXIS_DB_DRIVER", "")
-	t.Setenv("HOPAXIS_DB_DSN_FILE", "")
+	selectFixtureStore(t)
 	cfg, _ := json.Marshal(payments.Config{Origin: "https://panel.invalid", Channels: map[string]payments.Channel{"usdt_tron": c, "usdt_polygon": c}})
 	if e := os.WriteFile(file, cfg, 0600); e != nil {
 		t.Fatal(e)

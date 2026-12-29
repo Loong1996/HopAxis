@@ -16,6 +16,25 @@
 .app-filter .search{max-width:100%;width:220px;margin:0}
 .app-filter .search input{width:100%}
 .app-rows>p{padding:32px 0;text-align:center;color:var(--hint)}
+#module-market,.market-meta,.market-meta dd,.market-sources .between>div{min-width:0;overflow-wrap:anywhere}
+#module-market small,.market-record dt{color:var(--hint);font-size:13px}
+.market-sources{margin-top:18px;border-radius:14px;background:var(--recess);padding:14px 17px}
+.market-sources summary{cursor:pointer;font-size:14px;font-weight:550}
+.market-shortcuts{margin-bottom:18px;gap:10px}
+.market-shortcuts .btn{max-width:100%;white-space:normal}
+.market-sources small{display:block;margin-top:7px}
+.market-sources .between{padding:15px 0;border-bottom:var(--line)}
+.market-sources .between>div:first-child{flex:1 1 300px}
+.market-row .notice,.market-meta h3{margin-block:10px}
+.market-row .actions{max-width:52%;justify-content:flex-end}
+.market-stats,.market-record dl{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));margin:18px 0}
+.market-stats>div{padding:17px;background:var(--recess);border-radius:15px}
+.market-stats strong{display:block;font-size:24px;font-variant-numeric:tabular-nums;margin-top:4px}
+.market-record{padding:20px 0;border-top:var(--line)}
+.market-record:last-child{padding-bottom:0}
+.market-record dd{white-space:pre-wrap;margin:6px 0 0;font-size:14px}
+.market-record .actions small{margin-right:6px}
+.market-record .actions .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:730px){
  .app-row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:start;gap:12px}
  .app-row .actions{grid-column:2;justify-content:flex-start}
@@ -24,4 +43,9 @@
  .app-mode{padding:15px}
  .app-mode .symbol{display:none}
  .app-row .btn,.app-mode .btn{min-height:38px}
+ .market-row{display:block}
+ .market-row .actions{max-width:none;margin-top:12px}
+ .market-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .market-stats>div{padding:12px}
+ .market-record dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

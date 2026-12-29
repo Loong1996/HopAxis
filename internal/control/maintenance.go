@@ -10,13 +10,20 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
+type maintenanceSelection struct {
+	Current  string `json:"current"`
+	Previous string `json:"previous"`
+}
+
 type maintRequest struct {
-	Nodes   []string `json:"nodes"`
-	Action  string   `json:"action"`
-	Version string   `json:"version"`
-	Proxy   string   `json:"proxy"`
+	Expected map[string]maintenanceSelection `json:"expected,omitempty"`
+	Nodes    []string                        `json:"nodes"`
+	Action   string                          `json:"action"`
+	Version  string                          `json:"version"`
+	Proxy    string                          `json:"proxy"`
 }
 
 func init() {
@@ -93,10 +100,16 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 		if _, e = tx.Exec("UPDATE maintenance SET request=NULL,status='expired' WHERE status='pending' AND expires<=?", now.Unix()); e != nil {
 			return e
 		}
+		if req.Expected != nil && len(req.Expected) != len(req.Nodes) {
+			return problem(409, "维护范围已变化，请重新选择节点")
+		}
 		for _, id := range req.Nodes {
 			n, e := status(tx, id)
 			if e != nil {
 				return e
+			}
+			if n.Diverged || n.Update != nil && n.Update.Busy {
+				return problem(409, "节点 "+id+" 正在切换或与控制器版本分歧")
 			}
 			if !n.Online || !slices.Contains(n.Drivers, "maint-v1") {
 				return problem(409, "节点 "+id+" 未在线或未启用维护能力")
@@ -104,10 +117,23 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 			if req.Action != "proxy" && !slices.Contains(n.Drivers, "updates-v1") {
 				return problem(409, "节点 "+id+" 未在本机授权升级")
 			}
-			if req.Action == "upgrade" && req.Version == n.Version {
-				return problem(409, "节点 "+id+" 已在运行该版本")
+			if req.Action == "upgrade" && !updatecenter.Newer(req.Version, n.Version) {
+				return problem(409, "节点 "+id+" 仅可升级至更高的正式版本")
 			}
-			task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: req.Version, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
+			target := req.Version
+			if req.Action == "rollback" && n.Update != nil {
+				target = n.Update.Previous
+				if target == "" {
+					return problem(409, "节点 "+id+" 还没有上一版本")
+				}
+			}
+			if req.Expected != nil {
+				expected, ok := req.Expected[id]
+				if !ok || expected.Current != n.Version || req.Action == "rollback" && expected.Previous != target {
+					return problem(409, "节点 "+id+" 版本已变化，请重新确认")
+				}
+			}
+			task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
 			raw, e := json.Marshal(task)
 			if e != nil {
 				return e
@@ -122,10 +148,40 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 		return nil
 	})
 }
+func pendingMaintenance(tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.Query("SELECT node FROM maintenance WHERE status='pending' AND expires>?", time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		pending[id] = true
+	}
+	return pending, rows.Err()
+}
+
 func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply) error {
 	if ack := r.Maintenance; ack != nil {
 		if len(ack.Error) > 256 || len(ack.ID) > 80 || len(ack.Version) > 64 || len(ack.ProxyMode) > 15 {
 			return problem(400, "无效的维护状态")
+		}
+		reply.MaintenanceAck = ack.ID
+		pending, err := read[spec.Maintenance](tx, "SELECT request FROM maintenance WHERE node=? AND status='pending' AND expires>?", id, time.Now().Unix())
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// Delayed receipts may be acknowledged for cleanup, but never
+		// modify another operation or turn an expired task into success.
+		if pending.ID != ack.ID {
+			return nil
 		}
 		state, detail := "succeeded", ack.Version
 		if ack.ProxyMode != "" {
@@ -133,11 +189,12 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 		}
 		if ack.Error != "" {
 			state, detail = "failed", ack.Error
+		} else if pending.Action != "proxy" && (ack.ProxyMode != "" || ack.Version == "" || ack.Version != r.Status.Version || pending.Version != "" && ack.Version != pending.Version) {
+			state, detail = "failed", "实际版本与已确认的维护目标不一致"
 		}
 		if _, e := tx.Exec("UPDATE maintenance SET request=NULL,status=?,result=? WHERE id=? AND node=? AND status='pending'", state, detail, ack.ID, id); e != nil {
 			return e
 		}
-		reply.MaintenanceAck = ack.ID
 	}
 	if reply.Target != nil {
 		return nil

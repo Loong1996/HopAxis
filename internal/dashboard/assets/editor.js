@@ -1,7 +1,9 @@
+import { primaryFields, readPrimary, updatePrimary } from './primary-ip.js'
+import { fxpV3Fields, readFXPV3, updateFXPV3, fxpV3Description } from './fxp-v3.js'
 import { locationFields, getLocation } from './fleet.js'
 import { wireguardFields, readWireguard } from './wireguard.js'
 import { policyFields, readPolicy, updatePolicy } from './policy.js'
-import { changePath, expandedPaths, pathFields, readPaths, updatePaths } from './group-paths.js'
+import { changePath, expandedPaths, pathFields, readPaths, updatePaths, privateGOST, privateGOSTNote } from './group-paths.js'
 import { transportFields, readTransport } from './transport.js'
 import { limitFields, readLimits } from './limits.js'
 import {
@@ -36,6 +38,7 @@ function nodeFields(item) {
       ${idName(item,'广州 A')}
       ${input('对外地址','address',item.address,html`required placeholder="IP 或域名" spellcheck="false" autocapitalize="off"`)}
     </div>
+    ${primaryFields(item)}
     ${input('可用端口池','pool',item.pool,html`placeholder="23001, 23007-23011"`,'留空时只能手动指定入口端口。中转或自动分配需要端口池。')}
     ${limits(item,true)}
     ${networkOverrides(item)}
@@ -44,8 +47,8 @@ function nodeFields(item) {
     <details class="fold">
       <summary>监听地址、端口映射与统计网卡</summary>
       <div class="fields">
-        ${input('本机监听 IP','bind',item.bind || '0.0.0.0',html`required`)}
-        ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="默认取对外 IP"`)}
+        ${input('本机监听 IP','bind',item.bind || '',html`placeholder="自动选择同族通配地址" list="node-addresses"`)}
+        ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="默认取对外 IP" list="node-addresses"`)}
       </div>
       <small>作为上游时，若对外地址为域名或经过 NAT，请填入下一跳看到的源 IP。</small>
       ${input('排除端口','excluded',item.excluded?.join(', '),html`placeholder="22, 9810"`)}
@@ -63,7 +66,7 @@ function networkOverrides(item) {
     <summary>按上游指定连接地址</summary>
     <p>填写这台机器在各上游网络中可达的 IP 或域名。留空时沿用对外地址，端口仍遵循本机 NAT 映射。</p>
     ${detected.length>0 && html`<small>本机网卡地址　${detected.join('、')}</small>`}
-    <div class="fields">${others.map(n=>input('从 '+(n.name||n.id)+' 访问','reach_'+n.id,item.reachable_from?.[n.id]||'',html`maxlength="254" placeholder="${item.address||'默认地址'}"`))}</div>
+    <div class="fields">${others.map(n=>input('从 '+(n.name||n.id)+' 访问','reach_'+n.id,item.reachable_from?.[n.id]||'',html`maxlength="254" list="node-addresses" placeholder="${item.address||'默认地址'}"`))}</div>
   </details>`
 }
 function destinationFields(item) {
@@ -93,7 +96,11 @@ function mappingFields(item) {
     ${locationFields(item)}
     ${check('已核对商家配置','confirmed',item.confirmed,'仅已确认的映射可用于线路。HopAxis 不会修改商家端口。')}`
 }
-const carriers = [['','TLS 1.3（默认）'],['wss','WSS'],['mux-tls','多路复用 · TLS'],['mux-wss','多路复用 · WSS']]
+const carriers = [
+  ['','TLS 1.3（默认）'],['wss','WSS'],['mux-tls','多路复用 · TLS'],['mux-wss','多路复用 · WSS'],
+  ['tcp','TCP · 仅 WireGuard'],['mux-tcp','多路复用 · TCP · 仅 WireGuard'],
+]
+const knownCarrier = value => !value || value==='tls' || carriers.some(([key])=>key===value)
 
 function templateFields(item, inline) {
   const meter = item.transit_meter ? 'transit' : item.meter ? 'entry' : 'host'
@@ -104,9 +111,16 @@ function templateFields(item, inline) {
       ${select('协议','protocol',Object.entries(protocols),item.protocol)}
     </div>
     <small class="driver-hint"></small>
+    ${fxpV3Fields(item)}
     <div class="group-carrier" hidden>
-      ${select('GOST 隧道承载','carrier',carriers,item.carrier||'',html`data-original="${item.carrier||''}"`)}
-      <small>非默认承载要求所有入口使用正向自管隧道。请添加中转或选择正向出口策略。</small>
+      <label class="field"><span>GOST 隧道承载</span>
+        <select name="carrier" data-original="${item.carrier||''}">
+          ${!knownCarrier(item.carrier) && html`<option selected value="${item.carrier}">${item.carrier}</option>`}
+          ${carriers.map(([key,label])=>html`<option data-i18n value="${key}" ${key===item.carrier?'selected':''}>${label}</option>`)}
+        </select>
+      </label>
+      <small data-i18n class="gost-default">非默认承载要求所有入口使用正向自管隧道。请添加中转或选择正向出口策略。</small>
+      <small data-i18n class="gost-private" hidden>${privateGOSTNote}</small>
     </div>
     ${pathFields(item)}
     <div id="external-config" hidden>${input('传输配置名','external_profile',item.external_profile,html`maxlength="63" autocomplete="off"`,'只使用入口节点预先授权的本地固定目标服务。')}</div>
@@ -167,14 +181,23 @@ function parseTemplate(form, data) {
   // Older API clients may have written an explicit "tls" for the default.
   const legacy=forward && form.elements.carrier.dataset.original==='tls'
   const carrier=data.get('carrier') || (legacy?'tls':undefined)
+  if (!knownCarrier(carrier)) throw new Error('当前版本不支持此 GOST 承载，请明确选择支持的承载方式。')
   if (carrier && (!forward || !policy && paths.group_path && !paths.group_path.hops?.length)) {
     throw new Error('所选承载仅支持正向 GOST 自管隧道。请为每个入口添加中转或选择正向出口策略。')
+  }
+  const wireguard = readWireguard(data)
+  if (privateGOST(carrier)) {
+    if (!wireguard) throw new Error('请填写双方已授权的 WireGuard 配置名。')
+    const direct = p => !p.mapping && !p.hop_candidates?.length && (p.hops?.length||0)===(policy?0:1)
+    if (!expandedPaths(paths).every(direct) || paths.group_path && !direct(paths.group_path)) {
+      throw new Error('WireGuard 专用 TCP 仅支持入口直达自管出口，请移除中间层、备选中转和商家映射。')
+    }
   }
   const allow = list(data.get('allow'))
   if (!allow.length) throw new Error('请至少填写一个允许访问的 IP 或网段。')
   return {
-    ...paths, carrier, policy, exit_group:data.get('exit_group')||undefined,
-    allow, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard:readWireguard(data),
+    ...paths, carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
+    allow, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
 }
@@ -196,8 +219,8 @@ export function readFields(kind, form, data, draft) {
         return +value
       })
       const reachable_from = Object.fromEntries(catalog().nodes.filter(n=>text('reach_'+n.id)).map(n=>[n.id,text('reach_'+n.id)]))
-      return { location:getLocation(data), reachable_from, name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'),
-        pool:list(text('pool')).join(','), interfaces:list(text('interfaces')), excluded, nat, limits:readLimits(data,kind), ...rates }
+      return { ...readPrimary(data), location:getLocation(data), reachable_from, name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'),
+        pool:list(text('pool').replace(/(\d)\s*-\s*(?=\d)/g,'$1-')).join(','), interfaces:list(text('interfaces')), excluded, nat, limits:readLimits(data,kind), ...rates }
     }
     case 'destinations':
       return {name,target:text('target'),location:getLocation(data)}
@@ -242,6 +265,7 @@ function supportsTargets(t,c) {
 }
 
 export function updateEditor(form) {
+  updatePrimary(form)
   const inline = $('#inline-template',form)
   if (inline) {
     const target = form.elements.target
@@ -258,7 +282,12 @@ export function updateEditor(form) {
     if (current) {
       const paths = expandedPaths(current)
       const names = paths.map(p => find('nodes',p.entry)?.name)
-      hint.textContent = names.join('、') + ' / ' + driverName(current.driver) + ' / ' + protocols[current.protocol] + ' / ' + (current.meter ? '已开入口计量' : '仅网卡')
+      const meter = current.meter ? '已开入口计量' : '仅网卡'
+      if (current.driver==='fxp-v3') {
+        hint.innerHTML = html`<span translate="no">${names.join('、')}</span> / <span data-i18n>${fxpV3Description(current.protocol,current.fxp_v3_transport)}</span> / <span data-i18n>${meter}</span>`
+      } else if (current.driver==='gost' && privateGOST(current.carrier)) {
+        hint.textContent = names.join('、')+' / GOST '+current.carrier+' / WireGuard '+current.wireguard+' / '+protocols[current.protocol]+' / '+meter
+      } else hint.textContent = names.join('、') + ' / ' + driverName(current.driver) + ' / ' + protocols[current.protocol] + ' / ' + meter
       const targets = paths.map(p=>find('mappings',p.mapping)?.target).filter(Boolean)
       if (targets.length && new Set(targets).size === 1 && !form.elements.target.value) form.elements.target.value = targets[0]
       return
@@ -269,8 +298,16 @@ export function updateEditor(form) {
   const driver = form.elements.driver.value
   const strategy = form.elements.policy_strategy.value
   updatePolicy(form)
+  updateFXPV3(form)
   updatePaths(form,driver,strategy)
-  $('.group-carrier',form).hidden=driver!=='gost' && !form.elements.carrier.value
+  const carrier = form.elements.carrier.value
+  const wg = driver==='gost' && privateGOST(carrier)
+  $('.group-carrier',form).hidden=driver!=='gost' && !carrier
+  $('.gost-default',form).hidden=wg
+  $('.gost-private',form).hidden=!wg
+  const profile = form.elements.wireguard
+  if (wg && !profile.required) profile.closest('details').open=true
+  profile.required=wg
   $('#external-config',form).hidden = driver!=='external'
   form.elements.external_profile.required = driver==='external'
   el.textContent = ({
@@ -278,9 +315,10 @@ export function updateEditor(form) {
     external:'仅支持直连。请预先配置 HOPAXIS_TRANSPORT_FILE 并核对本机固定服务的目标及协议。',
     'fxp-v1':'两端需在 Linux Node 授权安装受信 FXP 程序。每个入口请选择一台自管出口，限制出口网络访问范围。',
     'fxp-v2udp':'两端需授权使用受信 FXP。承载使用 UDP，TCP 业务需要两端支持 fxp-v2-stream-v1。每个入口请选择一台自管出口。',
-    'fxp-v3':'使用官方 FXP V3 TLS 承载 TCP，UDP 使用原生 FXP 数据报。每个入口请选择一台互信自管出口。',
+    'fxp-v3':'每个入口请选择一台互信自管出口。TCP 默认使用 TLS，UDP 使用 FXP 数据报，不受 TCP 连接类型影响。',
     realm:'请先在每个相关节点安装 Realm 并检查驱动状态。',
-    gost:'直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',
+    gost:wg?'支持 TCP 和 UDP 业务。请为每个入口指定一个固定出口或使用正向多出口策略。':
+      '直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',
     socat:'需安装 socat，仅支持 TCP。', nginx:'需安装含 Stream 模块的 Nginx。',
     iptables:'需开启内核转发与相应授权，仅支持 IPv4 固定目标。支持 IP 层计量，不支持限速或配额。',
     nftables:'要求明确的 IPv4 监听地址、固定 IPv4 目标和 IPv4 来源，支持 IP 层计量，需要新版节点；不支持限速或配额。',

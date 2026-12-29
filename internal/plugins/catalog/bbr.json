@@ -1,7 +1,7 @@
 {
   "id": "bbr",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "BBR 参数管理",
-  "description": "检查 TCP 拥塞控制算法和默认队列，保存参数方案。仅在节点本机授权且管理员二次确认后，才可应用或恢复运行中的参数。",
+  "description": "检查拥塞控制、默认队列、TCP 收发缓冲、MTU 探测和 Fast Open。写入及恢复须本机授权与管理员二次确认。启动配置须另行授权，默认不写入。",
   "actions": ["bbr.inspect", "bbr.plan", "bbr.apply", "bbr.restore"]
 }

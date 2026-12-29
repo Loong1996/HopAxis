@@ -1,8 +1,8 @@
 # HopAxis 移动客户端
 
-Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS 18.4 及以上使用 WKWebView。请更新系统 WebView，确保支持面板所用的现代 JavaScript、CSS 和对话框。首次打开时没有预设服务器。
+Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS 15.4 及以上使用 WKWebView。请更新系统 WebView，确保支持面板所用的现代 JavaScript、CSS 和对话框。首次打开时没有预设服务器。
 
-本轮增加命名收藏、切换控制器时的会话隔离和离线重试。Android 提供独立开发签名的测试包，两端均可开启设备验证锁。分别参阅 [Android 客户端](android.md)与 [iOS 客户端](ios.md)。
+两端均可命名收藏、隔离会话、设置设备锁、离线重试和检查版本。Android 可使用随包控制台资源，iOS 可手动保存脱敏状态供离线查阅。分别参阅 [Android 客户端](android.md)与 [iOS 客户端](ios.md)。
 
 ## 连接与切换
 
@@ -10,13 +10,13 @@ Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS
 2. 点「连接并保存地址」。核对顶部主机名，点主机名可看完整地址。证书链及名称必须通过设备系统验证。初始私有证书通常不符合要求，可在受控网络内为面板部署系统信任的证书，保留同源根路径、响应头和 Cookie。请勿为调试关闭 TLS 校验或直接向公网开放管理端口。
 3. 用原有管理面板登录。原生层只在应用偏好中保存地址，不读取密码、API 密钥或会话令牌。控制台、资源、登录与 `/api/v2/` 共用一个 HTTPS 源，仍使用控制器的 Secure、HttpOnly Cookie。
 4. 「刷新」重新加载面板。「切换」退出当前视图并保留已收藏的控制器，可选择其他地址或移除收藏。为使服务器端会话立即失效，切换前先在面板退出登录。切换或冷启动时需重新登录。iOS 每次连接使用独立的临时网站数据存储。Android 在打开面板前清除 WebView Cookie，避免同一主机不同端口之间沿用登录状态。
-5. 「提醒」可设置一次 15 或 60 分钟后的本地线路复查，也可取消。后一次替代前一次。首次设置时按系统要求申请通知权限，拒绝后依然可以管理面板。通知仅显示固定复查文案。Android 使用非精确闹钟，可能受省电策略延迟，重启后需重设。应用不在后台轮询，不注册推送服务。如需实时故障通知，请配置控制器的「通知与日报」。
+5. 「提醒」可设置一次 15 或 60 分钟后的本地线路复查，也可取消。iOS 也可自选提醒间隔。后一次替代前一次。首次设置时按系统要求申请通知权限，拒绝后依然可以管理面板。通知仅显示固定复查文案。Android 使用非精确闹钟，可能受省电策略延迟，重启后需重设。应用不在后台轮询，不注册推送服务。如需实时故障通知，请配置控制器的「通知与日报」。
 
 ## 容器边界
 
 参考 [Capacitor 配置说明](https://capacitorjs.com/docs/config) 的原生工程组织，使用系统组件直接实现，无需 Node、Capacitor 运行时或插件。面板由控制器提供，任何能控制所填地址内容的一方都能看到用户在页面中提交的数据，请只填写自行核实的地址。
 
-- 主文档限配置的 HTTPS 根页面及其页内导航，禁止弹窗打开其他页面。iOS 通过 [WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate) 与 [内容规则](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 限制导航和资源，使用系统 ATS 默认策略。18.4 起可通过公开委托明确拒绝文件选择。
+- 主文档限配置的 HTTPS 根页面及其页内导航，禁止弹窗打开其他页面。iOS 通过 [WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate) 与 [内容规则](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 限制导航和资源，使用系统 ATS 默认策略。iOS 18.4 起使用系统委托拒绝文件选择。15.4–18.3 仅以脚本拦截常见文件选择操作，要求强制禁止文件选择时请使用 18.4 或以上版本。
 - Android 禁用明文、混合内容、文件与 content 访问、第三方 Cookie、WebView 调试和服务工作线程的网络加载。证书错误直接取消。未注册[原生 JS 桥](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges)。[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient) 不能观察所有子资源重定向，必须保留原面板的同源 CSP，切勿代理到跨域资源。文件下载、备份导出请用受信任的桌面浏览器完成。
 
 ## 在仓库根目录构建
@@ -51,9 +51,28 @@ mobile/ios/build.sh simulator
 )
 ```
 
+另可按 [iOS 控制器登录测试](ios.md#用本机控制器验证登录)验证内置 CA 的信任前后差异。该测试只对脚本新建的临时模拟器设置信任并在结束时删除，不影响已有设备。
+
 ## 产物与发布
 
 - `bin/mobile/HopAxis-debug.apk` 使用开发测试签名。本地试用包的签名密钥不予保留，后续版本可能需要卸载后重装。请勿将其作为正式升级包。
 - `bin/mobile/HopAxis-unsigned.apk` 和 `bin/mobile/HopAxis-unsigned.ipa` **均未签名，不能直接安装到真机**。Android 发布流程应由持有发布密钥的维护者使用 Android Build Tools 的 zipalign 和 apksigner 对齐、签名、验签。iOS 请在 Xcode 中选择开发团队、已注册的应用标识和描述文件，重新 Archive 并按分发方式导出。模拟器使用 `bin/mobile/HopAxis.app`。
-- 构建命令可重复执行。对比 APK 哈希时应固定 JDK 版本，JDK 21 与 22 的编译结果有差异。IPA 的时间戳和 SDK 元数据随构建环境变化。两端默认应用标识 `io.hopaxis.mobile`、版本 1.0、构建号 1，发布前按实际注册信息及版本调整。不要提交私钥或描述文件。
-- [CI 模板](../mobile/ci.yml) 可复制到 `.github/workflows/mobile.yml`。仅测试并归档未签名产物。控制器和前端无需额外接线。正式发布前请在测试设备用受信任的隔离控制器复测登录、切换不同端口后重新登录、通知允许和拒绝、提醒取消、网络中断及后台恢复。
+- 构建命令可重复执行。对比 APK 哈希时应固定 JDK 版本，JDK 21 与 22 的编译结果有差异。IPA 的时间戳和 SDK 元数据随构建环境变化。两端正式应用标识为 `io.hopaxis.mobile`。CI 从正式标签取得版本并从工作流取得 iOS 构建号，开发测试包另用独立 Android 包名。不要提交私钥或描述文件。
+- 发布前请在测试设备用受信任的隔离控制器复测登录、切换不同端口后重新登录、通知允许和拒绝、提醒取消、网络中断及后台恢复。
+
+## 按标签打包和检查更新
+
+[移动构建工作流](../.github/workflows/mobile.yml)在相关合并请求中或由维护者手动运行时只测试并归档未签名包。[发布工作流](../.github/workflows/release.yml)调用同一构建流程，使用对应 `v2.x.y` 标签，复检 APK、IPA 包结构，将未签名包纳入发行清单。
+
+若需要持续发布可安装的 Android 正式包，在仓库变量 `HOPAXIS_ANDROID_CERT_SHA256` 填写已独立核验的发布证书指纹，使用 64 位十六进制数字。为 `android-release` 环境限制允许发布的标签和审批人，仅向该环境提供以下密钥。
+
+| 名称 | 内容 |
+| --- | --- |
+| `HOPAXIS_ANDROID_KEYSTORE_B64` | 专用 Android 签名密钥库的标准 Base64 |
+| `HOPAXIS_ANDROID_ALIAS` | 发布证书别名 |
+| `HOPAXIS_ANDROID_STORE_PASSWORD` | 密钥库密码 |
+| `HOPAXIS_ANDROID_KEY_PASSWORD` | 私钥密码 |
+
+签名任务不检出仓库。它只为已验证的标签包签名。另一个不接收私钥的任务从同一标签重新构建，校验签名、证书指纹和每个条目，全部通过才发布 `HopAxis-android.apk`。未设置指纹时跳过正式签名。已设置但凭据不全或验证不通过时，发布终止。也可按 [Android 外部签名](android.md)在隔离环境完成签名和复核。iOS 的证书和描述文件由持有者在 [Xcode 签名导出](ios.md)时使用。
+
+控制器的[更新中心](update-center.md)从官方发布清单确认可用的手机包。手机只读取当前面板同源的 `GET /api/v2/public/mobile` 缓存。缺少对应产物、使用自定义索引或离线源时不显示该平台更新。Android 正式更新只认验签后的 `HopAxis-android.apk`。iOS 提示指向未签名发行包，需要另行签名。

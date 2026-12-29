@@ -18,6 +18,9 @@ import (
 const pluginReceiptKey = "plugin.receipt"
 
 func (n *Node) pluginReport(status *spec.NodeStatus) *spec.PluginReceipt {
+	if len(status.Drivers) >= spec.MaxNodeCapabilities {
+		return nil
+	}
 	status.Drivers = append(status.Drivers, spec.PluginFeature)
 	if len(status.Drivers) < spec.MaxNodeCapabilities && bbrAuthorized() {
 		if root, err := os.OpenRoot("/proc/sys"); err == nil {
@@ -27,11 +30,21 @@ func (n *Node) pluginReport(status *spec.NodeStatus) *spec.PluginReceipt {
 			root.Close()
 		}
 	}
+	if runtime.GOOS == "linux" && len(status.Drivers) < spec.MaxNodeCapabilities {
+		status.Drivers = append(status.Drivers, spec.PluginBBRFeature)
+	}
 	if !slices.Contains(n.features, spec.PluginFeature) {
 		return nil
 	}
 	var r spec.PluginReceipt
 	if persist.Load(n.db, pluginReceiptKey, &r) != nil || r.ID == "" {
+		return nil
+	}
+	// Keep a v2 receipt durable until a controller can safely interpret it.
+	// Stripping tuning fields could turn an incomplete result into success.
+	if !slices.Contains(n.features, spec.PluginBBRFeature) && (r.BBR != nil ||
+		r.Current != nil && plugins.ExtendedBBR(*r.Current) ||
+		r.Original != nil && plugins.ExtendedBBR(*r.Original)) {
 		return nil
 	}
 	return &r
@@ -55,27 +68,30 @@ func (n *Node) pluginReply(reply *spec.PluginReply) error {
 		}
 		return nil
 	}
-	if plugins.IsWrite(c.Action) {
-		if !bbrAuthorized() {
-			return n.bbrFailure(c.ID, "节点未设置 HOPAXIS_ALLOW_BBR=1 或不是 Linux，保持只读")
-		}
+	if plugins.IsWrite(c.Action) && !bbrAuthorized() {
+		return n.bbrFailure(c.ID, "节点未设置 HOPAXIS_ALLOW_BBR=1 或不是 Linux，保持只读")
+	}
+	if c.IncludeBackup || c.BBRProbe || plugins.IsWrite(c.Action) {
 		root, err := os.OpenRoot("/proc/sys")
 		if err != nil {
 			return n.bbrFailure(c.ID, "节点无法访问系统参数，保持只读")
 		}
 		defer root.Close()
-		return n.executeBBR(*c, newBBRProc(root))
-	}
-	r := inspectPlugin(os.DirFS("/proc/sys"), *c)
-	if c.IncludeBackup && r.Current != nil {
-		j, err := n.loadBBR()
-		if err != nil {
-			return n.bbrFailure(c.ID, "无法读取本机 BBR 恢复记录")
+		p := newBBRProc(root)
+		if c.BBRProbe && c.IncludeBackup && bbrAuthorized() && bbrPersistAllowed() {
+			// The only writable config directory is opened separately relative
+			// to this root. Inspection uses read-only operations throughout.
+			if system, err := os.OpenRoot("/"); err == nil {
+				defer system.Close()
+				p.config.root = system
+			}
 		}
-		r.Original = j.Original
-		r.Recovery = j.Pending != ""
+		if plugins.IsWrite(c.Action) {
+			return n.executeBBR(*c, p)
+		}
+		return persist.Save(n.db, pluginReceiptKey, n.inspectBBR(*c, p))
 	}
-	return persist.Save(n.db, pluginReceiptKey, r)
+	return persist.Save(n.db, pluginReceiptKey, inspectPlugin(os.DirFS("/proc/sys"), *c))
 }
 
 // Read-only inspection and planning never acquire a writable file.

@@ -40,6 +40,7 @@ type Profile struct {
 	Keepalive    uint16           `json:"keepalive,omitempty"`
 	Dial         []netip.AddrPort `json:"dial,omitempty"`
 	Accept       []uint16         `json:"accept,omitempty"`
+	GOSTTCP      []uint16         `json:"gost_tcp,omitempty"`
 }
 
 // Peer owns its private address and each host route in Dial exclusively.
@@ -52,6 +53,7 @@ type Peer struct {
 	Keepalive    uint16           `json:"keepalive,omitempty"`
 	Dial         []netip.AddrPort `json:"dial,omitempty"`
 	Accept       []uint16         `json:"accept,omitempty"`
+	GOSTTCP      []uint16         `json:"gost_tcp,omitempty"`
 }
 
 type Network struct {
@@ -60,6 +62,8 @@ type Network struct {
 	stack  *netstack.Net
 	dial   map[netip.AddrPort]netip.Addr
 	accept map[uint16]map[netip.Addr]bool
+	gost   map[netip.AddrPort]bool
+	grants map[string]string
 
 	mu        sync.Mutex
 	ports     map[uint16]*relayPort
@@ -125,14 +129,14 @@ func (p Profile) peers() ([]Peer, error) {
 	if p.Peers == nil {
 		return []Peer{{
 			Peer: p.Peer, PeerKey: p.PeerKey, PresharedKey: p.PresharedKey,
-			Endpoint: p.Endpoint, Keepalive: p.Keepalive, Dial: p.Dial, Accept: p.Accept,
+			Endpoint: p.Endpoint, Keepalive: p.Keepalive, Dial: p.Dial, Accept: p.Accept, GOSTTCP: p.GOSTTCP,
 		}}, nil
 	}
 	if len(p.Peers) == 0 || len(p.Peers) > 64 {
 		return nil, errors.New("peers 需要 1–64 个对端")
 	}
 	if p.Peer.IsValid() || p.PeerKey != "" || p.PresharedKey != "" || p.Endpoint.IsValid() ||
-		p.Keepalive != 0 || p.Dial != nil || p.Accept != nil {
+		p.Keepalive != 0 || p.Dial != nil || p.Accept != nil || p.GOSTTCP != nil {
 		return nil, errors.New("peers 不能与顶层单对端配置混用")
 	}
 	return p.Peers, nil
@@ -181,7 +185,7 @@ func start(p Profile) (*Network, error) {
 			return nil, errors.New("对端公钥不能重复")
 		}
 		keys[peer.PeerKey] = true
-		if err := n.addPeer(&conf, sk, routes, peer, p.ListenPort); err != nil {
+		if err := n.addPeer(&conf, sk, routes, peer, p.ListenPort, p.Name); err != nil {
 			return nil, fmt.Errorf("第 %d 个对端: %w", i+1, err)
 		}
 	}
@@ -198,7 +202,7 @@ func start(p Profile) (*Network, error) {
 	return n, nil
 }
 
-func (n *Network) addPeer(conf *bytes.Buffer, sk *ecdh.PrivateKey, routes map[netip.Addr]bool, p Peer, listen uint16) error {
+func (n *Network) addPeer(conf *bytes.Buffer, sk *ecdh.PrivateKey, routes map[netip.Addr]bool, p Peer, listen uint16, name string) error {
 	if !spec.WireGuardIP(p.Peer) || n.Local == p.Peer || n.Local.BitLen() != p.Peer.BitLen() {
 		return errors.New("local 与 peer 需要同地址族、互不相同的私有 IP")
 	}
@@ -266,6 +270,27 @@ func (n *Network) addPeer(conf *bytes.Buffer, sk *ecdh.PrivateKey, routes map[ne
 		}
 		n.accept[port][p.Peer] = true
 	}
+	// Opting in never creates a route, a dial grant or an accept grant.
+	// Only this peer's own endpoint may terminate a managed TCP carrier.
+	for _, port := range p.GOSTTCP {
+		addr := netip.AddrPortFrom(p.Peer, port)
+		dial, accept := n.dial[addr] == p.Peer, n.CanAccept(p.Peer, port)
+		if n.gost[addr] || (!dial && !accept) {
+			return errors.New("gost_tcp 端口必须已授权给同一对端的 dial 或 accept，且不能重复")
+		}
+		if n.gost == nil {
+			n.gost = make(map[netip.AddrPort]bool)
+			n.grants = make(map[string]string)
+		}
+		n.gost[addr] = true
+		if dial {
+			n.grants[spec.GOSTWGGrant(name, n.Local, addr, false)] = spec.GOSTWGPeers(sk.PublicKey().Bytes(), pub)
+		}
+		if accept {
+			local := netip.AddrPortFrom(n.Local, port)
+			n.grants[spec.GOSTWGGrant(name, p.Peer, local, true)] = spec.GOSTWGPeers(pub, sk.PublicKey().Bytes())
+		}
+	}
 	for ip := range hosts {
 		if routes[ip] {
 			return errors.New("不同对端不能共用同一个 peer 或 dial 私网 IP")
@@ -286,6 +311,28 @@ func (n *Network) CanDial(address string) bool {
 func (n *Network) CanDialPeer(address string) bool {
 	addr, e := netip.ParseAddrPort(address)
 	return e == nil && n.dial[addr] == addr.Addr()
+}
+
+func (n *Network) CanDialGOST(address string) bool {
+	addr, err := netip.ParseAddrPort(address)
+	return err == nil && n.gost[addr] && n.dial[addr] == addr.Addr()
+}
+
+func (n *Network) CanAcceptGOST(peer netip.Addr, port uint16) bool {
+	return n.gost[netip.AddrPortFrom(peer, port)] && n.CanAccept(peer, port)
+}
+
+func (ns Networks) GOSTWGGrants() map[string]string {
+	var grants map[string]string
+	for _, n := range ns {
+		for scope, peers := range n.grants {
+			if grants == nil {
+				grants = make(map[string]string)
+			}
+			grants[scope] = peers
+		}
+	}
+	return grants
 }
 
 func (n *Network) DialContext(ctx context.Context, network, target string) (net.Conn, error) {

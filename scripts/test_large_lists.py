@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the dashboard with 10,000 routes and intercepted, in-memory HTTP responses."""
+"""Measure 1,000 nodes and 10,000 routes with intercepted, in-memory HTTP responses."""
 import argparse
 import re
 from datetime import datetime, timezone
@@ -14,42 +14,236 @@ from test_ui import launch
 
 def fixture(total=10_000):
     day = datetime.now(timezone.utc).date().isoformat()
-    hosts = ["entry", "ix1", "ix2", "exit"]
-    templates = [
-        dict(id="fixed", name="固定模板", driver="gost", protocol="both", meter="entry",
-             paths=[dict(entry="entry", hops=["ix1", "ix2"])]),
-        dict(id="reverse", name="反向模板", driver="gost", protocol="tcp", meter="entry",
-             paths=[dict(entry="entry")], policy=dict(strategy="reverse", exits=["exit"])),
-    ]
+    nodes, templates, entries, outputs = [], [], [], []
     protected = {1: ("cs-1", "portal-client"), 2: ("ss-2", "selfservice-client"),
                  3: ("bill-3", "metered-client")}
-    services, routes, usage, limits, exits = [], [], [], [], []
+    services, routes, usage = [], [], []
     for index in range(1, total + 1):
+        # Interleave two templates per site. All 1,000 nodes participate in
+        # the plan, including the last pair of transit and reverse paths.
+        site = f"{(index - 1) // 40:03d}"
+        if index % 40 == 1:
+            entry, ix1, ix2, exit_id = [f"{role}-{site}" for role in ("entry", "ix1", "ix2", "exit")]
+            nodes.extend(dict(id=n, enrolled=True, online=True) for n in (entry, ix1, ix2, exit_id))
+            limits, exits = [], []
+            nodes[-4].update(limits=dict(entries=limits), exits=exits)
+            entries.append(dict(id=entry, name=f"入口组 {site}", nodes=[entry]))
+            outputs.append(dict(id=exit_id, name=f"出口组 {site}", nodes=[exit_id]))
+            templates.extend([
+                dict(id=f"fixed-{site}", name=f"固定模板 {site}", driver="gost", protocol="both",
+                     meter="entry", entry_group=entry, paths=[dict(entry=entry, hops=[ix1, ix2])]),
+                dict(id=f"reverse-{site}", name=f"反向模板 {site}", driver="gost", protocol="tcp",
+                     meter="entry", entry_group=entry, paths=[dict(entry=entry)], exit_group=exit_id,
+                     policy=dict(strategy="reverse", exits=[exit_id])),
+            ])
         sid, owner = protected.get(index, (f"s{index}", "operator"))
         port = 30001 - index
         target = f"dst-{index:05d}.example:443"
         reverse = index % 2 == 0
         disabled = index == 9999
         services.append(dict(id=sid, name=f"线路 {index:05d}", target=target, owner=owner,
-                             disabled=disabled, port=port if disabled else 0, groups=["分组甲" if reverse else "分组乙"],
-                             limits=dict(quota_bytes=2**30), template_id="reverse" if reverse else "fixed"))
-        usage.append(dict(day=day, service_id=sid, rx=index * 1024, tx=0, role="entry"))
+                             disabled=disabled, port=port if disabled else 0,
+                             groups=["分组甲" if reverse else "分组乙", f"站点-{site}"],
+                             limits=dict(quota_bytes=2**30), template_id=("reverse-" if reverse else "fixed-") + site))
+        usage.append(dict(day=day, node_id=entry, service_id=sid, rx=index * 1024, tx=0, role="entry"))
         if disabled:
             continue
         listener = f"entry-{index}"
-        route = dict(service_id=sid, entry="entry", endpoint=f"edge.example:{port}", port=port,
-                     target=target, listener_ids=[listener], via=["ix1.example:40001", "ix2.example:40002"])
+        route = dict(service_id=sid, entry=entry, endpoint=f"{entry}.example:{port}", port=port,
+                     target=target, listener_ids=[listener], via=[f"{ix1}.example:40001", f"{ix2}.example:40002"])
         if reverse:
             route.update(via=["carrier.example:50000"],
-                         exits=[dict(node_id="exit", listener_id=f"out-{index}", endpoint="carrier.example:50000")])
+                         exits=[dict(node_id=exit_id, listener_id=f"out-{index}", endpoint="carrier.example:50000")])
             exits.append(dict(service_id=sid, listener_id=listener, connected=index != 9998))
         routes.append(route)
         limits.append(dict(service_id=sid, used_bytes=index, paused="quota" if index == 9997 else ""))
-    nodes = [dict(id=n, enrolled=True, online=True) for n in hosts]
-    nodes[0].update(limits=dict(entries=limits), exits=exits)
     return dict(revision=1, version="test", nodes=nodes, usage=usage, plan=dict(routes=routes),
-                catalog=dict(nodes=[dict(id=n, name=n, address=f"{n}.example") for n in hosts],
-                             templates=templates, services=services))
+                catalog=dict(nodes=[dict(id=n["id"], name=n["id"], address=n["id"] + ".example") for n in nodes],
+                             templates=templates, services=services, entry_groups=entries, exit_groups=outputs))
+
+
+def measure_views(page, engine):
+    # Layout is synchronous here. Keep Playwright's transport, auto-waits
+    # and HTML inspection outside the timer. DOM size is portable between
+    # engines. Chromium additionally exposes post-GC heap counters via CDP.
+    cdp = page.context.new_cdp_session(page) if engine == "chromium" else None
+
+    def footprint(scope, selector):
+        counts = page.locator(scope).evaluate("""(el, selector) => [
+            el.querySelectorAll(selector).length, el.querySelectorAll('*').length
+        ]""", selector)
+        heap = ""
+        if cdp:
+            cdp.send("HeapProfiler.collectGarbage")
+            usage = cdp.send("Runtime.getHeapUsage")
+            heap = f", JS {usage['usedSize']/2**20:.1f} MiB"
+            if "embedderHeapUsedSize" in usage:
+                heap += f", embedder {usage['embedderHeapUsedSize']/2**20:.1f} MiB"
+        print(f"{engine} {selector}: {counts[0]} rows, {counts[1]} elements in {scope}{heap}")
+        return counts
+
+    def timing(name, samples):
+        print(f"{engine} {name} (ms, n={len(samples)}) median {median(samples):.2f}, max {max(samples):.2f}")
+        assert max(samples) < 1500, (name, samples)
+
+    def clicks(name, selectors):
+        times = page.evaluate("""async selectors => {
+            const samples = []
+            for (const selector of selectors) {
+                const button = document.querySelector(selector)
+                if (!button || button.disabled) throw Error('unavailable ' + selector)
+                const start = performance.now()
+                button.click()
+                await Promise.resolve()
+                document.body.getBoundingClientRect()
+                samples.push(performance.now() - start)
+            }
+            return samples
+        }""", selectors)
+        timing(name, times)
+
+    # Use a fresh object graph for every poll, without timing network,
+    # decoding or structuredClone. Include the real view and observer.
+    samples = page.evaluate("""async () => {
+        const {ui} = await import('/assets/state.js')
+        const {indexServices, matchServices} = await import('/assets/service-index.js')
+        const build = [], refresh = [], repeat = []
+        for (let i=0; i<5; ++i) {
+            ui.state = structuredClone(ui.state)
+            const start = performance.now()
+            const rows = indexServices()
+            build.push(performance.now() - start)
+            ui.redraw()
+            await Promise.resolve()
+            document.querySelector('.service-item').getBoundingClientRect()
+            refresh.push(performance.now() - start)
+            const before = performance.now()
+            for (let j=0; j<20; ++j) {
+                if (matchServices(rows).rows.length !== 10000) throw Error('lost rows')
+            }
+            repeat.push(performance.now() - before)
+        }
+        return {build, refresh, 'match x20':repeat}
+    }""")
+    for name, times in samples.items():
+        timing(name, times)
+    rows, elements = footprint("main", ".service-item")
+    assert rows == 50 and elements < 1500
+    clicks("map paging", ["[data-route-step=next]", "[data-route-step=prev]"] * 4)
+    clicks("list render", ["[data-do=route-view][data-id=list]"] * 5)
+    rows, elements = footprint("main", ".route-table tbody tr")
+    assert rows == 50 and elements < 2000
+    clicks("list paging", ["[data-route-step=next]", "[data-route-step=prev]"] * 4)
+    clicks("batch open", ["[data-do=batch]"])
+    rows, elements = footprint("#sheet", ".batch-row")
+    assert rows == 5 and elements < 3000
+    clicks("batch select / clear", ["[data-batch=all]", "[data-batch=clear]"] * 4)
+    clicks("batch paging", ["[data-batch=next]", "[data-batch=prev]"] * 4)
+    page.locator("[name=filterGroup]").select_option("g站点-249")
+    expect(page.locator("#batch-range")).to_contain_text("共 40 条")
+    page.locator("[data-batch=all]").click()
+    expect(page.locator("#batch-count")).to_have_text("已选 40 条")
+    page.locator("[name=filterStatus]").select_option("selected")
+    # Under 'selected', removing a page immediately shows the next five
+    # selected records, so the page checkbox remains checked.
+    page.locator("#batch-page").click()
+    expect(page.locator("#batch-range")).to_contain_text("共 35 条")
+    page.locator("#sheet [data-do=close]").click()
+    clicks("entry groups", [".sidebar [data-do=page][data-id=groups]"] * 5)
+    rows, elements = footprint("main", ".group-line")
+    assert rows == 50 and elements < 1500
+    expect(page.locator(".group-line").first).to_contain_text("2 个模板 · 40 条线路")
+    expect(page.locator(".group-line").first).to_contain_text("820 KiB")
+    steps = ["[data-catalog-step=next]", "[data-catalog-step=prev]"] * 4
+    clicks("group paging", steps)
+    clicks("exit groups", ["[data-do=group-kind][data-id=exit_groups]"] * 5)
+    expect(page.locator(".group-line").first).to_contain_text("1 个模板 · 20 条线路")
+    clicks("nodes", [".sidebar [data-do=page][data-id=resources]"] * 5)
+    rows, elements = footprint("main", ".inventory-row")
+    assert rows == 50 and elements < 1600
+    clicks("node paging", steps)
+    page.locator(".sidebar [data-do=page][data-id=routes]").click()
+    clicks("map open", ["[data-do=route-view][data-id=map]"])
+    if cdp:
+        cdp.detach()
+
+
+def check_directories(page, click):
+    loc = page.locator
+    query, picker = loc("#catalog-pages input"), loc("#catalog-pages select")
+    close = "#sheet [data-do=close]"
+    click(".sidebar [data-do=page][data-id=groups]")
+    click("[data-do=group-kind][data-id=entry_groups]")
+    expect(loc("[data-id=entry_groups]")).to_contain_text("入口组 250")
+    picker.select_option("5")
+    expect(loc("#catalog-pages small")).to_have_text("201–250 / 250")
+    expect(loc("[data-catalog-step=next]")).to_be_disabled()
+    expect(loc(".group-line").last).to_contain_text("389.86 MiB")
+    click("[data-do=group-edit][data-id=entry-249]")
+    expect(loc("#sheet [name=name]")).to_have_value("入口组 249")
+    expect(loc("#group-order")).to_contain_text("entry-249")
+    expect(loc("#sheet [name=group_node] option")).to_have_count(1000)
+    click(close)
+    query.fill("入口组 ENTRY-249.example")
+    expect(loc(".group-line")).to_have_count(1)
+    expect(loc(".group-line")).to_contain_text("2 个模板 · 40 条线路")
+    expect(picker).to_have_value("1")
+    click("[data-do=group-kind][data-id=exit_groups]")
+    expect(query).to_have_value("")
+    query.fill("exit-249")
+    click(".group-info")
+    expect(loc("#sheet-title")).to_have_text("出口组 249")
+    expect(loc(".group-refs")).to_contain_text("反向模板 249")
+    click(close)
+
+    click(".sidebar [data-do=page][data-id=resources]")
+    expect(loc(".sidebar [data-id=resources] small")).to_have_text("1000")
+    picker.select_option("20")
+    click("[data-do=refresh]:visible")
+    expect(picker).to_have_value("20")
+    expect(loc(".inventory-body").last).to_have_attribute("data-id", "exit-249")
+    click("[data-do=edit-nodes][data-id=exit-249]")
+    expect(loc("#sheet [name=name]")).to_have_value("exit-249")
+    expect(loc("#sheet [name=address]")).to_have_value("exit-249.example")
+    loc("#sheet [name=name]").fill("末页编辑")
+    with page.expect_request(ORIGIN + "/api/v2/plans") as preview:
+        click("#sheet [type=submit]")
+    draft = preview.value.post_data_json["catalog"]
+    assert len(draft["nodes"]) == 1000 and len(draft["services"]) == 10000
+    assert [n["id"] for n in draft["nodes"] if n["name"] == "末页编辑"] == ["exit-249"]
+    expect(loc("#sheet-title")).to_have_text("变更预览")
+    click(close)
+    query.fill('"><b>missing')
+    expect(loc(".inventory-row")).to_have_count(0)
+    expect(loc("[data-catalog-step=next]")).to_be_disabled()
+    query.fill("ENTRY-249.example")
+    click("[data-do=refresh]:visible")
+    expect(query).to_have_value("ENTRY-249.example")
+    expect(loc(".inventory-body")).to_have_attribute("data-id", "entry-249")
+    click(".inventory-body")
+    expect(loc("#sheet-title")).to_have_text("entry-249")
+    expect(loc("#sheet [data-do=show-line]")).to_have_count(40)
+    click(close)
+    click(".inventory-row [data-do=enroll]")
+    expect(loc("#join-progress strong")).to_have_text("entry-249")
+    expect(loc("#sheet-title")).to_contain_text("换机恢复")
+    click(close)
+    click(".sidebar [data-id=templates]")
+    expect(query).to_have_value("")
+    query.fill("IX2-249 固定")
+    expect(loc(".inventory-body")).to_have_attribute("data-id", "fixed-249")
+    expect(loc(".inventory-body")).to_contain_text("20 条线路")
+    click(".inventory-row [data-do=use-template]")
+    expect(loc("#sheet [name=template_id]")).to_have_value("fixed-249")
+    click(close)
+    # The external service module uses inventory-row too, but owns its
+    # selectors, pager and permission rules.
+    click(".sidebar [data-id=external-services]")
+    expect(loc("#external-services article")).to_have_count(25)
+    expect(loc("#catalog-pages")).to_have_count(0)
+    click("[data-do=external-page]")
+    expect(loc("#external-services article [data-do=show-line]")).to_have_attribute("data-id", "s26")
+    click(".sidebar [data-id=routes]")
 
 
 def exercise(browser, engine):
@@ -66,6 +260,8 @@ def exercise(browser, engine):
             return route.fulfill(json={})
         url = route.request.url
         path = urlsplit(url).path
+        if url == ORIGIN + "/api/v2/plans" and route.request.method == "POST":
+            return route.fulfill(json=dict(id="preview", plan=dict(changes=["编辑节点"])))
         if url.startswith(ORIGIN + "/") and route.request.method == "GET":
             if path == "/":
                 return route.fulfill(path=ROOT / "index.html", headers={"Content-Security-Policy": CSP + "; form-action 'none'"})
@@ -73,11 +269,20 @@ def exercise(browser, engine):
                 return route.fulfill(path=ROOT / path[1:])
             if path == "/api/v2/state":
                 return route.fulfill(json=state)
+            if path == "/api/v2/onboarding/entry-249":
+                return route.fulfill(json=dict(id="entry-249", catalog=1, phase="online", node_key="mock"))
+            if path == "/api/v2/external-services":
+                return route.fulfill(json=dict(
+                    node="entry-249", nodes=[dict(id="entry-249", state="ready")],
+                    profiles=[dict(name="p", health="tcp_open", protocol="tcp", active=26)],
+                    services=[dict(id=f"s{i}", profile="p", protocol="tcp", matches=True, entries=1)
+                              for i in range(1, 27)]))
         errors.append(url)
         return route.abort()
 
     page.route("**/*", respond)
     page.goto(ORIGIN, wait_until="networkidle")
+    assert not errors, errors
     loc = page.locator
 
     def click(selector):
@@ -117,6 +322,9 @@ def exercise(browser, engine):
         assert max(times) < 1500
 
     expect(loc(".route-pages small")).to_contain_text("1–50 · 共 10000 条线路")
+    expect(loc(".service-list h3 small")).to_have_text(["20", "20", "10"])
+    measure_views(page, engine)
+    check_directories(page, click)
     expect(loc(".service-item")).to_have_count(50)
     expect(loc(".topology")).to_have_count(1)
     expect(loc(".station.transit")).to_have_count(2)
@@ -124,15 +332,15 @@ def exercise(browser, engine):
     fits()
     search_timings(".service-item")
     click("[data-route-step=next]")
-    expect(loc(".service-item").first).to_have_attribute("data-id", "s101")
-    click(".service-item[data-id=s191]")
+    expect(loc(".service-item").first).to_have_attribute("data-id", "s61")
+    click(".service-item[data-id=s91]")
     click("[data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("2")
-    expect(loc(".service-item[aria-current=true]")).to_have_attribute("data-id", "s191")
+    expect(loc(".service-item[aria-current=true]")).to_have_attribute("data-id", "s91")
     loc("#route-size").select_option("25")
     expect(loc("#route-page")).to_have_value("4")
     expect(loc(".service-item")).to_have_count(25)
-    expect(loc(".service-head h2")).to_have_text("线路 00191")
+    expect(loc(".service-head h2")).to_have_text("线路 00091")
     loc("#route-size").select_option("50")
     click("[data-do=route-filter][data-id=attention]")
     expect(loc(".service-item strong")).to_have_text(["线路 09997", "线路 09998"])
@@ -185,9 +393,9 @@ def exercise(browser, engine):
     services = state["catalog"]["services"]
     services.insert(1, services.pop())
     services[1]["name"] = "移动后的线路"
-    state["nodes"][0]["exits"][-1]["connected"] = False
+    state["nodes"][-4]["exits"][-1]["connected"] = False
     click("[data-do=refresh]:visible")
-    expect(loc("#route-page")).to_have_value("101")
+    expect(loc("#route-page")).to_have_value("1")
     expect(loc(".service-heading h2")).to_have_text("移动后的线路")
     expect(loc(".service-heading .status")).to_have_text("等待回连")
     loc("#search").fill("分组甲 反向 20001")
@@ -205,18 +413,38 @@ def exercise(browser, engine):
     fits()
     page.evaluate("async()=> (await import('/assets/i18n.js')).setLanguage('zh-CN')")
     jump(200)
-    click(".service-item[data-id=s9998]")
+    click(".service-item[data-id=s9997]")
     expect(loc(".route-pages")).to_be_hidden()
     click("[data-do=back-to-list]")
     expect(loc("#route-page")).to_have_value("200")
-    click(".service-item[data-id=s9998]")
+    click(".service-item[data-id=s9997]")
     state = fixture(63)
+    state["catalog"]["destinations"] = [
+        dict(id=f"d{i}", name=f"目标 {i}", target=f"d{i}.example:443") for i in range(50)]
+    state["catalog"]["mappings"] = [
+        dict(id=f"m{i}", name=f"映射 {i}", endpoint=f"m{i}.example:443", target="dst.example:443",
+             protocol="tcp") for i in range(51)]
     click("[data-do=refresh]:visible")
     expect(loc("#route-page")).to_have_value("2")
     expect(loc(".service-item")).to_have_count(13)
     expect(loc(".route-pages")).to_be_visible()
+    click(".tab-bar [data-id=resources]")
+    expect(loc(".inventory-row")).to_have_count(8)
+    expect(loc("#catalog-pages")).to_have_count(0)
+    click(".resources [data-id=destinations]")
+    expect(loc(".inventory-row")).to_have_count(50)
+    expect(loc("#catalog-pages")).to_have_count(0)
+    click(".resources [data-id=mappings]")
+    click("[data-catalog-step=next]")
+    expect(loc(".inventory-body")).to_have_attribute("data-id", "m50")
+    state["catalog"]["mappings"].pop()
+    click("[data-do=refresh]:visible")
+    expect(loc(".inventory-row")).to_have_count(50)
+    expect(loc("#catalog-pages")).to_have_count(0)
+    click(".tab-bar [data-id=routes]")
     # Replacing the active session must throw away the old account's view
     # and reset pagination, unlike an ordinary same-account data refresh.
+    state = fixture()
     state["staff"] = dict(username="reader", version=1, permissions=["routes.read"])
     loc("[data-do=refresh]:visible").click()
     expect(loc("html")).to_have_class(re.compile(r".*staff-mode.*"))
@@ -225,6 +453,22 @@ def exercise(browser, engine):
     loc("#search").fill("selfservice-client")
     click(".service-item")
     expect(loc(".service-actions button:visible, .usage-link:visible, [data-do=batch]:visible")).to_have_count(0)
+    click(".tab-bar [data-id=resources]")
+    expect(loc(".sidebar [data-id=groups]")).to_have_count(0)
+    fits()
+    page.evaluate("window.scrollTo(0, 1000)")
+    click("[data-catalog-step=next]")
+    expect(loc(".inventory-body").first).to_have_attribute("data-id", "ix2-012")
+    expect(loc(".inventory-body").first).to_be_in_viewport()
+    expect(loc(".inventory-row .actions button:visible")).to_have_count(0)
+    page.evaluate("async()=> (await import('/assets/i18n.js')).setLanguage('en')")
+    expect(loc("#catalog-pages input")).to_have_accessible_name("Find resources")
+    expect(loc("#catalog-pages select")).to_have_accessible_name("Page number")
+    fits()
+    loc("#catalog-pages input").fill("entry-249")
+    click(".inventory-body")
+    expect(loc("#sheet-title")).to_have_text("entry-249")
+    expect(loc("#sheet [data-do=enroll]:visible, #sheet [data-do=edit-nodes]:visible")).to_have_count(0)
     assert not errors, errors
     page.close()
 
@@ -237,7 +481,8 @@ if __name__ == "__main__":
         for name in (["chromium", "webkit"] if args.browser == "both" else [args.browser]):
             instance = launch(playwright, name)
             try:
+                print(f"{name} {instance.version}")
                 exercise(instance, name)
-                print(f"PASS {name}: 10,000 routes, bounded DOM, search, paging, selection, refresh and permissions")
+                print(f"PASS {name}: 1,000 nodes, 10,000 routes, groups, paging, selection, refresh and permissions")
             finally:
                 instance.close()

@@ -55,6 +55,9 @@ func label(l spec.Listener) string {
 	if l.FXP != nil && l.FXP.Endpoint != "" {
 		next = l.FXP.Endpoint + " → " + l.Target
 	}
+	if l.Driver == "fxp-v3" && l.FXP != nil {
+		next = fxpV3Label(l.FXP) + " · " + next
+	}
 	if t := l.Tunnel; t != nil {
 		if t.Endpoint != "" {
 			next = t.Endpoint + " → " + l.Target
@@ -77,7 +80,9 @@ func label(l spec.Listener) string {
 			}
 		} else {
 			next = fmt.Sprintf("共享隧道（%d 个目标）", len(t.Targets))
-			if l.Strategy == "reverse-accept" {
+			if t.WireGuardCarrier() {
+				next = fmt.Sprintf("WireGuard 专用出口（%d 个目标）", len(t.Targets))
+			} else if l.Strategy == "reverse-accept" {
 				next = "反向隧道承载口"
 			} else if l.RelayHop {
 				next = "固定中转 → " + strings.Join(t.Targets, "、")
@@ -161,7 +166,9 @@ func (b *builder) compare(plan *spec.Plan, previous spec.Plan) error {
 
 func difference(old, l spec.Listener) string {
 	var fields []string
-	if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) {
+	if old.Driver == "fxp-v3" && l.Driver == old.Driver && old.FXP != nil && l.FXP != nil && old.FXP.V3Transport != l.FXP.V3Transport {
+		fields = append(fields, "FXP 连接类型调整 "+fxpV3Label(old.FXP)+" → "+fxpV3Label(l.FXP))
+	} else if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) {
 		fields = append(fields, "FXP 承载地址调整")
 	}
 	old = withoutCredentials(old)

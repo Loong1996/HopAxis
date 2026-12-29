@@ -2,13 +2,16 @@ import {html,$,$$,button,title,symbol,check,notice,status,tabs,icon} from './ui.
 import {downloads} from './release-links.js'
 import {ui,request} from './state.js'
 import {open,close,notify} from './sheet.js'
+import {marketView,mountMarket,marketActions} from './market.js'
 
 const actionsText={enable:'启用',disable:'停用',install:'安装',remove:'卸载',light:'切到轻量模式',full:'启用全部应用'}
 const glyphs={commerce:'people',dns:'dns',statusboard:'display',accounting:'flow',payments:'card',observe:'gauge',notifications:'bell',tickets:'rows',bots:'link',assistant:'assistant',bulletins:'bell',sources:'globe'}
 const filters={all:'全部应用',enabled:'已启用',disabled:'已停用',available:'未安装'}
 let filter='all',query=''
 function view(){
- return html`${title('应用中心','按需启用本机组件，在这里管理菜单和插件。',html`<div class="actions">${button('apps-downloads','国内下载','down')}${button('apps-menu','菜单偏好','rows')}${button('apps-store','插件商店','package')}</div>`)}
+ const market=marketView()
+ if(market)return market
+ return html`${title('应用中心','按需启用本机组件，在这里管理菜单和插件。',html`<div class="actions">${button('apps-downloads','国内下载','down')}${button('apps-menu','菜单偏好','rows')}${button('apps-store','插件商店','package')}${button('market-home','应用市场','grid','primary')}</div>`)}
  <section class="surface block" id="app-center"><p role="status">正在读取应用…</p></section>`
 }
 function describe(d,a){
@@ -36,16 +39,21 @@ function list(){
  })}${!apps.length&&html`<p role="status" data-i18n>没有匹配的应用。</p>`}`
 }
 async function mount(){
+ if($('#module-market'))return mountMarket()
  const el=$('#app-center')
  if(!el)return
  const d=await request('/apps')
  if(!el.isConnected)return
  el.payload=d
  const count=d.apps.filter(a=>d.status[a.id]==='enabled').length
+ const modules=d.modules||[]
  el.innerHTML=html`<header class="app-mode">
-  <div>${symbol('layers')}<div><h2 data-i18n>${!count?'轻量模式':count===d.apps.length?'完整模式':'自定义模式'}</h2>
+  <div>${symbol('layers')}<div><h2 data-i18n>${!count&&!modules.length?'轻量模式':count===d.apps.length?'完整模式':'自定义模式'}</h2>
   <p><span data-i18n>已启用</span> ${count} / ${d.apps.length} · <span data-i18n>核心转发始终可用</span></p></div></div>
-  <div class="actions">${count>0&&button('apps-light','轻量模式','','small')}${count<d.apps.length&&button('apps-full','启用全部','','small')}</div></header>
+  <div class="actions">${(count>0||modules.length>0)&&button('apps-light','轻量模式','','small')}${count<d.apps.length&&button('apps-full','启用全部','','small')}</div></header>
+  ${modules.length>0&&html`<div class="actions market-shortcuts">
+    <strong data-i18n>独立模块</strong>${modules.map(m=>button('market-open',html`<span translate="no">${m.name}</span>`,'next','small',m.id))}
+  </div>`}
   <div class="app-filter">${tabs('apps-filter',filters,filter,'筛选应用')}
    <label class="search">${icon('search')}<input type="search" id="apps-search" value="${query}" placeholder="搜索应用" aria-label="搜索应用"></label></div>
   <div class="app-rows"></div>`
@@ -73,7 +81,7 @@ function confirmAction(action,id){
  const required=a&&enabled&&describe(d,a)
  const dependent=a&&d.apps.filter(b=>d.status[b.id]==='enabled'&&b.requires?.includes(id)).map(b=>b.name).join('、')
  open({title:subject,apply:'确认',danger:!enabled&&action!=='install',
-  body:html`${notice(text,enabled?'':'warn')}${required&&notice('同时启用依赖应用 '+required)}${dependent&&!enabled&&notice('请先停用 '+dependent,'warn')}`,
+  body:html`${notice(text,enabled?'':'warn')}${action==='light'&&notice('切换时会停用独立模块并保留记录。')}${required&&notice('同时启用依赖应用 '+required)}${dependent&&!enabled&&notice('请先停用 '+dependent,'warn')}`,
   confirm:()=>save({revision:d.revision,action,id:id||''},subject+' · 已完成')})
 }
 function preferences(){
@@ -86,6 +94,7 @@ function preferences(){
    confirm:f=>save({revision:d.revision,action:'menu',hidden:choices.filter(m=>!f.has('show_'+m.id)).map(m=>m.id)},'菜单已保存')})
 }
 export default {id:'apps',label:'应用中心',group:'系统运维',icon:'grid',view,mount,actions:{
+ ...marketActions,
  'apps-filter':id=>{
    filter=id
    for(const b of $$('[data-do=apps-filter]'))b.setAttribute('aria-pressed',String(b.dataset.id===id))

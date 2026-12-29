@@ -18,7 +18,7 @@
 
 - **顶层**有 `TRY.md`、`SHA256SUMS`、`install.sh`、`load-image.sh`、`fetch-drivers.sh`、`hopaxis-manage.sh`、两个 `.service`、`compose.yaml`、Linux 散件和整包、Docker 镜像、`hopaxis-sdk.zip`、三种 Node IPK 和配套 LuCI IPK。最终交付另有 `hopaxis-dev-source.tar.gz`、`VALIDATION.md`。移动端文件按实际交付核对，不参与服务器启动。
 - **原生整包**解压为 `hopaxis/`，内含另一份 `SHA256SUMS`、三种 Linux 程序、服务、安装脚本、`drivers/<架构>/{realm,gost,LICENSE.realm,LICENSE.gost}`、文档、SDK、插件示例和许可。Docker 镜像和 `load-image.sh` 在外层。
-- **选架构**时原生看 `uname -m`，Docker 看守护进程的 `docker info --format '{{.Architecture}}'`。`x86_64` 对应 `amd64`，`aarch64` 对应 `arm64`，`armv7l` 对应 `armv7`。OpenWrt 另核对 [opkg 架构和依赖](openwrt.md)，IPK 的 `2.1.0~dev-2` 是包版本。
+- **选架构**时原生看 `uname -m`，Docker 看守护进程的 `docker info --format '{{.Architecture}}'`。`x86_64` 对应 `amd64`，`aarch64` 对应 `arm64`，`armv7l` 对应 `armv7`。OpenWrt 另核对 [opkg 架构和依赖](openwrt.md)，IPK 的 `2.2.0~dev-1` 是包版本。
 
 在可信源码树根目录用 Python 3.10+ 做验收。默认仅只读检查，无需 Docker。`--simulate` 复用同版源码里的 `test_china_install.py`，在临时目录模拟三个架构的 systemd 安装与 Docker 导入，拒绝下载请求，不执行包内程序。仅有首包时省略 `--complete`。未提供独立摘要时只能判断内部一致性。
 

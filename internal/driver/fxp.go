@@ -46,15 +46,35 @@ func openFXP(path string) (*os.File, error) {
 	return f, nil
 }
 
-// The V2 stream format changed in upstream 2.2.126. Verify compatibility
-// independently of the local administrator's existing executable trust pin.
-func fxpStreamAvailable() bool {
+// Known 2.2.126 ARM64 and AMD64 builds. Verify compatibility independently
+// of the local administrator's existing executable trust pin.
+func fxpKnownBuild() bool {
 	switch strings.ToLower(os.Getenv("HOPAXIS_FXP_SHA256")) {
 	case "65b00a52a62df1689c1cb69e5828fc5c003c668aa33818babff48f4e17efcca9",
 		"ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961":
 		return true
 	}
 	return false
+}
+
+// The V2 stream format changed in upstream 2.2.126.
+func fxpStreamAvailable() bool { return fxpKnownBuild() }
+
+func fxpV3PlaintextAvailable() bool {
+	return os.Getenv("HOPAXIS_FXP_V3_PLAINTEXT") == "yes" && fxpKnownBuild()
+}
+
+// Check authorization when accepting the assignment and again on each
+// child launch. Never substitute a different handshake when a check fails.
+func fxpV3Transport(c *config) (string, error) {
+	mode, err := spec.NormalizeFXPV3(c.Driver, c.FXP.Protocol, c.FXP.V3Transport)
+	if err != nil {
+		return "", err
+	}
+	if mode != "" && !fxpV3PlaintextAvailable() {
+		return "", errors.New("FXP V3 plaintext outer connection requires local authorization and a compatible runtime")
+	}
+	return mode, nil
 }
 
 func (m *Manager) prepareFXP(c *config) (*config, error) {
@@ -67,6 +87,11 @@ func (m *Manager) prepareFXP(c *config) (*config, error) {
 	}
 	link := *c.FXP
 	c.FXP = &link
+	mode, err := fxpV3Transport(c)
+	if err != nil {
+		return nil, err
+	}
+	link.V3Transport = mode
 	if len(link.LinkID) != 24 || len(link.Key) != 64 {
 		return nil, errors.New("invalid FXP credentials")
 	}
@@ -139,8 +164,12 @@ func fxpBridge(ctx context.Context, c *config, limits *slots) (*worker, error) {
 }
 
 // Only pass fields required by the standalone worker. No panel, control
-// socket, optional HTTP/WS transport or external traffic reporter is enabled.
+// socket, custom handshake fields or external traffic reporter is enabled.
 func fxpConfig(c *config, port int, bridge *worker) ([]byte, error) {
+	mode, err := fxpV3Transport(c)
+	if err != nil {
+		return nil, err
+	}
 	// Each process has a single link with its own secret. The external
 	// program expects positive integer identifiers, including on 32-bit.
 	id, _ := strconv.ParseUint(c.FXP.LinkID[:7], 16, 32)
@@ -156,7 +185,10 @@ func fxpConfig(c *config, port int, bridge *worker) ([]byte, error) {
 		"targetIp": host, "targetPort": dest,
 	}
 	if c.Driver == "fxp-v3" {
-		cfg["v3Transport"] = "tls"
+		if mode == "" {
+			mode = "tls"
+		}
+		cfg["v3Transport"] = mode
 	}
 	if c.Role == "entry" {
 		peer := c.FXP.Endpoint

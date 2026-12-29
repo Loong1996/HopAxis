@@ -54,7 +54,7 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	server.TLS = s.TLSConfig()
+	server.TLS = testTLSConfig(t, s)
 	server.StartTLS()
 	defer server.Close()
 	admin := webClient{base: server.URL + "/api/v2", http: server.Client()}.login(t)
@@ -208,7 +208,7 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered.TLS = s.TLSConfig()
+	recovered.TLS = testTLSConfig(t, s)
 	recovered.StartTLS()
 	defer recovered.Close()
 	admin.http = recovered.Client()

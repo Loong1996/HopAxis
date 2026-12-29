@@ -43,12 +43,14 @@ function render(key,s){
  }
 }
 export function showWidgets(plugin){
- if(!plugin?.enabled||!plugin.installed?.widgets?.length)throw new Error('请先启用插件')
+ if(!plugin?.enabled||plugin.installed?.blocked||!plugin.installed?.widgets?.length)throw new Error('请先启用插件')
  const p=plugin.installed
- open({title:p.name,wide:true,body:html`<p translate="no">${p.source} · v${p.version}</p>
-  ${notice('使用当前控制器快照。流量仅统计 UTC 当天的入口用量，每项最多显示前十条。')}
-  ${p.widgets.map(k=>{
+ open({title:p.name,wide:true,body:html`<p translate="no">${p.source} · v${p.version}</p>${renderWidgets(p.widgets)}`})
+}
+export function renderWidgets(keys){
+ return html`${notice('使用当前控制器快照。流量仅统计 UTC 当天的入口用量，每项最多显示前十条。')}
+  ${keys.map(k=>{
     const content=render(k,ui.state)
     return html`<section class="block"><h3 data-i18n>${labels[k]}</h3>${content?.length===0?html`<p data-i18n>暂无记录</p>`:content}</section>`
-  })}`})
+  })}`
 }

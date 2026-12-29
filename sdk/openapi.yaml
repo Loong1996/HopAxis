@@ -421,6 +421,25 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { $ref: '#/components/schemas/Name' }
         address: { type: string, minLength: 1, description: 业务 IP 或域名，不含端口 }
+        primary_ipv4:
+          type: string
+          description: 网卡 IPv4 首选单播地址。空字符串或省略表示自动选择，不会改写业务地址。
+          anyOf:
+            - const: ''
+            - format: ipv4
+              not: { pattern: '^(0\.0\.0\.0$|127\.|169\.254\.|(22[4-9]|23[0-9])\.|255\.255\.255\.255$)' }
+        primary_ipv6:
+          type: string
+          description: 网卡 IPv6 首选单播地址。空字符串或省略表示自动选择，不接受区域标识或 IPv4 映射地址。
+          anyOf:
+            - const: ''
+            - format: ipv6
+              pattern: '^[^%]+$'
+              not:
+                anyOf:
+                  - pattern: '^[fF]([fF][0-9a-fA-F]{2}|[eE][89aAbB][0-9a-fA-F]):'
+                  - pattern: '^[0:]+(1|0\.0\.0\.[01])?$'
+                  - pattern: '^[0:]+[fF]{4}:([0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}|[0-9.]+)$'
         location: { $ref: '#/components/schemas/Location' }
         limits: { $ref: '#/components/schemas/NodeLimits' }
         reachable_from:
@@ -490,8 +509,16 @@ components:
         websocket_path: { type: string, maxLength: 512, pattern: '^/' }
     Carrier:
       type: string
-      enum: [tls, wss, mux-tls, mux-wss]
-      description: 正向 GOST 自管隧道逐跳承载。省略等同 tls，其他值要求所有相关节点具备 gost-carrier-v1。
+      enum: [tls, wss, mux-tls, mux-wss, tcp, mux-tcp]
+      description: |
+        正向 GOST 自管隧道逐跳承载。省略等同 tls，其他值要求所有相关节点具备 gost-carrier-v1 和 gost-relay。
+        tcp、mux-tcp 仅用于受管 WireGuard 入口直达自管出口。两端还需 wireguard-v1、gost-wg-tcp-v1 和相互匹配的端口授权。
+    FXPV3Transport:
+      type: string
+      enum: [tls, http, ws]
+      description: |
+        仅用于 fxp-v3 的 TCP 部分。省略或 tls 均使用 TLS。双协议的 UDP 部分始终走数据报。
+        http、ws 分别为明文 HTTP、WebSocket 升级握手，仅限可信隔离网络，两端分别需 fxp-v3-http-v1 或 fxp-v3-ws-v1。
     ExitPolicy:
       type: object
       additionalProperties: false
@@ -519,6 +546,7 @@ components:
         - required: [paths]
         - required: [entry_group, group_path]
       properties:
+        fxp_v3_transport: { $ref: '#/components/schemas/FXPV3Transport' }
         carrier: { $ref: '#/components/schemas/Carrier' }
         entry_group: { $ref: '#/components/schemas/Id', description: 按入口组展开路径，已有的逐入口路径优先 }
         exit_group: { $ref: '#/components/schemas/Id', description: 按出口组成员顺序重填 policy.exits，仍须指定策略 }
@@ -576,6 +604,11 @@ components:
             properties:
               paths: { items: { $ref: '#/components/schemas/FXPPath' } }
               group_path: { $ref: '#/components/schemas/FXPPath' }
+        - if: { required: [fxp_v3_transport] }
+          then:
+            properties:
+              driver: { const: fxp-v3 }
+              protocol: { enum: [tcp, both] }
         - if: { required: [wireguard] }
           then:
             properties: { driver: { enum: [native, gost] } }
@@ -586,6 +619,18 @@ components:
                 group_path: { $ref: '#/components/schemas/DirectPath' }
         - if: { required: [carrier] }
           then: { properties: { driver: { const: gost } } }
+        - if: { $ref: '#/components/schemas/PrivateCarrier' }
+          then:
+            required: [wireguard]
+            if: { required: [policy] }
+            then:
+              properties:
+                paths: { items: { $ref: '#/components/schemas/DirectPath' } }
+                group_path: { $ref: '#/components/schemas/DirectPath' }
+            else:
+              properties:
+                paths: { items: { $ref: '#/components/schemas/SingleExitPath' } }
+                group_path: { $ref: '#/components/schemas/SingleExitPath' }
         - if:
             properties: { driver: { const: gost } }
             not: { required: [policy] }
@@ -599,6 +644,9 @@ components:
             properties:
               paths: { items: { properties: { hop_candidates: { maxItems: 0 } } } }
               group_path: { properties: { hop_candidates: { maxItems: 0 } } }
+    PrivateCarrier:
+      required: [carrier]
+      properties: { carrier: { enum: [tcp, mux-tcp] } }
     DirectPath:
       properties:
         hops: { maxItems: 0 }
@@ -608,9 +656,12 @@ components:
       required: [hops]
       properties: { hops: { type: array, minItems: 1 } }
     FXPPath:
+      $ref: '#/components/schemas/SingleExitPath'
+    SingleExitPath:
       required: [hops]
       properties:
         hops: { type: array, minItems: 1, maxItems: 1 }
+        hop_candidates: { maxItems: 0 }
         mapping: { const: '' }
     Hops:
       type: [array, 'null']
@@ -760,6 +811,32 @@ components:
         node_up_mbps: { $ref: '#/components/schemas/Mbps' }
         node_down_mbps: { $ref: '#/components/schemas/Mbps' }
       allOf:
+        - if: { required: [fxp], properties: { fxp: { required: [v3_transport] } } }
+          then:
+            properties:
+              driver: { const: fxp-v3 }
+              protocol: { enum: [tcp, both] }
+        - if:
+            anyOf:
+              - required: [tunnel]
+                properties: { tunnel: { $ref: '#/components/schemas/PrivateCarrier' } }
+              - required: [alternatives]
+                properties: { alternatives: { contains: { $ref: '#/components/schemas/PrivateCarrier' } } }
+          then:
+            required: [wireguard, tunnel]
+            properties:
+              driver: { const: gost }
+              tunnel: { $ref: '#/components/schemas/PrivateCarrier' }
+              alternatives: { items: { $ref: '#/components/schemas/PrivateCarrier' } }
+              strategy: { enum: [failover, round_robin, latency] }
+              relay_hop: { const: false }
+            if: { properties: { tunnel: { properties: { carrier: { const: tcp } } } } }
+            then:
+              properties:
+                alternatives: { items: { properties: { carrier: { const: tcp } } } }
+            else:
+              properties:
+                alternatives: { items: { properties: { carrier: { const: mux-tcp } } } }
         - if: { required: [strategy], properties: { strategy: { pattern: '^chain-' } } }
           then:
             required: [relay_chain, tunnel]
@@ -779,6 +856,7 @@ components:
         $ref: '#/components/schemas/Tunnel'
         required: [endpoint]
         properties: { protocol: { const: tcp } }
+        not: { $ref: '#/components/schemas/PrivateCarrier' }
     RelayPath:
       type: object
       additionalProperties: false
@@ -792,6 +870,7 @@ components:
           items:
             $ref: '#/components/schemas/Tunnel'
             required: [endpoint]
+            not: { $ref: '#/components/schemas/PrivateCarrier' }
     RelayBranch:
       type: object
       additionalProperties: false
@@ -810,9 +889,15 @@ components:
       required: [link_id, protocol]
       description: FXP 承载的规划信息。仅入口列出出口地址，密钥仅下发给对应节点。
       properties:
+        v3_transport:
+          type: string
+          enum: [http, ws]
+          description: 仅 FXP V3 非默认 TCP 连接类型在两端返回。默认 TLS 和纯 UDP 均省略该字段。
         link_id: { $ref: '#/components/schemas/Id' }
         protocol: { $ref: '#/components/schemas/Protocol', description: 业务协议 }
         endpoint: { $ref: '#/components/schemas/Endpoint' }
+      if: { required: [v3_transport] }
+      then: { properties: { protocol: { enum: [tcp, both] } } }
     Tunnel:
       type: object
       description: 仅包含隧道规划信息，公开接口不会返回隧道凭据。
@@ -965,8 +1050,10 @@ components:
         drivers:
           $ref: '#/components/schemas/Strings'
           maxItems: 64
-          description: 节点上报的驱动与能力标识。多目标需 targets-v1，多出口需 exit-policy-v1，带中转链的入口另需 gost-chain-v1。固定多级、备用路径或特定组合另需 gost-chain-v2，非默认承载需 gost-carrier-v1。FXP 按已启用的驱动名上报。
-          examples: [[native, gost-relay, targets-v1, exit-policy-v1, gost-chain-v1, gost-chain-v2, gost-carrier-v1, nic-limit-v1, wireguard-v1, wireguard-mesh-v1, dispatch-v1, fxp-v1, fxp-v2udp, fxp-v2-stream-v1, fxp-v3]]
+          description: |
+            节点上报的驱动与能力标识。多目标需 targets-v1，多出口需 exit-policy-v1，带中转链的入口另需 gost-chain-v1。固定多级、备用路径或特定组合另需 gost-chain-v2，非默认承载需 gost-carrier-v1。
+            WireGuard 专用 TCP 承载两端需 gost-wg-tcp-v1。FXP 按已启用的驱动名上报，V3 明文握手两端还需相应的 fxp-v3-http-v1 或 fxp-v3-ws-v1。
+          examples: [[native, gost-relay, targets-v1, exit-policy-v1, gost-chain-v1, gost-chain-v2, gost-carrier-v1, nic-limit-v1, wireguard-v1, wireguard-mesh-v1, gost-wg-tcp-v1, dispatch-v1, fxp-v1, fxp-v2udp, fxp-v2-stream-v1, fxp-v3, fxp-v3-http-v1, fxp-v3-ws-v1]]
         revision: { $ref: '#/components/schemas/Revision' }
         error: { type: string }
         diverged: { type: boolean, description: 版本或操作标识与控制器不一致 }

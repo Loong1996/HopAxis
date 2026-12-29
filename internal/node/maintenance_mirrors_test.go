@@ -95,6 +95,9 @@ func TestManagedMirrorUpgradeAndRollback(t *testing.T) {
 
 	n := Node{db: db, proxy: "direct", features: []string{"maint-v1"}, o: Options{ID: "test", Updates: true, Version: before}}
 	n.o.Driver.DataDir = dir
+	if err := persist.Save(db, "identity", enrollment{ID: "test"}); err != nil {
+		t.Fatal(err)
+	}
 	task := &spec.Maintenance{ID: "no-trust", Action: "upgrade", Node: "test", Version: after, Expires: time.Now().Add(time.Minute)}
 	reply := spec.Reply{Maintenance: task}
 	receipt := func(wantError bool) {
@@ -119,7 +122,7 @@ func TestManagedMirrorUpgradeAndRollback(t *testing.T) {
 	}
 	t.Setenv("HOPAXIS_RELEASE_KEY", base64.StdEncoding.EncodeToString(pub))
 	for _, action := range []string{"upgrade", "rollback"} {
-		task.ID, task.Action = action, action
+		task.ID, task.Action = "test-"+action, action
 		if action == "rollback" {
 			task.Version = ""
 			t.Setenv("HOPAXIS_MIRRORS", "invalid")

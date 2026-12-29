@@ -44,3 +44,26 @@
 .observe-grant {overflow-wrap:anywhere;user-select:all}
 .observe-leg:has(.observe-trace) {grid-template-columns:minmax(0,1fr)}
 .observe-trace {max-width:100%;overflow:auto;max-height:22rem;line-height:1.6;tab-size:4;margin:6px 0}
+.observe-load,.observe-speed,.observe-budget {display:grid;gap:10px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.observe-load input {min-width:0;max-width:100%;width:100%}
+.observe-budget {border-inline-start:3px solid var(--accent);padding:2px 14px;gap:3px;font-size:14px}
+.observe-speed {gap:14px;padding:4px 0}
+.observe-duplex {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.observe-duplex>div {display:grid;gap:2px;min-width:0}
+.observe-duplex>div>small {display:flex;align-items:center;gap:7px;font-size:13px;color:inherit}
+.observe-duplex>div>small::before {content:'';width:16px;border-block-start:3px solid currentColor}
+.observe-duplex>.observe-download>small::before {border-block-start-style:dashed}
+.observe-duplex strong {font-size:clamp(21px,2vw,30px);font-variant-numeric:tabular-nums;line-height:1.3}
+.observe-duplex strong small {font-size:13px;color:var(--hint);font-weight:500}
+.observe-upload {color:var(--blue)}
+.observe-download {color:var(--good)}
+.observe-curve svg {height:124px}
+.observe-curve .observe-download path:first-child {stroke-dasharray:6 4}
+.observe-curve .observe-legend {flex-wrap:wrap}
+.observe-result,.observe-result .observe-leg {overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+@media(max-width:600px){
+ .observe-load input {font-size:16px}
+ .observe-curve svg {height:98px}
+ .observe-curve .observe-legend {font-size:11px}
+ .observe-duplex>div>small {font-size:12px}
+}

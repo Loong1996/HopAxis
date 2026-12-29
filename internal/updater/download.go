@@ -203,7 +203,7 @@ func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper
 		cancel()
 		if err == nil {
 			if cache != nil && i != 0 {
-				saveCache(cache, filepath.Join(dir, "hopaxis-"+v), asset, m, cacheManifest)
+				saveCache(cache, artifactPath(dir, v, asset), asset, m, cacheManifest)
 			}
 			return nil
 		}
@@ -230,6 +230,11 @@ func (s source) stage(ctx context.Context, dir, v, asset, want string) error {
 	closed := tmp.Close()
 	if err != nil || closed != nil || n == 0 || n >= 128<<20 || hex.EncodeToString(h.Sum(nil)) != want {
 		return errors.New("更新包 SHA-256 校验失败")
+	}
+	// Docker release archives are opaque data here. The host validates the
+	// manifest and image labels independently before replacing its service.
+	if strings.HasPrefix(asset, "hopaxis-docker-") {
+		return os.Rename(tmp.Name(), artifactPath(dir, v, asset))
 	}
 	if err := os.Chmod(tmp.Name(), 0700); err != nil {
 		return errors.New("无法设置可执行权限")

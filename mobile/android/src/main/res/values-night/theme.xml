@@ -1,0 +1,13 @@
+<resources>
+    <color name="accent">#93C5FF</color>
+    <color name="on_accent">#082C56</color>
+    <color name="text">#DFE8F7</color>
+    <color name="error">#FFB4AC</color>
+    <color name="surface">#101822</color>
+    <style name="HopAxis" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:navigationBarColor">@color/surface</item>
+    </style>
+</resources>

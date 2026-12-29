@@ -46,6 +46,8 @@ function visibleSections(side=false) {
 }
 const settings = ['page','settings','系统设置','settings']
 const keywords = {
+  'external-services':'外置服务 固定回环 传输检查 external', handoff:'控制器交接 迁移 数据库 备份 handoff',
+  updates:'更新中心 版本 升级 回滚 回退 备份 Docker update release upgrade rollback',
   routes:'批量 新建 复制 地址 导入 导出 限速 分组 入口 拓扑 list batch import export',
   templates:'中转 IX 多跳 GOST Realm 隧道 反向 协议 WireGuard UDP TCP 负载均衡 转发',
   resources:'服务器 注册 添加 公网 IP 令牌 身份 证书 node',
@@ -151,7 +153,7 @@ export function navigation(themeTool,failed) {
       <button class="fleet" type="button" data-do="page" data-id="activity">
         ${failed?status('同步中断','warn'):nodes.length ? status(online + ' / ' + nodes.length + ' 个节点在线',online===nodes.length?'ok':'warn') : status('控制器已连接','ok')}${icon('next')}
       </button>
-      <div class="base-tools"><small>${version}</small>${tools}</div>
+      <div class="base-tools">${ui.state.update_available && canOpen('updates') ? html`<button class="update-pill" data-do="page" data-id="updates" type="button" title="${ui.state.update_available}">有新版本</button>`:html`<small>${version}</small>`}${tools}</div>
     </div>
   </aside>
   <header class="compact-header">${brand}${tools}</header>

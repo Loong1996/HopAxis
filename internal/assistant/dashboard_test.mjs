@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 
-test('assistant keeps text and comparisons in memory and enforces page permissions',async()=>{
+test('assistant keeps text and comparisons in memory and enforces page permissions',async t=>{
   const handlers={}
   const element=()=>({isConnected:true,addEventListener(){},removeAttribute(){},setAttribute(){},focus(){},scrollIntoView(){throw Error(this.textContent)}})
   const form={...element(),elements:{question:{}},reset(){}}
@@ -110,4 +110,62 @@ test('assistant keeps text and comparisons in memory and enforces page permissio
   assert.match(String(sheet.innerHTML),/name="hopaxis_nodes" checked/)
   assert.match(String(sheet.innerHTML),/name="hopaxis_health"/)
   assert.doesNotMatch(String(sheet.innerHTML),/name="hopaxis_health" checked/)
+
+  await t.test('plans use separate local input, escape data and require a fresh ticket after resume',async t=>{
+    const requests=[]
+    const item={id:'draft',action:'stop',service_id:'s1',name:'<script>bad()</script>',before:'已启用',after:'停用',revision:4,status:'draft'}
+    const plan={...item,allow:['127.0.0.1'],targets:['test.invalid:443'],changes:['<img>'],entries:['a · 8080'],nodes:['a'],disabled:true}
+    globalThis.fetch=async(path,options)=>{
+      requests.push([path,options.body && JSON.parse(options.body)])
+      switch (path) {
+        case '/api/v2/assistant/plans':return Response.json([{...item,source:'telegram'},{...item,id:'ABCDEFGH123456',source:'discord'}])
+        case '/api/v2/assistant/plans/preview':return Response.json({...plan,ticket:'first-secret'})
+        case '/api/v2/assistant/plans/draft/resume':return Response.json({...plan,source:'telegram',ticket:'second-secret'})
+        case '/api/v2/assistant/plans/draft/apply':return Response.json({job:{id:'job',status:'pending'}})
+        default:throw Error(path)
+      }
+    }
+    const instruction={...element(),setSelectionRange(){}}
+    dom['#assistant-instruction']=instruction
+    let headingFocus=0
+    dom['#sheet-title']={...element(),focus(){headingFocus++}}
+    sheet.childNodes=[]
+    t.mock.method(globalThis,'FormData',function(data){return new Map(Object.entries(data))})
+    const submit=async target=>{
+      handlers.submit({preventDefault(){},target})
+      await tick()
+    }
+    const run=assistant.actions
+    ui.state={staff:{permissions:['routes.read']}}
+    assert.doesNotMatch(String(assistant.view()),/assistant-draft/)
+    await run['assistant-plans']()
+    assert.equal(requests.length,0)
+    ui.state={revision:4}
+    let refreshed=false
+    ui.refresh=async()=>{refreshed=true}
+    assert.match(String(assistant.view()),/assistant-draft/)
+    run['assistant-draft']()
+    run['assistant-sample']('1')
+    assert.equal(instruction.value,'停用线路 #s1')
+    assert.equal(requests.length,0)
+    await submit({instruction:instruction.value})
+    assert.deepEqual(requests,[['/api/v2/assistant/plans/preview',{question:'停用线路 #s1',revision:4}]])
+    assert.equal(headingFocus,1)
+    assert.match(String(sheet.innerHTML),/name="confirmed" required/)
+    assert.doesNotMatch(String(sheet.innerHTML),/<script>|<img>|secret/)
+    await run['assistant-plans']()
+    assert.match(String(sheet.innerHTML),/恢复并预览/)
+    assert.match(String(sheet.innerHTML),/Telegram · draft</)
+    assert.match(String(sheet.innerHTML),/Discord · ABCDEFGH</)
+    assert.doesNotMatch(String(sheet.innerHTML),/<script>/)
+    await run['assistant-resume']('draft')
+    assert.equal(requests.length,3)
+    assert.match(String(sheet.innerHTML),/Telegram · draft</)
+    assert.match(String(sheet.innerHTML),/name="confirmed" required/)
+    assert.equal(headingFocus,2)
+    assert.doesNotMatch(String(sheet.innerHTML),/second-secret/)
+    await submit({confirmed:'on'})
+    assert.deepEqual(requests.at(-1),['/api/v2/assistant/plans/draft/apply',{ticket:'second-secret',confirm:true}])
+    assert.equal(refreshed,true)
+  })
 })

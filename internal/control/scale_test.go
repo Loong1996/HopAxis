@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"testing"
 	"time"
@@ -33,6 +35,9 @@ func scaleServer(t *testing.T) *Server {
 	if err := s.init(""); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.apps.load(db); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 
@@ -43,7 +48,64 @@ func scaleTimer(t *testing.T, label string) func() {
 	return func() {
 		elapsed := time.Since(start)
 		runtime.ReadMemStats(&after)
-		t.Logf("%s duration=%v alloc=%.2fMiB", label, elapsed, float64(after.TotalAlloc-before.TotalAlloc)/(1<<20))
+		t.Logf("%s duration=%v alloc=%.2fMiB objects=%d gc=%d", label, elapsed,
+			float64(after.TotalAlloc-before.TotalAlloc)/(1<<20), after.Mallocs-before.Mallocs, after.NumGC-before.NumGC)
+	}
+}
+
+func logScaleStorage(t *testing.T, s *Server) {
+	t.Helper()
+	var total int64
+	for _, name := range []string{"scale.db", "scale.db-wal", "scale.db-shm"} {
+		file, err := os.Stat(filepath.Join(s.options.DataDir, name))
+		if os.IsNotExist(err) && name != "scale.db" {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += file.Size()
+	}
+	t.Logf("SQLite database + WAL + SHM %.2fMiB", float64(total)/(1<<20))
+}
+
+// The counting mode retains no response bytes, so the server and the
+// in-memory test client can be measured in separate processes.
+type scaleResponse struct {
+	*httptest.ResponseRecorder
+	size, writes int
+}
+
+func (w *scaleResponse) Write(p []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(p)
+	w.size += n
+	w.writes++
+	return n, err
+}
+
+func scalePeakHeap(t *testing.T) func() {
+	stop := make(chan struct{})
+	peak := make(chan uint64, 1)
+	go func() {
+		sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		var high uint64
+		for {
+			metrics.Read(sample)
+			high = max(high, sample[0].Value.Uint64())
+			select {
+			case <-ticker.C:
+			case <-stop:
+				metrics.Read(sample)
+				peak <- max(high, sample[0].Value.Uint64())
+				return
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		t.Logf("state sampled heap peak %.2fMiB", float64(<-peak)/(1<<20))
 	}
 }
 
@@ -79,7 +141,7 @@ func TestScaleController(t *testing.T) {
 	handler := s.Handler()
 	token := identity.Random()
 	s.sessions[identity.Hash(token)] = time.Now().Add(time.Hour)
-	call := func(method, path string, input, result any) {
+	call := func(method, path string, input, result any) int {
 		t.Helper()
 		var body bytes.Buffer
 		if input != nil {
@@ -90,17 +152,30 @@ func TestScaleController(t *testing.T) {
 		r := httptest.NewRequest(method, "/api/v2"+path, &body)
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
+		w := &scaleResponse{ResponseRecorder: httptest.NewRecorder()}
+		if result == nil {
+			w.Body = nil
+		}
+		var peak func()
+		if path == "/state" {
+			peak = scalePeakHeap(t)
+		}
 		stop := scaleTimer(t, path)
 		handler.ServeHTTP(w, r)
 		stop()
+		if peak != nil {
+			peak()
+		}
 		if w.Code != 200 {
-			t.Fatalf("%s: HTTP %d %.200s", path, w.Code, w.Body.String())
+			t.Fatalf("%s: HTTP %d", path, w.Code)
 		}
-		t.Logf("%s request=%dB response=%dB", path, r.ContentLength, w.Body.Len())
-		if err := json.Unmarshal(w.Body.Bytes(), result); err != nil {
-			t.Fatal(err)
+		t.Logf("%s request=%dB response=%dB writes=%d capture=%t", path, r.ContentLength, w.size, w.writes, result != nil)
+		if result != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), result); err != nil {
+				t.Fatal(err)
+			}
 		}
+		return w.size
 	}
 	heartbeat := func(id string) *spec.Assignment {
 		t.Helper()
@@ -156,6 +231,12 @@ func TestScaleController(t *testing.T) {
 		t.Fatal("unexpected assignment after commit")
 	}
 	stop()
+	s.heartbeat, s.inflight = nil, nil
+	stop = scaleTimer(t, "cold heartbeat index rebuild")
+	if heartbeat(j.Nodes[0]) != nil {
+		t.Fatal("unexpected assignment on cold heartbeat")
+	}
+	stop()
 	latency := make([]time.Duration, nodes)
 	stop = scaleTimer(t, "1000 steady heartbeats")
 	for i, id := range j.Nodes {
@@ -188,8 +269,10 @@ func TestScaleController(t *testing.T) {
 		reports[id] = r
 	}
 	stop()
+	logScaleStorage(t, s)
 	var state spec.State
-	call("GET", "/state", nil, &state)
+	checkScaleNodes(t, s, c.Nodes)
+	daySize := call("GET", "/state", nil, &state)
 	if state.Revision != j.Revision || len(state.Catalog.Services) != len(c.Services) || len(state.Plan.Listeners) != len(c.Services) ||
 		len(state.Usage) != len(c.Services) || len(state.Nodes) != nodes || len(state.Jobs) != 2 || len(state.History) != 3 {
 		t.Fatalf("incomplete state: rev=%d usage=%d nodes=%d jobs=%d history=%d", state.Revision, len(state.Usage), len(state.Nodes), len(state.Jobs), len(state.History))
@@ -203,7 +286,85 @@ func TestScaleController(t *testing.T) {
 			t.Fatalf("node %s not synchronized: revision=%d online=%v err=%s", n.ID, n.Revision, n.Online, n.Error)
 		}
 	}
+	dayUsage, err := json.Marshal(state.Usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The additional days have identical counter widths and fixed-size
+	// UTC dates. Each adds one comma and the contents inside the brackets.
+	wantSize := daySize + 34*(len(dayUsage)-1)
+	state = spec.State{}
 
+	// Fill the complete UTC retention window using the same listener IDs,
+	// plus a day that must not be returned. Never run this on a real store.
+	stop = scaleTimer(t, "seed 35 previous days of usage")
+	for i := 1; i <= 35; i++ {
+		if _, err := s.db.Exec(`INSERT INTO usage
+			SELECT date(day, ?),node,role,service,listener,rx,tx,incomplete FROM usage WHERE day=?`,
+			fmt.Sprintf("-%d days", i), day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop()
+	logScaleStorage(t, s)
+	stop = scaleTimer(t, "state with 35 days of usage before JSON")
+	full, err := s.state("", true)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkScaleUsage(t, full.Usage, day, p.Plan.Listeners)
+	full = spec.State{}
+	runtime.GC() // release the preceding standalone state before the HTTP measurement
+	var dst any
+	if os.Getenv("HOPAXIS_SCALE_SINK") != "1" {
+		dst = &state
+	}
+	if got := call("GET", "/state", nil, dst); got != wantSize {
+		t.Fatalf("35-day state encoded as %d bytes, expected %d", got, wantSize)
+	}
+	if dst != nil {
+		checkScaleUsage(t, state.Usage, day, p.Plan.Listeners)
+		state = spec.State{}
+	}
+
+	if os.Getenv("HOPAXIS_SCALE_PULSE") == "1" {
+		// Keep this comparison opt-in so the default RSS baseline remains
+		// comparable to previous releases. Do not buffer large responses.
+		refresh := func(known, want string, rows int) string {
+			t.Helper()
+			w := &scaleResponse{ResponseRecorder: httptest.NewRecorder()}
+			w.Body = nil
+			done := scaleTimer(t, "console poll "+want)
+			v, err := s.dashboardState("", token, known)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(w, v, nil)
+			done()
+			if v.Refresh.Mode != want || len(v.Usage) != rows || w.Code != 200 {
+				t.Fatalf("poll %s: %s, %d rows, status %d", want, v.Refresh.Mode, len(v.Usage), w.Code)
+			}
+			if want != "full" && w.size >= wantSize/3 {
+				t.Fatalf("partial response unexpectedly large: %d bytes", w.size)
+			}
+			t.Logf("console poll %s rows=%d response=%dB", want, rows, w.size)
+			return v.Refresh.Token
+		}
+		key := refresh("", "full", 35*len(c.Services))
+		for range 3 {
+			key = refresh(key, "unchanged", 0)
+		}
+		id := j.Nodes[0]
+		r := reports[id]
+		for i := range 3 {
+			r.Batch = &spec.Batch{ID: identity.Random(), Usage: []spec.Usage{{NodeID: id, Role: "host", Day: day, ListenerID: "eth0", RX: uint64(100 + i)}}}
+			if got, err := s.exchange(peers[id], r); err != nil || got.Ack != r.Batch.ID {
+				t.Fatal("refresh fixture could not report usage", err)
+			}
+			key = refresh(key, "today", len(c.Services)+1)
+		}
+	}
 	// A real subsequent deployment lets the history preview exercise a
 	// populated previous plan and verify that only one node would change.
 	c.Services[0].Target = "203.0.113.1:443"
@@ -217,5 +378,33 @@ func TestScaleController(t *testing.T) {
 	if !slices.Equal(rollback.Plan.Order, next.Nodes) || len(rollback.Plan.Changes) != 1 ||
 		len(rollback.Plan.Routes) != len(c.Services) || rollback.Plan.Routes[0].Target != p.Plan.Routes[0].Target {
 		t.Fatal("history preview failed to restore the previous target")
+	}
+}
+
+func checkScaleUsage(t *testing.T, rows []spec.Usage, today string, listeners []spec.Listener) {
+	t.Helper()
+	daily := len(listeners)
+	if len(rows) != 35*daily {
+		t.Fatalf("got %d usage rows, want %d", len(rows), 35*daily)
+	}
+	at, err := time.Parse(time.DateOnly, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := make(map[string]int, daily)
+	for i := range listeners {
+		index[listeners[i].ID] = i
+	}
+	seen := make([]int, daily)
+	for i := range 35 {
+		day := at.AddDate(0, 0, -i).Format(time.DateOnly)
+		for _, row := range rows[i*daily : (i+1)*daily] {
+			k, ok := index[row.ListenerID]
+			if !ok || seen[k] == i+1 || listeners[k].NodeID != row.NodeID || listeners[k].ServiceID != row.ServiceID ||
+				row.Day != day || row.Role != "entry" || row.RX != 10 || row.TX != 20 || row.Incomplete {
+				t.Fatalf("unexpected usage for %s: %+v", day, row)
+			}
+			seen[k] = i + 1
+		}
 	}
 }

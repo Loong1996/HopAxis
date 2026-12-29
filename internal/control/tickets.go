@@ -30,6 +30,7 @@ type ticketNote struct {
 type ticketCommand struct {
 	Account  string                    `json:"account"`
 	Action   string                    `json:"action"`
+	Key      string                    `json:"key"`
 	ID       string                    `json:"id"`
 	Version  string                    `json:"version"`
 	Subject  string                    `json:"subject"`
@@ -124,7 +125,7 @@ func (s *Server) ticketAPI(r *http.Request, admin bool) (any, error) {
 			result, err = ticketList(tx, actor, policy.Enabled, r.URL.Query())
 			return err
 		}
-		result, err = ticketChange(tx, actor, cmd, &policy)
+		result, err = ticketSubmit(tx, actor, cmd, &policy)
 		return err
 	})
 	return result, err
@@ -224,7 +225,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]any{"version": version, "messages": replies, "state": state, "rating": m.Rating, "comment": m.Comment, "attachments": policy.Enabled}
+		out := map[string]any{"id": c.ID, "account": owner, "version": version, "messages": replies, "state": state, "rating": m.Rating, "comment": m.Comment, "attachments": policy.Enabled}
 		out["category"], out["priority"] = m.Category, m.Priority
 		if policy.Enabled {
 			out["files"] = m.Files

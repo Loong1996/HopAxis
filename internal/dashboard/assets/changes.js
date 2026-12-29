@@ -5,7 +5,8 @@ import { trackJob } from './feedback.js'
 import { rememberPage } from './navigation.js'
 import { editorFields, updateEditor, readFields } from './editor.js'
 import { routeList, pathChain } from './routes.js'
-import { templatePreview } from './group-paths.js'
+import { templatePreview, privateGOST } from './group-paths.js'
+import { fxpV3Preview } from './fxp-v3.js'
 import { enroll } from './resources.js'
 
 const plural = { nodes:'n', destinations:'d', mappings:'m', templates:'t', services:'s' }
@@ -47,6 +48,7 @@ function compactPreview(plan, ctx) {
       (l.strategy==='chain-fixed' || l.relay_paths?.length || l.strategy?.startsWith('chain-backup-') ||
         l.targets && (l.strategy||l.wireguard)) && !node(l.node_id).drivers?.includes('gost-chain-v2') ||
       l.driver==='fxp-v2udp' && l.fxp?.protocol!=='udp' && !node(l.node_id).drivers?.includes('fxp-v2-stream-v1') ||
+      privateGOST(l.tunnel?.carrier) && (!l.wireguard || !node(l.node_id).drivers?.includes('gost-wg-tcp-v1')) ||
       l.tunnel?.carrier && l.tunnel.carrier!=='tls' && !node(l.node_id).drivers?.includes('gost-carrier-v1') ||
       l.strategy && !node(l.node_id).drivers?.includes('exit-policy-v1') ||
       l.wireguard && !node(l.node_id).drivers?.includes('wireguard-v1') ||
@@ -71,6 +73,8 @@ function compactPreview(plan, ctx) {
     ${!ctx.batchSummary && !remove && !rollback && html`<div class="preview-title">
       <small>${ctx.label}</small><h3>${item.name}</h3>
       ${kind === 'nodes' && html`<p>${item.address}　${limitText(item)}</p>`}
+      ${kind === 'nodes' && (item.primary_ipv4 || item.primary_ipv6 || find('nodes',item.id)?.primary_ipv4 || find('nodes',item.id)?.primary_ipv6) &&
+        html`<p>首选 IPv4　${item.primary_ipv4 || '自动选择'}<br>首选 IPv6　${item.primary_ipv6 || '自动选择'}</p>`}
       ${kind === 'nodes' && item.limits?.dynamic?.interface && html`<p><span data-i18n>反馈网卡</span>　${item.limits.dynamic.interface} · ${(item.limits.dynamic.direction||'tx').toUpperCase()} · ${item.limits.dynamic.trigger_mbps} → ${item.limits.dynamic.limit_mbps} Mbit/s</p>`}
       ${kind === 'services' && html`<p>${item.target}　${limitText(item)}</p>`}
       ${kind === 'destinations' && html`<p>${item.target} · 关联 ${draft.services.filter(s=>s.destination_id===item.id).length} 条线路</p>`}
@@ -79,6 +83,7 @@ function compactPreview(plan, ctx) {
     </div>`}
     ${ctx.groupSummary}
     ${template && templatePreview(template,draft,find('templates',template.id))}
+    ${fxpV3Preview(template,draft,plan.listeners,involved,nodeName)}
     ${missing.length > 0 && notice('这些节点未连接，请先完成接入并重新预览。' + missing.map(nodeName).join('、'),'warn')}
     ${unavailable.size > 0 && notice('缺少所选驱动，请检查 ' + [...unavailable].join('、'),'warn')}
     ${broad && notice('来源包含 /0，将允许该地址族的所有来源访问。请核对暴露范围。','warn')}

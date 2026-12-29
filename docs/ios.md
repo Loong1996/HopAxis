@@ -1,6 +1,6 @@
 # HopAxis iOS 客户端
 
-适用于 iOS 和 iPadOS 18.4 及以上版本。应用使用 UIKit 和 WKWebView，面板仍由控制器提供。通用环境与发布步骤见[移动客户端](mobile.md)，iOS 的收藏和切换操作以本文为准。
+部署目标为 iOS 和 iPadOS 15.4 及以上版本。应用使用 UIKit 和 WKWebView，面板仍由控制器提供。下限考虑了面板对原生对话框、`Object.hasOwn` 等功能的依赖。建议使用最新系统，尤其是需要限制文件选择的设备。移动端通用说明见[移动客户端](mobile.md)。
 
 ## 收藏与切换
 
@@ -9,7 +9,25 @@
 3. 点「切换」会关闭当前页面、取消本机复查提醒并返回收藏列表。点行末的「…」可以改名或删除，清空名称会改用主机名。改地址请新增一项并删除旧项。最多保留 24 项，按最近选择排序。域名大小写、末尾斜线与默认端口 443 会统一处理，同一主机的不同端口分开保存。
 4. 冷启动会重连上次选择的控制器。停留在收藏列表时，下次启动仍显示列表。首次升级会迁移旧版有效的单个地址。名称、地址、选择和锁开关保存在应用偏好中，名称中不要填写秘密。
 
-每次连接、重试或切换都会新建临时网站数据存储，包括切回同一地址。普通刷新沿用当前页面会话。**切换前如需立即撤销服务器会话，请先在面板退出登录。** 原生层不会读取或复制 Web Cookie、密码和 API 密钥，网页无法调用原生接口。主文档只接受同源根路径的 GET 和返回 200 的 HTML，拒绝重定向、跨源导航、下载、文件选择和音视频采集。保留控制器同源 CSP 和系统证书校验。请使用面板登录，应用拒绝 HTTP 身份验证挑战和客户端证书请求。
+每次连接、重试或切换都会新建临时网站数据存储，包括切回同一地址。普通刷新沿用当前页面会话。**切换前如需立即撤销服务器会话，请先在面板退出登录。** 原生层不会读取或复制 Web Cookie、密码和 API 密钥，网页无法调用原生接口。主文档只接受同源根路径的 GET 和返回 200 的 HTML，拒绝重定向、跨源导航、下载和音视频采集。保留控制器同源 CSP 和系统证书校验。请使用面板登录。控制器与 Node 共用管理端口，握手时可询问客户端证书。应用只在当前面板的同一主机和端口继续无客户端证书的握手，不提供设备密钥，拒绝 HTTP 身份验证挑战。服务端证书仍交给系统校验，详见 [WebKit 身份验证委托](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webview(_:didreceive:completionhandler:))。
+
+若系统提示证书不可信，请检查域名、信任链和有效期。实测 iOS 17.4 在已信任临时 CA 时仍拒绝旧控制器的五年期面板证书。新版内置证书有效期最多 365 天，升级时沿用原公钥。自有 HTTPS 证书由部署方管理，参阅[管理证书到期与换版](operations.md#管理证书到期与换版)和 [Apple 的 TLS 证书要求](https://support.apple.com/en-us/103769)。
+
+iOS 18.4 起由 WebKit 的原生委托拒绝文件选择。15.4 至 18.3 没有这个公开委托，应用在文档开始时拦截常规文件输入框点击和 `showPicker()`。脚本无法保证阻断恶意页面的所有文件选择方式。需要原生强制限制时请使用 18.4 及以上版本。不要向控制器提供本机敏感文件。
+
+## 版本检查
+
+连接后点右上角「…」→「检查更新」。菜单显示本机版本，检查只读取当前控制器的发布信息。控制器需已启用并完成版本检查，结果可能落后于最新发布。离线、返回异常或未提供 iOS 包时，应用会说明原因。
+
+- 仅在用户点击后通过 WebKit 独立脚本环境向同源地址请求 `GET /api/v2/public/mobile`。请求省略凭据和来源页，不缓存、不跟随重定向，限时 12 秒，只接受 200 和不超过 4 KiB 的 JSON。锁屏、切换或重新加载后忽略旧请求结果。
+- 仅当 `ios` 和 `version` 都是同一个正式标签 `v2.x.y`、`url` 精确匹配 `https://github.com/Loong1996/HopAxis/releases/tag/<标签>`，且版本号按数字比较高于本机时，才显示更新提示。控制器应仅在发布中存在 `HopAxis-unsigned.ipa` 时提供 `ios`。空对象或仅含 Android 包的版本不会触发提示。
+- 点「查看 GitHub 发布页」才在应用外打开对应标签页。控制台本身不加载外站，不自动下载或安装 IPA。已启用设备锁时请先保存编辑内容，返回应用需重新解锁和登录。发布页的未签名包不能直接安装，已签名分发用户应通过原有渠道升级。
+
+## 桌面图标与复查提醒
+
+- 在收藏页点「桌面图标」，或连接后点「…」→「桌面图标」。可选默认冰川蓝、潮汐青、鸢尾紫和赤铜橙。连接后打开选择器时，应用会读取面板的当前色系或浅色强调色，在匹配的内置图标旁标记「面板同色」。自定义颜色无法匹配时仍可手选。只允许应用内预置图标，网页不能指定图标文件或触发更换。选择对整台设备上的这个应用生效，切换控制器后保留。
+- 点「…」→「复查提醒」查看下一次时间，选择 15 分钟、60 分钟或自定义 1 至 1440 分钟。新提醒替换旧提醒，可随时取消。切换控制器会清除待发送和已送达的复查提醒。首次设置才申请通知权限，拒绝后可从此菜单前往系统设置。通知仅包含固定文案，无主机名、账号或线路数据。
+- 提醒由系统本地调度，不依赖后台轮询或推送。专注模式、通知摘要等可能使提醒延迟出现。需要实时告警时请另行配置控制器通知。
 
 ## 离线查看
 
@@ -27,17 +45,27 @@
 
 ## 本机验证
 
-在仓库根目录运行。构建脚本使用临时派生数据目录并禁用签名，输出 `bin/mobile/HopAxis-unsigned.ipa`，不能直接安装到真机。无需第三方运行时。
+在仓库根目录运行，需要 Python 3.9+、Xcode 16.4 或以上版本及对应的 iOS SDK。构建脚本使用临时派生数据目录并禁用签名。默认输出 `bin/mobile/HopAxis-unsigned.ipa`，无需第三方运行时。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 mobile/test.sh ios
 python3 mobile/tests/ios_distribution.py
-mobile/ios/build.sh
+mobile/ios/build.sh device --version v2.1.0 --build 42
 python3 mobile/tests/package.py ios
+python3 mobile/tests/ios_release.py --version v2.1.0 --build 42
 ```
 
-Swift 测试覆盖地址和资源规则、旧版迁移、收藏读写与异常数据过滤、错误分类、前台单次重试。可选的模拟器测试使用两个回环端口，检查锁屏启动期间无请求、未启用锁的启动只向选定端口发送 TLS 握手，以及自签证书被拒绝。按已安装的运行时调整标识，仅使用临时模拟器。
+兼容不传参数的 `mobile/ios/build.sh`，工程默认版本为 2.1.0，构建号为 1。正式包应显式传入本次标签和正整数构建号。设备包和模拟器均接受 `--version v2.x.y` 或 `--version 2.x.y`，落入包内时去掉前导 `v`。脚本会核对实际版本与构建号。版本提示比较应用版本号，不比较同版本的构建号。
+
+标签 CI 可用下列命令。只在正式标签任务中使用 `GITHUB_REF_NAME`，分支名不能当版本。设置 `HOPAXIS_IOS_OUT` 可隔离输出目录。通用的 `package.py` 和 `ios_release.py` 均会读取该目录。
+
+```sh
+mobile/ios/build.sh device --version "$GITHUB_REF_NAME" --build "$GITHUB_RUN_NUMBER"
+python3 mobile/tests/ios_release.py --version "$GITHUB_REF_NAME" --build "$GITHUB_RUN_NUMBER"
+```
+
+Swift 测试覆盖地址和资源规则、迁移、收藏、前台单次重试。`ios_release.py` 检查版本排序、iOS 包匹配、链接白名单、主题色与提醒边界、非法参数、实际 IPA 版本、最低系统版本和 iPhone/iPad 图标声明。可选模拟器测试使用本机回环地址，按已安装的运行时调整标识，每次仅创建和销毁一个临时实例。
 
 ```sh
 (
@@ -47,26 +75,36 @@ Swift 测试覆盖地址和资源规则、旧版迁移、收藏读写与异常�
   trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device"' EXIT
   xcrun simctl bootstatus "$device" -b
   python3 mobile/tests/untrusted.py "$device"
-  python3 mobile/tests/ios_lock.py "$device"
+  python3 mobile/tests/ios_lock.py "$device" "${HOPAXIS_IOS_OUT:-bin/mobile}/HopAxis.app"
   python3 mobile/tests/ios_sessions.py "$device"
 )
 ```
 
-`ios_lock.py` 通过启动参数提供测试收藏和锁状态。`ios_sessions.py` 单独编译临时测试应用，使用产品的控制器界面和测试场景入口，通过实际按钮切换 A → B → A。它向第一个临时存储写入合成 Cookie，检查其余存储为空、过期回调无效、模拟离线错误后可以手动重试、进入后台会销毁页面。在 WebKit 内模拟成功、未授权和源不匹配的状态请求，并检查摘要字段、端口隔离、离线显示和删除。测试代码不进入 IPA，不接触真实账户。
+`untrusted.py` 要求收到明确的证书拒绝告警，单纯断连不会判为通过。`ios_lock.py` 检查两种设备锁启动期间均无请求、未上锁时仅连接选定端口。`ios_sessions.py` 单独编译临时测试应用，通过实际按钮切换 A → B → A，检查临时 Cookie 隔离、过期回调、摘要、离线重试和后台锁。它还在 WebKit 中模拟更新请求、错误来源、异常响应、主题色和文件选择拦截，并检查一次性提醒触发时间及固定文案。测试代码不进入 IPA，不接触真实账户。
 
-模拟器测试不会执行生物识别或真实控制器登录。发布前仍需在受控真机环境验证设备认证与取消、后台恢复、同一主机不同端口之间的登录隔离、实际断网恢复以及通知权限。
+### 用本机控制器验证登录
+
+`ios_controller.py` 每次创建全新模拟器、回环控制器及随机测试凭据。它先确认不受信任时原生错误页明确提示证书问题且不显示控制台，再只向这台临时模拟器添加该控制器的测试 CA，验证登录、读取状态、退出和退出后返回 401。结束时删除模拟器和临时目录。不会向 macOS 钥匙串或已有设备安装证书。测试版入口不打进 IPA。
+
+```sh
+make build
+python3 -B mobile/tests/ios_controller.py bin/hopaxis --runtime 17-4
+python3 -B mobile/tests/ios_controller.py bin/hopaxis --runtime 27-2
+```
+
+iOS 17.4 和 27.2 的应用级对照测试均通过。17.4 的单独 `untrusted.py` 曾只收到断连，无法从服务端确认告警类型。27.2 也通过了该项检查。发布前仍需在受控真机环境验证最低系统上的面板兼容性、设备认证与取消、后台恢复、不同端口之间的登录隔离、实际断网恢复、图标切换、通知权限及送达。
 
 ## 手动签名与本地导出
 
-需要 Python 3.9+ 和 Xcode 16.4 或以上版本。下例使用虚构参数，默认只输出导出计划，不读取钥匙串、签名或联网。`ios_distribution.py` 使用模拟的 Xcode、验签及描述文件结果检查两种计划、拒绝调试权限及已有输出目录。
+下例使用虚构参数，默认只输出导出计划，不读取钥匙串、签名或联网。`ios_distribution.py` 使用模拟数据检查两种导出方式、拒绝调试权限、过期或不匹配的描述文件及已有输出目录。
 
 ```sh
 python3 mobile/ios/distribute.py --method release-testing \
-  --team EXAMPLE123 --bundle io.hopaxis.test --version 1.2.3 --build 42 \
+  --team EXAMPLE123 --bundle io.hopaxis.test --version v2.1.0 --build 42 \
   --profile 11111111-2222-3333-4444-555555555555 \
   --certificate 0123456789012345678901234567890123456789
 ```
 
 授权发布人员在独立构建机预装 Apple Distribution 身份及匹配的分发描述文件。固定源码、Xcode 版本、版本号、构建号、团队、Bundle ID、描述文件 UUID 和证书 SHA-1 指纹。脚本要求 App ID 前缀与 Team ID 一致。`release-testing` 用于已登记设备，`app-store-connect` 用于准备商店分发包。两者都只导出到本地，不自动配置签名、不上传、不发布。
 
-核实计划后，在同一命令追加 `--export-to bin/mobile/release-42` 才会执行 Release Archive、导出、验签和元数据检查。脚本拒绝覆盖原目录，成功后目录含 IPA、xcarchive、ExportOptions.plist 和 SHA256SUMS。在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核文件。流程可重复，签名时间等元数据可能导致产物哈希变化。归档及描述文件应限制访问，不要提交到仓库。
+核实计划后，在同一命令追加 `--export-to bin/mobile/release-42` 才会从源码执行 Release Archive、导出、验签和元数据检查。导出会核对内嵌描述文件的有效期、团队、明确的应用标识、分发方式、调试权限及签名证书。脚本拒绝覆盖原目录，成功后目录含 IPA、xcarchive、ExportOptions.plist 和 SHA256SUMS。在该目录执行 `shasum -a 256 -c SHA256SUMS` 复核文件。独立签名导出不会覆盖公共未签名 IPA。签名时间等元数据可能导致产物哈希变化。归档及描述文件应限制访问，不要提交到仓库。

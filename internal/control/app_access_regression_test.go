@@ -18,6 +18,9 @@ import (
 func lightTestOptions(t *testing.T) Options {
 	t.Helper()
 	for _, key := range []string{"HOPAXIS_DB_DRIVER", "HOPAXIS_DB_DSN_FILE", "HOPAXIS_PAYMENT_FILE", "HOPAXIS_FEDERATION_FILE", "HOPAXIS_PLUGIN_CATALOGS", "HOPAXIS_PLUGIN_CATALOG_URL"} {
+		if strings.HasPrefix(key, "HOPAXIS_DB_") && "Test"+os.Getenv("HOPAXIS_RUNTIME_TEST") == t.Name() {
+			continue
+		}
 		t.Setenv(key, "")
 	}
 	return Options{Version: "dev", DataDir: t.TempDir(), Password: "testing-credential-2026", Profile: "light"}

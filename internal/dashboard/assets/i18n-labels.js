@@ -1,3 +1,6 @@
+import {themeEnglish} from './theme-library.js'
+import {bindings} from './theme-runtime.js'
+
 // Only direct text in known UI slots is eligible. Names also occur in buttons,
 // checkbox labels, options, dialogs and table cells, so a document-wide string
 // replacement (even with exact matching) would corrupt business data.
@@ -27,7 +30,7 @@ const slots = `
   .observe-panel > p, .observe-panel > .notice > div, .observe-metrics small, .observe-legend span,
   #observe-chart, #observe-chart > small, #observe-results, #observe-inputs .between > p, #observe-latency > p,
   #notification-center > .between > h2, #notification-center > p,
-  #notification-center .record > small, #notification-center .inline > strong,
+  #notification-center .record > small, #notification-center div.record .inline > strong,
   #staff-panel > h2, #staff-panel > .notice > div, .staff-identity .inline > span,
   #staff-read-hint .notice > div, #staff-picker > p, #staff-picker .notice > div,
   #staff-picker [data-count], #staff-picker [data-services] > p, .staff-option .inline .check,
@@ -51,13 +54,13 @@ const slots = `
   .sheet-body > h3:has(+ .field [name=checkin], + .check [name=alert_paid], + .checks [name=ids]),
   body:has(#target-policy) .sheet-body > h3:has(+ .inline > .status), #payment-admin > section > small,
   main > section:has([data-do=maintain]) > .notice > div,
-  main > section:has([data-do=maintain]) > .record > small,
+  main > section:has([data-do=maintain]) > .record .inline > small,
   .group-list > .between > small, .group-list > .between > div > small, .group-list > small,
   .group-list > .notice > div, .group-info > span:not(:first-child), .group-info > span:not(:first-child) small,
   .group-refs > h3, #group-dns > h3, .sheet-body:has(> .group-refs) > strong, .group-node small,
   #member-rollouts, #member-rollouts > h2, #member-rollouts > .between small,
   #target-policy, #target-policy section > :is(h2,small,p), #target-policy .between > h2,
-  #target-policy .notice > div, #target-results > .between > small, #target-results .check,
+  #target-policy section:not(#target-last) > .notice > div, #target-results > .between > small, #target-results .check,
   :is(#target-results,.sheet-body) > .record > :is(small,div):has(> code[translate=no]),
   .pay-row [data-quote-until] > p, .pay-row > small,
   #portal-order .notice > div, #portal-renewals > p, #customer-inbox > p,
@@ -77,7 +80,39 @@ const slots = `
   #payment-admin a[href="/pay"],
   #sb-content > p, #sb-content .between h2, #sb-content section > p, .sb-summary small, .sb-public h1,
   .sb-public > p, #public-items, #public-items > p, #sb-connection, .sb-uptime .between small, .sb-legend,
-  #toast[role=status] > span
+  #toast[role=status] > span,
+  #ticket-desk [data-draft], .ticket-results aside > .notice > div,
+  .sheet-body [data-progress], .sheet-body [data-files] > small, .sheet-body [data-snippets],
+  .sheet-body :is([data-files],[data-retry]) > .notice > div, .sheet-body [data-retry] > .check,
+  .update-pill, #updates > .block, #updates .block h2, #updates .block > :is(p,small),
+  .up-overview .up-row :is(h3,p), .up-progress :is(strong,p), .up-copy > :is(p,small),
+  .up-overview .up-notes > summary, .up-notes p:has(> code), #updates .block .up-row p,
+  .sheet-body:has(#update-enable-native) > h3,
+  #handoff-source, #handoff-source > .notice > div, main > section:has(#handoff-source) + section > .notice > div,
+  #external-services, #external-services [data-do=show-line], #external-services .block > small,
+  #external-services .between > h2, #external-services .between > div > small, #external-services .inventory-row small,
+  #external-services .block > .notice > div, #external-services .record > small, #external-services .between > .inline:has(.status),
+  #primary-settings > .notice:not(.warn) > div, [data-primary-state], #dns-scope .notice > div, #dns-priority .notice > div,
+  #join-progress > p, #join-progress .between small, #join-progress .notice > div,
+  #join-install > h3, #join-secret > h3, #join-command .notice > div,
+  #join-updates > :is(h3,p,small), #join-updates .notice > div, #join-updates label,
+  #batch-source, #batch-event, .batch-execution > small, #batch [data-part=ny] .notice > div,
+  #batch-progress h3, #batch-progress > small, #batch-running > small, #batch-stop > :is(p,summary),
+  #batch-results > p, #batch-results .batch-line > small:first-of-type, #batch-results .batch-line > small:last-child, #batch-results details summary,
+  #batch-task-page, #batch-preview-nav small, .batch-stack > .preview-title > h3, .batch-stack > .notice > div,
+  .observe-load > small, #observe-budget :is(strong,small), #observe-inputs .notice > div, #observe-results > small,
+  .observe-result > .between > strong, .observe-result:has(.observe-speed) .observe-leg > .inline > strong,
+  .observe-speed small, .observe-speed svg title, .observe-result > .between > small,
+  .observe-leg, .observe-leg > small:not(.bad), .observe-leg > div:not(.inline,.between), .observe-leg > div:not(.inline) > span,
+  #observe-latency > small, #observe-quality > :is(small,p), #observe-quality > .notice > div,
+  #notification-center > small, #notification-center > .between > small, #notification-center > .notice > div,
+  #notification-center article.record > p, #notification-center article.record .between small,
+  .plugin-guide > summary, .plugin-extensions > small, .plugin-collection > small, .plugin-package > small,
+  .plugin-pages ~ section .between > h3, .sheet-body small:has(+ .assistant-samples),
+  :is(.assistant-review,.assistant-plan) .between > :is(h3,small),
+  .theme-controls .notice > div, .theme-outline p, .theme-check,
+  #handoff-source .details dd, #dns-list .details dd, .observe-addresses .details dd,
+  .sheet-body > .details dd, .sheet-body > .fold > .details dd
 `
 const choices = `
   option[value=""], select:is([name=driver],[name=meter],[name=policy_strategy],[name=target_strategy],
@@ -87,16 +122,32 @@ const choices = `
     [name=filterStatus],[name=groupMode],[name=targetMode],[name=copyMode],[name=operation],
     [name=state],[name=format],[data-observe=kind],[data-observe=period]) > option[value],
   [name=filterGroup] > option[value=none], #plugin-source > option[value=hopaxis],
+  select:is([name=execution],[name=taskFilter],[name=taskID],[name=addFormat],[name=family],[name=metric],
+    [name=stock_mode],[name=target_mode],[data-observe=load],[data-observe=seconds]) > option[value],
+  #primary-settings select > option[value], #join-install :is([name=source],[name=deploy]) > option[value],
+  .theme-editor select > option[value], [name=external-node] > option[value],
+  select:is([data-observe=relay],[data-observe=exit]) > option[value],
   #ticket-desk [name=limit] > option[value], [name=assignee] > option[value="-"]
 `
 const brand = '.brand, [data-brand], .login h1'
 const skip = `
-  [translate=no], [data-no-i18n], [contenteditable]:not([contenteditable=false]), pre, script, style,
+  [translate=no], [data-no-i18n], [data-i18n-skip], [contenteditable]:not([contenteditable=false]), pre, kbd, samp, script, style,
+  .notice.bad, .batch-reason, .assistant-analysis p, .observe-leg .bad,
   .biz-thread:not(#bulletin-inbox > .biz-thread), [data-do=ticket-snippet], .changes, .event-lines,
   #customer-inbox .biz-row p, .staff-option > .check > span
 `
 const candidates = [slots,choices,brand,'head > title, #sheet-title, [aria-label], [placeholder], .tool[title], .usage-link, .pay-row img, [data-do=theme]'].join(',')
 const preferences = [brand,'head > title, [data-language], [data-do=theme]'].join(',')
+
+// The theme editor calls t() while building its controls. Recover the source
+// only for these fixed labels if an already open English editor changes language.
+const themeSources = new Map(Object.entries(themeEnglish).map(([zh,en])=>[en,zh]))
+export function registerThemeLabels(english) {
+  for (const fields of Object.values(bindings)) {
+    for (const zh of Object.values(fields)) if (english[zh]) themeSources.set(english[zh],zh)
+  }
+  themeSources.set(english['控制台'],'控制台')
+}
 
 export function bindLabels(t,prefs,themeControl) {
   // Retain the source for this exact node only. A replacement from the app
@@ -126,19 +177,70 @@ export function bindLabels(t,prefs,themeControl) {
     if (key.endsWith(' · HopAxis')) return t(key.slice(0,-10))+' · '+prefs.brand
     return t(key)
   }
+  // Details can contain identical text in both columns. Only the value of a
+  // known enum/summary row can be localized. Read the original key even when
+  // its node has already been translated during this scan.
+  function detailLabel(el) {
+    const node = el.previousElementSibling?.firstChild
+    return sources.get(node)?.['']?.source ?? node?.data
+  }
+  function localizedDetail(el) {
+    const label = detailLabel(el)
+    if (el.closest('#dns-list')) return ['状态','观察窗口','优先级','取址顺序','成员地址','双栈策略','缺族处理','健康依据'].includes(label)
+    if (el.closest('#handoff-source')) return label==='管理员验证'
+    if (el.closest('.observe-addresses')) return ['运行时间','Linux 工具','网卡公网地址','其他网卡地址'].includes(label)
+    if (el.closest('.sheet-body > .fold')) return label==='IPv4' || label==='IPv6'
+    if (el.matches('.details > div:nth-child(n+3):not(:last-child) > dd') && document.querySelector('#observe-page')) return true
+    return ['执行方式','发布制品','库存计算方式','购买范围','库存上限','单用户规则上限','剩余名额','负载预算'].includes(label)
+  }
+  // These labels embed user-controlled names, so never pass the entire
+  // string to a formatter. Translate only the fixed prefix or suffix.
+  function renderLabel(el) {
+    if (el.id==='batch-source') {
+      // This hint is replaced by the original file name after import.
+      return key=>key.startsWith('UTF-8 文件，最多 4 MiB。') ? t(key) : key
+    }
+    if (el.id==='sheet-title' && el.closest('dialog')?.querySelector('#join-progress')) {
+      return key=>key.replace(/(安装与接入|撤销凭据|换机恢复|接入进度)$/,t)
+    }
+    if (el.matches('[name=external-node] > option')) {
+      return key=>key.replace(/(已上报|清单无效|节点离线|上报已过期|节点版本不一致|等待授权清单)$/,t)
+    }
+    if (el.matches('select:is([data-observe=relay],[data-observe=exit]) > option')) {
+      return key=>key.replace(/^(主路径|主出口|备用 \d+|出口 \d+) · /,(_,label)=>t(label)+' · ')
+    }
+    if (el.matches('#observe-budget small') || (el.matches('.sheet-body dd') && document.querySelector('#observe-page') && detailLabel(el)!=='负载预算')) {
+      return key=>key.replace(/测速端口(?= \d+(?:　|$))/g,t)
+    }
+    if (el.matches('.observe-result strong')) {
+      return key=>key.replace(/(中继|接收端|发起端|(?:分段|整链) (?:TCP|UDP) 测速|Traceroute 路由追踪|MTR 路由报告)$/,t)
+    }
+    if (el.matches('.theme-editor option,.theme-outline p,.theme-controls .notice > div,.theme-check')) {
+      return key=>key.split(' › ').map(label=>t(themeSources.get(label) || label)).join(' › ')
+    }
+    return t
+  }
   function localize(el) {
-    if (el.closest(skip)) return
+    if (el.closest(skip) || el.matches('.error[role=alert]')) return
+    if (el.closest('code') && !el.matches('button.btn')) return
+    // A read-only plugin manifest may include a reason returned by the server.
+    if (el.matches('.sheet-body > .notice.warn > div') && el.closest('form:has(.plugin-digest):not(:has([type=submit]))')) return
     if (el.matches('[data-do=theme]')) themeControl(el)
     if (el.hasAttribute('data-language')) {
       el.setAttribute('aria-haspopup','dialog')
       if (!el.hasAttribute('title')) el.title = '简体中文 / English'
     }
-    if (el.hasAttribute('aria-label') && !el.matches('.station, [data-label]')) translate(el,'aria-label',t)
+    if (el.matches('.theme-order [data-move]')) {
+      const label = bindings[el.closest('[data-binding]').dataset.binding]?.[el.parentElement.dataset.key]
+      if (label) translate(el,'aria-label',()=>t(el.dataset.move==='up'?'上移':'下移')+' '+t(label))
+    } else if (el.hasAttribute('aria-label') && !el.matches('.station, [data-label]')) translate(el,'aria-label',t)
     if (el.matches('.tool, .usage-link, [data-i18n], .sb-days span')) translate(el,'title',t)
     if (el.matches('input:not([name^="reach_"]), textarea')) translate(el,'placeholder',t)
     if (el.matches('.pay-row img')) translate(el,'alt',t)
     if (el.matches('input, textarea, select, option:not([value])')) return
-    // DNS source lists and per-entry quota rows use node names as details keys.
+    if (el.matches('dd') && el.closest('#dns-list,#handoff-source,.observe-addresses,.sheet-body') && !localizedDetail(el)) return
+    // In a speed preview the intermediate rows use destination node names.
+    if (el.matches('.details > div:nth-child(n+3):not(:last-child) > dt') && el.closest('.sheet-body') && document.querySelector('#observe-page')) return
     if (el.matches('dt') && el.closest('.sheet-body:has([name=profile]), .service > details:not(:last-child)')) return
     const logo = el.matches(brand)
     const heading = el.matches('head > title')
@@ -146,12 +248,13 @@ export function bindLabels(t,prefs,themeControl) {
     // plans with no editable fields. Resource, group, plugin widget and ticket
     // titles are business data too, even if they match a dictionary key.
     const sheet = el.id==='sheet-title' && !document.querySelector('#renewal-rules') &&
-      !el.closest('dialog')?.querySelector(`.biz-thread, .sheet-foot [data-do^="edit-"], [data-do=biz-reset],
-        .sheet-body > .group-refs ~ .inline [data-do=group-reuse], .sheet-body > p[translate=no] ~ section.block > h3[data-i18n]`)
+      !el.closest('dialog')?.querySelector(`.biz-thread:not(strong[dir=auto][translate=no] ~ .biz-thread), .sheet-foot [data-do^="edit-"], [data-do=biz-reset],
+        .plugin-pages, .sheet-body > .group-refs ~ .inline [data-do=group-reuse], .sheet-body > p[translate=no] ~ section.block > h3[data-i18n]`)
     if (!logo && !heading && !sheet && !el.matches(slots) && !el.matches(choices)) return
+    const render = logo ? key=>key==='HopAxis' ? prefs.brand : key : heading ? title : renderLabel(el)
     for (const node of el.childNodes) {
       if (node.nodeType!==Node.TEXT_NODE) continue
-      translate(node,'',logo ? key=>key==='HopAxis' ? prefs.brand : key : heading ? title : t)
+      translate(node,'',render)
     }
   }
   function scan(parent=document) {

@@ -56,6 +56,8 @@ final class APIError extends RuntimeException {}
  *     id: string,
  *     name?: string,
  *     address: string,
+ *     primary_ipv4?: string,
+ *     primary_ipv6?: string,
  *     location?: Location,
  *     limits?: NodeLimits,
  *     reachable_from?: array<array-key, string>,
@@ -78,7 +80,8 @@ final class APIError extends RuntimeException {}
  *     confirmed: bool,
  *     sources?: list<string>|null
  * }
- * @phpstan-type Carrier 'tls'|'wss'|'mux-tls'|'mux-wss'
+ * @phpstan-type FXPV3Transport 'tls'|'http'|'ws'
+ * @phpstan-type Carrier 'tls'|'wss'|'mux-tls'|'mux-wss'|'tcp'|'mux-tcp'
  * @phpstan-type GroupPath array{
  *     entry?: '',
  *     hops?: list<string>|null,
@@ -105,6 +108,7 @@ final class APIError extends RuntimeException {}
  *     mapping?: string
  * }
  * @phpstan-type Template array{
+ *     fxp_v3_transport?: FXPV3Transport,
  *     carrier?: Carrier,
  *     entry_group?: string,
  *     exit_group?: string,
@@ -163,6 +167,7 @@ final class APIError extends RuntimeException {}
  *     services: list<Service>|null
  * }
  * @phpstan-type FXPLink array{
+ *     v3_transport?: 'http'|'ws',
  *     link_id: string,
  *     protocol: Protocol,
  *     endpoint?: string
@@ -440,12 +445,20 @@ final class Client
     /** @return State */
     public function state(): array
     {
-        $state = $this->request('state');
-        // Older controllers mix management capabilities into forwarding drivers.
+        // Keep only Bearer status fields. Preserve the full editable catalog.
+        $state = array_intersect_key($this->request('state'), array_flip([
+            'version', 'revision', 'catalog', 'plan', 'nodes', 'jobs', 'usage', 'history',
+        ]));
+        $state += ['keys' => null, 'controller' => '', 'fingerprint' => ''];
+        $fields = array_flip([
+            'id', 'enrolled', 'online', 'last_seen', 'version', 'drivers', 'revision', 'error',
+            'diverged', 'meter_error', 'limits', 'exits', 'interfaces', 'rx_rate', 'tx_rate',
+        ]);
         foreach ($state['nodes'] ?? [] as $index => $node) {
+            $state['nodes'][$index] = array_intersect_key($node, $fields);
             if (isset($node['drivers'])) {
                 $state['nodes'][$index]['drivers'] = array_values(
-                    array_diff($node['drivers'], ['plugins-v1', 'bbr-write-v1'])
+                    array_diff($node['drivers'], ['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1'])
                 );
             }
         }

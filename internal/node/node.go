@@ -27,6 +27,7 @@ import (
 )
 
 type Options struct {
+	UpdateBridge                                    string
 	Announce, DisplayName                           string
 	Updates                                         bool
 	ProxyFile, PackageDir                           string
@@ -38,24 +39,26 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
-	accountLimits []spec.AccountLimit
-	blockedRelays []string
-	proxy         string
-	features      []string
-	observer      observation
-	o             Options
-	db            *persist.Store
-	driver        *driver.Manager
-	auth          enrollment
-	client        *http.Client
-	interfaces    []string
-	meter         meter
-	applied       spec.Assignment
-	rejected      int64
-	lastError     string
-	renewAfter    time.Time
-	backlog       bool
-	batchError    string
+	externalServices externalServiceReporter
+	accountLimits    []spec.AccountLimit
+	blockedRelays    []string
+	proxy            string
+	features         []string
+	observer         observation
+	o                Options
+	db               *persist.Store
+	driver           *driver.Manager
+	auth             enrollment
+	client           *http.Client
+	interfaces       []string
+	meter            meter
+	applied          spec.Assignment
+	rejected         int64
+	lastError        string
+	renewAfter       time.Time
+	diverged         bool
+	backlog          bool
+	batchError       string
 }
 
 func Run(ctx context.Context, o Options) error {
@@ -179,12 +182,22 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 		return e
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if path == "exchange" {
+		req.Header.Set(spec.HoldHeader, "1")
+	}
 	resp, e := n.client.Do(req)
 	if e != nil {
 		return e
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
+		// A controller may have rolled back in place. Its strict decoder can
+		// reject fields it negotiated before restarting. Re-negotiate on the
+		// next scheduled heartbeat without discarding identities, receipts,
+		// applied policy, usage or the existing reconnect backoff.
+		if path == "exchange" && resp.StatusCode == http.StatusBadRequest {
+			n.features = nil
+		}
 		return fmt.Errorf("%s 返回 HTTP %d", path, resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst)
@@ -259,6 +272,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 	}
 	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: append(n.driver.Capabilities(), spec.RestartFeature), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
+	if slices.Contains(n.features, spec.GOSTWireGuardFeature) {
+		st.GOSTWGGrants = n.driver.GOSTWGGrants()
+	}
 	if slices.Contains(n.features, "limits-v1") {
 		st.Limits = n.driver.LimitReport()
 		if st.Limits != nil && !slices.Contains(n.features, spec.NICLimitFeature) {
@@ -291,13 +307,26 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	report.Plugin = n.pluginReport(&report.Status)
 	n.accountLimitReport(&report)
 	n.sourceReport(&report)
+	n.externalServiceReport(ctx, &report)
 	var reply spec.Reply
 	if err := n.post(ctx, "exchange", report, &reply); err != nil {
 		return false, err
 	}
+	if reply.Diverged {
+		if !n.diverged {
+			log.Print("控制器版本与本机分歧，保留当前配置和待确认用量")
+			n.observeReply(ctx, spec.Reply{})
+		}
+		n.diverged = true
+		return false, nil
+	}
+	n.diverged = false
+	if n.o.UpdateBridge != "" {
+		n.dockerHealth(ctx, reply)
+	}
 	n.sourceReply(reply)
-	if n.o.Updates {
-		if e := updater.Ready(n.o.Driver.DataDir); e != nil {
+	if n.o.Updates && st.Error == "" {
+		if e := updater.ReadyVersion(n.o.Driver.DataDir, n.o.Version); e != nil {
 			return false, e
 		}
 	}
@@ -398,6 +427,11 @@ func (n *Node) loop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+		case <-n.observer.wakeup():
+			// A progress report must not bypass management reconnect backoff.
+			if delay == time.Second {
+				nextSync = time.Time{}
+			}
 		}
 	}
 	return nil

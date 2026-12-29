@@ -1,12 +1,17 @@
+import { nodeTheme, bindings } from './theme-runtime.js'
 import { limitStatus } from './limits.js'
+import { primaryDetails } from './primary-ip.js'
+import { fxpV3Description } from './fxp-v3.js'
 import {
-  html, title, symbol, button, empty, tool, details, notice, tabs, stamp, status,
+  html, title, symbol, button, empty, tool, details, notice, tabs, status,
 } from './ui.js'
 import {
-  ui, catalog, find, name, node, nodeStatus, driverName, protocolName, limitText, lastSeen, request,
+  ui, catalog, find, name, node, nodeStatus, driverName, protocolName, limitText, lastSeen,
 } from './state.js'
 import { pathChain } from './routes.js'
-import { ask, open, copyField, close, notify } from './sheet.js'
+import { catalogRows } from './route-pages.js'
+import { open } from './sheet.js'
+export {enroll, revoke, quote} from './onboarding.js'
 
 const resources = { nodes:'节点', destinations:'落地资源', templates:'线路模板', mappings:'商家映射' }
 const titles = { nodes:'接入节点', destinations:'新建落地', templates:'新建模板', mappings:'添加映射' }
@@ -23,10 +28,20 @@ function templatePath(path) {
   return pathChain(list.length === 1 ? [...list,'直达落地'] : list)
 }
 function drivers(n) {
-  return n.drivers?.filter(d=>!['limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','bbr-write-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
+  return n.drivers?.filter(d=>!['limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','bbr-write-v1','bbr-tuning-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
 }
 function nodeRow(item) {
   const info = node(item.id)
+  const fields = nodeTheme()
+  if (fields) {
+    const values={address:item.address,drivers:drivers(info),pool:item.pool||'手动指定端口',
+      limit:limitText(item),version:info.version||'—',last_seen:lastSeen(info)}
+    return html`<div class="item-title">${symbol('node')}
+      <div><h3>${item.name}</h3>${nodeStatus(info)}</div></div>
+      <div class="theme-node-fields">${fields.map(k=>html`<div data-theme-field="${k}">
+        <small data-i18n>${bindings.node_fields[k]}</small>
+        <span translate="${['address','version'].includes(k)?'no':'yes'}" data-i18n>${values[k]||'—'}</span></div>`)}</div>`
+  }
   return html`
     <div class="item-title">${symbol('node')}
       <div><h3>${item.name}</h3><small>${item.address}</small></div>
@@ -37,7 +52,7 @@ function nodeRow(item) {
 function templateRow(item) {
   return html`
     <div class="item-title">${symbol('stack','violet')}
-      <div><h3>${item.name}</h3><small>${driverName(item.driver)} / ${protocolName(item.protocol)}</small></div>
+      <div><h3>${item.name}</h3><small>${item.driver==='fxp-v3' ? html`<span data-i18n>${fxpV3Description(item.protocol,item.fxp_v3_transport)}</span>` : driverName(item.driver)+' / '+protocolName(item.protocol)}</small></div>
     </div>
     <div class="paths-mini">
       ${item.paths.slice(0,2).map(templatePath)}
@@ -70,13 +85,13 @@ export function resourcesPage() {
   return html`${title(headings[kind],items.length ? explain[kind] : '',items.length > 0 && add)}
     <div class="surface block resources">
       ${tabs('select-resource',resources,kind,'资源类型')}
-      ${items.length ? html`<div class="inventory">${items.map(item =>
+      ${items.length ? html`<div class="inventory">${catalogRows(kind,items,item =>
         html`<div class="inventory-row">
           <button type="button" data-do="inspect-${kind}" data-id="${item.id}" class="inventory-body">
             ${rows[kind](item)}
           </button>
           <div class="actions">
-            ${kind === 'nodes' && !node(item.id).enrolled && button('enroll','接入','link','small',item.id)}
+            ${kind === 'nodes' && button('enroll',node(item.id).enrolled?'换机':'接入','link','small',item.id)}
             ${kind === 'templates' && button('use-template','新建线路','add','small',item.id)}
             ${tool('edit-'+kind,'编辑'+resources[kind],'edit',item.id)}
             ${tool('delete-'+kind,'删除'+resources[kind],'trash',item.id,'red')}
@@ -92,6 +107,7 @@ function nodeDetails(item) {
   return html`
     <div class="between">${nodeStatus(info)}<small>上次上报　${lastSeen(info)}</small></div>
     ${limitStatus('nodes',item)}
+    ${primaryDetails(item)}
     ${info.error && notice(info.error,'bad')}
     ${info.meter_error && notice('计量异常，'+info.meter_error,'warn')}
     ${details([
@@ -106,8 +122,8 @@ function nodeDetails(item) {
       ${details(listeners.map(l=>[l.port + ' ' + protocolName(l.protocol), l.tunnel?.endpoint || l.target || 'GOST 共享隧道']))}
     </details>`}
     <div class="actions">
-      ${info.enrolled ? button('revoke','撤销节点身份','lock','red',item.id) :
-        button('enroll','生成接入凭据','link','primary',item.id)}
+      ${button('enroll',info.enrolled?'换机恢复':'安装与接入','link','primary',item.id)}
+      ${info.enrolled && button('revoke','撤销节点身份','lock','red',item.id)}
     </div>`
 }
 function templateDetails(item) {
@@ -115,6 +131,7 @@ function templateDetails(item) {
     ${details([
       ...(item.policy ? [['出口策略',item.policy.strategy],['出口节点',item.policy.exits.map(id=>name('nodes',id)).join('、')]]:[]),
       ['模板 ID',item.id],['转发内核',driverName(item.driver)],['协议',protocolName(item.protocol)],
+      ...(item.driver==='fxp-v3' ? [['FXP V3',html`<span data-i18n>${fxpV3Description(item.protocol,item.fxp_v3_transport)}</span>`]] : []),
       ['允许来源',item.allow?.join('、')],['流量统计',item.transit_meter ? '入口与中转' : item.meter ? '入口' : '仅网卡'],
 
     ])}`
@@ -141,38 +158,4 @@ export function inspect(kind,id) {
     secondary:html`${button('edit-'+kind,'编辑','edit','',id)}
       ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
   })
-}
-
-export const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'"
-export async function enroll(id) {
-  const data = await request('/nodes/'+id+'/enroll',{})
-  const address = data.controller || ui.state.controller || location.origin
-  const args = ' --controller ' + quote(address) + ' --fingerprint ' + quote(data.fingerprint) + ' --id ' + quote(id)
-  const version = ui.state.version?.replace(/^v/,'')
-  const tag = /^\d+\.\d+\.\d+$/.test(version) ? version : '2.1.0'
-  const docker = 'docker run -d --name hopaxis-node --restart unless-stopped --network host -v hopaxis-node:/data ' +
-    '-v /etc/hopaxis/node.token:/run/secrets/token:ro ghcr.io/loong1996/hopaxis:' + tag +
-    ' node --data /data' + args + ' --token-file /run/secrets/token'
-  const native = 'hopaxis node --data /var/lib/hopaxis/node' + args + ' --token-file /etc/hopaxis/node.token'
-  open({
-    title:name('nodes',id) + ' · 接入凭据已生成',
-    body:html`
-      ${notice('凭据仅显示一次，有效至 ' + stamp(data.expires_at) + '。重新生成将使此前未使用的凭据失效。','warn')}
-      ${copyField('join-token','一次性登记令牌',data.token,true)}
-      <p>在节点上将令牌单独保存到 <code>/etc/hopaxis/node.token</code>，仅允许运行 Node 的账号读取。在可信渠道核对控制器指纹。</p>
-      <p>核对命令中的地址可从节点访问，再选择一种方式启动。控制器与 Node 同机时也按此方式接入。</p>
-      ${copyField('join-linux','Linux 程序',native)}
-      ${copyField('join-docker','Linux Docker',docker)}
-      <small>等待首次上报后可在资源列表检查连接。重新启动节点须保留同一数据目录。</small>`,
-  })
-}
-export function revoke(id, refresh) {
-  ask('撤销 ' + name('nodes',id) + ' 的身份',
-    notice('撤销会断开管理权限，原有转发不会停止。如需下线，请先删除相关线路并确认完成。重新接入请使用新数据目录并签发新凭据。','warn'),
-    '撤销身份', async()=>{
-      await request('/nodes/'+id+'/revoke',{})
-      close()
-      await refresh()
-      notify('已撤销「'+name('nodes',id)+'」的身份')
-    })
 }

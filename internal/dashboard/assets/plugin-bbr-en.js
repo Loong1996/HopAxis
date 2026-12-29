@@ -1,0 +1,31 @@
+import {english} from './i18n-en.js'
+
+const messages={
+  '没有符合条件的节点。请升级 Linux 节点，确认已在线、本机已设置 HOPAXIS_ALLOW_BBR=1 且参数可写。应用前还需保存该节点的方案。':'No eligible node. Upgrade the Linux node, verify it is online with HOPAXIS_ALLOW_BBR=1 and writable settings, then save a plan.',
+  '拥塞控制':'Congestion control','默认队列':'Default queue','实测参数':'Observed values','变更前':'Before the change',
+  '可用算法':'Available algorithms','目标方案':'Target plan','还原目标':'Restore target','当前启动配置':'Current startup settings',
+  '查看方案和恢复信息':'View plan and recovery details',
+  'TCP 接收缓冲':'TCP receive buffer','TCP 发送缓冲':'TCP send buffer','MTU 探测':'MTU probing',
+  '保持原值':'Keep current value','检测到黑洞时启用':'On black hole detection','始终启用':'Always',
+  '客户端':'Client','服务端':'Server','客户端和服务端':'Client and server',
+  '将方案写入启动配置':'Persist the plan at startup',
+  '应用时同步写入专用文件。节点还需授权 HOPAXIS_ALLOW_BBR_PERSIST=1。':'Writing a dedicated file also requires HOPAXIS_ALLOW_BBR_PERSIST=1 on the node.',
+  '缓冲区留空则保持原值。按最小值、默认值和最大值填写字节数，用空格分隔。':'Leave buffers blank to keep current values. Enter the minimum, default and maximum in bytes, separated by spaces.',
+  '该节点只能核对算法和队列。请先升级节点再使用扩展参数和启动配置。':'This node can only check the algorithm and queue. Upgrade it for TCP options and startup configuration.',
+  '请填写 3 个从小到大排列的字节数，每项 4096 至 134217728，可相等。':'Enter three nondecreasing values, each between 4096 and 134217728 bytes.',
+  '移除专用启动文件':'Remove startup file','写入启动配置':'Save at startup','启动配置':'Startup configuration',
+  '启动配置未授权':'Startup configuration is locked','无法核验启动配置':'Unable to verify startup configuration',
+  '专用启动文件尚未创建':'No dedicated startup file','已核验专用启动文件':'Verified dedicated startup file',
+  '专用文件已被占用、修改或移除，请在节点核查。':'The dedicated file is occupied, modified or missing. Check the node.',
+  '其他启动配置已设置':'Also defined by other startup files','不可读取或超出恢复范围':'Unreadable or out of the restorable range',
+  '启动文件':'Startup file','文件操作':'File action','现有启动配置':'Existing startup settings',
+  '还原至无专用文件':'Restore the absence of the dedicated file','替换为本次方案中列出的参数':'Replace with the listed settings only',
+  '创建专用文件':'Create the dedicated file','确认移除本机管理的启动配置':'Confirm removal of the managed startup file',
+  '确认写入本机专用启动配置':'Confirm writing the dedicated startup file',
+  '系统启动时是否加载此文件取决于节点的 sysctl 服务。':'Loading at boot depends on the node’s sysctl service.',
+  '将修改节点可见的内核运行参数，可能影响同一网络命名空间内的其他服务。':'Changing live kernel settings may affect other services in the same network namespace.',
+  '本次只修改运行参数，已有启动配置保持不变。':'Only runtime values will change. Existing startup files stay untouched.',
+  '只核对并保存方案。节点网络和启动配置都不会改变。':'Only verify and save this plan. The network and startup files stay untouched.',
+  '升级后可选 TCP 参数和启动配置。请先升级节点，原方案需重新核对并保存。':'The upgrade adds optional TCP settings and startup configuration. Upgrade nodes first, then verify and save a new plan.',
+}
+for(const [key,value] of Object.entries(messages))if(!Object.hasOwn(english,key))english[key]=value

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -114,8 +115,8 @@ type streamWriter struct {
 	lane lane
 }
 
-// Buffered copies are only needed for metering or shaping. Restrict the
-// read size as well as the write size for steady progress on slow links.
+// Restrict the read size as well as the write size for steady progress
+// on slow links.
 func (w streamWriter) Write(b []byte) (int, error) {
 	if err := w.lane.wait(w.ctx, len(b)); err != nil {
 		return 0, err
@@ -141,8 +142,26 @@ func (w streamWriter) Write(b []byte) (int, error) {
 
 var streamBuffers = sync.Pool{New: func() any { return new([streamChunk]byte) }}
 
+func copyBufferedStream(dst io.Writer, src net.Conn, size int) error {
+	buf := streamBuffers.Get().(*[streamChunk]byte)
+	defer func() {
+		clear(buf[:]) // A later connection may belong to a different user.
+		streamBuffers.Put(buf)
+	}()
+	_, err := io.CopyBuffer(dst, struct{ io.Reader }{src}, buf[:size])
+	return err
+}
+
 func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
 	if l.account == nil && l.dynamic == nil && (l.guard == nil || l.guard.book == nil) && l.node == nil && l.listener == nil && l.count == nil {
+		// TLS needs a userspace buffer. Hide TCP's ReaderFrom and WriterTo
+		// so they don't fall back to allocating another buffer per direction.
+		// Keep io.Copy's kernel fast path for plain TCP pairs.
+		_, fromTLS := src.(*tls.Conn)
+		_, toTLS := dst.(*tls.Conn)
+		if fromTLS || toTLS {
+			return copyBufferedStream(struct{ io.Writer }{dst}, src, streamChunk)
+		}
 		_, err := io.Copy(dst, src)
 		return err
 	}
@@ -157,10 +176,7 @@ func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
 			size = min(size, int(limit.Limit()/64))
 		}
 	}
-	buf := streamBuffers.Get().(*[streamChunk]byte)
-	defer streamBuffers.Put(buf)
-	_, err := io.CopyBuffer(streamWriter{ctx, dst, l}, struct{ io.Reader }{src}, buf[:size])
-	return err
+	return copyBufferedStream(streamWriter{ctx, dst, l}, src, size)
 }
 
 func pipeTCP(parent context.Context, client, server net.Conn, f flow) {

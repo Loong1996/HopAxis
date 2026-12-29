@@ -1,4 +1,4 @@
-# Discord 私聊查询
+# Discord 私聊查询与管理员草稿
 
 HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。控制器无需 Bot Token，也不会连接 Discord 网关、主动发送消息或执行用户输入的脚本。此绑定独立于第三方登录、Telegram 和告警通知，不提供登录或转发管理权限。
 
@@ -34,7 +34,19 @@ HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。控制�
 {"name":"tickets","description":"查看本人最近的工单进度","type":1,"contexts":[1]}
 ```
 
-配置缺失时 Interaction 路由不注册。移除管理员 ID 并重启即可撤销汇总访问。群角色、用户名、服务器管理员标记和门户绑定均不能授予此权限。管理员查询个人信息时也必须绑定自己的账户。
+必填配置缺失时 Interaction 路由不注册。移除管理员 ID 并重启即可撤销汇总和草稿访问。群角色、用户名、服务器管理员标记和门户绑定均不能授予此权限。管理员查询个人信息时也必须绑定自己的账户。
+
+## 管理员私聊草稿
+
+此功能默认关闭。先启用「个人机器人」及其依赖的「用户与套餐」，另行启用「运维助手」。保留前述签名校验，配置单个 `HOPAXIS_DISCORD_ADMIN_ID`、`HOPAXIS_DISCORD_ADMIN_ALLOW_DRAFTS=1` 并重启控制器。按上文命令注册流程增加下面的独立命令。`/plan` 仍用于查询本人套餐。
+
+```json
+{"name":"draft","description":"拟定一条普通线路的变更，需网页管理员审核","type":1,"contexts":[1],"options":[{"name":"change","description":"用中文描述一项变更，请勿输入地址或密钥","type":3,"required":true,"max_length":320}]}
+```
+
+指定管理员与机器人一对一私聊选择 `/draft`，将 `线路 #s1 限速改为 50 Mbps` 填入 `change`，按实际线路替换 ID。仅接受[一条普通线路的中文变更](assistant.md)。消息平台能看到原文，禁止在聊天中填写密码或凭据。门户绑定和 Discord 角色不授予草稿权限。
+
+控制器只回复草稿短编号和审核提示。登录控制台，在「AI 运维助手 → 最近计划」核对 Discord 来源和编号，选择「恢复并预览」，再审核提交或放弃。机器人不能确认或执行计划。草稿与查询共用签名时限、去重和限流。若没有收到回复，请先在网页核对最近计划。移除开关并重启可停止接收新草稿，已有草稿仍可在网页放弃。
 
 ## 绑定与解除
 
@@ -55,6 +67,6 @@ HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。控制�
 本机测试使用临时 SQLite、临时 Ed25519 密钥和本地 TLS 测试服务，无需 Discord 账户或网络投递。
 
 ```sh
-GOPROXY=off go test -mod=readonly ./internal/control -run '^TestDiscord' -count=1
+GOPROXY=off go test -mod=readonly ./internal/control -run '^(TestDiscord|TestAssistantBot)' -count=1
 node --check internal/dashboard/assets/discord-portal.js
 ```

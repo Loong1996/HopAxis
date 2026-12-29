@@ -9,9 +9,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -24,6 +26,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class MainActivity extends Activity {
     private SharedPreferences prefs;
@@ -34,6 +39,10 @@ public final class MainActivity extends Activity {
     private static final int VERIFY = 42;
     private DeviceLock lock;
     private AlertDialog dialog;
+    private final ExecutorService updates = Executors.newSingleThreadExecutor();
+    private Future<?> updateTask;
+    private boolean updateRequested;
+    private boolean resumed;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -101,6 +110,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
         if (lock.enabled()) {
             root.setVisibility(View.INVISIBLE);
             if (dialog != null) dialog.dismiss();
@@ -120,6 +130,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         root.setVisibility(View.VISIBLE);
     }
 
@@ -132,6 +143,10 @@ public final class MainActivity extends Activity {
 
     private void clear() {
         controllers.invalidate();
+        if (updateTask != null) updateTask.cancel(true);
+        updateTask = null;
+        updateRequested = false;
+        delay = 0;
         if (dialog != null) dialog.dismiss();
         dialog = null;
         root.setGravity(Gravity.TOP);
@@ -155,7 +170,7 @@ public final class MainActivity extends Activity {
     private Button button(String text, Runnable action) {
         Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
         b.setText(text);
-        b.setTextColor(0xff155dc8);
+        b.setTextColor(getColor(R.color.accent));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setPadding(dp(12), 0, dp(12), 0);
@@ -167,7 +182,7 @@ public final class MainActivity extends Activity {
         TextView l = new TextView(this);
         l.setText(text);
         l.setTextSize(size);
-        l.setTextColor(0xff233957);
+        l.setTextColor(getColor(R.color.text));
         l.setPadding(0, dp(6), 0, dp(6));
         return l;
     }
@@ -223,6 +238,7 @@ public final class MainActivity extends Activity {
         logo.setImageResource(R.drawable.axis);
         form.addView(logo, dp(52), dp(52));
         form.addView(label("HopAxis", 28));
+        form.addView(label(clientVersion(), 14));
         form.addView(button(lock.enabled() ? "关闭设备验证锁" : "开启设备验证锁",
                 () -> verify(lock.enabled() ? DeviceLock.Action.DISABLE : DeviceLock.Action.ENABLE)));
         form.addView(label("开启后，启动或从后台返回时需验证设备并重新登录。", 14));
@@ -230,7 +246,7 @@ public final class MainActivity extends Activity {
             form.addView(label("未能连接控制器", 21));
             form.addView(label(failed.origin, 15));
             TextView failure = label(error, 15);
-            failure.setTextColor(0xffb52d26);
+            failure.setTextColor(getColor(R.color.error));
             form.addView(failure);
             form.addView(button("重试连接", () -> connect(failed)));
         }
@@ -254,8 +270,8 @@ public final class MainActivity extends Activity {
                 connect(c);
             else if (save(c, name)) connect(c);
         });
-        open.setTextColor(0xffffffff);
-        open.setBackgroundColor(0xff155dc8);
+        open.setTextColor(getColor(R.color.on_accent));
+        open.setBackgroundColor(getColor(R.color.accent));
         form.addView(open);
         if (!controllers.favorites().isEmpty()) form.addView(label("已收藏", 21));
         for (Map.Entry<String, String> item : controllers.favorites().entrySet()) {
@@ -281,10 +297,55 @@ public final class MainActivity extends Activity {
         clear();
         controllers.disconnect();
         persist();
-        delay = 0;
         Reminder.cancel(this);
         CookieManager.getInstance().removeAllCookies(null);
         WebStorage.getInstance().deleteAllData();
+    }
+
+    private String clientVersion() {
+        return "Android " + AppVersion.TAG + (AppVersion.DEV ? " · 开发测试包" : "");
+    }
+
+    private void showUpdate(MobileUpdate update, Button notice) {
+        String page = update.releasePage();
+        String note = AppVersion.DEV ? "正式版与开发包分开安装，收藏不会迁移。" :
+                "请核对发布信息，仅安装签名一致的正式包。";
+        show(new AlertDialog.Builder(this).setTitle(update.message)
+                .setMessage("当前版本  " + clientVersion() + "\n\n" + note
+                        + "\n将离开应用，前往官方发布页查看 HopAxis-android.apk。\n\n" + page)
+                .setNegativeButton(update.available == null ? "关闭" : "稍后再说",
+                        (d, which) -> notice.setVisibility(View.GONE))
+                .setPositiveButton("打开发布页", (d, which) -> {
+                    if (!resumed || lock.locked()) return;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException | SecurityException ignored) {
+                        message("无法打开发布页，请检查系统浏览器。");
+                    }
+                }));
+    }
+
+    private void checkUpdates(Controller controller, Button notice, boolean manual) {
+        if (manual) {
+            updateRequested = true;
+            message("正在检查 Android 版本…");
+        }
+        if (updateTask != null) return;
+        updateTask = updates.submit(() -> {
+            MobileUpdate update = MobileUpdate.check(controller);
+            root.post(() -> {
+                // Each connection owns its own notice, even after reconnecting to the same origin.
+                if (notice.getParent() != root || isDestroyed() || lock.locked()) return;
+                updateTask = null;
+                notice.setVisibility(update.available == null ? View.GONE : View.VISIBLE);
+                notice.setText(update.message + " · 查看");
+                notice.setOnClickListener(v -> showUpdate(update, notice));
+                boolean requested = updateRequested;
+                updateRequested = false;
+                if (requested && resumed && (dialog == null || !dialog.isShowing())) showUpdate(update, notice);
+            });
+        });
     }
 
     private void connect(Controller c) {
@@ -298,10 +359,15 @@ public final class MainActivity extends Activity {
         TextView host = label(c.origin.substring(8), 14);
         host.setSingleLine(true);
         host.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        host.setMinimumHeight(dp(48));
+        host.setGravity(Gravity.CENTER_VERTICAL);
+        Button notice = button("", () -> {});
+        notice.setVisibility(View.GONE);
         String name = controllers.favorites().get(c.origin);
         host.setOnClickListener(v -> show(new AlertDialog.Builder(this)
                 .setTitle(name.isEmpty() ? "当前控制器" : name)
-                .setMessage(c.origin).setPositiveButton("关闭", null)
+                .setMessage(c.origin + "\n" + clientVersion()).setPositiveButton("关闭", null)
+                .setNegativeButton("检查更新", (d, which) -> checkUpdates(c, notice, true))
                 .setNeutralButton("切换账号", (d, which) -> {
                     disconnect();
                     connect(c);
@@ -314,6 +380,7 @@ public final class MainActivity extends Activity {
             configure(null, "");
         }));
         root.addView(bar);
+        root.addView(notice, -1, -2);
         ProgressBar loading = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         loading.setIndeterminate(true);
         root.addView(loading, -1, dp(3));
@@ -340,6 +407,8 @@ public final class MainActivity extends Activity {
             CookieManager.getInstance().setAcceptThirdPartyCookies(panel, false);
             panel.setDownloadListener((url, agent, disposition, mime, size) -> message("请在受信任的桌面浏览器下载文件。"));
             panel.setWebViewClient(new WebViewClient() {
+                private boolean checked;
+
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
                     return !r.isForMainFrame() || !c.allows(r.getUrl().toString(), true);
                 }
@@ -383,6 +452,10 @@ public final class MainActivity extends Activity {
 
                 @Override public void onPageFinished(WebView view, String url) {
                     loading.setVisibility(View.GONE);
+                    if (view == panel && !checked && c.allows(url, true)) {
+                        checked = true;
+                        checkUpdates(c, notice, false);
+                    }
                 }
 
                 @Override public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
@@ -404,8 +477,8 @@ public final class MainActivity extends Activity {
     }
 
     private void remind() {
-        show(new AlertDialog.Builder(this).setTitle("提醒我复查线路")
-            .setItems(new String[]{"15 分钟后", "1 小时后", "取消已有提醒"}, (dialog, index) -> {
+        show(new AlertDialog.Builder(this).setTitle(Reminder.status(this))
+            .setItems(new String[]{"15 分钟后复查线路", "1 小时后复查线路", "取消已有提醒"}, (dialog, index) -> {
                 if (index == 2) {
                     Reminder.cancel(this);
                     message("已取消提醒");
@@ -415,21 +488,40 @@ public final class MainActivity extends Activity {
                 if (Build.VERSION.SDK_INT >= 33
                         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
-                else schedule();
+                else schedule(true);
             }));
     }
 
-    private void schedule() {
-        message(Reminder.schedule(this, delay) ? "已设置 " + delay + " 分钟后复查" : "请在系统设置中允许通知。");
+    private void schedule(boolean granted) {
+        int minutes = delay;
+        delay = 0;
+        if (lock.locked() || controllers.current() == null || minutes == 0) return;
+        if (granted && Reminder.schedule(this, minutes)) {
+            message(Reminder.status(this) + "，省电模式可能延迟送达。");
+            return;
+        }
+        show(new AlertDialog.Builder(this).setTitle("未能设置提醒")
+                .setMessage("请允许 HopAxis 通知并开启「线路复查」类别，然后重新设置提醒。")
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("通知设置", (d, which) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                    } catch (ActivityNotFoundException | SecurityException ignored) {
+                        message("请在系统设置中允许 HopAxis 通知。");
+                    }
+                }));
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 1 && delay > 0) schedule();
+        if (code == 1 && delay > 0)
+            schedule(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
     }
 
     @Override protected void onDestroy() {
         clear();
+        updates.shutdownNow();
         super.onDestroy();
     }
 }

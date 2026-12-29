@@ -1,5 +1,5 @@
-// Package assistant exposes a small, read-only projection of operational state.
-// Keep it independent of controller credentials, specs and arbitrary input text.
+// Package assistant keeps the read-only reports supplied to MCP and optional
+// model analysis separate from the local parser for proposed route changes.
 package assistant
 
 import (

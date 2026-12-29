@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,9 @@ func decode(r *http.Request, dst any) error {
 	return nil
 }
 func write(w http.ResponseWriter, data any, err error) {
+	writeResponse(context.Background(), w, data, err)
+}
+func writeResponse(ctx context.Context, w http.ResponseWriter, data any, err error) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err != nil {
 		var f *fail
@@ -62,6 +66,9 @@ func write(w http.ResponseWriter, data any, err error) {
 	}
 	if data == nil {
 		data = map[string]bool{"ok": true}
+	}
+	if writeLargeState(ctx, w, data) {
+		return
 	}
 	_ = json.NewEncoder(w).Encode(data)
 }
@@ -237,7 +244,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			v, e := s.adminAPI(r, p, endpoint)
-			write(w, v, e)
+			writeResponse(r.Context(), w, v, e)
 		})
 	}
 	policy := http.NewCrossOriginProtection()
@@ -276,7 +283,11 @@ func (s *Server) nodeAPI(r *http.Request, path string) (any, error) {
 	if e := decode(r, &report); e != nil {
 		return nil, e
 	}
-	return s.exchange(peer, report)
+	reply, err := s.exchange(peer, report)
+	if err == nil && reply.Diverged && r.Header.Get(spec.HoldHeader) != "1" {
+		return nil, problem(409, "控制器与节点版本分歧，保留本机配置和未确认用量")
+	}
+	return reply, err
 }
 func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error) {
 	id := r.PathValue("id")
@@ -286,10 +297,7 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 	}
 	switch path {
 	case "/state":
-		if p.staff != nil {
-			return s.staffState(p.staff)
-		}
-		return s.state(controller, p.scope == "admin")
+		return s.stateForHTTP(r, p, controller)
 	case "/plans":
 		var req struct {
 			Revision *int64        `json:"revision"`

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
 func (s *Server) registration(id string, revoke bool) (map[string]any, error) {
@@ -192,7 +193,14 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 	if id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > spec.MaxNodeCapabilities || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
 		return reply, problem(400, "节点上报格式错误")
 	}
-	var accountCacheTouched, diverged bool
+	if u := r.Status.Update; u != nil && (!slices.Contains(r.Status.Drivers, "updates-v1") ||
+		u.Previous != "" && (!updatecenter.ValidVersion(u.Previous) || u.Previous == r.Status.Version && !u.Busy)) {
+		return reply, problem(400, "无效的受管版本记录")
+	}
+	if !r.Status.ValidGOSTWGGrants() {
+		return reply, problem(400, "GOST WireGuard 授权摘要无效")
+	}
+	var accountCacheTouched, diverged, fresh bool
 	e := s.db.Update(func(tx *sql.Tx) error {
 		if e := authorized(tx, peer); e != nil {
 			return e
@@ -212,7 +220,7 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		st.Diverged = r.Applied > a.Generation || (r.Applied == a.Generation && r.Operation != a.Operation)
 		diverged = st.Diverged
 		if st.Diverged {
-			st.Error = "控制器版本落后于本机，暂停覆盖，请核对备份与节点"
+			st.Error = "控制器与节点版本分歧，暂停下发和用量确认，请核对控制器备份与节点"
 		}
 		b, err := json.Marshal(st)
 		if err != nil {
@@ -221,7 +229,13 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		if _, err = tx.Exec("UPDATE nodes SET status=?, token='', expires=0 WHERE id=?", b, id); err != nil {
 			return err
 		}
-		var fresh bool
+		if st.Diverged {
+			// An older or unrelated snapshot cannot consume the node's only
+			// durable copy of its usage, maintenance and plugin receipts.
+			// Keep liveness visible while protecting the original outbox.
+			reply.Diverged = true
+			return nil
+		}
 		if r.Batch != nil {
 			if fresh, err = recordUsageBatch(tx, id, *r.Batch); err != nil {
 				return err
@@ -237,12 +251,22 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		if err != nil {
 			return err
 		}
-		if !st.Diverged && d.Job.ID != "" && d.Job.Nodes[d.Job.Completed] == id && a.Generation > 0 {
+		if d.Job.ID != "" && d.Job.Nodes[d.Job.Completed] == id && a.Generation > 0 {
+			reason, err := targetRestoreConflict(tx, d)
+			if err == nil && reason == "" {
+				reason, err = gostWGConflict(tx, d, id)
+			}
+			if err != nil {
+				return err
+			}
 			switch {
-			case d.expired(time.Now()):
+			case reason != "" || d.expired(time.Now()):
 				// A delayed acknowledgement must never settle an expired purchase.
 				// Compensate even when the Node applied before losing connectivity.
-				d.rollback(deadlineReason)
+				if reason == "" {
+					reason = deadlineReason
+				}
+				d.rollback(reason)
 				if err = d.advance(tx); err != nil {
 					return err
 				}
@@ -267,13 +291,22 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 			}
 		}
 		if a.Generation > r.Applied {
-			reply.Target = &a
+			ok, err := canReplayGOSTWG(tx, id, a, d)
+			if err != nil {
+				return err
+			}
+			if ok {
+				reply.Target = &a
+			}
 		}
-		reply.Features = []string{"limits-v1", "maint-v1", spec.PluginFeature, spec.NICLimitFeature}
+		reply.Features = []string{"limits-v1", "maint-v1", spec.UpdateStateFeature, spec.PluginFeature, spec.NICLimitFeature, spec.PluginBBRFeature}
+		if slices.Contains(st.Drivers, spec.GOSTWireGuardFeature) {
+			reply.Features = append(reply.Features, spec.GOSTWireGuardFeature)
+		}
 		if s.appEnabled("observe") {
 			reply.Features = append(reply.Features, "observe-v1")
 		}
-		if slices.Contains(st.Drivers, "dispatch-v1") && !st.Diverged {
+		if slices.Contains(st.Drivers, "dispatch-v1") {
 			reply.Features = append(reply.Features, "dispatch-v1")
 			// A Node may still be running the previous dynamic program until it
 			// has acknowledged a replacement. An unsuccessful static replacement
@@ -294,7 +327,7 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 				return err
 			}
 		}
-		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil && !st.Diverged
+		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil
 		reply.Plugin, err = pluginExchange(tx, id, r.Plugin, eligible)
 		if err != nil {
 			return err
@@ -302,6 +335,12 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		accountCacheTouched = true
 		return s.accountLimitExchange(tx, r, &reply, st.Diverged, now, d, fresh)
 	})
+	if e == nil && fresh && r.Batch != nil {
+		s.dashboard.changed(r.Batch.Usage)
+	}
+	if e == nil && !diverged {
+		s.externalServiceExchange(r, &reply)
+	}
 	if e == nil && !diverged && s.appEnabled("sources") {
 		s.sourceExchange(r, &reply)
 	}

@@ -39,7 +39,23 @@ func key() (*ecdsa.PrivateKey, string, error) {
 	return k, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw})), e
 }
 
-func (p Pair) TLS() (tls.Certificate, error) { return tls.X509KeyPair([]byte(p.Cert), []byte(p.Key)) }
+// withLeaf handles both the current X509KeyPair default and processes running
+// with the compatibility setting GODEBUG=x509keypairleaf=0.
+func withLeaf(c tls.Certificate, err error) (tls.Certificate, error) {
+	if err == nil && c.Leaf == nil {
+		c.Leaf, err = x509.ParseCertificate(c.Certificate[0])
+	}
+	return c, err
+}
+
+func (p Pair) TLS() (tls.Certificate, error) {
+	return withLeaf(tls.X509KeyPair([]byte(p.Cert), []byte(p.Key)))
+}
+
+func LoadTLS(certFile, keyFile string) (tls.Certificate, error) {
+	return withLeaf(tls.LoadX509KeyPair(certFile, keyFile))
+}
+
 func (p Pair) Root() (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM([]byte(p.Cert)) {
@@ -48,7 +64,16 @@ func (p Pair) Root() (*x509.CertPool, error) {
 	return pool, nil
 }
 
-func issue(name string, ca *Pair, csrKey any, client bool, hosts ...string) (Pair, error) {
+type certificateUse uint8
+
+const (
+	authority certificateUse = iota
+	nodeClient
+	relayServer
+	panelServer
+)
+
+func issue(name string, ca *Pair, csrKey any, use certificateUse, hosts ...string) (Pair, error) {
 	now := time.Now()
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
@@ -77,11 +102,14 @@ func issue(name string, ca *Pair, csrKey any, client bool, hosts ...string) (Pai
 		}
 		parent = root.Leaf
 		signer = root.PrivateKey
-		if client {
+		if use == nodeClient {
 			template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		} else {
 			template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 			template.NotAfter = now.AddDate(5, 0, 0)
+			if use == panelServer {
+				template.NotAfter = panelExpiry(template.NotBefore, parent.NotAfter)
+			}
 			for _, v := range hosts {
 				if ip := net.ParseIP(v); ip != nil {
 					template.IPAddresses = append(template.IPAddresses, ip)
@@ -98,9 +126,9 @@ func issue(name string, ca *Pair, csrKey any, client bool, hosts ...string) (Pai
 	return Pair{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw})), priv}, nil
 }
 
-func Authority(name string) (Pair, error) { return issue(name, nil, nil, false) }
+func Authority(name string) (Pair, error) { return issue(name, nil, nil, authority) }
 func (ca Pair) Server(name string, hosts ...string) (Pair, error) {
-	return issue(name, &ca, nil, false, hosts...)
+	return issue(name, &ca, nil, relayServer, hosts...)
 }
 func CSR(id string, priv string) ([]byte, string, error) {
 	var k *ecdsa.PrivateKey
@@ -137,7 +165,7 @@ func (ca Pair) Client(id string, csr []byte) (string, error) {
 	if !ok || pk.Curve != elliptic.P256() {
 		return "", errors.New("节点公钥格式错误")
 	}
-	pair, err := issue(id, &ca, pk, true)
+	pair, err := issue(id, &ca, pk, nodeClient)
 	return pair.Cert, err
 }
 

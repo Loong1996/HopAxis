@@ -3,6 +3,7 @@ import {
 } from './ui.js'
 import { ui, catalog, request, node, nodeStatus, isoDay, usageSum, strategyNames } from './state.js'
 import { open } from './sheet.js'
+import { catalogRows } from './route-pages.js'
 import { preview, edit } from './changes.js'
 import { editPath } from './editor.js'
 import {
@@ -75,7 +76,7 @@ function view() {
     <section class="surface block group-list">
       <div class="between">${tabs('group-kind',counts,kind,'分组类型')}<small>${hint}</small></div>
       ${!groups().length?empty('layers','暂无'+kinds[kind],nodes.length?hint:'请先接入节点。',add):
-        html`${groups().map(g=>{
+        html`${catalogRows(kind,groups(),g=>{
           const {templates,services}=references(g.id)
           const count=g.nodes.filter(id=>online.has(id)).length
           return html`<div class="group-line">

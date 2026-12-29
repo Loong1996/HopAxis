@@ -1,0 +1,50 @@
+/* Keep amounts aligned within the existing portal and its published themes. */
+#portal-ledger {container-type:inline-size}
+#portal-ledger .tabs {justify-self:start}
+#portal-ledger form {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:end;
+}
+#portal-ledger .field {grid-template-columns:minmax(0,1fr); gap:4px}
+#portal-ledger .field input,#portal-ledger .field select {min-height:44px; font-size:16px}
+#portal-ledger .field select {height:44px; -webkit-appearance:menulist-button}
+#portal-ledger form .actions {gap:4px; flex-wrap:nowrap}
+#portal-ledger form .btn {min-height:44px; padding-inline:10px}
+#portal-ledger>small {line-height:1.6}
+#portal-ledger [data-results] {display:grid; gap:10px; grid-template-columns:minmax(0,1fr)}
+.ledger-summary {
+  border-block:var(--line); padding-block:14px; display:flex; flex-wrap:wrap; gap:12px 16px;
+}
+.ledger-summary>div {flex:1 1 auto}
+.ledger-summary dt {font-size:13px; color:var(--hint)}
+.ledger-summary dd {font-size:clamp(18px,3.5cqw,24px); font-weight:600; line-height:1.4}
+.ledger-summary>div:last-child dd {color:var(--accent-ink)}
+#portal-ledger [data-matches] {scroll-margin-block-start:15px}
+#portal-ledger [data-pages] {display:flex; gap:6px; justify-content:space-between; align-items:center}
+#portal-ledger article {
+  display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap;
+  gap:6px 14px; padding-block:13px; border-bottom:var(--line);
+}
+#portal-ledger article>div {min-width:0; max-width:100%}
+#portal-ledger article>div:first-child {flex:1 1 160px}
+#portal-ledger article bdi {margin-inline-start:6px; white-space:pre-wrap}
+#portal-ledger article :is(small,code) {display:block; margin-top:3px}
+#portal-ledger .ledger-amount {text-align:end; margin-inline-start:auto}
+#portal-ledger .ledger-amount strong {display:block; font-size:17px}
+@container (max-width:565px) {
+  #portal-ledger form {grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+  #portal-ledger form [data-state] {grid-column:1/-1}
+  #portal-ledger form .actions {grid-column:1/-1}
+  #portal-ledger form .primary {flex:1}
+  #portal-ledger .field input {padding-inline:7px}
+}
+@container (max-width:330px) {
+  #portal-ledger form [type=date] {font-size:14px; padding-inline:4px}
+  #portal-ledger [data-pages] .btn {padding-inline:5px}
+  #portal-ledger [data-pages] .icon {display:none}
+  #portal-ledger .tabs {border-radius:13px}
+  #portal-ledger .tabs button {flex:1; white-space:normal}
+}
+@container (max-width:292px) {
+  #portal-ledger form .field:has([type=date]) {grid-column:1/-1}
+  #portal-ledger form [type=date] {font-size:16px}
+}

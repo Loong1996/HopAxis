@@ -42,6 +42,8 @@ def exercise(engine):
         page.set_default_timeout(4000)
         loc = page.locator
         page.goto(ORIGIN + "/")
+        # The authenticated application now loads after the first state response.
+        expect(loc(".console main")).to_be_visible()
         page.evaluate("async () => (await import('/assets/changes.js')).edit('nodes','n')")
         loc("summary").filter(has_text="动态限速与连接限制").click()
         dynamic = loc("[name=limit_dynamic]")

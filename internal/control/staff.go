@@ -103,8 +103,14 @@ func (s *Server) checkStaff(p principal, pattern string) error {
 	return problem(403, "当前管理员没有此项权限")
 }
 
+type staffStateResponse = struct {
+	spec.State
+	Staff    *staffProfile  `json:"staff"`
+	Operator *staffOverview `json:"operator,omitempty"`
+}
+
 func (s *Server) staffState(u *staffProfile) (any, error) {
-	full, err := s.state("", false)
+	full, err := s.projectState("", false, stateRead{skipUsage: !u.has("usage.read")})
 	if err != nil {
 		return nil, err
 	}
@@ -149,11 +155,7 @@ func (s *Server) staffState(u *staffProfile) (any, error) {
 			return nil, err
 		}
 	}
-	return struct {
-		spec.State
-		Staff    *staffProfile  `json:"staff"`
-		Operator *staffOverview `json:"operator,omitempty"`
-	}{out, u, operator}, nil
+	return staffStateResponse{out, u, operator}, nil
 }
 
 // Use a disjoint namespace in the existing in-memory session store. The digest

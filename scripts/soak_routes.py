@@ -39,7 +39,7 @@ class Echo(socketserver.BaseRequestHandler):
             data, sock = self.request
             sock.sendto(data, self.client_address)
         else:
-            self.request.settimeout(3)
+            self.request.settimeout(90 if isinstance(self.server, socketserver.ThreadingTCPServer) else 3)
             while data := self.request.recv(4096):
                 self.request.sendall(data)
 
@@ -65,6 +65,7 @@ def ports():
 class Lab:
     def __init__(self, binary, tmp):
         self.binary, self.tmp = binary, tmp
+        self.durable = None
         self.children = {}
         self.ports = ports()
         self.origin = "https://" + self.address("controller")
@@ -75,7 +76,7 @@ class Lab:
     def address(self, name):
         return f"{HOST}:{self.ports[name]}"
 
-    def start(self, name):
+    def start(self, name, binary=None):
         if name == "controller":
             cmd = ["controller", "--profile", "full", "--listen", self.address(name)]
         else:
@@ -84,7 +85,7 @@ class Lab:
             if token.exists():
                 cmd.extend(["--token-file", token])
         self.children[name] = subprocess.Popen(
-            [self.binary, *cmd, "--data", self.tmp / name], cwd=self.tmp, env=self.env,
+            [binary or self.binary, *cmd, "--data", self.tmp / name], cwd=self.tmp, env=self.env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 
@@ -171,6 +172,8 @@ class Lab:
             backup = [self.address("backup"), self.address("exit")]
             if len(routes) != 2 or paths != {"a": [primary], "b": [primary, backup]}:
                 raise RuntimeError(f"预览路径与预期不符 {paths}")
+            if self.durable:
+                self.durable.validate(plan["plan"])
         job = self.api("plans/" + plan["id"] + "/apply", {})["job"]
 
         def finished():
@@ -203,7 +206,10 @@ class Lab:
                               "allow": [HOST], "paths": [path]})
             services.append({"id": name, "template_id": name, "port": self.ports[name],
                              "target": self.address("echo")})
-        self.apply(dict(catalog, templates=templates, services=services))
+        catalog.update(templates=templates, services=services)
+        if self.durable:
+            self.durable.configure(catalog)
+        self.apply(catalog)
 
 
 def probe(port, udp, timeout):
@@ -230,6 +236,8 @@ def probe(port, udp, timeout):
 
 
 class Soak:
+    payload = PAYLOAD
+
     def __init__(self, lab, args, pool):
         self.lab, self.args, self.pool = lab, args, pool
         self.stats = {n + "/" + proto: dict(ok=0, failed=0, blocked=0, bypass=0, fallback_ok=0,
@@ -237,7 +245,7 @@ class Soak:
                       for n in ENTRIES for proto in ("tcp", "udp")}
         self.rounds = []
 
-    def phase(self, label, blocked=(), until=0, recovering=False):
+    def phase(self, label, blocked=(), until=0, recovering=False, steady=False):
         # Keep one UDP session per entry for steady traffic. Reopen on every
         # transition so an old tunnel cannot masquerade as a new fallback.
         lab = self.lab
@@ -271,6 +279,8 @@ class Soak:
                             row["fallback_ok"] += 1
                         row["total_ms"] += elapsed
                         row["max_ms"] = max(row["max_ms"], elapsed)
+                if steady and lab.durable:
+                    lab.durable.observe(self, len(errors), monotonic() >= until)
                 if errors and (not recovering or monotonic() >= deadline):
                     raise RuntimeError(label + " " + ", ".join(errors))
                 if not errors and monotonic() >= until:
@@ -301,7 +311,7 @@ class Soak:
             before = {n["id"]: n["last_seen"] for n in lab.api("state")["nodes"]}
             lab.wait(lambda: lab.online(before), "节点回连超时", args.recovery_timeout)
             reconnect = monotonic() - start
-            self.phase("恢复后", until=self.started + args.seconds * cycle / args.cycles)
+            self.phase("恢复后", until=self.started + args.seconds * cycle / args.cycles, steady=True)
             self.rounds.append(dict(cycle=cycle, primary_s=round(primary, 3),
                                     reconnect_s=round(reconnect, 3)))
             print(f"第 {cycle}/{args.cycles} 轮通过，主 IX 恢复 {primary:.3f}s，"
@@ -317,7 +327,10 @@ class Soak:
             total = row.pop("total_ms")
             row["mean_ms"] = round(total / ok, 3) if ok else None
             row["max_ms"] = round(row["max_ms"], 3) if ok else None
-        settings = {key: value for key, value in vars(self.args).items() if key != "binary"}
+        settings = {key: value for key, value in vars(self.args).items()
+                    if key not in ("binary", "rollback")}
+        if not self.lab.durable:
+            settings.pop("durable")
         return dict(passed=not error, error=error, elapsed_s=round(duration, 3), settings=settings,
                     rounds=self.rounds, stats=self.stats)
 
@@ -331,7 +344,11 @@ def main():
     parser.add_argument("--outage", type=float, default=1, help="主 IX 单独断开至少多少秒")
     parser.add_argument("--timeout", type=float, default=0.5, help="回显超时秒数")
     parser.add_argument("--recovery-timeout", type=float, default=45, help="恢复等待秒数")
+    parser.add_argument("--durable", action="store_true", help="开启计量、限速、资源采样和线路重启回归")
+    parser.add_argument("--rollback", type=Path, help="启用耐久检查，并在结束后用本机 v2.1.0 程序演练回滚")
     args = parser.parse_args()
+    if args.rollback:
+        args.durable = True
     if args.cycles < 1 or not all(math.isfinite(v) and v > 0 for v in (
         args.seconds, args.interval, args.outage, args.timeout, args.recovery_timeout
     )):
@@ -339,7 +356,11 @@ def main():
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hopaxis-soak-")))
         lab = Lab(args.binary.resolve(), tmp)
-        for server in (socketserver.TCPServer, socketserver.UDPServer):
+        if args.durable:
+            from test_durable_next import Durability
+            lab.durable = Durability(lab, args.rollback)
+        tcp = socketserver.ThreadingTCPServer if lab.durable else socketserver.TCPServer
+        for server in (tcp, socketserver.UDPServer):
             srv = stack.enter_context(server((HOST, lab.ports["echo"]), Echo))
             threading.Thread(target=srv.serve_forever, args=(0.1,), daemon=True).start()
             stack.callback(srv.shutdown)
@@ -352,6 +373,14 @@ def main():
         except Exception as exc:
             error = str(exc) or type(exc).__name__
         report = soak.report(error)
+        if lab.durable:
+            report["durable"] = lab.durable.results
+            if not error:
+                try:
+                    lab.durable.finish(soak)
+                except Exception as exc:
+                    error = str(exc) or type(exc).__name__
+                    report.update(passed=False, error=error)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return int(bool(error))
 

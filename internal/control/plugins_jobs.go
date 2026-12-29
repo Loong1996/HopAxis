@@ -13,14 +13,16 @@ import (
 )
 
 type pluginAction struct {
-	ID           string              `json:"id"`
-	SHA256       string              `json:"sha256"`
-	Node         string              `json:"node"`
-	Action       string              `json:"action"`
-	Target       *spec.BBRParameters `json:"target,omitempty"`
-	Confirmation string              `json:"confirmation,omitempty"`
-	ConfirmNode  string              `json:"confirm_node,omitempty"`
-	session      string
+	Source         string              `json:"source,omitempty"`
+	ID             string              `json:"id"`
+	SHA256         string              `json:"sha256"`
+	Node           string              `json:"node"`
+	Action         string              `json:"action"`
+	Target         *spec.BBRParameters `json:"target,omitempty"`
+	Confirmation   string              `json:"confirmation,omitempty"`
+	ConfirmNode    string              `json:"confirm_node,omitempty"`
+	ConfirmPersist bool                `json:"confirm_persist,omitempty"`
+	session        string
 }
 
 type pluginPlan struct {
@@ -42,8 +44,12 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 		if e != nil {
 			return e
 		}
-		if !item.Enabled || item.SHA256 != req.SHA256 || !slices.Contains(item.Actions, req.Action) {
+		if !item.Enabled || item.SHA256 != req.SHA256 || !slices.Contains(item.Actions, req.Action) ||
+			(req.Source != "" || item.extended()) && req.Source != item.Source {
 			return problem(409, "请检查插件版本、启用状态和已授权动作")
+		}
+		if e = s.checkPluginRuntime(tx, item); e != nil {
+			return e
 		}
 		n, e := status(tx, req.Node)
 		if e != nil {
@@ -57,6 +63,11 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 			return e
 		}
 		c = spec.PluginCommand{ID: identity.Random(), Node: req.Node, Action: req.Action, Target: req.Target, Expires: now.Add(5 * time.Minute).Truncate(time.Second)}
+		builtin := item.ID == plugins.BuiltinID && bbrWriteManifest(item.SHA256)
+		c.BBRProbe = builtin && item.SHA256 == plugins.Builtin().SHA256 && slices.Contains(n.Drivers, spec.PluginBBRFeature)
+		if req.Target != nil && plugins.ExtendedBBR(*req.Target) && !c.BBRProbe {
+			return problem(409, "扩展参数仅适用于新版内置 BBR 插件和支持该功能的节点，请先升级")
+		}
 		if plugins.IsWrite(req.Action) {
 			if !slices.Contains(n.Drivers, spec.PluginBBRWrite) {
 				return problem(409, "节点未在本机授权 BBR 参数写入或没有权限")
@@ -66,8 +77,11 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 			}
 			c.Expires = now.Add(time.Minute).Truncate(time.Second)
 		}
-		if item.ID == plugins.BuiltinID && item.SHA256 == plugins.Builtin().SHA256 {
+		if builtin {
 			c.IncludeBackup = true
+			if plugins.IsWrite(c.Action) && !plugins.ValidApproval(c) {
+				return problem(409, "BBR 授权或节点能力已变化，请重新检查")
+			}
 			if e = beginBBRCheck(tx, c); e != nil {
 				return e
 			}
@@ -134,6 +148,10 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 		plugins.IsWrite(c.Action) && (!plugins.ValidApproval(c) || c.Approval.Digest != digest || plugin != plugins.BuiltinID):
 		state = "cancelled"
 	case r != nil && r.ID == c.ID:
+		if c.BBRProbe && r.BBR == nil && r.Error == "" {
+			// A downgraded node may silently ignore options in a pending plan.
+			r = &spec.PluginReceipt{ID: c.ID, Error: "节点未核验扩展参数，请升级节点并重新检查"}
+		}
 		if err = plugins.CheckReceipt(c, *r); err != nil {
 			return nil, problem(400, err.Error())
 		}
@@ -161,12 +179,13 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 			}
 		}
 	default:
-		if ready && plugins.IsWrite(c.Action) {
+		if ready && (plugins.IsWrite(c.Action) || c.BBRProbe) {
 			st, err := status(tx, id)
 			if err != nil {
 				return nil, err
 			}
-			ready = slices.Contains(st.Drivers, spec.PluginBBRWrite)
+			ready = (!plugins.IsWrite(c.Action) || slices.Contains(st.Drivers, spec.PluginBBRWrite)) &&
+				(!c.BBRProbe || slices.Contains(st.Drivers, spec.PluginBBRFeature))
 		}
 		if ready {
 			reply.Command = &c

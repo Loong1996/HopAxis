@@ -6,9 +6,11 @@
 
 > **HopAxis v2.1.0 已发布。** [发布说明与升级提示](docs/releases/v2.1.0.md) · [功能清单与验证范围](docs/capabilities.md)。从 v2.0.0 升级前请备份控制器数据，保留节点身份并分批升级。
 
+当前源码在 v2.1.0 之上增加了[更新中心](docs/update-center.md)、[接入和换机向导](docs/onboarding.md)与[客户门户](docs/portal.md)。可在本机[演练升级与回滚](docs/update-center.md#在本地试用升级与回滚)。首次从旧版本迁移前请阅读[新旧版本与备份兼容性](docs/compatibility.md)。下方的 v2.1.0 发行链接指向已发布版本，新功能请使用对应源码或后续正式包。
+
 **只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。旧数据库保留已有功能。内置功能随程序升级，外部插件可独立安装、更新和停用。
 
-[本轮交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
+[当前源码验收](docs/next-validation.md) · [v2.1.0 交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
 
 ![转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
 
@@ -20,13 +22,15 @@
 
 | 任务 | 使用说明 |
 | --- | --- |
-| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
+| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
 | 控制带宽与用量 | [固定限速](docs/shaping.md) · [动态限速、配额与有效期](docs/limits.md) · [nftables](docs/nat-meter.md) · [iptables](docs/iptables-meter.md) · [调度额度](docs/dispatch-quota.md) · [传输选项](docs/transports.md) · [WireGuard](docs/wireguard.md) · [FXP](docs/fxp.md) · [外部服务](docs/managed-transport.md) |
+| 安装、更新和恢复 | [首次接入和换机](docs/onboarding.md) · [控制器及节点升级与回滚](docs/update-center.md) · [节点镜像和签名](docs/node-mirrors.md) · [原生 Node 中断恢复](docs/node-update-recovery.md) · [版本兼容性](docs/compatibility.md) |
 | 发现异常与维护 | [测速诊断](docs/observe.md) · [状态看板](docs/status.md) · [通知与日报](docs/notifications.md) · [Telegram](docs/telegram.md) · [Discord](docs/discord.md) · [SSH 运维](docs/manage.md) · [批量接入、管理代理、升级和动态 DNS](docs/automation.md) |
-| 登录、订阅与支付 | [管理员权限](docs/staff.md) · [两步验证](docs/admin-factor.md) · [用户登录与绑定](docs/federation.md) · [套餐与经营概览](docs/commerce.md) · [工单](docs/tickets.md) · [收银台](docs/payments.md) |
+| 登录、订阅与支付 | [用户中心](docs/portal.md) · [全历史与脱敏导出](docs/portal-ledger.md) · [套餐与按量库存](docs/inventory.md) · [管理员权限](docs/staff.md) · [两步验证](docs/admin-factor.md) · [用户登录与绑定](docs/federation.md) · [余额与库存核对](docs/commerce-final.md) · [套餐与经营概览](docs/commerce.md) · [工单](docs/tickets.md) · [收银台](docs/payments.md) |
 | 客户自助与结算 | [自助转发](docs/selfservice.md) · [续费、加量与签到](docs/renewals.md) · [按量账单](docs/metered.md) · [站内通知](docs/customer-notices.md) |
-| 性能验证 | [千节点万线路](docs/scale.md) · [大目录界面](docs/large-lists.md) · [转发吞吐](docs/bench-forward.md) |
-| 数据与扩展 | [主库与加密快照](docs/databases.md) · [在线交接](docs/handoff.md) · [运维助手与 MCP](docs/assistant.md) · [插件商店](docs/plugins.md) · [主题市场](docs/themes.md) · [来源分析](docs/source-stats.md) · [公告](docs/bulletins.md) |
+| 权限和验收 | [权限矩阵](docs/permissions.md) · [部署检查](docs/security-checklist.md) · [客户全流程](docs/portal-acceptance.md) |
+| 性能验证 | [空闲占用](docs/idle-resources.md) · [登录资源](docs/console-start.md) · [资源与回收](docs/resource-budget.md) · [故障演练](docs/soak-next.md) · [千节点万线路](docs/scale.md) · [大目录界面](docs/large-lists.md) · [转发吞吐](docs/bench-forward.md) |
+| 数据与扩展 | [主库与加密快照](docs/databases.md) · [在线交接](docs/handoff.md) · [运维助手与 MCP](docs/assistant.md) · [插件商店](docs/plugins.md) · [BBR](docs/bbr.md) · [独立模块市场](docs/market.md) · [主题市场](docs/themes.md) · [来源分析](docs/source-stats.md) · [公告](docs/bulletins.md) |
 | 界面与设备 | [界面语言及外观](docs/languages.md) · [Android 和 iOS](docs/mobile.md) · [OpenWrt 与 LuCI](docs/openwrt.md) |
 
 ## 部署结构
@@ -80,7 +84,7 @@ docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 
 从管理电脑用 SSH 转发 `127.0.0.1:9810`，访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
 
-1. 打开「节点管理」（手机上选择「资源 → 节点」），保存节点和业务地址，签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
+1. 打开「节点管理」（手机上选择「资源 → 节点」），保存节点和业务地址。可分别设置 IPv4 和 IPv6 主地址，再从接入向导签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
 2. 在「转发线路」新建直连，或先在「线路模板」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。
 3. 核对监听端口、复用关系和变更范围，再确认应用。在「变更作业」查看回执。监听成功后还应从允许的来源验证业务。停用或删除时保留其他线路仍在使用的中转。
 

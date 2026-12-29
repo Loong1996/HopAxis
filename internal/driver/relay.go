@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/go-gost/relay"
 )
 
@@ -21,26 +23,31 @@ import (
 // serial, or local socket commands are accepted.
 func (c *config) prepareTunnel() error {
 	t := c.Tunnel
-	if len(t.Username) < 1 || len(t.Username) > 255 || len(t.Password) < 16 || len(t.Password) > 255 {
-		return errors.New("missing or invalid tunnel credentials")
-	}
 	if t.Protocol != "both" && t.Protocol != "tcp" && t.Protocol != "udp" {
 		return errors.New("invalid tunnel payload protocol")
 	}
-	c.tls = &tls.Config{MinVersion: tls.VersionTLS13}
-	switch t.Carrier {
-	case "", "tls", "wss":
-	case "mux-tls", "mux-wss":
-		if t.Carrier == "mux-tls" {
+	if t.WireGuardCarrier() {
+		if c.wire == nil || c.WireGuard == "" || c.RelayHop || len(c.RelayChain) != 0 || len(c.RelayPaths) != 0 ||
+			t.RelayID == "" || t.HasCredentials() || c.exit() && (t.RelayID != c.ID || len(c.hosts) != 1 || len(t.Targets) > 11) {
+			return errors.New("GOST TCP requires a dedicated WireGuard peer and no Relay credentials")
+		}
+	} else {
+		if len(t.Username) < 1 || len(t.Username) > 255 || len(t.Password) < 16 || len(t.Password) > 255 {
+			return errors.New("missing or invalid tunnel credentials")
+		}
+		c.tls = &tls.Config{MinVersion: tls.VersionTLS13}
+		switch t.Carrier {
+		case "", "tls", "wss", "mux-wss":
+		case "mux-tls":
 			c.tls.NextProtos = []string{relayMuxALPN}
+		default:
+			return errors.New("unknown GOST relay carrier")
 		}
-		if !c.exit() {
-			// Each prepared exit, prefix hop and alternate path has its own
-			// immutable identity. Never reuse an inherited exit session.
-			c.mux = &relayMux{}
-		}
-	default:
-		return errors.New("unknown GOST relay carrier")
+	}
+	if c.multiplexed() && !c.exit() {
+		// Each prepared exit, prefix hop and alternate path has its own
+		// immutable identity. Never reuse an inherited exit session.
+		c.mux = &relayMux{}
 	}
 	if c.exit() {
 		if c.Target != "" || c.Protocol != "tcp" || len(t.Targets) == 0 {
@@ -53,6 +60,9 @@ func (c *config) prepareTunnel() error {
 				return err
 			}
 			c.targets[key] = true
+		}
+		if t.WireGuardCarrier() {
+			return nil
 		}
 		cert, err := tls.X509KeyPair([]byte(t.Cert), []byte(t.Key))
 		if err != nil {
@@ -68,7 +78,7 @@ func (c *config) prepareTunnel() error {
 		c.tls.Certificates = []tls.Certificate{cert}
 		return nil
 	}
-	if t.Protocol != c.Protocol || t.ServerName == "" || t.Key != "" || t.Cert != "" {
+	if t.Protocol != c.Protocol || (!t.WireGuardCarrier() && t.ServerName == "") || t.Key != "" || t.Cert != "" {
 		return errors.New("invalid tunnel client settings")
 	}
 	// The business destination is dialed only at the exit. It can have
@@ -91,6 +101,9 @@ func (c *config) prepareTunnel() error {
 			return err
 		}
 		t.Endpoint = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	if t.WireGuardCarrier() {
+		return nil
 	}
 	c.tls.ServerName = t.ServerName
 	c.tls.RootCAs = x509.NewCertPool()
@@ -119,6 +132,9 @@ func (c *config) relayStream(ctx context.Context, d *net.Dialer, depth int) (net
 	next := c
 	if depth < len(c.relayChain) {
 		next = c.relayChain[depth]
+	}
+	if next.Tunnel.WireGuardCarrier() && (depth != 0 || c.wire == nil || !c.wire.CanDialGOST(next.Tunnel.Endpoint)) {
+		return nil, errors.New("GOST TCP requires an authorized WireGuard direct dial")
 	}
 	connect := func() (net.Conn, error) {
 		var raw net.Conn
@@ -152,6 +168,14 @@ type relayRejection struct {
 
 func (e *relayRejection) Error() string { return fmt.Sprintf("GOST relay status %d", e.status) }
 
+// WireGuard authenticates the peer. This public identifier pins every
+// CONNECT to its listener even when a port is reused by a later revision.
+func (c *config) privateRelayID() relay.TunnelID {
+	t := c.Tunnel
+	id := sha256.Sum256([]byte(spec.GOSTWireGuardFeature + "\x00" + t.Carrier + "\x00" + t.Protocol + "\x00" + t.RelayID))
+	return relay.NewPrivateTunnelID(id[:16])
+}
+
 func (c *config) openRelay(ctx context.Context, conn net.Conn, network, target string) (net.Conn, error) {
 	t := c.Tunnel
 	ok := false
@@ -167,12 +191,13 @@ func (c *config) openRelay(ctx context.Context, conn net.Conn, network, target s
 	if err := addr.ParseFrom(target); err != nil {
 		return nil, err
 	}
-	req := relay.Request{
-		Version: relay.Version1, Cmd: relay.CmdConnect,
-		Features: []relay.Feature{
-			&relay.UserAuthFeature{Username: t.Username, Password: t.Password}, addr,
-		},
+	var identity relay.Feature
+	if t.WireGuardCarrier() {
+		identity = &relay.TunnelFeature{ID: c.privateRelayID()}
+	} else {
+		identity = &relay.UserAuthFeature{Username: t.Username, Password: t.Password}
 	}
+	req := relay.Request{Version: relay.Version1, Cmd: relay.CmdConnect, Features: []relay.Feature{identity, addr}}
 	if network == "udp" {
 		req.Cmd |= relay.FUDP
 		req.Features = append(req.Features, &relay.NetworkFeature{Network: relay.NetworkUDP})
@@ -200,12 +225,18 @@ func (c *config) authorize(req *relay.Request) (string, string, byte) {
 		return "", "", relay.StatusForbidden
 	}
 	var auth *relay.UserAuthFeature
+	var tunnel *relay.TunnelFeature
 	var addr *relay.AddrFeature
 	var network *relay.NetworkFeature
 	for _, f := range req.Features {
 		switch arg := f.(type) {
+		case *relay.TunnelFeature:
+			if tunnel != nil || !c.Tunnel.WireGuardCarrier() {
+				return "", "", relay.StatusBadRequest
+			}
+			tunnel = arg
 		case *relay.UserAuthFeature:
-			if auth != nil {
+			if auth != nil || c.Tunnel.WireGuardCarrier() {
 				return "", "", relay.StatusBadRequest
 			}
 			auth = arg
@@ -224,7 +255,11 @@ func (c *config) authorize(req *relay.Request) (string, string, byte) {
 		}
 	}
 	t := c.Tunnel
-	if auth == nil || subtle.ConstantTimeCompare([]byte(auth.Username), []byte(t.Username))&
+	if t.WireGuardCarrier() {
+		if c.wire == nil || tunnel == nil || tunnel.ID != c.privateRelayID() {
+			return "", "", relay.StatusUnauthorized
+		}
+	} else if auth == nil || subtle.ConstantTimeCompare([]byte(auth.Username), []byte(t.Username))&
 		subtle.ConstantTimeCompare([]byte(auth.Password), []byte(t.Password)) != 1 {
 		return "", "", relay.StatusUnauthorized
 	}
@@ -254,8 +289,8 @@ func (c *config) authorize(req *relay.Request) (string, string, byte) {
 	return proto, key, relay.StatusOK
 }
 
-// Count encrypted transport bytes at the exit, including TLS and Relay
-// overhead. Entry meters count only the user-facing payload.
+// Count transport bytes at the exit, including Relay and any TLS overhead.
+// WireGuard's outer packets are outside the userspace TCP stream.
 type wireMeter struct {
 	net.Conn
 	f flow
@@ -270,6 +305,13 @@ func (m wireMeter) Write(b []byte) (int, error) {
 	n, err := m.Conn.Write(b)
 	m.f.down.add(n)
 	return n, err
+}
+
+func (m wireMeter) CloseWrite() error {
+	if half, ok := m.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
 }
 
 func (w *worker) serveRelay(raw net.Conn) {
@@ -323,7 +365,7 @@ func (w *worker) serveRequest(client net.Conn, f flow) {
 }
 
 // GOST Relay carries UDP datagrams as a big-endian length and a payload
-// over the authenticated TLS stream. One stream maps to one destination.
+// over the authenticated stream. One stream maps to one destination.
 type framedUDP struct{ net.Conn }
 
 func (c *framedUDP) Read(b []byte) (int, error) {

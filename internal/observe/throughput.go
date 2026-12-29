@@ -17,11 +17,7 @@ import (
 	"golang.org/x/time/rate"
 )
 
-const (
-	tcpVolume  = 8 << 20
-	udpPackets = 1000
-	packetSize = 1200
-)
+const packetSize = spec.SpeedPacketSize
 
 func address(c spec.ProbeCommand, l spec.Listener) string {
 	host := l.Bind
@@ -109,7 +105,7 @@ func tcpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, rea
 	}
 	return conn, nil
 }
-func testTCP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func()) (*spec.Throughput, error) {
+func testTCP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), meter *speedMeter) (*spec.Throughput, error) {
 	conn, e := tcpHandshake(ctx, c, l, ready, nil)
 	if e != nil {
 		return nil, e
@@ -117,44 +113,26 @@ func testTCP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready fu
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	send := func() error {
-		b := make([]byte, 32<<10)
-		lim := rate.NewLimiter(12500000, len(b))
-		for sent := 0; sent < tcpVolume; sent += len(b) {
-			if e := lim.WaitN(ctx, len(b)); e != nil {
-				return e
-			}
-			if _, e := conn.Write(b); e != nil {
-				return e
-			}
-		}
-		return nil
-	}
-	recv := func() (*spec.Throughput, error) {
-		start := time.Now()
-		n, e := io.CopyN(io.Discard, conn, tcpVolume)
-		if e != nil {
-			return nil, e
-		}
-		return result(n, time.Since(start)), nil
-	}
 	if c.Receive {
-		x, e := recv()
+		x, e := meter.tcp(ctx, 'u', conn, nil)
 		if e != nil {
-			return nil, e
+			return x, e
 		}
-		return x, send()
+		meter.report('u', x)
+		_, e = meter.tcp(ctx, 'd', nil, conn)
+		return x, e
 	}
-	if e := send(); e != nil {
+	if _, e = meter.tcp(ctx, 'u', nil, conn); e != nil {
 		return nil, e
 	}
-	return recv()
+	return meter.tcp(ctx, 'd', conn, nil)
 }
 
 type datagrams struct {
-	conn net.PacketConn
-	peer net.Addr
-	key  string
+	meter *speedMeter
+	conn  net.PacketConn
+	peer  net.Addr
+	key   string
 }
 
 func (d *datagrams) write(kind byte, seq int, delta time.Duration) error {
@@ -181,16 +159,19 @@ func (d *datagrams) read() (byte, int, time.Duration, net.Addr, error) {
 		}
 		seq := int(binary.BigEndian.Uint32(b[1:5]))
 		delta := time.Duration(binary.BigEndian.Uint64(b[5:13]))
-		if seq < 0 || seq >= udpPackets || delta < 0 || delta > 10*time.Second {
+		if seq < 0 || seq >= d.meter.volume/packetSize || delta < 0 || delta > 10*time.Second {
 			continue
 		}
 		return b[0], seq, delta, addr, nil
 	}
 }
 func (d *datagrams) send(ctx context.Context, kind byte) error {
-	lim := rate.NewLimiter(1000, 3)
+	lim := d.limiter()
 	begin := time.Now()
-	for i := range udpPackets {
+	if d.meter.publish != nil {
+		lim.AllowN(begin, lim.Burst())
+	}
+	for i := range d.meter.volume / packetSize {
 		if e := lim.Wait(ctx); e != nil {
 			return e
 		}
@@ -200,62 +181,88 @@ func (d *datagrams) send(ctx context.Context, kind byte) error {
 	}
 	return nil
 }
-func (d *datagrams) recv(kind byte) (*spec.Throughput, error) { return d.transfer(kind, nil) }
-func (d *datagrams) transfer(kind byte, through *datagrams) (*spec.Throughput, error) {
-	var first, last time.Time
+func (d *datagrams) limiter() *rate.Limiter {
+	pps := float64(d.meter.perSecond) / packetSize
+	return rate.NewLimiter(rate.Limit(pps), max(3, int(pps/250)))
+}
+
+func (d *datagrams) transfer(ctx context.Context, kind byte, through *datagrams) (*spec.Throughput, error) {
+	var last time.Time
 	var prev time.Duration
 	var jitter float64
-	var seen [udpPackets]bool
+	packets := d.meter.volume / packetSize
+	seen := make([]bool, packets)
 	count := 0
+	lim := d.limiter()
+	window := d.meter.window()
+	record := func(final bool) *spec.Throughput {
+		x := window.read(count*packetSize, last, final)
+		if x != nil {
+			x.Jitter = jitter
+			// Loss is only known once the receive window has closed.
+			if final {
+				x.Loss = 100 * float64(packets-count) / float64(packets)
+			}
+		}
+		return x
+	}
 	d.conn.SetReadDeadline(time.Now().Add(4 * time.Second))
-	for count < udpPackets {
+	for count < packets {
 		k, seq, sent, _, e := d.read()
 		if e != nil {
 			var timeout net.Error
 			if count > 0 && errors.As(e, &timeout) && timeout.Timeout() {
 				break
 			}
-			return nil, e
+			return record(true), e
 		}
 		if k != kind || seen[seq] {
 			continue
 		}
 		seen[seq] = true
-		if through != nil {
-			if err := through.write(kind, seq, sent); err != nil {
-				return nil, err
-			}
-		}
 		now := time.Now()
-		if count == 0 {
-			first = now
-		} else {
+		if count > 0 {
 			diff := math.Abs(float64(now.Sub(last)-(sent-prev))) / float64(time.Millisecond)
 			jitter += (diff - jitter) / float64(count)
 		}
-		last = now
-		prev = sent
+		last, prev = now, sent
 		count++
+		d.meter.report(kind, record(false))
+		if through != nil {
+			if err := lim.Wait(ctx); err != nil {
+				return record(true), err
+			}
+			if err := through.write(kind, seq, sent); err != nil {
+				return record(true), err
+			}
+		}
 		d.conn.SetReadDeadline(now.Add(600 * time.Millisecond))
 	}
-	// Account for lost leading/trailing packets with the intended one-second window.
-	x := result(int64(count*packetSize), max(time.Second, last.Sub(first)))
-	x.Loss = 100 * float64(udpPackets-count) / udpPackets
-	x.Jitter = jitter
-	return x, nil
+	return record(true), nil
 }
-func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), beforeAck func() error) (*datagrams, error) {
+
+func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, meter *speedMeter, ready func(), beforeAck func() error) (*datagrams, error) {
 	addr := address(c, l)
 	bind := addr
 	var remote net.Addr
 	if !c.Receive {
-		peer, e := net.ResolveUDPAddr("udp", addr)
-		if e != nil {
-			return nil, e
+		// Respect cancellation and the same deadline as the transfer, even
+		// when an existing registered dial address uses a DNS name.
+		host, _, e := net.SplitHostPort(addr)
+		if e != nil || host == "" {
+			return nil, errors.New("测速下一跳地址无效")
 		}
-		remote = peer
+		ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if e != nil || len(ips) == 0 {
+			return nil, errors.New("无法解析已配置的测速下一跳")
+		}
+		peer := ips[0].Unmap()
+		if peer.Zone() != "" || (!peer.IsGlobalUnicast() && !peer.IsLoopback()) {
+			return nil, errors.New("测速下一跳必须为单播地址")
+		}
+		remote = net.UDPAddrFromAddrPort(netip.AddrPortFrom(peer, uint16(c.Port)))
 		bind = "0.0.0.0:0"
-		if peer.IP.To4() == nil {
+		if peer.Is6() {
 			bind = "[::]:0"
 		}
 	}
@@ -271,7 +278,7 @@ func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, rea
 	}()
 	stop := context.AfterFunc(ctx, func() { pc.Close() })
 	defer stop()
-	d := datagrams{conn: pc, peer: remote, key: c.Secret}
+	d := datagrams{meter: meter, conn: pc, peer: remote, key: c.Secret}
 	if c.Receive {
 		ready()
 		for {
@@ -306,8 +313,8 @@ func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, rea
 	ok = true
 	return &d, nil
 }
-func testUDP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func()) (*spec.Throughput, error) {
-	d, e := udpHandshake(ctx, c, l, ready, nil)
+func testUDP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), meter *speedMeter) (*spec.Throughput, error) {
+	d, e := udpHandshake(ctx, c, l, meter, ready, nil)
 	if e != nil {
 		return nil, e
 	}
@@ -315,14 +322,15 @@ func testUDP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready fu
 	stop := context.AfterFunc(ctx, func() { d.conn.Close() })
 	defer stop()
 	if c.Receive {
-		x, e := d.recv('u')
+		x, e := d.transfer(ctx, 'u', nil)
 		if e != nil {
-			return nil, e
+			return x, e
 		}
+		meter.report('u', x)
 		return x, d.send(ctx, 'd')
 	}
 	if e = d.send(ctx, 'u'); e != nil {
 		return nil, e
 	}
-	return d.recv('d')
+	return d.transfer(ctx, 'd', nil)
 }

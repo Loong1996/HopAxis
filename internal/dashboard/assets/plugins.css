@@ -25,3 +25,13 @@
   #plugin-center .plugin-actions .btn {flex:1 1 auto}
   #plugin-center .plugin-package h2 {max-width:100%}
 }
+
+.plugin-extensions {gap:8px; margin-bottom:16px}
+.plugin-extensions .btn,.plugin-pages .tabs button {white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+.plugin-pages .tabs {display:flex;flex-wrap:wrap;gap:4px;width:fit-content;max-width:100%}
+.plugin-guide,.plugin-collection,.sheet-body [translate=no] {overflow-wrap:anywhere}
+.plugin-guide summary {cursor:pointer;font-weight:600}
+.plugin-collection .record {border-top:var(--line);padding-block:12px}
+.plugin-collection p {margin:4px 0 0;white-space:pre-wrap}
+.plugin-collection .between {gap:8px}
+.plugin-collection h3,.plugin-collection strong {min-width:0}

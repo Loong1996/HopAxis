@@ -33,6 +33,8 @@ type Catalog struct {
 }
 
 type Node struct {
+	PrimaryIPv4   string            `json:"primary_ipv4,omitempty"`
+	PrimaryIPv6   string            `json:"primary_ipv6,omitempty"`
 	Location      *Location         `json:"location,omitempty"`
 	Limits        *NodeLimits       `json:"limits,omitempty"`
 	ReachableFrom map[string]string `json:"reachable_from,omitempty"`
@@ -63,6 +65,7 @@ type Mapping struct {
 	Sources   []string  `json:"sources"`
 }
 type Template struct {
+	FXPV3Transport  string      `json:"fxp_v3_transport,omitempty"`
 	Carrier         string      `json:"carrier,omitempty"`
 	EntryGroup      string      `json:"entry_group,omitempty"`
 	ExitGroup       string      `json:"exit_group,omitempty"`
@@ -142,10 +145,11 @@ type Route struct {
 // FXPLink binds a private external runtime to one authorized exit.
 // Key is attached only to a per-Node assignment, like Tunnel credentials.
 type FXPLink struct {
-	LinkID   string `json:"link_id"`
-	Protocol string `json:"protocol"`
-	Endpoint string `json:"endpoint,omitempty"`
-	Key      string `json:"key,omitempty"`
+	V3Transport string `json:"v3_transport,omitempty"`
+	LinkID      string `json:"link_id"`
+	Protocol    string `json:"protocol"`
+	Endpoint    string `json:"endpoint,omitempty"`
+	Key         string `json:"key,omitempty"`
 }
 
 func FXPDriver(driver string) bool {
