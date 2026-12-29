@@ -2,15 +2,15 @@
 
 用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.0.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
+[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.1.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-> **当前源码为开发版。** 下方正式版安装命令仍指向 v2.0.0。要体验本轮功能，请在独立测试目录从源码构建。先读[功能清单与验证范围](docs/capabilities.md)，其中列出了与 ForwardX 的差异和仍需实机验证的部分。
+> **HopAxis v2.1.0 已发布。** [发布说明与升级提示](docs/releases/v2.1.0.md) · [功能清单与验证范围](docs/capabilities.md)。从 v2.0.0 升级前请备份控制器数据，保留节点身份并分批升级。
 
 **只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。旧数据库保留已有功能。内置功能随程序升级，外部插件可独立安装、更新和停用。
 
-[本轮交付与限制](docs/review-wave.md) · [国内离线部署](docs/deployment-cn.md) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
+[本轮交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
 
-![开发版转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
+![转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
 
 [控制台操作说明](docs/console.md) · [轻量模式](docs/images/app-center.png) · [全部功能](docs/images/features.png) · [线路列表](docs/images/route-list.png) · [移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
 
@@ -68,7 +68,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 
 ```sh
 umask 077
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.0.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.1.0
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/load-image.sh" -o load-image.sh
 sh load-image.sh

@@ -149,7 +149,7 @@ export async function enroll(id) {
   const address = data.controller || ui.state.controller || location.origin
   const args = ' --controller ' + quote(address) + ' --fingerprint ' + quote(data.fingerprint) + ' --id ' + quote(id)
   const version = ui.state.version?.replace(/^v/,'')
-  const tag = /^\d+\.\d+\.\d+$/.test(version) ? version : '2.0.0'
+  const tag = /^\d+\.\d+\.\d+$/.test(version) ? version : '2.1.0'
   const docker = 'docker run -d --name hopaxis-node --restart unless-stopped --network host -v hopaxis-node:/data ' +
     '-v /etc/hopaxis/node.token:/run/secrets/token:ro ghcr.io/loong1996/hopaxis:' + tag +
     ' node --data /data' + args + ' --token-file /run/secrets/token'

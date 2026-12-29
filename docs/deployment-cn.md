@@ -1,13 +1,13 @@
 # 国内从零部署 HopAxis 开发版与离线恢复演练
 
-适用于全新的 Linux 测试机。安装机无需访问 GitHub、GHCR 或其他公网地址，也无需 Go、Git、Node.js。准备 Bash、GNU coreutils、awk、tar、gzip 和用于本机健康检查的 curl。按部署方式从系统安装介质或内网软件源预装 Docker Engine 和支持 `--pull never` 的 Compose v2，或 systemd 247 及以上。下文的启动、停机和恢复命令由运维人员在隔离主机上按需执行。
+正式版安装请参阅[国内镜像与完全离线安装](china-install.md)。以下开发包演练适用于全新的 Linux 测试机。安装机无需访问 GitHub、GHCR 或其他公网地址，也无需 Go、Git、Node.js。准备 Bash、GNU coreutils、awk、tar、gzip 和用于本机健康检查的 curl。按部署方式从系统安装介质或内网软件源预装 Docker Engine 和支持 `--pull never` 的 Compose v2，或 systemd 247 及以上。下文的启动、停机和恢复命令由运维人员在隔离主机上按需执行。
 
 **先选版本，再选一种部署方式。** 当前开发包由 `scripts/package.sh dev` 生成。开发版每次构建的标签相同，交付时记录外层清单摘要、镜像 ID、日期和原包，按摘要分目录留存。请勿直接覆盖已运行的正式版、已有的 `hopaxis:dev` 镜像或控制器数据。
 
-| 用途 | 本次开发版 | 旧正式版示例 |
+| 用途 | 本次开发版 | 正式版示例 |
 | --- | --- | --- |
-| 安装脚本变量 / 程序版本 | `HOPAXIS_VERSION=dev` / `dev` | 默认 `v2.0.0` |
-| Compose 项目 / 镜像 | `hopaxis-dev` / `hopaxis:dev` | `hopaxis` / `ghcr.io/loong1996/hopaxis:2.0.0` |
+| 安装脚本变量 / 程序版本 | `HOPAXIS_VERSION=dev` / `dev` | 默认 `v2.1.0` |
+| Compose 项目 / 镜像 | `hopaxis-dev` / `hopaxis:dev` | `hopaxis` / `ghcr.io/loong1996/hopaxis:2.1.0` |
 | 原生整包 | `hopaxis-dev-linux.tar.gz` | `hopaxis-offline-linux.tar.gz` |
 
 开发版应使用交付目录中的 `compose.yaml`。源码根目录的同名文件默认指向正式版。新建控制器默认 `light`，下文用 `HOPAXIS_PROFILE=full` 演练完整组件，手动运行时等价于 `controller --profile full`。恢复或重启后沿用数据库中保存的应用设置，到「应用中心」查看、启停应用。Compose 的 `--profile node` 只控制 Node 服务是否参与启动。

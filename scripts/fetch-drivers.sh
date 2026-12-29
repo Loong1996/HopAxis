@@ -21,7 +21,7 @@ case "$#" in
 esac
 [ -n "$2" ] || usage
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.0.0}
+version=${HOPAXIS_VERSION:-v2.1.0}
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ "$version" = dev ]; then
     [ -n "$offline" ] || [ "$mirror_only" = 1 ] || fail 'Use --offline or a pinned mirror in mirror-only mode for a dev build.'

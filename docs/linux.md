@@ -7,8 +7,8 @@
 支持 Linux amd64、arm64、armv7。需要 `curl`、系统 CA 证书、`sha256sum`、`install` 和常用 shell 工具。示例服务使用 systemd 247 及以上版本。先在新目录下载目标版本，再核对安装脚本。
 
 ```sh
-mkdir -m 700 hopaxis-v2.0.0 && cd hopaxis-v2.0.0
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.0.0
+mkdir -m 700 hopaxis-v2.1.0 && cd hopaxis-v2.1.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.1.0
 curl -q -fsSL --proto '=https' --proto-redir '=https' "$base/install.sh" -o install.sh
 curl -q -fsSL --proto '=https' --proto-redir '=https' "$base/SHA256SUMS" -o SHA256SUMS
 awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS | sha256sum -c -

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Produce the exact same offline inputs locally or in CI. No private host files.
 set -eu
-version=${1:?expected version such as v2.0.0}
+version=${1:?expected version such as v2.1.0}
 export COPYFILE_DISABLE=1
 if [ "$version" = dev ]; then
   out=${HOPAXIS_DEV_DIST:-bin/hopaxis-cn}

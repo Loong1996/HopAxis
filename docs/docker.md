@@ -2,9 +2,9 @@
 
 控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
 
-## 试用当前开发版
+## 选择可选组件
 
-下文的下载示例对应 v2.0.0。当前工作区的新增功能请先按[源码试用说明](../README.md#从当前源码试用开发版)构建独立镜像。开发版也可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
+v2.1.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
 
 ```yaml
 services:
@@ -31,12 +31,12 @@ services:
 ```bash
 mkdir -p ~/hopaxis
 cd ~/hopaxis
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.0.0/compose.yaml -o compose.yaml
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.0.0/load-image.sh -o load-image.sh
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.1.0/compose.yaml -o compose.yaml
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.1.0/load-image.sh -o load-image.sh
 sh load-image.sh
 ```
 
-控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.0.0`。如果访问镜像仓库受限，在联网环境从 [v2.0.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.0.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
+控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.1.0`。如果访问镜像仓库受限，在联网环境从 [v2.1.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.1.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
 
 ```bash
 arch=amd64
