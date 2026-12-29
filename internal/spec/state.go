@@ -1,0 +1,70 @@
+package spec
+
+import "time"
+
+type State struct {
+	Version     string       `json:"version"`
+	Revision    int64        `json:"revision"`
+	Catalog     Catalog      `json:"catalog"`
+	Plan        Plan         `json:"plan"`
+	Nodes       []NodeStatus `json:"nodes"`
+	Jobs        []Job        `json:"jobs"`
+	Usage       []Usage      `json:"usage"`
+	History     []History    `json:"history"`
+	Fingerprint string       `json:"fingerprint"`
+	Controller  string       `json:"controller"`
+	Keys        []APIKey     `json:"keys"`
+}
+type History struct {
+	Revision  int64     `json:"revision"`
+	CreatedAt time.Time `json:"created_at"`
+	Actor     string    `json:"actor"`
+	Changes   []string  `json:"changes"`
+}
+type APIKey struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Scope     string    `json:"scope"`
+	CreatedAt time.Time `json:"created_at"`
+}
+type NodeStatus struct {
+	Diverged   bool       `json:"diverged,omitempty"`
+	MeterError string     `json:"meter_error,omitempty"`
+	ID         string     `json:"id"`
+	Enrolled   bool       `json:"enrolled"`
+	Online     bool       `json:"online"`
+	LastSeen   *time.Time `json:"last_seen"`
+	Version    string     `json:"version"`
+	Drivers    []string   `json:"drivers"`
+	Revision   int64      `json:"revision"`
+	Error      string     `json:"error"`
+	Interfaces []string   `json:"interfaces"`
+	RXRate     uint64     `json:"rx_rate"`
+	TXRate     uint64     `json:"tx_rate"`
+}
+type Job struct {
+	ID        string    `json:"id"`
+	Revision  int64     `json:"revision"`
+	Status    string    `json:"status"` // pending, rolling_back, failed, succeeded
+	Nodes     []string  `json:"nodes"`
+	Completed int       `json:"completed"`
+	Error     string    `json:"error"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Actor     string    `json:"actor"`
+	Changes   []string  `json:"changes"`
+}
+type Usage struct {
+	Day        string `json:"day"`
+	NodeID     string `json:"node_id"`
+	Role       string `json:"role"` // host, entry, transit
+	ServiceID  string `json:"service_id"`
+	ListenerID string `json:"listener_id"`
+	RX         uint64 `json:"rx"`
+	TX         uint64 `json:"tx"`
+	Incomplete bool   `json:"incomplete"`
+}
+type Preview struct {
+	ID   string `json:"id"`
+	Plan Plan   `json:"plan"`
+}

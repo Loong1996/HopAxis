@@ -1,0 +1,124 @@
+// Tagged templates accept text, nested markup and arrays. Strings from
+// the controller (including names and errors) are always escaped.
+class Markup {
+  constructor(source) { this.source = source }
+  toString() { return this.source }
+}
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+function escape(value) {
+  if (value instanceof Markup) return value.source
+  if (Array.isArray(value)) return value.map(escape).join('')
+  return value == null || value === false ? '' : String(value).replace(/[&<>"']/g, c => entities[c])
+}
+export function html(parts, ...values) {
+  let result = parts[0]
+  for (let i = 0; i < values.length; i++) result += escape(values[i]) + parts[i + 1]
+  return new Markup(result)
+}
+
+const icons = {
+  route: 'M5 12V5m0 0 4 4M5 5 1 9m4 10h9c4 0 5-5 5-8M5 12c0 6 7 0 7-5 0-4 7-4 7 0',
+  routes: 'M3 6h3c6 0 6 12 12 12h3m-4-4 4 4-4 4M3 18h3c6 0 6-12 12-12h3m-4-4 4 4-4 4',
+  stack: 'm12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',
+  flow: 'M3 4v16h18M7 16v-5m6 5V5m6 11V8',
+  pulse: 'M2 12h5l3-9 4 18 3-9h5',
+  settings: 'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  node: 'M4 3h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 11h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM6 6.5h1m-1 11h1',
+  target: 'M7 19a5 5 0 0 1-1-9.9A7 7 0 0 1 19.5 10a4.5 4.5 0 0 1-1 9H7Z',
+  globe: 'M2 12a10 10 0 1 1 20 0 10 10 0 1 1-20 0Zm6 0a4 10 0 1 1 8 0 4 10 0 1 1-8 0ZM2 12h20',
+  mapping:'M3 8h18l-5-5m5 13H3l5 5',
+  link: 'M9 15l6-6m-7 1-3 3a5 5 0 0 0 7 7l3-3m1-3 3-3a5 5 0 0 0-7-7L9 7',
+  key: 'M7 15a6 6 0 1 1 9-5l-3 3v3h-3v3H7v3H3v-4l5-5M15 6h.1',
+  lock: 'M5 10h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
+  logout:'M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5m-1-9h12m-5-5 5 5-5 5',
+  refresh:'M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 16-1M4 16a8.5 8.5 0 0 0 16-1',
+  search:'M3 10a7 7 0 1 1 14 0 7 7 0 1 1-14 0Zm12 5 6 6',
+  add:'M12 5v14M5 12h14',
+  close:'M5 5l14 14M19 5 5 19',
+  more:'M4 12h.5m7.25 0h.5m7.25 0h.5',
+  back:'M15 5l-7 7 7 7',
+  next:'M9 5l7 7-7 7',
+  forward:'M3 12h18m-7-7 7 7-7 7',
+  done:'m4 12 5 5L20 6',
+  alert:'m10 4-8 14a2 2 0 0 0 2 3h16a2 2 0 0 0 2-3L14 4a2.3 2.3 0 0 0-4 0ZM12 9v4m0 4h.01',
+  info:'M2 12a10 10 0 1 1 20 0 10 10 0 1 1-20 0ZM12 11v5m0-9h.01',
+  moon:'M21 14.3A9.5 9.5 0 0 1 9.7 3 9.5 9.5 0 1 0 21 14.3Z',
+  sun:'M7 12a5 5 0 1 1 10 0 5 5 0 1 1-10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M19 19l-1.5-1.5M5 19l1.5-1.5M19 5l-1.5 1.5',
+  system:'M2 12a10 10 0 1 1 20 0 10 10 0 1 1-20 0Zm10-10v20m3-17v14m3-12v10',
+  edit:'M13 5l6 6m-16 10 6-1L21 8a2 2 0 0 0 0-3l-2-2a2 2 0 0 0-3 0L4 15z',
+  copy:'M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2ZM3 15V5a2 2 0 0 1 2-2h10',
+  play:'M6 4a1 1 0 0 1 1.5-.8l13 8a1 1 0 0 1 0 1.6l-13 8A1 1 0 0 1 6 20z',
+  pause:'M6 4h3v16H6zm9 0h3v16h-3z',
+  trash:'M3 6h18m-13 0 1-3h6l1 3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14m-9 4v7m4-7v7',
+  down:'M12 3v18m-7-7 7 7 7-7',
+  up:'M12 21V3M5 10l7-7 7 7',
+  backup:'M12 2v12m-5-5 5 5 5-5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',
+  history:'M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v6l4 2',
+  layers:'M8 3H4v18h16V3h-4M8 2h8v4H8zM8 11h8m-8 5h6',
+  eye:'M2 12C7 3 17 3 22 12 17 21 7 21 2 12ZM9 12a3 3 0 1 1 6 0 3 3 0 1 1-6 0Z',
+  hide:'M3 3l18 18M9 6c4-1.2 9 0 13 6l-3 4M5 8l-3 4q6 9 15 5',
+}
+
+export const icon = (name) => html`<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="${icons[name]}"/></svg>`
+export const symbol = (name, tone = '') => html`<span class="symbol ${tone}">${icon(name)}</span>`
+export const $ = (query, root = document) => root.querySelector(query)
+export const $$ = (query, root = document) => Array.from(root.querySelectorAll(query))
+
+export function button(action, label, glyph, css = '', id = '') {
+  return html`<button type="button" data-do="${action}" data-id="${id}" class="btn ${css}">${glyph && icon(glyph)}${label}</button>`
+}
+export function tool(action, label, glyph, id = '', css = '') {
+  return html`<button type="button" data-do="${action}" data-id="${id}" title="${label}" aria-label="${label}" class="tool ${css}">${icon(glyph)}</button>`
+}
+export function status(text, tone) {
+  return html`<span class="status ${tone}"><i></i>${text}</span>`
+}
+export function tabs(action, labels, selected, ariaLabel) {
+  return html`<div class="tabs" role="group" aria-label="${ariaLabel}">${Object.entries(labels).map(([id, label]) =>
+    html`<button type="button" data-do="${action}" data-id="${id}" aria-pressed="${String(id === selected)}">${label}</button>`)}</div>`
+}
+export function notice(text, tone = '') {
+  return html`<div class="notice ${tone}">${icon(tone ? 'alert' : 'info')}<div>${text}</div></div>`
+}
+export function title(name, subtitle, action) {
+  return html`<div class="title"><div><h1>${name}</h1>${subtitle && html`<p>${subtitle}</p>`}</div>${action}</div>`
+}
+export function empty(glyph, name, hint, action) {
+  return html`<div class="empty">${symbol(glyph)}<h2>${name}</h2><p>${hint}</p>${action}</div>`
+}
+export function details(rows) {
+  return html`<dl class="details">${rows.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v ?? '—'}</dd></div>`)}</dl>`
+}
+export function size(value, digits = 2) {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—'
+  const i = Math.max(0, Math.min(5, Math.floor(Math.log2(value) / 10)))
+  return Number((value/1024**i).toFixed(digits)) + ' ' + ['B','KiB','MiB','GiB','TiB','PiB'][i]
+}
+export function stamp(value) {
+  const date = new Date(value)
+  if (!value || !Number.isFinite(+date) || date.getFullYear() < 1970) return '—'
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+export function endpoint(address, port) {
+  const host = address.includes(':') && !address.startsWith('[') ? '[' + address + ']' : address
+  return host + ':' + port
+}
+export function makeID(prefix) {
+  const bytes = crypto.getRandomValues(new Uint8Array(9))
+  return prefix + Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('')
+}
+export function list(text) {
+  return text.trim().split(/[\s,，]+/u).filter(Boolean)
+}
+export function options(entries, selected) {
+  return entries.map(([value,label]) => html`<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`)
+}
+export function input(label, name, value = '', attrs = '', help = '') {
+  return html`<label class="field"><span>${label}</span><input name="${name}" value="${value}" ${attrs}>${help && html`<small>${help}</small>`}</label>`
+}
+export function select(label, name, entries, value, attrs = '') {
+  return html`<label class="field"><span>${label}</span><select name="${name}" ${attrs}>${options(entries, value)}</select></label>`
+}
+export function check(label, name, checked, help = '') {
+  return html`<label class="check"><input type="checkbox" name="${name}" ${checked ? 'checked' : ''}><span>${label}${help && html`<small>${help}</small>`}</span></label>`
+}

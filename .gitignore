@@ -8,3 +8,13 @@ internal/web/.hallmark/
 __pycache__/
 sdk/typescript/node_modules/
 /dist/
+.env
+.env.*
+!*.example
+*.db
+*.db-*
+*.pem
+admin-password
+enrollment-token
+private/
+node_modules/

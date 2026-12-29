@@ -1,0 +1,35 @@
+[Unit]
+Description=HopAxis Node
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=hopaxis/node
+StateDirectoryMode=0700
+UMask=0077
+Environment=HOPAXIS_REALM=/usr/local/lib/hopaxis/realm
+Environment=HOPAXIS_GOST=/usr/local/lib/hopaxis/gost
+EnvironmentFile=/etc/hopaxis/node.env
+LoadCredential=enrollment-token:/etc/hopaxis/enrollment-token
+ExecStart=/usr/local/bin/hopaxis node --data /var/lib/hopaxis/node --token-file %d/enrollment-token
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+KillMode=mixed
+LimitNOFILE=131072
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

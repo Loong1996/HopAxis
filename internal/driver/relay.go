@@ -1,0 +1,304 @@
+package driver
+
+import (
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"time"
+
+	"github.com/go-gost/relay"
+)
+
+// Use the standard GOST Relay wire library, but expose only CONNECT to a
+// finite set of exact destinations. No bind, association, arbitrary proxy,
+// serial, or local socket commands are accepted.
+func (c *config) prepareTunnel() error {
+	t := c.Tunnel
+	if len(t.Username) < 1 || len(t.Username) > 255 || len(t.Password) < 16 || len(t.Password) > 255 {
+		return errors.New("missing or invalid tunnel credentials")
+	}
+	if t.Protocol != "both" && t.Protocol != "tcp" && t.Protocol != "udp" {
+		return errors.New("invalid tunnel payload protocol")
+	}
+	c.tls = &tls.Config{MinVersion: tls.VersionTLS13}
+	if c.exit() {
+		if c.Target != "" || c.Protocol != "tcp" || len(t.Targets) == 0 {
+			return errors.New("relay exits require TCP and a non-empty destination list")
+		}
+		c.targets = make(map[string]bool, len(t.Targets))
+		for _, target := range t.Targets {
+			key, err := c.target(target)
+			if err != nil {
+				return err
+			}
+			c.targets[key] = true
+		}
+		cert, err := tls.X509KeyPair([]byte(t.Cert), []byte(t.Key))
+		if err != nil {
+			return errors.New("invalid tunnel server key pair")
+		}
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil || time.Now().Before(leaf.NotBefore) || time.Now().After(leaf.NotAfter) {
+			return errors.New("invalid or expired tunnel server certificate")
+		}
+		if t.ServerName != "" && leaf.VerifyHostname(t.ServerName) != nil {
+			return errors.New("tunnel certificate name mismatch")
+		}
+		c.tls.Certificates = []tls.Certificate{cert}
+		return nil
+	}
+	if t.Protocol != c.Protocol || t.ServerName == "" || t.Key != "" {
+		return errors.New("invalid tunnel client settings")
+	}
+	// The business destination is dialed only at the exit. It can have
+	// the same private IP and port as the entry in a different network.
+	host, port, err := parseTarget(c.Target)
+	if err != nil {
+		return err
+	}
+	c.Target = net.JoinHostPort(host, strconv.Itoa(port))
+	t.Endpoint, err = c.target(t.Endpoint)
+	if err != nil {
+		return err
+	}
+	c.tls.ServerName = t.ServerName
+	c.tls.RootCAs = x509.NewCertPool()
+	if !c.tls.RootCAs.AppendCertsFromPEM([]byte(t.CA)) {
+		return errors.New("invalid tunnel CA")
+	}
+	return nil
+}
+
+func (w *worker) dialRelay(ctx context.Context, d *net.Dialer, network, target string) (net.Conn, error) {
+	t := w.cfg.Tunnel
+	tc := &tls.Dialer{NetDialer: d, Config: w.cfg.tls}
+	conn, err := tc.DialContext(ctx, "tcp", t.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			conn.Close()
+		}
+	}()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(dialTimeout))
+	addr := new(relay.AddrFeature)
+	if err := addr.ParseFrom(target); err != nil {
+		return nil, err
+	}
+	req := relay.Request{
+		Version: relay.Version1, Cmd: relay.CmdConnect,
+		Features: []relay.Feature{
+			&relay.UserAuthFeature{Username: t.Username, Password: t.Password}, addr,
+		},
+	}
+	if network == "udp" {
+		req.Cmd |= relay.FUDP
+		req.Features = append(req.Features, &relay.NetworkFeature{Network: relay.NetworkUDP})
+	}
+	if _, err := req.WriteTo(conn); err != nil {
+		return nil, err
+	}
+	var resp relay.Response
+	if _, err := resp.ReadFrom(io.LimitReader(conn, 2048)); err != nil {
+		return nil, err
+	}
+	if resp.Status != relay.StatusOK {
+		return nil, fmt.Errorf("GOST relay status %d", resp.Status)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	ok = true
+	if network == "udp" {
+		return &framedUDP{conn}, nil
+	}
+	return conn, nil
+}
+
+func (c *config) authorize(req *relay.Request) (string, string, byte) {
+	if req.Cmd != relay.CmdConnect && req.Cmd != relay.CmdConnect|relay.FUDP {
+		return "", "", relay.StatusForbidden
+	}
+	var auth *relay.UserAuthFeature
+	var addr *relay.AddrFeature
+	var network *relay.NetworkFeature
+	for _, f := range req.Features {
+		switch arg := f.(type) {
+		case *relay.UserAuthFeature:
+			if auth != nil {
+				return "", "", relay.StatusBadRequest
+			}
+			auth = arg
+		case *relay.AddrFeature:
+			if addr != nil {
+				return "", "", relay.StatusBadRequest
+			}
+			addr = arg
+		case *relay.NetworkFeature:
+			if network != nil {
+				return "", "", relay.StatusBadRequest
+			}
+			network = arg
+		default:
+			return "", "", relay.StatusBadRequest
+		}
+	}
+	t := c.Tunnel
+	if auth == nil || subtle.ConstantTimeCompare([]byte(auth.Username), []byte(t.Username))&
+		subtle.ConstantTimeCompare([]byte(auth.Password), []byte(t.Password)) != 1 {
+		return "", "", relay.StatusUnauthorized
+	}
+	if addr == nil {
+		return "", "", relay.StatusBadRequest
+	}
+	proto := "tcp"
+	if req.Cmd&relay.FUDP != 0 {
+		proto = "udp"
+	}
+	if network != nil {
+		switch network.Network {
+		case relay.NetworkUDP:
+			proto = "udp"
+		case relay.NetworkTCP:
+			if proto == "udp" {
+				return "", "", relay.StatusBadRequest
+			}
+		default:
+			return "", "", relay.StatusForbidden
+		}
+	}
+	key, err := c.target(net.JoinHostPort(addr.Host, strconv.Itoa(int(addr.Port))))
+	if err != nil || !c.targets[key] || t.Protocol != "both" && t.Protocol != proto {
+		return "", "", relay.StatusForbidden
+	}
+	return proto, key, relay.StatusOK
+}
+
+// Count encrypted transport bytes at the exit, including TLS and Relay
+// overhead. Entry meters count only the user-facing payload.
+type wireMeter struct {
+	net.Conn
+	f flow
+}
+
+func (m wireMeter) Read(b []byte) (int, error) {
+	n, err := m.Conn.Read(b)
+	m.f.up.add(n)
+	return n, err
+}
+func (m wireMeter) Write(b []byte) (int, error) {
+	n, err := m.Conn.Write(b)
+	m.f.down.add(n)
+	return n, err
+}
+
+func (w *worker) serveRelay(raw net.Conn) {
+	f := w.flow
+	if w.cfg.Meter {
+		raw = wireMeter{raw, f}
+		f.up.count, f.down.count = nil, nil
+	}
+	client := tls.Server(raw, w.cfg.tls)
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(dialTimeout))
+	var req relay.Request
+	if _, err := req.ReadFrom(io.LimitReader(client, 2048)); err != nil {
+		return
+	}
+	network, target, status := w.policy.Load().authorize(&req)
+	reply := func(code byte) error {
+		resp := relay.Response{Version: relay.Version1, Status: code}
+		_, err := resp.WriteTo(client)
+		return err
+	}
+	if status != relay.StatusOK {
+		_ = reply(status)
+		return
+	}
+	remote, err := w.dial(network, target)
+	if err != nil {
+		_ = reply(relay.StatusHostUnreachable)
+		return
+	}
+	defer remote.Close()
+	if err := reply(relay.StatusOK); err != nil {
+		return
+	}
+	_ = client.SetDeadline(time.Time{})
+	if network == "udp" {
+		w.pipeDatagrams(&framedUDP{client}, remote, f)
+		return
+	}
+	pipeTCP(w.ctx, client, remote, f)
+}
+
+// GOST Relay carries UDP datagrams as a big-endian length and a payload
+// over the authenticated TLS stream. One stream maps to one destination.
+type framedUDP struct{ net.Conn }
+
+func (c *framedUDP) Read(b []byte) (int, error) {
+	var head [2]byte
+	if _, err := io.ReadFull(c.Conn, head[:]); err != nil {
+		return 0, err
+	}
+	n := int(binary.BigEndian.Uint16(head[:]))
+	if n > len(b) {
+		return 0, io.ErrShortBuffer
+	}
+	return io.ReadFull(c.Conn, b[:n])
+}
+func (c *framedUDP) Write(b []byte) (int, error) {
+	if len(b) > maxDatagram {
+		return 0, io.ErrShortBuffer
+	}
+	var head [2]byte
+	binary.BigEndian.PutUint16(head[:], uint16(len(b)))
+	if _, err := c.Conn.Write(head[:]); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
+}
+
+func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {
+	select {
+	case w.slots.udp <- struct{}{}:
+		defer func() { <-w.slots.udp }()
+	default:
+		return
+	}
+	stop := context.AfterFunc(w.ctx, func() { server.Close() })
+	defer stop()
+	copyPackets := func(dst, src net.Conn, l lane) {
+		defer dst.Close()
+		defer src.Close()
+		b := packets.Get().(*[maxDatagram]byte)
+		defer packets.Put(b)
+		for {
+			_ = src.SetReadDeadline(time.Now().Add(udpIdle))
+			n, err := src.Read(b[:])
+			if err != nil {
+				return
+			}
+			if !l.packet(n) {
+				continue
+			}
+			_ = dst.SetDeadline(time.Now().Add(udpIdle))
+			if _, err := dst.Write(b[:n]); err != nil {
+				return
+			}
+		}
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); copyPackets(server, client, f.up) }()
+	copyPackets(client, server, f.down)
+	<-done
+}

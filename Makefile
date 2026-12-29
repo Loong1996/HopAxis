@@ -1,19 +1,18 @@
-.PHONY: test build linux-amd64 linux-arm64 linux-armv7
-
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X realmctl/internal/version.Version=$(VERSION)
-
-test:
-	CGO_ENABLED=0 go test ./...
-
+GO ?= go
+VERSION ?= dev
+FLAGS := -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$(VERSION)"
+.PHONY: build test verify smoke linux linux-amd64 linux-arm64 linux-armv7 docker
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/realmctl ./cmd/realmctl
-
-linux-amd64:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o bin/realmctl-linux-amd64 ./cmd/realmctl
-
-linux-arm64:
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o bin/realmctl-linux-arm64 ./cmd/realmctl
-
-linux-armv7:
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o bin/realmctl-linux-armv7 ./cmd/realmctl
+	CGO_ENABLED=0 $(GO) build $(FLAGS) -o bin/hopaxis ./cmd/hopaxis
+test:
+	$(GO) test -count=1 ./...
+verify:
+	$(GO) vet ./...
+	$(GO) test -race -count=1 ./...
+smoke: build
+	python3 scripts/smoke.py bin/hopaxis
+linux: linux-amd64 linux-arm64 linux-armv7
+linux-amd64 linux-arm64 linux-armv7:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(subst armv7,arm,$(patsubst linux-%,%,$@)) GOARM=7 $(GO) build $(FLAGS) -o bin/hopaxis-$@ ./cmd/hopaxis
+docker:
+	docker build --build-arg VERSION=$(VERSION) -t hopaxis:$(VERSION) .

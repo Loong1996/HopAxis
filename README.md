@@ -1,65 +1,71 @@
-# realmctl
+# HopAxis
 
-用面板或命令行管理 [Realm](https://github.com/zhboner/realm) 端口转发。一台机器可以独立运行，也可以管理多台已授权服务器。
+用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[下载正式版](https://github.com/Loong1996/realmctl/releases/latest) · [v0.12.0 发布说明](docs/releases/v0.12.0.md) · [安装与升级](docs/setup.md) · [运维与恢复](docs/operations.md) · [第三方 API](docs/open-api.md) · [SDK](sdk/README.md)
+[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.0.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-## 一键安装
+![两个前置经共享 IX 连接香港落地，回环测试环境截图](docs/images/routes.png)
 
-适用于 Linux amd64、ARM64 和 ARMv7。新机器使用 systemd 时，依次安装程序、启动核心服务并打开临时面板。
+[移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
 
-```sh
-curl -fsSL https://github.com/Loong1996/realmctl/releases/latest/download/install.sh | sh
-cd ~/realmctl
-sudo ./realmctl service install
-sudo ./realmctl panel
+## 部署结构
+
+```text
+                   Controller（HTTPS 面板、API、SQLite）
+                          ↑             ↑
+                管理连接由每个自管 Node 主动建立
+
+客户端 ── 广州 A · Node ──┐
+                         ├── IX 甲 · Node ──┐
+客户端 ── 广州 B · Node ──┘                 ├── 香港落地 · 443
+客户端 ── 深圳 C · Node ──── IX 乙商家映射 ──┘
 ```
 
-已有安装请先[备份并升级](docs/setup.md#一键安装)。下图和简写命令适用于 v0.12.0 及以上版本。
+Controller 只负责管理。需要在管理机上转发时，另外运行一个独立 Node，使用自己的数据目录、身份和生命周期。没有可安装软件的 IX 只登记商家映射。没有公网但有内网路径的机器可经[私网或 SSH 管理通道](docs/ix.md)接入。落地只需已有服务。
 
-## 使用面板
+## 用 Docker 启动面板
 
-在自己的电脑上另开终端，把 `user@server` 换成服务器的 SSH 登录地址。
-
-```sh
-ssh -N -L 127.0.0.1:8686:127.0.0.1:8686 user@server
-```
-
-打开 [127.0.0.1:8686](http://127.0.0.1:8686)，输入服务器终端显示的临时口令。关闭临时面板不会停止常驻转发。需要固定账号或面板自启时，参阅[面板配置](docs/console.md)。
-
-1. 在「白名单」添加来源 IP、网段或域名。默认防火墙生效时，空白名单会拒绝外部新连接。
-2. 在「转发规则 → 添加转发」填监听端口和下一跳主机。端口相同时，下一跳端口留空即可。
-3. 要复制访问地址或复用下一跳，点「服务器」里对应机器旁的地球图标，填一次[公网 IP 或域名](docs/servers.md#对外访问地址)。
-
-![转发规则，隔离环境示例](docs/images/simple-home.webp)
-
-[手机版](docs/images/simple-mobile.webp) · [地址设置](docs/images/simple-entry.webp) · [多端口配置](docs/servers.md#同一台目标机器配置多个端口) · [批量迁移](docs/fleet.md#批量操作复制与迁移)
-
-## 在服务器上
-
-也可以直接用命令行。示例只放行一个来源，将这台机器所有 IPv4 接口的 443 端口转发到 `10.0.0.8:8443`，默认使用 TCP 和 UDP。请替换示例地址。
+在 Linux 机器的新目录中运行。默认只将控制器发布到本机回环地址。初次启动会生成私有证书和随机密码。
 
 ```sh
-sudo ./realmctl allow add 203.0.113.10
-sudo ./realmctl rule add 443 10.0.0.8:8443
-sudo ./realmctl status
+umask 077
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.0.0
+curl -fsSL "$base/compose.yaml" -o compose.yaml
+curl -fsSL "$base/load-image.sh" -o load-image.sh
+sh load-image.sh
+docker compose up -d controller
+docker compose logs controller
+docker compose cp controller:/data/admin-password ./admin-password
+docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 ```
 
-`./realmctl help` 查看常用命令，`./realmctl help all` 查看完整参数。原有的 `allow add ip` 和 `rule add --listen … --remote …` 仍可使用。
+从管理电脑用 SSH 转发 `127.0.0.1:9810`，访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
 
-## 串两台
+1. 进入「资源」，保存节点和业务地址，签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
+2. 在「线路」新建直连，或先在「资源」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。
+3. 核对监听端口、复用关系和变更范围，再确认应用。在「诊断」查看回执。监听成功后还应从允许的来源验证业务。停用或删除时保留其他线路仍在使用的中转。
 
-在「服务器 → 添加服务器」通过 [SSH](docs/console.md#在面板中) 或[配对码](docs/servers.md#第一次配对)接入两台机器。入口放行客户端，中转放行入口的实际来源地址。在「更多 → 线路管理」选择入口和中转，填写落地地址，预览后确认。[查看双跳示例](docs/paths.md)
+## 运维要点
 
-| 操作 | 入口 |
+- **内核**　内置 TCP/UDP、GOST Relay + TLS 共享中转。可选外置 Realm、GOST。Linux nftables NAT 需单独授权，仅支持固定 IPv4，标准容器默认不提供该能力。
+- **[限速](docs/shaping.md)**　按前置整机和单条线路分别限制上传、下载。节点上限由同机的受管转发共享，线路上限由该线路在每个入口上的连接共享。0 表示不限速。TCP 平滑发送，UDP 超限丢包。应给协议开销和其他网络流量预留余量。
+- **流量**　默认读取网卡。入口与中转可按模板开启计量，业务总量只计算入口一次。支持月用量预警。线路统计无法识别共享端口中的个人账号，个人计费由认证系统负责。
+- **离线与恢复**　节点保留最近成功配置，可在控制器离线期间重启转发。控制器数据库备份含私钥，须加密保管。详见[备份与运维](docs/operations.md)。
+- **集成**　[Open API v2](docs/api.md)、[OpenAPI 3.1](sdk/openapi.yaml) 和 [PHP、Python、TypeScript SDK](sdk/README.md) 支持预览、提交、查询和获取可发布的入口。写密钥有全目录权限，只能交给可信后台。
+- **升级**　v2.0.0 采用新目录、新身份和新 API。请按[迁移文档](docs/migration.md)从备份转换。原有 [realmctl v0.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v0.12.0) 和[旧版代码](legacy/realmctl/)保留，切换前避免争用监听端口。
+
+## 开发与验证
+
+使用 Go 1.26.12。`make build` 生成 `bin/hopaxis`，`make verify` 运行静态检查和竞态测试，`make smoke` 启动临时控制器与三台 Node 实测共享隧道、故障补偿和恢复。`make -j3 linux` 交叉编译三种架构。运行 `python3 scripts/test_ui.py --binary bin/hopaxis --browser both` 需要 Python Playwright、Chromium 和 WebKit。Docker、驱动和 SDK 另有独立测试。
+
+| 目录 | 内容 |
 | --- | --- |
-| 服务器接管、升级和回滚 | [更多 → 全局总览](docs/adoption.md) |
-| 跨机搜索、拓扑和告警 | [更多 → 全部规则、网络拓扑或告警](docs/fleet.md#全局视图) |
-| 计量与配额 | [更多 → 流量统计](docs/traffic.md) |
-| 导入、导出或回退配置 | [更多 → 事件记录 → 配置历史](docs/fleet.md#历史导入与恢复) |
-| API 监听与证书 | [更多 → 服务与登录 → 第三方 API](docs/console.md#第三方-api) |
-| 第三方应用授权 | [更多 → 应用接入](docs/open-api.md) · [OpenAPI](internal/web/openapi.yaml) · [NodeInject](docs/xboard-integration.md) |
+| `cmd/hopaxis`、`internal/cli` | 唯一程序入口和角色命令 |
+| `internal/control`、`internal/dashboard` | 单写控制器、HTTPS API 与内嵌管理面板 |
+| `internal/node`、`internal/driver` | 节点同步、计量、监听和转发进程 |
+| `internal/spec`、`internal/planner` | 资源契约、校验、依赖顺序和端口规划 |
+| `internal/identity`、`internal/persist`、`internal/migration` | 证书、SQLite、旧版导入 |
+| `deploy`、`scripts`、`sdk` | 部署文件、打包测试和集成客户端 |
+| `legacy/realmctl` | 冻结的旧版独立 Go 模块，不链接进 HopAxis |
 
-## 自己编译
-
-使用 Go 1.26.12，在项目根目录运行 `make build` 生成 `bin/realmctl`。Linux 交叉编译可用 `make linux-amd64`、`make linux-arm64` 或 `make linux-armv7`。面板随程序打包。[Go 依赖许可](docs/LICENSE-Go.txt) · [发版流程](docs/setup.md#发版)
+[第三方许可](licenses/) · [Realm 和 GOST](docs/drivers.md#回归与许可)

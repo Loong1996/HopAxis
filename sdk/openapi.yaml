@@ -1,0 +1,556 @@
+openapi: 3.1.0
+info:
+  title: HopAxis Open API
+  version: 2.0.0
+  description: |
+    后端通过 HTTPS 和控制器签发的 Bearer 密钥调用。read 可读取整个管理域，write 包含读取和目录变更。
+    owner 用于业务归属和隔离共享资源，不限制密钥的权限。密钥只保存在受信任的后端。
+    管理员会话与 Node 双向 TLS 通信不属于此契约。请求体上限为 8 MiB。空列表可能为 null。
+servers:
+  - url: /api/v2
+security:
+  - BearerKey: []
+paths:
+  /state:
+    get:
+      operationId: state
+      summary: 获取已提交配置、节点、作业、历史和用量
+      x-required-scope: read
+      responses:
+        '200':
+          description: 当前目录及运行状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/State' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Failure' }
+  /services/{id}/endpoints:
+    get:
+      operationId: endpoints
+      summary: 查询已提交线路的公开入口
+      description: 仅返回入口和地址。该结果不代表节点当前在线或应用层验证成功。
+      x-required-scope: read
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: 可发给订阅后端的入口列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Endpoints' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Failure' }
+  /plans:
+    post:
+      operationId: preview
+      summary: 预览完整目录变更
+      description: |
+        先读取 /state，再修改同一 revision 下的完整 catalog。任何省略的资源组都可能被清空。
+        预览不预留端口。控制器保留预览五分钟，重启后失效。首次登记前先单独保存节点。
+      x-required-scope: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, catalog]
+              properties:
+                revision: { $ref: '#/components/schemas/Revision' }
+                catalog: { $ref: '#/components/schemas/Catalog' }
+            example:
+              revision: 0
+              catalog:
+                nodes:
+                  - id: edge-a
+                    address: edge-a.example.com
+                    pool: '10000-10100'
+                    up_mbps: 50
+                    down_mbps: 100
+                templates: []
+                mappings: []
+                services: []
+      responses:
+        '200': { $ref: '#/components/responses/PlanPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/InvalidCatalog' }
+        '429': { $ref: '#/components/responses/PreviewLimit' }
+        default: { $ref: '#/components/responses/Failure' }
+  /plans/{id}/apply:
+    post:
+      operationId: apply
+      summary: 以原预览 ID 和原身份提交变更
+      description: 重试返回同一作业。返回 200 后仍需查询作业，确认 succeeded 再发布入口。
+      x-required-scope: write
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200':
+          description: 已创建或先前已提交的作业
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Failure' }
+  /jobs/{id}:
+    get:
+      operationId: job
+      summary: 查询作业和回退进度
+      x-required-scope: read
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: 已有作业
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Failure' }
+  /jobs/{id}/cancel:
+    post:
+      operationId: cancel
+      summary: 取消 pending 作业
+      description: 请求被接受后可能仍在回退。继续读取作业状态，直到回退完成。
+      x-required-scope: write
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200':
+          description: 已接受取消请求
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Failure' }
+  /history/{revision}/preview:
+    post:
+      operationId: rollbackPreview
+      summary: 按当前资源条件预览历史版本
+      description: 对应已提交的历史目录，仍须确认预览并调用 apply。
+      x-required-scope: write
+      parameters:
+        - name: revision
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Revision' }
+      requestBody: { $ref: '#/components/requestBodies/Empty' }
+      responses:
+        '200': { $ref: '#/components/responses/PlanPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidCatalog' }
+        '429': { $ref: '#/components/responses/PreviewLimit' }
+        default: { $ref: '#/components/responses/Failure' }
+components:
+  securitySchemes:
+    BearerKey:
+      type: http
+      scheme: bearer
+      description: 使用控制台签发的 read 或 write 密钥。每项操作的 x-required-scope 表示最低权限。
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: 对应资源、预览或作业的 ID
+      schema: { $ref: '#/components/schemas/Id' }
+  requestBodies:
+    Empty:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, additionalProperties: false }
+          example: {}
+  responses:
+    PlanPreview:
+      description: 预览标识及拟下发的计划
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Preview' }
+    BadRequest:
+      description: 请求格式、字段或资源数量无效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: 未提供有效密钥，或密钥已撤销
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 无权执行此操作或请求来源被拒绝
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 找不到记录或线路没有可发布的入口
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: 预览失效、目录版本冲突、存在未完成作业或节点状态不满足要求
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InvalidCatalog:
+      description: 线路模型、来源授权、端口或拓扑校验失败
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PreviewLimit:
+      description: 暂存的预览过多，请稍后重试
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Failure:
+      description: 其他错误，包括内容类型不正确或服务端故障
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Id:
+      type: string
+      pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'
+    Name:
+      type: string
+      maxLength: 128
+      description: 不含控制字符及首尾空白
+    Revision:
+      type: integer
+      format: int64
+      minimum: 0
+    Bytes:
+      type: integer
+      minimum: 0
+      maximum: 18446744073709551615
+      description: 无符号 64 位字节数。大整数需要支持精确整数解析的客户端。
+    Mbps:
+      type: integer
+      minimum: 0
+      maximum: 1000000
+      default: 0
+      description: 按客户端方向计算的十进制 Mbit/s。0 表示不限速。nftables 不支持限速。
+    Port:
+      type: integer
+      minimum: 1
+      maximum: 65535
+    Endpoint:
+      type: string
+      description: IP 或域名及端口，IPv6 地址须用方括号包围
+      examples: ['hk.example.com:443', '[2001:db8::1]:443']
+    Protocol:
+      type: string
+      enum: [tcp, udp, both]
+    Driver:
+      type: string
+      enum: [native, realm, gost, nftables]
+      description: gost 经自管 IX 时启用内置 gost-relay，共享隧道最多使用一层自管中转。
+    Strings:
+      type: [array, 'null']
+      items: { type: string }
+    Catalog:
+      type: object
+      description: 整体替换。客户端总是提交全部四组资源，空组允许 [] 或 null。
+      additionalProperties: false
+      required: [nodes, mappings, templates, services]
+      properties:
+        nodes:
+          type: [array, 'null']
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/Node' }
+        mappings:
+          type: [array, 'null']
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/Mapping' }
+        templates:
+          type: [array, 'null']
+          maxItems: 2000
+          items: { $ref: '#/components/schemas/Template' }
+        services:
+          type: [array, 'null']
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/Service' }
+    Node:
+      type: object
+      additionalProperties: false
+      required: [id, address]
+      description: 上下行限制由本节点全部受管转发共享。限速不依赖端口计量。
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name' }
+        address: { type: string, minLength: 1, description: 业务 IP 或域名，不含端口 }
+        bind: { type: string, description: 本机监听 IP。留空时根据地址选择通配监听。 }
+        egress_ip: { type: string, description: 下一跳看到的实际来源 IP。业务地址为域名的上游节点须指定。 }
+        pool: { type: string, description: 逗号分隔的端口或区间，自动分配时必须提供, examples: ['23007,23010-23020'] }
+        excluded:
+          type: [array, 'null']
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Port' }
+        nat:
+          type: [array, 'null']
+          items: { $ref: '#/components/schemas/PortMap' }
+        interfaces:
+          type: [array, 'null']
+          description: 计量网卡，留空使用所有非回环接口
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,14}$' }
+        up_mbps: { $ref: '#/components/schemas/Mbps' }
+        down_mbps: { $ref: '#/components/schemas/Mbps' }
+    PortMap:
+      type: object
+      additionalProperties: false
+      required: [port, external]
+      properties:
+        port: { $ref: '#/components/schemas/Port', description: 本地监听端口 }
+        external: { $ref: '#/components/schemas/Port', description: NAT 对外映射端口 }
+    Mapping:
+      type: object
+      additionalProperties: false
+      required: [id, endpoint, target, protocol, confirmed]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name' }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
+        target: { $ref: '#/components/schemas/Endpoint' }
+        protocol: { $ref: '#/components/schemas/Protocol' }
+        confirmed: { type: boolean, description: 仅已确认的外部映射可用于开通 }
+        sources:
+          type: [array, 'null']
+          description: 允许使用该映射的直接上游节点 ID，空列表表示无额外限制
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    Template:
+      type: object
+      additionalProperties: false
+      required: [id, driver, protocol, paths, allow]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name' }
+        driver: { $ref: '#/components/schemas/Driver' }
+        protocol: { $ref: '#/components/schemas/Protocol' }
+        paths:
+          type: array
+          minItems: 1
+          description: 同一入口只能出现一次，按固定路径转发
+          items: { $ref: '#/components/schemas/Path' }
+        allow:
+          type: array
+          minItems: 1
+          maxItems: 1024
+          description: 来源 IP 或网络地址对齐的 CIDR
+          items: { type: string }
+        meter: { type: boolean, default: false, description: 启用入口计量 }
+        transit_meter: { type: boolean, default: false, description: 独立采集中转用量 }
+    Path:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        entry: { $ref: '#/components/schemas/Id' }
+        hops:
+          type: [array, 'null']
+          maxItems: 8
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+        mapping: { type: string, description: 最后一个受管节点使用的外部映射 ID，空字符串表示不用商家映射 }
+    Service:
+      type: object
+      additionalProperties: false
+      required: [id, template_id, target, port]
+      description: 每个入口分别执行本线路上限，同一入口的并发连接共享额度。节点限速同时生效。
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name' }
+        template_id: { $ref: '#/components/schemas/Id' }
+        target: { $ref: '#/components/schemas/Endpoint' }
+        owner: { $ref: '#/components/schemas/Name' }
+        port: { type: integer, minimum: 0, maximum: 65535, description: 设为 0 从所有入口端口池的交集中分配 }
+        disabled: { type: boolean, default: false }
+        up_mbps: { $ref: '#/components/schemas/Mbps' }
+        down_mbps: { $ref: '#/components/schemas/Mbps' }
+        warn_bytes: { $ref: '#/components/schemas/Bytes', description: UTC 当月的入口用量预警值，正值要求模板开启入口计量，0 关闭 }
+    Preview:
+      type: object
+      required: [id, plan]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        plan: { $ref: '#/components/schemas/Plan' }
+    Plan:
+      type: object
+      required: [listeners, routes, order, changes]
+      properties:
+        listeners:
+          type: [array, 'null']
+          items: { $ref: '#/components/schemas/Listener' }
+        routes:
+          type: [array, 'null']
+          items: { $ref: '#/components/schemas/Route' }
+        order: { $ref: '#/components/schemas/Strings', description: 变更涉及的节点执行顺序 }
+        changes: { $ref: '#/components/schemas/Strings' }
+    Listener:
+      type: object
+      required: [id, node_id, driver, bind, target, protocol, port, allow, meter, service_id, role]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        node_id: { $ref: '#/components/schemas/Id' }
+        driver: { $ref: '#/components/schemas/Driver' }
+        bind: { type: string }
+        target: { type: string, description: 下一跳或隧道目标，共享隧道出口为空 }
+        protocol: { $ref: '#/components/schemas/Protocol' }
+        port: { $ref: '#/components/schemas/Port' }
+        allow: { $ref: '#/components/schemas/Strings' }
+        meter: { type: boolean }
+        service_id: { type: string, description: 中转监听为空 }
+        role: { type: string, enum: [entry, transit] }
+        tunnel: { $ref: '#/components/schemas/Tunnel' }
+        up_mbps: { $ref: '#/components/schemas/Mbps' }
+        down_mbps: { $ref: '#/components/schemas/Mbps' }
+        node_up_mbps: { $ref: '#/components/schemas/Mbps' }
+        node_down_mbps: { $ref: '#/components/schemas/Mbps' }
+    Tunnel:
+      type: object
+      description: 仅包含隧道规划信息，公开接口不会返回隧道凭据。
+      additionalProperties: false
+      required: [relay_id, protocol]
+      properties:
+        relay_id: { $ref: '#/components/schemas/Id' }
+        protocol: { $ref: '#/components/schemas/Protocol' }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/Endpoint' }
+    Route:
+      type: object
+      required: [service_id, entry, port, endpoint, via, target, listener_ids]
+      properties:
+        service_id: { $ref: '#/components/schemas/Id' }
+        entry: { $ref: '#/components/schemas/Id' }
+        port: { $ref: '#/components/schemas/Port' }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
+        via: { $ref: '#/components/schemas/Strings', description: 顺序排列的各级受管中转及商家映射连接地址 }
+        target: { $ref: '#/components/schemas/Endpoint' }
+        listener_ids: { $ref: '#/components/schemas/Strings' }
+    Endpoints:
+      type: object
+      required: [service_id, revision, endpoints]
+      properties:
+        service_id: { $ref: '#/components/schemas/Id' }
+        revision: { $ref: '#/components/schemas/Revision' }
+        endpoints:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [entry, endpoint]
+            additionalProperties: false
+            properties:
+              entry: { $ref: '#/components/schemas/Id' }
+              endpoint: { $ref: '#/components/schemas/Endpoint' }
+    State:
+      type: object
+      required: [version, revision, catalog, plan, nodes, jobs, usage, history, fingerprint, controller, keys]
+      properties:
+        version: { type: string }
+        revision: { $ref: '#/components/schemas/Revision' }
+        catalog: { $ref: '#/components/schemas/Catalog' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        nodes:
+          type: [array, 'null']
+          items: { $ref: '#/components/schemas/NodeStatus' }
+        jobs:
+          type: [array, 'null']
+          maxItems: 50
+          items: { $ref: '#/components/schemas/Job' }
+        usage:
+          type: [array, 'null']
+          description: 最近 35 个 UTC 日期的分项用量
+          items: { $ref: '#/components/schemas/Usage' }
+        history:
+          type: [array, 'null']
+          maxItems: 50
+          items: { $ref: '#/components/schemas/History' }
+        fingerprint: { type: string, const: '' }
+        controller: { type: string, const: '' }
+        keys: { type: 'null', description: API 密钥调用不会返回密钥清单 }
+    NodeStatus:
+      type: object
+      required: [id, enrolled, online, last_seen, version, drivers, revision, error, interfaces, rx_rate, tx_rate]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        enrolled: { type: boolean }
+        online: { type: boolean }
+        last_seen: { type: [string, 'null'], format: date-time }
+        version: { type: string }
+        drivers: { $ref: '#/components/schemas/Strings', description: 实际提供的能力列表，包括独立的 gost-relay 能力 }
+        revision: { $ref: '#/components/schemas/Revision' }
+        error: { type: string }
+        diverged: { type: boolean, description: 版本或操作标识与控制器不一致 }
+        meter_error: { type: string }
+        interfaces: { $ref: '#/components/schemas/Strings' }
+        rx_rate: { $ref: '#/components/schemas/Bytes', description: 所选网卡每秒接收字节数 }
+        tx_rate: { $ref: '#/components/schemas/Bytes', description: 所选网卡每秒发送字节数 }
+    Usage:
+      type: object
+      required: [day, node_id, role, service_id, listener_id, rx, tx, incomplete]
+      description: 业务用量只加总 entry。host 网卡收发、transit 中转承载和 entry 入口用量各自独立。
+      properties:
+        day: { type: string, format: date }
+        node_id: { $ref: '#/components/schemas/Id' }
+        role: { type: string, enum: [host, entry, transit] }
+        service_id: { type: string }
+        listener_id: { type: string }
+        rx: { $ref: '#/components/schemas/Bytes', description: 入口侧表示客户端上传 }
+        tx: { $ref: '#/components/schemas/Bytes', description: 入口侧表示客户端下载 }
+        incomplete: { type: boolean, description: 已知采集缺口。节点离线未补报时也须按已知下限展示。 }
+    Job:
+      type: object
+      required: [id, revision, status, nodes, completed, error, created_at, updated_at, actor, changes]
+      properties:
+        id: { $ref: '#/components/schemas/Id', description: 原预览 ID }
+        revision: { $ref: '#/components/schemas/Revision' }
+        status: { type: string, enum: [pending, rolling_back, failed, succeeded] }
+        nodes: { $ref: '#/components/schemas/Strings' }
+        completed: { type: integer, minimum: 0, description: 当前执行或回退阶段已确认的节点数 }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        actor: { type: string }
+        changes: { $ref: '#/components/schemas/Strings' }
+    History:
+      type: object
+      required: [revision, created_at, actor, changes]
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        created_at: { type: string, format: date-time }
+        actor: { type: string }
+        changes: { $ref: '#/components/schemas/Strings' }

@@ -1,0 +1,15 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!scripts/
+scripts/*
+!scripts/fetch-drivers.sh
+!licenses/
+**/*.db
+**/*.key
+**/*.pem
+**/.DS_Store
+**/__pycache__
+**/node_modules

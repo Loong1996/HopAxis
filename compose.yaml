@@ -1,0 +1,35 @@
+name: hopaxis
+x-runtime: &runtime
+  image: ${HOPAXIS_IMAGE:-ghcr.io/loong1996/hopaxis:2.0.0}
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  stop_grace_period: 30s
+
+services:
+  controller:
+    <<: *runtime
+    command: ["controller", "--listen", ":9810"]
+    ports:
+      - "${HOPAXIS_PUBLISH:-127.0.0.1:9810}:9810"
+    environment:
+      HOPAXIS_ADVERTISE: ${HOPAXIS_ADVERTISE:-}
+    volumes:
+      - controller:/data
+  node:
+    <<: *runtime
+    profiles: [node]
+    command: ["node"]
+    network_mode: host
+    environment:
+      HOPAXIS_CONTROLLER: ${HOPAXIS_CONTROLLER:-https://127.0.0.1:9810}
+      HOPAXIS_NODE_ID: ${HOPAXIS_NODE_ID:-}
+      HOPAXIS_FINGERPRINT: ${HOPAXIS_FINGERPRINT:-}
+      HOPAXIS_TOKEN_FILE: /data/enrollment-token
+    volumes:
+      - node:/data
+
+volumes:
+  controller:
+  node:

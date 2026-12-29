@@ -1,15 +1,10 @@
 {
-  "name": "realmctl-open-api",
-  "private": true,
+  "name": "hopaxis-sdk",
+  "version": "2.0.0",
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": {
-    "generate": "openapi-typescript ../../internal/web/openapi.yaml -o schema.d.ts",
-    "check": "tsc --strict --allowImportingTsExtensions --module nodenext --target es2022 --noEmit --types node realmctl.ts example.ts"
-  },
-  "devDependencies": {
-    "@types/node": "^24.0.0",
-    "openapi-typescript": "7.13.0",
-    "typescript": "5.9.3"
-  }
+  "private": true,
+  "engines": {"node": ">=24"},
+  "exports": "./hopaxis.ts",
+  "scripts": {"check": "tsc --noEmit --strict --target ES2022 --module NodeNext hopaxis.ts"},
+  "devDependencies": {"typescript": "5.9.3"}
 }

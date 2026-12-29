@@ -1,0 +1,287 @@
+// Package control implements HopAxis' single writer. Only Node processes own listeners.
+package control
+
+import (
+	"crypto/tls"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"golang.org/x/crypto/bcrypt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS versions (revision INTEGER PRIMARY KEY, body BLOB NOT NULL, summary BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (revision INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS assignments (id TEXT PRIMARY KEY,body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, cert TEXT NOT NULL DEFAULT '', token TEXT, expires INTEGER, status BLOB);
+CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS batches (node TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(node,id));
+CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL,node TEXT NOT NULL,role TEXT NOT NULL,service TEXT NOT NULL,listener TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,incomplete INTEGER NOT NULL,PRIMARY KEY(day,node,role,service,listener));
+CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, object TEXT NOT NULL);
+`
+
+type Options struct {
+	DataDir, Version, Advertise, Password, CertFile, KeyFile string
+}
+type credentials struct {
+	Root, Server identity.Pair
+	PasswordHash []byte
+}
+type snapshot struct {
+	Revision int64
+	Catalog  spec.Catalog
+	Plan     spec.Plan
+}
+type preview struct {
+	actor   string
+	expires time.Time
+	base    int64
+	next    snapshot
+}
+type Server struct {
+	options     Options
+	db          *persist.Store
+	auth        credentials
+	fingerprint string
+	tls         *tls.Config
+	mu          sync.Mutex
+	plans       map[string]preview
+	sessions    map[string]time.Time
+	attempts    map[string]attempt
+}
+type fail struct {
+	code int
+	msg  string
+}
+
+func (e *fail) Error() string            { return e.msg }
+func problem(code int, msg string) error { return &fail{code, msg} }
+
+func Open(o Options) (*Server, error) {
+	var host string
+	if o.Advertise != "" {
+		u, e := url.Parse(o.Advertise)
+		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+			return nil, errors.New("对外管理地址须为 https://主机:端口")
+		}
+		host = u.Hostname()
+	}
+	db, e := persist.Open(o.DataDir, "controller", schema)
+	if e != nil {
+		return nil, e
+	}
+	s := &Server{options: o, db: db, plans: map[string]preview{}, sessions: map[string]time.Time{}, attempts: map[string]attempt{}}
+	if e = s.init(host); e != nil {
+		db.Close()
+		return nil, e
+	}
+	s.options.Password = ""
+	return s, nil
+}
+func (s *Server) Close() error           { return s.db.Close() }
+func (s *Server) TLSConfig() *tls.Config { return s.tls.Clone() }
+func (s *Server) Fingerprint() string    { return s.fingerprint }
+func (s *Server) init(host string) error {
+	err := persist.Load(s.db, "auth", &s.auth)
+	if errors.Is(err, sql.ErrNoRows) {
+		if n := len(s.options.Password); n < 12 || n > 72 {
+			return errors.New("首次启动请设置 12 至 72 字节的管理员密码文件")
+		}
+		if s.auth.PasswordHash, err = bcrypt.GenerateFromPassword([]byte(s.options.Password), 12); err != nil {
+			return err
+		}
+		if s.auth.Root, err = identity.Authority("HopAxis Management"); err != nil {
+			return err
+		}
+		if s.auth.Server, err = s.auth.Root.Server("HopAxis", "localhost", "127.0.0.1", "::1", "controller", host); err != nil {
+			return err
+		}
+		err = s.db.Update(func(tx *sql.Tx) error {
+			if e := persist.Save(tx, "auth", s.auth); e != nil {
+				return e
+			}
+			return commitVersion(tx, snapshot{}, spec.Job{Actor: "system"})
+		})
+	}
+	if err != nil {
+		return err
+	}
+	cert, e := s.auth.Server.TLS()
+	if s.options.CertFile != "" || s.options.KeyFile != "" {
+		cert, e = tls.LoadX509KeyPair(s.options.CertFile, s.options.KeyFile)
+	}
+	if e != nil {
+		return e
+	}
+	if s.options.CertFile == "" {
+		path := filepath.Join(s.options.DataDir, "controller-ca.pem")
+		if e := os.WriteFile(path, []byte(s.auth.Root.Cert), 0600); e != nil {
+			return e
+		}
+	}
+	s.fingerprint = identity.Fingerprint(cert.Leaf)
+	roots, e := s.auth.Root.Root()
+	if e != nil {
+		return e
+	}
+	s.tls = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots}
+	return nil
+}
+
+func audit(db persist.DB, actor, action, object string) error {
+	_, err := db.Exec("INSERT INTO events(at,actor,action,object) VALUES(?,?,?,?)", time.Now().UTC().Format(time.RFC3339Nano), actor, action, object)
+	return err
+}
+func read[T any](db persist.DB, q string, a ...any) (out T, err error) {
+	var b []byte
+	if err = db.QueryRow(q, a...).Scan(&b); err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	return
+}
+func list[T any](db *persist.Store, q string) ([]T, error) {
+	rows, e := db.Query(q)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		var b []byte
+		var item T
+		if e = rows.Scan(&b); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(b, &item); e != nil {
+			return nil, e
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+func current(db persist.DB) (snapshot, error) {
+	return read[snapshot](db, "SELECT body FROM versions ORDER BY revision DESC LIMIT 1")
+}
+func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
+	head := spec.History{Revision: next.Revision, CreatedAt: time.Now().UTC(), Actor: j.Actor, Changes: j.Changes}
+	body, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	h, err := json.Marshal(head)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO versions VALUES(?,?,?)", next.Revision, body, h); err != nil {
+		return err
+	}
+	// A deleted ID must never retain active credentials on recreation.
+	var removed []string
+	rows, err := tx.Query("SELECT id FROM nodes")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, ok := getNode(next.Catalog, id); !ok {
+			removed = append(removed, id)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, id := range removed {
+		if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM assignments WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	return audit(tx, j.Actor, "commit", fmt.Sprint(next.Revision))
+}
+func getNode(c spec.Catalog, id string) (spec.Node, bool) {
+	for _, n := range c.Nodes {
+		if n.ID == id {
+			return n, true
+		}
+	}
+	return spec.Node{}, false
+}
+func status(db persist.DB, id string) (spec.NodeStatus, error) {
+	n := spec.NodeStatus{ID: id}
+	var b []byte
+	var cert string
+	e := db.QueryRow("SELECT cert,status FROM nodes WHERE id=?", id).Scan(&cert, &b)
+	if errors.Is(e, sql.ErrNoRows) {
+		return n, nil
+	}
+	if e != nil {
+		return n, e
+	}
+	if len(b) > 0 {
+		if e = json.Unmarshal(b, &n); e != nil {
+			return n, e
+		}
+	}
+	n.Enrolled = cert != ""
+	n.Online = n.Enrolled && n.LastSeen != nil && time.Since(*n.LastSeen) < 25*time.Second
+	return n, nil
+}
+func (s *Server) state(controller string, admin bool) (spec.State, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, e := current(s.db)
+	if e != nil {
+		return spec.State{}, e
+	}
+	out := spec.State{Catalog: cur.Catalog, Plan: cur.Plan, Version: s.options.Version, Revision: cur.Revision}
+	if admin {
+		out.Fingerprint = s.fingerprint
+		out.Controller = controller
+		if out.Keys, e = list[spec.APIKey](s.db, "SELECT body FROM api_keys ORDER BY rowid DESC"); e != nil {
+			return out, e
+		}
+	}
+	for _, node := range cur.Catalog.Nodes {
+		st, e := status(s.db, node.ID)
+		if e != nil {
+			return out, e
+		}
+		out.Nodes = append(out.Nodes, st)
+	}
+	if out.Jobs, e = list[spec.Job](s.db, "SELECT body FROM jobs ORDER BY revision DESC LIMIT 50"); e != nil {
+		return out, e
+	}
+	if out.History, e = list[spec.History](s.db, "SELECT summary FROM versions ORDER BY revision DESC LIMIT 50"); e != nil {
+		return out, e
+	}
+	rows, e := s.db.Query("SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=date('now','-34 days') ORDER BY day DESC")
+	if e != nil {
+		return out, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u spec.Usage
+		if e = rows.Scan(&u.Day, &u.NodeID, &u.Role, &u.ServiceID, &u.ListenerID, &u.RX, &u.TX, &u.Incomplete); e != nil {
+			return out, e
+		}
+		out.Usage = append(out.Usage, u)
+	}
+	return out, rows.Err()
+}

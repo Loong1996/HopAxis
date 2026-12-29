@@ -1,179 +1,109 @@
 <?php
 declare(strict_types=1);
-
-namespace Realmctl;
+namespace HopAxis;
 
 use InvalidArgumentException;
 use RuntimeException;
 
-/** Public error metadata only. Never include request headers or raw payloads. */
-final class Problem extends RuntimeException
-{
-    public function __construct(
-        public readonly int $status,
-        public readonly string $reason,
-        public readonly ?string $requestId = null,
-        public readonly ?string $operationId = null,
-        public readonly ?int $retryAfter = null,
-    ) {
-        parent::__construct("realmctl HTTP $status ($reason)");
-    }
-}
+final class APIError extends RuntimeException {}
 
-/** Server-side PHP 8.2+, ext-curl. The only credential accepted is an app token. */
 final class Client
 {
     private string $base;
 
     public function __construct(
-        #[\SensitiveParameter] private readonly string $token,
-        string $origin = 'http://127.0.0.1:8687',
+        string $origin,
+        private readonly string $token,
         private readonly ?string $caFile = null,
+        private readonly int $timeout = 15,
     ) {
-        if (!preg_match('/\A(?:rci|rca)_[A-Za-z0-9_-]{43}\z/', $token)) {
-            throw new InvalidArgumentException('Expected an application key or OAuth access token');
+        $parts = parse_url($origin);
+        if (!$parts || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host'])
+            || isset($parts['user']) || isset($parts['query']) || isset($parts['fragment'])
+            || !in_array($parts['path'] ?? '', ['', '/'], true)
+            || str_contains($origin, '\\') || preg_match('/[\x00-\x20\x7f]/', $origin)) {
+            throw new InvalidArgumentException('Expected an HTTPS origin');
         }
-        if (!preg_match('~\A(?:https://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])|http://(?:127\.0\.0\.1|\[::1\]))(?::[0-9]{1,5})?/?\z~', $origin)
-            || !parse_url($origin, PHP_URL_HOST)) {
-            throw new InvalidArgumentException('Expected an HTTPS origin or literal loopback HTTP');
+        if (!preg_match('/\A[A-Za-z0-9_-]+\z/', $token) || $timeout < 1) {
+            throw new InvalidArgumentException('Invalid API key or timeout');
         }
-        $this->base = rtrim($origin, '/') . '/api/v1';
+        $this->base = rtrim($origin, '/') . '/api/v2/';
     }
 
-    public function __debugInfo(): array { return ['endpoint' => $this->base]; }
-
-    public function __serialize(): array
+    private static function id(string $id): string
     {
-        throw new RuntimeException('Resolve the client inside the job. Never queue credentials.');
+        if (!preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z/', $id)) {
+            throw new InvalidArgumentException('Invalid HopAxis ID');
+        }
+        return $id;
     }
 
-    private static function id(string $value): string
+    private function request(string $path, ?array $body = null): array
     {
-        if (!preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $value)) {
-            throw new InvalidArgumentException('Invalid resource ID');
+        $h = curl_init($this->base . $path);
+        $options = [
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . $this->token,
+                'Accept: application/json', 'Content-Type: application/json',
+            ],
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_TIMEOUT => $this->timeout,
+        ];
+        if ($this->caFile !== null) {
+            $options[CURLOPT_CAINFO] = $this->caFile;
+        }
+        if ($body !== null) {
+            $options[CURLOPT_POSTFIELDS] = json_encode((object)$body, JSON_THROW_ON_ERROR);
+        }
+        if (!curl_setopt_array($h, $options)) {
+            throw new RuntimeException('Cannot configure HTTPS client');
+        }
+        $raw = curl_exec($h);
+        if ($raw === false) {
+            throw new RuntimeException(curl_error($h), curl_errno($h));
+        }
+        $status = (int)curl_getinfo($h, CURLINFO_RESPONSE_CODE);
+        $value = json_decode($raw, true);
+        if (!is_array($value) || $status !== 200) {
+            throw new APIError($value['error'] ?? 'Invalid HopAxis response', $status);
         }
         return $value;
     }
 
-    private function call(string $method, string $path, ?array $body = null, ?string $etag = null, ?string $key = null): array
+    public function state(): array { return $this->request('state'); }
+
+    public function preview(int $revision, array $catalog): array
     {
-        $ch = curl_init($this->base . $path);
-        $headers = ['Authorization: Bearer ' . $this->token, 'Accept: application/json, application/problem+json'];
-        $meta = [];
-        $raw = '';
-        curl_setopt_array($ch, [
-            CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_CONNECTTIMEOUT => 6,
-            CURLOPT_TIMEOUT => 70,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROXY => '',
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$meta): int {
-                $pair = explode(':', $line, 2);
-                if (count($pair) === 2 && in_array(strtolower($pair[0]), ['etag', 'retry-after', 'x-request-id'], true)) {
-                    $meta[strtolower($pair[0])] = trim($pair[1]);
-                }
-                return strlen($line);
-            },
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $bytes) use (&$raw): int {
-                if (strlen($raw) + strlen($bytes) > 8 * 1024 * 1024) {
-                    return 0;
-                }
-                $raw .= $bytes;
-                return strlen($bytes);
-            },
-        ]);
-        if ($this->caFile !== null) {
-            curl_setopt($ch, CURLOPT_CAINFO, $this->caFile);
-        }
-        if ($body !== null) {
-            $headers[] = 'Content-Type: application/json';
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-        }
-        if ($etag !== null) {
-            if (!preg_match('/\A"[a-f0-9]{64}"\z/', $etag)) {
-                throw new InvalidArgumentException('Expected a strong ETag with quotes');
+        foreach (['nodes', 'mappings', 'templates', 'services'] as $key) {
+            if (!array_key_exists($key, $catalog)) {
+                throw new InvalidArgumentException('Full catalog required');
             }
-            $headers[] = 'If-Match: ' . $etag;
         }
-        if ($key !== null) {
-            if (!$etag || !preg_match('/\A[A-Za-z0-9._-]{16,100}\z/', $key)) {
-                throw new InvalidArgumentException('Invalid idempotency key or missing ETag');
-            }
-            $headers[] = 'X-Preview-ID: ' . trim($etag, '"');
-            $headers[] = 'Idempotency-Key: ' . $key;
-        }
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        if (curl_exec($ch) === false) {
-            throw new Problem(0, 'transport_error', $meta['x-request-id'] ?? null);
-        }
-        $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $data = json_decode($raw, true, 64);
-        if ($status < 200 || $status >= 300 || !is_array($data)) {
-            $after = $meta['retry-after'] ?? '';
-            throw new Problem($status, $data['code'] ?? 'invalid_response', $meta['x-request-id'] ?? null,
-                $data['operation_id'] ?? null, ctype_digit($after) ? (int)$after : null);
-        }
-        return ['data' => $data, 'etag' => $meta['etag'] ?? null];
+        return $this->request('plans', compact('revision', 'catalog'));
     }
 
-    public function capabilities(): array { return $this->call('GET', '/capabilities')['data']; }
-    public function usage(): array { return $this->call('GET', '/usage')['data']; }
-    public function server(string $id): array { return $this->call('GET', '/servers/' . self::id($id))['data']; }
-    public function permissions(string $id): array { return $this->call('GET', '/servers/' . self::id($id) . '/permissions')['data']; }
-    public function ports(string $id): array { return $this->call('GET', '/servers/' . self::id($id) . '/ports')['data']; }
-    public function checkPorts(string $id, array $query): array { return $this->call('POST', '/servers/' . self::id($id) . '/ports', $query)['data']; }
-    public function operation(string $id): array { return $this->call('GET', '/operations/' . self::id($id))['data']; }
-    public function path(string $id): array { return $this->call('GET', '/paths/' . self::id($id))['data']; }
-    public function health(string $id): array { return $this->call('GET', '/paths/' . self::id($id) . '/health')['data']; }
-    public function check(array $ids): array { return $this->call('POST', '/paths/check', ['path_ids' => array_values($ids)])['data']; }
-    public function proposal(string $id): array { return $this->call('GET', '/proposals/' . self::id($id)); }
-    public function cancel(string $id, string $etag): array { return $this->call('POST', '/proposals/' . self::id($id) . '/cancel', null, $etag)['data']; }
-
-    public function page(string $resource, int $offset = 0, int $limit = 25, ?string $since = null): array
+    public function apply(string $id): array
     {
-        $delta = ['paths', 'paths/health', 'proposals', 'events'];
-        if ((!in_array($resource, $delta, true) && ($since !== null || !in_array($resource, ['servers', 'test-points'], true)))
-            || $limit < 1 || $limit > 100 || $offset < 0 || $offset > 10000000) {
-            throw new InvalidArgumentException('Invalid collection or pagination');
-        }
-        return $this->call('GET', '/' . $resource . '?' . http_build_query(compact('offset', 'limit', 'since')))['data'];
+        return $this->request('plans/' . self::id($id) . '/apply', [])['job'];
     }
 
-    public function preview(array $intent): array
+    public function job(string $id): array { return $this->request('jobs/' . self::id($id)); }
+
+    public function cancel(string $id): array
     {
-        return $this->call('POST', '/changes/preview', $intent);
+        return $this->request('jobs/' . self::id($id) . '/cancel', []);
     }
 
-    /** Supply the original, durably stored key on every retry. Never auto-approve. */
-    public function submit(array $intent, array $preview, string $key, bool $requestReview): array
+    public function rollbackPreview(int $revision): array
     {
-        $id = $preview['data']['preview_id'] ?? '';
-        if (!$id || ($preview['etag'] ?? null) !== '"' . $id . '"'
-            || (!$requestReview && ($preview['data']['can_execute'] ?? false) !== true)) {
-            throw new InvalidArgumentException('Preview mismatch or explicit review required');
-        }
-        return $this->call('POST', $requestReview ? '/proposals' : '/changes', $intent, $preview['etag'], $key)['data'];
+        return $this->request("history/$revision/preview", []);
     }
 
-    /** Pass the original request bytes. Deduplicate the returned event ID durably. */
-    public static function verifyDelivery(
-        #[\SensitiveParameter] string $secret,
-        string $delivery,
-        string $timestamp,
-        string $signature,
-        string $raw,
-    ): array {
-        if ($secret === '' || strlen($raw) > 65536 || !preg_match('/\A[a-f0-9]{32}\z/', $delivery)
-            || !preg_match('/\A[0-9]{1,12}\z/', $timestamp) || abs(time() - (int)$timestamp) > 300
-            || !hash_equals('sha256=' . hash_hmac('sha256', "$timestamp.$delivery." . $raw, $secret), $signature)) {
-            throw new InvalidArgumentException('Invalid or expired delivery');
-        }
-        $event = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-        if (($event['id'] ?? null) !== $delivery) {
-            throw new InvalidArgumentException('Mismatched event ID');
-        }
-        return $event;
+    public function endpoints(string $serviceId): array
+    {
+        return $this->request('services/' . self::id($serviceId) . '/endpoints');
     }
 }

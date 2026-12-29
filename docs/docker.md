@@ -1,0 +1,101 @@
+# 用 Docker 部署 HopAxis
+
+控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
+
+## 获取镜像与 Compose 文件
+
+以下命令适用于 Linux、Docker Engine 和 Docker Compose v2 或更高版本，交互输入使用 Bash。在每台主机上为 HopAxis 选择独立目录。已有部署升级前先备份，保留原来的 Compose 项目名与数据卷。
+
+```bash
+mkdir -p ~/hopaxis
+cd ~/hopaxis
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.0.0/compose.yaml -o compose.yaml
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.0.0/load-image.sh -o load-image.sh
+sh load-image.sh
+```
+
+控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.0.0`。如果访问镜像仓库受限，在联网环境从 [v2.0.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.0.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
+
+```bash
+arch=amd64
+image="hopaxis-docker-linux-$arch.tar.gz"
+grep -E "  (compose[.]yaml|hopaxis-docker-linux-${arch}[.]tar[.]gz)$" SHA256SUMS > docker.sums
+test "$(wc -l < docker.sums)" -eq 2 && sha256sum -c docker.sums && docker load -i "$image"
+```
+
+## 启动管理面板
+
+默认只发布本机 `127.0.0.1:9810`。只在本机使用可直接启动。需要其他机器主动接入时，首次启动前在 `.env` 指定发布地址和可达的 HTTPS 地址，例如下列管理网地址。请按实际情况替换，并在上游防火墙限制管理端口的访问来源。
+
+```dotenv
+HOPAXIS_PUBLISH=10.20.0.5:9810
+HOPAXIS_ADVERTISE=https://10.20.0.5:9810
+```
+
+`HOPAXIS_PUBLISH` 是主机侧绑定地址及端口。容器内端口始终为 9810。`HOPAXIS_ADVERTISE` 决定接入向导展示的地址，其主机名或 IP 也在首次生成证书时加入证书。仅更改地址不会重新签发已有证书。
+
+```bash
+docker compose up -d controller
+docker compose logs --tail=20 controller
+umask 077
+mkdir -p private
+docker compose cp controller:/data/admin-password private/admin-password
+docker compose cp controller:/data/controller-ca.pem private/controller-ca.pem
+curl --cacert private/controller-ca.pem https://127.0.0.1:9810/healthz
+```
+
+最后一条命令按实际发布地址替换。首次启动会生成随机密码，日志仅显示文件位置和控制器公钥指纹。将密码保存在密码管理器中。默认使用私有 CA，通过可信通道取回 CA 公共证书，在专用的管理浏览器中建立信任后打开面板。远程管理默认回环地址时，可在管理电脑上执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server` 并访问 [本地面板](https://127.0.0.1:9810)。Node 直接与控制器完成双向 TLS，使用反向代理时需保留端到端 TLS。
+
+## 在管理机或其他转发机接入 Node
+
+1. 在面板「资源 → 节点 → 接入节点」填写机器信息，确认保存。生成接入凭据，记录节点 ID 和一次性令牌，核对控制器日志里的公钥指纹。
+2. 在转发机的 Compose 目录中把以下三行加入 `.env`。如果与控制器同机，保留原有配置。控制器采用默认本机发布方式时，同机 Node 可以填 `https://127.0.0.1:9810`。
+3. 将令牌通过标准输入写入 Node 卷，启动 Node。令牌有效期 10 分钟，勿写入 `.env`、命令行参数或镜像。
+
+```dotenv
+HOPAXIS_CONTROLLER=https://10.20.0.5:9810
+HOPAXIS_NODE_ID=替换为控制器分配的节点ID
+HOPAXIS_FINGERPRINT=替换为核对过的64位十六进制指纹
+```
+
+```bash
+read -rsp '一次性登记令牌 ' token
+printf '\n'
+printf '%s\n' "$token" | docker compose --profile node run --rm -T --no-deps node token
+unset token
+docker compose --profile node up -d --no-deps node
+docker compose --profile node logs --tail=20 node
+```
+
+在面板中确认节点在线、驱动列表正确。后续重启保留 Node 卷即可。只运行转发的服务器也用上面带 `--no-deps node` 的启动命令，避免启动额外的控制器。
+
+Node 默认采用 [Linux 主机网络](https://docs.docker.com/engine/network/drivers/host/)，业务监听直接占用主机端口，无需逐个添加 Docker 端口映射。建议使用高位端口，避开管理端口与其他服务。主机若位于 NAT 后，还需在上游开放对应映射。镜像以 UID 65532 运行，默认移除 Linux capabilities，根文件系统只读，内置 `native`、`gost-relay`，并包含 Realm 和 GOST 两个外置程序。默认容器不提供 nftables。限速和计量说明见[转发驱动](drivers.md)。
+
+## 备份、恢复与升级
+
+在「设置」下载控制器数据库备份。备份含身份私钥，应加密保存在异机。另存管理员密码和 `.env`。每台 Node 的身份、已确认的转发配置和待补报用量保存在它自己的卷中。普通升级和停止都应保留这些卷，[带 `--volumes` 的 down](https://docs.docker.com/reference/cli/docker/compose/down/) 会删除项目的命名卷。
+
+恢复时先停用、隔离旧控制器。以下示例假定在新主机使用空的控制器卷，并已准备好相同版本的镜像、Compose 文件和管理地址。把 `/secure/hopaxis.db` 替换为可信备份路径。为只读挂载准备仅管理员可进入的临时目录，容器 UID 65532 可读取其中单独挂载的文件。
+
+```bash
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/backup.db" && rmdir "$tmp"' EXIT
+  install -m 0444 /secure/hopaxis.db "$tmp/backup.db"
+  docker compose run --rm -T --no-deps -v "$tmp/backup.db:/backup.db:ro" controller restore --from /backup.db
+)
+```
+
+确认恢复成功后再执行 `docker compose up -d controller`。使用备份时的密码登录，核对公钥指纹、节点版本和统计缺口。如果只换了管理地址，保留原节点卷、ID 与指纹，更新转发机的 `HOPAXIS_CONTROLLER` 并重新执行启动 Node 的命令。控制器重建时不能从 Node 自动找回已丢失的历史数据。
+
+升级前先导出备份并记录当前镜像标签。获取已验证的新镜像与对应版本的 Compose 文件，保留 `.env` 和卷。分别重新执行本机需要的角色启动命令。重建 Node 容器会中断该机现有连接，请安排维护窗口。
+
+## 源码构建与验收
+
+在源码仓库根目录执行下面的命令。需要支持 `!reset` 的 Compose 和 Python 3.10 或以上。验收脚本使用随机 Compose 项目名、临时数据卷、隔离的桥接网络与本机临时端口，验证双向 TLS、真实转发、重启和异卷恢复。结束时清理测试项目。
+
+```bash
+docker build --build-arg VERSION=v2.0.0 -t hopaxis:docker-qa .
+python3 scripts/test_docker.py --image hopaxis:docker-qa
+```

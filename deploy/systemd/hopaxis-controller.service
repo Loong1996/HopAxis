@@ -1,0 +1,30 @@
+[Unit]
+Description=HopAxis Controller
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=hopaxis/controller
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=-/etc/hopaxis/controller.env
+ExecStart=/usr/local/bin/hopaxis controller --data /var/lib/hopaxis/controller
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

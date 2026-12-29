@@ -1,0 +1,16 @@
+# Build only from locally verified Go binaries and checked upstream archives.
+FROM scratch
+ARG TARGETARCH
+ARG TARGETVARIANT
+ARG VERSION
+LABEL org.opencontainers.image.source="https://github.com/Loong1996/HopAxis" \
+      org.opencontainers.image.title="HopAxis" org.opencontainers.image.version=$VERSION
+ENV PATH=/usr/local/bin HOPAXIS_DATA=/data TMPDIR=/data
+COPY --chown=65532:65532 empty/ /data/
+COPY ${TARGETARCH}${TARGETVARIANT}/ /usr/local/bin/
+COPY licenses/ /usr/share/licenses/hopaxis/
+USER 65532:65532
+WORKDIR /data
+VOLUME ["/data"]
+ENTRYPOINT ["/usr/local/bin/hopaxis"]
+CMD ["help"]
