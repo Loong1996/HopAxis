@@ -1,0 +1,7 @@
+{
+  "id": "bbr",
+  "version": "1.1.0",
+  "name": "BBR 参数管理",
+  "description": "检查 TCP 拥塞控制算法和默认队列，保存参数方案。仅在节点本机授权且管理员二次确认后，才可应用或恢复运行中的参数。",
+  "actions": ["bbr.inspect", "bbr.plan", "bbr.apply", "bbr.restore"]
+}

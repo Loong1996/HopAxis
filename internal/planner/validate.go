@@ -159,8 +159,8 @@ func inspect(c spec.Catalog) (*inventory, error) {
 		if s.WarnBytes > 0 && !t.Meter {
 			return nil, fmt.Errorf("线路 %s 设置流量预警前请先开启入口计量", s.ID)
 		}
-		if t.Driver == "nftables" && (s.UpMbps > 0 || s.DownMbps > 0) {
-			return nil, fmt.Errorf("线路 %s 使用 nftables，无法设置限速", s.ID)
+		if kernelNAT(t.Driver) && (s.UpMbps > 0 || s.DownMbps > 0) {
+			return nil, fmt.Errorf("线路 %s 使用 %s，无法设置限速", s.ID, t.Driver)
 		}
 		if s.Port < 0 || s.Port > 65535 {
 			return nil, fmt.Errorf("线路 %s 端口需为 1–65535，自动分配请填 0", s.ID)
@@ -170,8 +170,15 @@ func inspect(c spec.Catalog) (*inventory, error) {
 			return nil, fmt.Errorf("线路 %s 落地 · %w", s.ID, err)
 		}
 		inv.services[i].Target = target
-		if t.Driver == "nftables" && !fixedIPv4(target) {
-			return nil, fmt.Errorf("线路 %s 采用 nftables，落地需要固定 IPv4 地址", s.ID)
+		if s.Targets != nil {
+			pool, e := validateTargetPool(s, t, target)
+			if e != nil {
+				return nil, fmt.Errorf("线路 %s · %w", s.ID, e)
+			}
+			inv.services[i].Targets = pool
+		}
+		if kernelNAT(t.Driver) && !fixedIPv4(target) {
+			return nil, fmt.Errorf("线路 %s 采用 %s，落地需要固定 IPv4 地址", s.ID, t.Driver)
 		}
 	}
 	return inv, nil
@@ -229,15 +236,27 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	if !validProtocol(t.Protocol) {
 		return t, fmt.Errorf("协议必须为 tcp、udp 或 both")
 	}
-	switch t.Driver {
-	case "native", "realm", "gost":
-	case "nftables":
-		if t.Meter || t.TransitMeter {
-			return t, fmt.Errorf("nftables 暂不支持端口计量")
+	if t.Driver == "external" {
+		if !spec.WireGuardName(t.ExternalProfile) || t.WireGuard != "" || t.Policy != nil || t.Transport != nil {
+			return t, fmt.Errorf("请选择有效的本机传输配置，不能混用隧道策略")
 		}
+		for _, path := range t.Paths {
+			if len(path.Hops) > 0 || path.Mapping != "" {
+				return t, fmt.Errorf("外部传输只允许固定直达目标")
+			}
+		}
+	} else if t.ExternalProfile != "" {
+		return t, fmt.Errorf("其他驱动不能同时指定外部传输配置")
+	}
+	switch t.Driver {
+	case "external", "native", "realm", "gost", "nginx", "socat", "fxp-v1", "fxp-v2udp", "fxp-v3":
+		if t.Driver == "socat" && t.Protocol != "tcp" {
+			return t, fmt.Errorf("socat 只支持 TCP")
+		}
+	case "nftables", "iptables":
 		for _, s := range t.Allow {
 			if strings.Contains(s, ":") {
-				return t, fmt.Errorf("nftables 来源须为 IPv4")
+				return t, fmt.Errorf("%s 来源须为 IPv4", t.Driver)
 			}
 		}
 	default:
@@ -245,6 +264,27 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	}
 	if len(t.Paths) == 0 {
 		return t, fmt.Errorf("请添加至少一个入口")
+	}
+	if err := inv.validatePolicy(t); err != nil {
+		return t, err
+	}
+	if t.Carrier != "" {
+		if t.Driver != "gost" || t.Policy != nil && t.Policy.Strategy == "reverse" {
+			return t, fmt.Errorf("承载类型仅适用于正向 GOST 自管隧道")
+		}
+		for _, path := range t.Paths {
+			if t.Policy == nil && len(path.Hops) == 0 {
+				return t, fmt.Errorf("入口 %s 未经过自管 GOST 出口，不能配置承载类型", path.Entry)
+			}
+		}
+		switch t.Carrier {
+		case "tls":
+			// Preserve the original listener IDs, ports and Node requirements.
+			t.Carrier = ""
+		case "wss", "mux-tls", "mux-wss":
+		default:
+			return t, fmt.Errorf("GOST 承载类型必须为 tls、wss、mux-tls 或 mux-wss")
+		}
 	}
 	t.Paths = slices.Clone(t.Paths)
 	slices.SortFunc(t.Paths, func(a, b spec.Path) int { return strings.Compare(a.Entry, b.Entry) })
@@ -255,6 +295,9 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 		if err := inv.path(t, p); err != nil {
 			return t, fmt.Errorf("入口 %s · %w", p.Entry, err)
 		}
+		if err := inv.validateHopCandidates(t, p); err != nil {
+			return t, fmt.Errorf("入口 %s · %w", p.Entry, err)
+		}
 	}
 	return t, nil
 }
@@ -263,8 +306,8 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 	if len(p.Hops) > 8 {
 		return fmt.Errorf("至多允许 8 层自管中转")
 	}
-	if t.Driver == "gost" && len(p.Hops) > 1 {
-		return fmt.Errorf("GOST 共享隧道仅支持一层自管 IX")
+	if spec.FXPDriver(t.Driver) && (len(p.Hops) != 1 || p.Mapping != "" || t.Policy != nil || t.WireGuard != "") {
+		return fmt.Errorf("FXP 需要一台自管出口，不支持商家映射和其他隧道策略")
 	}
 	chain := append([]string{p.Entry}, p.Hops...)
 	var prev *node
@@ -276,18 +319,26 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 		if slices.Contains(chain[:i], id) {
 			return fmt.Errorf("节点 %s 重复，线路形成循环", id)
 		}
-		if i == 0 && !slices.ContainsFunc(t.Allow, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
+		if i == 0 && t.Transport != nil && t.Transport.ProxyReceive {
+			if !slices.ContainsFunc(t.Transport.ProxyTrusted, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
+				return fmt.Errorf("可信代理未匹配监听地址族")
+			}
+		} else if i == 0 && !slices.ContainsFunc(t.Allow, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
 			return fmt.Errorf("允许来源中没有与监听地址 %s 匹配的地址族", n.Bind)
 		}
-		if t.Driver == "nftables" && (n.UpMbps > 0 || n.DownMbps > 0) {
-			return fmt.Errorf("节点 %s 已开启限速，无法使用 nftables", id)
+		if kernelNAT(t.Driver) && (n.UpMbps > 0 || n.DownMbps > 0) {
+			return fmt.Errorf("节点 %s 已开启限速，无法使用 %s", id, t.Driver)
 		}
-		if t.Driver == "nftables" && (n.Bind == "0.0.0.0" || strings.Contains(n.Bind, ":")) {
-			return fmt.Errorf("节点 %s 使用 nftables 时须绑定具体的 IPv4 地址", id)
+		if kernelNAT(t.Driver) && (n.Bind == "0.0.0.0" || strings.Contains(n.Bind, ":")) {
+			return fmt.Errorf("节点 %s 使用 %s 时须绑定具体的 IPv4 地址", id, t.Driver)
 		}
 		if prev != nil {
-			if t.Driver == "nftables" && !n.address.Is4() {
-				return fmt.Errorf("nftables 中转 %s 须使用固定 IPv4 地址", id)
+			dial := n.address
+			if alias := n.ReachableFrom[prev.ID]; alias != "" {
+				dial, _ = ipAddress(alias, false)
+			}
+			if kernelNAT(t.Driver) && !dial.Is4() {
+				return fmt.Errorf("%s 中转 %s 须使用固定 IPv4 地址", t.Driver, id)
 			}
 			if !prev.source.IsValid() {
 				return fmt.Errorf("节点 %s 连接 %s 的来源不明确，请填写实际出口 IP", prev.ID, id)
@@ -307,9 +358,12 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 			return fmt.Errorf("商家映射 %s 不支持 %s", m.ID, t.Protocol)
 		case len(m.Sources) > 0 && !slices.Contains(m.Sources, prev.ID):
 			return fmt.Errorf("商家映射 %s 未允许上游节点 %s", m.ID, prev.ID)
-		case t.Driver == "nftables" && !fixedIPv4(m.Endpoint):
-			return fmt.Errorf("nftables 商家映射 %s 须使用固定 IPv4 地址", m.ID)
+		case kernelNAT(t.Driver) && !fixedIPv4(m.Endpoint):
+			return fmt.Errorf("%s 商家映射 %s 须使用固定 IPv4 地址", t.Driver, m.ID)
 		}
 	}
 	return nil
 }
+
+// CanonicalTarget validates an exact forwarding target without resolving DNS.
+func CanonicalTarget(s string) (string, error) { return endpoint(s) }

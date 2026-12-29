@@ -1,0 +1,27 @@
+#plugin-center .record {border-top:var(--line);overflow-wrap:anywhere}
+#plugin-center .record.between {display:flex}
+#plugin-center .record h2 {font-size:18px;line-height:1.4}
+#plugin-center .record p {margin:0}
+#plugin-center .plugin-bar {padding-bottom:18px}
+#plugin-center .plugin-actions {padding-top:6px}
+#plugin-center .plugin-filters {display:grid;grid-template-columns:minmax(180px,2fr) minmax(140px,1fr) minmax(125px,1fr);gap:12px;margin-bottom:16px}
+#plugin-center .plugin-filters :is(select,input) {width:100%;min-width:0}
+#plugin-center .plugin-sources {margin-block:12px}
+#plugin-center .plugin-remote-row {gap:10px 16px}
+#plugin-center .plugin-count {min-height:36px;margin:5px 0}
+#plugin-center .plugin-package .inline {min-width:0}
+.plugin-review {display:grid;max-height:38vh;overflow:auto;overflow-wrap:anywhere}
+.plugin-review > div {padding-block:10px;border-top:var(--line)}
+.plugin-review strong {min-width:0}
+.plugin-digest {font-size:13px;overflow-wrap:anywhere;color:var(--hint)}
+@media (max-width:900px) {
+  #plugin-center .plugin-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #plugin-center .plugin-filters > :first-child {grid-column:1/-1}
+}
+@media (max-width:600px) {
+  #plugin-center .tabs {max-width:100%;overflow:auto}
+  #plugin-center .tabs button {padding-inline:9px;white-space:nowrap}
+  #plugin-center .plugin-bar {gap:6px}
+  #plugin-center .plugin-actions .btn {flex:1 1 auto}
+  #plugin-center .plugin-package h2 {max-width:100%}
+}

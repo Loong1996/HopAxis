@@ -4,54 +4,74 @@ package driver
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
 
 type Options struct {
-	DataDir   string
-	RealmPath string
-	GOSTPath  string
-	EnableNFT bool
+	ReadInterface  func(string) (uint64, uint64, error)
+	EnableIPTables bool
+	LimitDB        *sql.DB
+	DataDir        string
+	RealmPath      string
+	GOSTPath       string
+	EnableNFT      bool
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	binaries map[string]string
-	nft      *natTable
-	desired  map[string]*config
-	running  map[string]*worker
-	limits   ceilings
-	counters map[string]*counter
-	retired  []*counter
-	slots    *slots
-	stop     context.CancelFunc
-	done     chan struct{}
-	closed   bool
-	fault    error
+	accountLimits accountLimitSet
+	readInterface func(string) (uint64, uint64, error)
+	wire          wgtunnel.Networks
+	mu            sync.Mutex
+	limitDB       *sql.DB
+	quotaReady    bool
+	ledgers       map[string]*ledger
+	nodePolicy    *nodePolicy
+	binaries      map[string]string
+	nft           *natTable
+	ipt           *iptTable
+	desired       map[string]*config
+	running       map[string]*worker
+	limits        ceilings
+	counters      map[string]*counter
+	retired       []*counter
+	slots         *slots
+	stop          context.CancelFunc
+	done          chan struct{}
+	closed        bool
+	fault         error
 }
 
 type counter struct {
 	id, service, role, epoch string
 	rx, tx                   atomic.Uint64
 	expires                  time.Time
+	ipBytes                  bool
+	incompleteDay            string
 }
 
 func New(opt Options) (*Manager, error) {
 	m := &Manager{
-		binaries: detectBinaries(opt),
-		desired:  map[string]*config{},
-		running:  map[string]*worker{},
-		counters: map[string]*counter{},
-		slots:    newSlots(),
-		done:     make(chan struct{}),
+		binaries:      detectBinaries(opt),
+		readInterface: opt.ReadInterface,
+		limitDB:       opt.LimitDB,
+		ledgers:       map[string]*ledger{},
+		desired:       map[string]*config{},
+		running:       map[string]*worker{},
+		counters:      map[string]*counter{},
+		slots:         newSlots(),
+		done:          make(chan struct{}),
 	}
 	if opt.EnableNFT {
 		nt, err := openNAT(opt.DataDir)
@@ -60,6 +80,18 @@ func New(opt Options) (*Manager, error) {
 		}
 		m.nft = nt
 	}
+	if opt.EnableIPTables {
+		table, e := openIPTables(opt.DataDir)
+		if e != nil {
+			return nil, e
+		}
+		m.ipt = table
+	}
+	wire, e := wgtunnel.Load(os.Getenv("HOPAXIS_WG_FILE"))
+	if e != nil {
+		return nil, e
+	}
+	m.wire = wire
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stop = cancel
 	go m.monitor(ctx)
@@ -67,21 +99,46 @@ func New(opt Options) (*Manager, error) {
 }
 
 func (m *Manager) Capabilities() []string {
-	result := []string{"native", "gost-relay"}
-	for _, name := range []string{"realm", "gost"} {
+	result := []string{"native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature}
+	if m.readInterface != nil {
+		result = append(result, spec.NICLimitFeature)
+	}
+	if m.binaries["fxp-v2udp"] != "" && fxpStreamAvailable() {
+		result = append(result, "fxp-v2-stream-v1")
+	}
+	if externalAvailable() {
+		result = append(result, "external")
+	}
+	if len(m.wire) > 0 {
+		result = append(result, "wireguard-v1", "wireguard-mesh-v1")
+	}
+	if hasTFO() {
+		result = append(result, "fastopen")
+	}
+	for _, name := range []string{"realm", "gost", "nginx", "socat", "fxp-v1", "fxp-v2udp", "fxp-v3"} {
 		if m.binaries[name] != "" {
 			result = append(result, name)
 		}
 	}
 	if m.nft != nil {
 		result = append(result, "nftables")
+		if m.nft.meterSupported {
+			result = append(result, "nft-meter-v1")
+		}
+	}
+	if m.ipt != nil {
+		result = append(result, "iptables")
+		if m.ipt.meterSupported {
+			result = append(result, "ipt-meter-v1")
+		}
 	}
 	return result
 }
 
 func (m *Manager) monitor(ctx context.Context) {
 	defer close(m.done)
-	tick := time.NewTicker(2 * time.Second)
+	tick := time.NewTicker(time.Second)
+	var n uint64
 	defer tick.Stop()
 	for {
 		select {
@@ -89,7 +146,16 @@ func (m *Manager) monitor(ctx context.Context) {
 			return
 		case <-tick.C:
 			m.mu.Lock()
-			if !m.closed && m.health() != nil {
+			n++
+			if !m.closed {
+				m.checkLimits(time.Now())
+				if n%5 == 0 {
+					_ = m.flushLedgers()
+				}
+			}
+			// A successful sample may clear a transient kernel read error
+			// before the next tick. Reconcile a retained fault as well.
+			if !m.closed && n%2 == 0 && (m.fault != nil || m.health() != nil) {
 				retry, cancel := context.WithTimeout(ctx, 20*time.Second)
 				m.fault = m.replace(retry, m.desired)
 				cancel()
@@ -116,6 +182,11 @@ func (m *Manager) health() error {
 			return fmt.Errorf("listener %s: %w", id, err)
 		}
 	}
+	if m.ipt != nil {
+		if e := m.ipt.health(); e != nil {
+			return e
+		}
+	}
 	if m.nft != nil {
 		return m.nft.health()
 	}
@@ -126,6 +197,9 @@ func (m *Manager) health() error {
 // both their sockets and their active sessions. A failed revision is rolled
 // back under a fresh deadline, even if the controller request was canceled.
 func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
+	if len(listeners) > 0 && listeners[0].NodeLimits.UsesNIC() && m.readInterface == nil {
+		return errors.New("Node 不支持网卡反馈限速")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -144,17 +218,27 @@ func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
 		if next[c.ID] != nil {
 			return fmt.Errorf("duplicate listener %s", c.ID)
 		}
-		for _, prev := range byPort[c.Port] {
-			if c.conflicts(prev) {
-				return fmt.Errorf("listeners %s and %s overlap on port %d", prev.ID, c.ID, c.Port)
+		if c.Port > 0 {
+			for _, prev := range byPort[c.Port] {
+				if c.conflicts(prev) {
+					return fmt.Errorf("listeners %s and %s overlap on port %d", prev.ID, c.ID, c.Port)
+				}
 			}
+			byPort[c.Port] = append(byPort[c.Port], c)
 		}
-		byPort[c.Port] = append(byPort[c.Port], c)
 		first := listeners[0]
-		if first.NodeID != c.NodeID || first.NodeUpMbps != c.NodeUpMbps || first.NodeDownMbps != c.NodeDownMbps {
+		if first.NodeID != c.NodeID || !reflect.DeepEqual(first.NodeLimits, c.NodeLimits) || first.NodeUpMbps != c.NodeUpMbps || first.NodeDownMbps != c.NodeDownMbps {
 			return errors.New("listeners disagree on Node identity or bandwidth limits")
 		}
 		next[c.ID] = c
+	}
+	for _, c := range next {
+		if c.Strategy == "reverse" {
+			server := next[c.Tunnel.RelayID]
+			if server == nil || server.Strategy != "reverse-accept" || server.Tunnel.Protocol != c.Protocol || server.Tunnel.Password != c.Tunnel.Password || server.Tunnel.Targets[0] != c.Target {
+				return errors.New("missing or mismatched reverse carrier")
+			}
+		}
 	}
 	if err := m.replace(ctx, next); err != nil {
 		// On failure the old desired set remains authoritative. Ensure a
@@ -177,6 +261,10 @@ func bandwidth(set map[string]*config) (int, int) {
 }
 
 func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
+	if e := validateExternalListeners(next); e != nil {
+		return e
+	}
+	policy := m.nextPolicy(next)
 	limits := m.limits
 	oldUp, oldDown := bandwidth(m.desired)
 	up, down := bandwidth(next)
@@ -253,6 +341,17 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 			}
 		}
 		f := newFlow(limits, c.UpMbps, c.DownMbps, counters[c.ID])
+		f.up.dynamic = policy.up
+		f.down.dynamic = policy.down
+		if c.Role == "entry" {
+			m.attachAccountLimit(&f, c)
+			f.clients = policy.clients
+			g, e := m.guardFor(c)
+			if e != nil {
+				return rollback(e)
+			}
+			f.up.guard, f.down.guard = g, g
+		}
 		w, err := start(ctx, c, f, m.slots)
 		if err != nil {
 			return rollback(fmt.Errorf("start listener %s: %w", c.ID, err))
@@ -263,8 +362,16 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 		return rollback(err)
 	}
 	if m.nft != nil {
-		if err := m.nft.replace(ctx, next); err != nil {
+		if err := m.nft.replace(ctx, next, counters); err != nil {
 			return rollback(err)
+		}
+	}
+	if m.ipt != nil {
+		if e := m.ipt.replace(ctx, next, counters); e != nil {
+			if m.nft != nil {
+				e = errors.Join(e, m.nft.replace(context.Background(), m.desired, m.counters))
+			}
+			return rollback(e)
 		}
 	}
 	for id, old := range removed {
@@ -281,15 +388,17 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 	}
 	m.running = kept
 	m.limits = limits
+	m.nodePolicy = policy
 	m.commitCounters(counters)
 	return nil
 }
 
 func (m *Manager) counterFor(c *config) *counter {
-	if prev := m.counters[c.ID]; prev != nil && prev.service == c.ServiceID && prev.role == c.Role {
+	ipBytes := c.Driver == "nftables" || c.Driver == "iptables"
+	if prev := m.counters[c.ID]; prev != nil && prev.service == c.ServiceID && prev.role == c.Role && prev.ipBytes == ipBytes {
 		return prev
 	}
-	return &counter{id: c.ID, service: c.ServiceID, role: c.Role, epoch: rand.Text()}
+	return &counter{id: c.ID, service: c.ServiceID, role: c.Role, epoch: rand.Text(), ipBytes: ipBytes}
 }
 
 func (m *Manager) commitCounters(next map[string]*counter) {
@@ -311,16 +420,26 @@ func (m *Manager) expire(now time.Time) {
 	}
 }
 
-// Stats returns cumulative payload bytes, separated by listener instance.
+// Stats returns cumulative bytes per listener instance. Kernel NAT counts IP
+// bytes including headers, other drivers count payload. A change of unit starts
+// a new epoch.
 // Removed instances remain readable briefly so an in-flight final sample can
 // be persisted. Consumers must key deltas by (ID, Epoch), not port number.
 func (m *Manager) Stats() []spec.Counter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.expire(time.Now())
+	now := time.Now()
+	m.expire(now)
+	day := now.UTC().Format(time.DateOnly)
+	if m.nft != nil && !m.closed {
+		m.nft.sampleErr = m.nft.sample(m.nft.meters)
+	}
+	if m.ipt != nil && !m.closed {
+		m.ipt.sampleErr = m.ipt.sample(m.ipt.meter)
+	}
 	result := make([]spec.Counter, 0, len(m.counters)+len(m.retired))
 	add := func(c *counter) {
-		result = append(result, spec.Counter{ID: c.id, Epoch: c.epoch, RX: c.rx.Load(), TX: c.tx.Load()})
+		result = append(result, spec.Counter{ID: c.id, Epoch: c.epoch, RX: c.rx.Load(), TX: c.tx.Load(), Role: c.role, ServiceID: c.service, Incomplete: c.incompleteDay == day})
 	}
 	for _, c := range m.retired {
 		add(c)
@@ -345,7 +464,12 @@ func (m *Manager) Close() error {
 		if m.nft != nil {
 			err = m.nft.close()
 		}
+		if m.ipt != nil {
+			err = errors.Join(err, m.ipt.close())
+		}
 	}
+	m.wire.Close()
+	err = errors.Join(err, m.flushLedgers())
 	m.mu.Unlock()
 	<-m.done
 	return err

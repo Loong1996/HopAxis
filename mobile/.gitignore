@@ -1,0 +1,7 @@
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.xcworkspace/
+.gradle/
+build/
+local.properties

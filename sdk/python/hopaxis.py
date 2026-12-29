@@ -4,7 +4,448 @@ import http.client
 import json
 import re
 import ssl
+from typing import Any, Literal, TypedDict, cast
 from urllib.parse import urlsplit
+
+
+# Generated from openapi.yaml by tests/models.py
+Protocol = Literal['tcp', 'udp', 'both']
+
+
+Driver = Literal['native', 'realm', 'gost', 'nginx', 'socat', 'nftables', 'iptables', 'fxp-v1', 'fxp-v2udp', 'fxp-v3', 'external']
+
+
+class EntryGroup(TypedDict):
+    id: str
+    name: str
+    nodes: list[str]
+
+
+class ExitGroup(TypedDict):
+    id: str
+    name: str
+    nodes: list[str]
+
+
+class Location(TypedDict):
+    latitude: float
+    longitude: float
+
+
+class _Destination(TypedDict):
+    id: str
+    name: str
+    target: str
+
+
+class Destination(_Destination, total=False):
+    location: Location
+
+
+NICDirection = Literal['tx', 'rx', 'max']
+
+
+class _DynamicLimit(TypedDict):
+    trigger_mbps: int
+    limit_mbps: int
+    release_mbps: int
+    trigger_seconds: int
+    release_seconds: int
+
+
+class DynamicLimit(_DynamicLimit, total=False):
+    interface: str
+    direction: NICDirection
+    burst_ms: int
+    step_mbps: int
+
+
+class NodeLimits(TypedDict, total=False):
+    dynamic: DynamicLimit
+    max_ips: int
+    max_connections: int
+
+
+class PortMap(TypedDict):
+    port: int
+    external: int
+
+
+class _Node(TypedDict):
+    id: str
+    address: str
+
+
+class Node(_Node, total=False):
+    name: str
+    location: Location
+    limits: NodeLimits
+    reachable_from: dict[str, str]
+    bind: str
+    egress_ip: str
+    pool: str
+    excluded: list[int] | None
+    nat: list[PortMap] | None
+    interfaces: list[str] | None
+    up_mbps: int
+    down_mbps: int
+
+
+class _Mapping(TypedDict):
+    id: str
+    endpoint: str
+    target: str
+    protocol: Protocol
+    confirmed: bool
+
+
+class Mapping(_Mapping, total=False):
+    location: Location
+    name: str
+    sources: list[str] | None
+
+
+Carrier = Literal['tls', 'wss', 'mux-tls', 'mux-wss']
+
+
+class GroupPath(TypedDict, total=False):
+    entry: Literal['']
+    hops: list[str] | None
+    hop_candidates: list[list[str] | None]
+    mapping: str
+
+
+WireGuard = str
+
+
+class _ExitPolicy(TypedDict):
+    strategy: Literal['failover', 'round_robin', 'latency', 'reverse']
+
+
+class ExitPolicy(_ExitPolicy, total=False):
+    exits: list[str]
+
+
+class Transport(TypedDict, total=False):
+    proxy_receive: bool
+    proxy_trusted: list[str]
+    proxy_send: Literal['v1', 'v2']
+    fast_open: bool
+    tls_server_name: str
+    websocket_path: str
+
+
+class _Path(TypedDict):
+    entry: str
+
+
+class Path(_Path, total=False):
+    hops: list[str] | None
+    hop_candidates: list[list[str] | None]
+    mapping: str
+
+
+class _Template(TypedDict):
+    id: str
+    driver: Driver
+    protocol: Protocol
+    allow: list[str]
+
+
+class Template(_Template, total=False):
+    carrier: Carrier
+    entry_group: str
+    exit_group: str
+    group_path: GroupPath
+    external_profile: str
+    wireguard: WireGuard
+    policy: ExitPolicy
+    transport: Transport
+    name: str
+    paths: list[Path]
+    meter: bool
+    transit_meter: bool
+
+
+class TargetPool(TypedDict):
+    strategy: Literal['failover', 'round_robin', 'random', 'ip_hash']
+    addresses: list[str]
+
+
+class ServiceLimits(TypedDict, total=False):
+    max_ips: int
+    max_connections: int
+    expires_at: str
+    quota_bytes: int
+    direction: Literal['total', 'upload', 'download', 'max']
+    reset: Literal['never', 'daily', 'weekly', 'monthly']
+    reset_day: int
+    multiplier_milli: int
+
+
+class _Service(TypedDict):
+    id: str
+    template_id: str
+    port: int
+
+
+class Service(_Service, total=False):
+    name: str
+    destination_id: str
+    target: str
+    targets: TargetPool
+    groups: list[str]
+    restart_token: str
+    limits: ServiceLimits
+    owner: str
+    disabled: bool
+    up_mbps: int
+    down_mbps: int
+    warn_bytes: int
+
+
+class _Catalog(TypedDict):
+    nodes: list[Node] | None
+    mappings: list[Mapping] | None
+    templates: list[Template] | None
+    services: list[Service] | None
+
+
+class Catalog(_Catalog, total=False):
+    entry_groups: list[EntryGroup] | None
+    exit_groups: list[ExitGroup] | None
+    destinations: list[Destination] | None
+
+
+class _FXPLink(TypedDict):
+    link_id: str
+    protocol: Protocol
+
+
+class FXPLink(_FXPLink, total=False):
+    endpoint: str
+
+
+class _Tunnel(TypedDict):
+    relay_id: str
+    protocol: Protocol
+
+
+class Tunnel(_Tunnel, total=False):
+    carrier: Carrier
+    endpoint: str
+    targets: list[str]
+
+
+class RelayPath(TypedDict):
+    relay_chain: list[Tunnel]
+    exits: list[Tunnel]
+
+
+class _Listener(TypedDict):
+    id: str
+    node_id: str
+    driver: Driver
+    bind: str
+    target: str
+    protocol: Protocol
+    port: int
+    allow: list[str] | None
+    meter: bool
+    service_id: str
+    role: Literal['entry', 'transit']
+
+
+class Listener(_Listener, total=False):
+    fxp: FXPLink
+    targets: TargetPool
+    tunnel: Tunnel
+    strategy: Literal['failover', 'round_robin', 'latency', 'chain-failover', 'chain-round_robin', 'chain-latency', 'chain-fixed', 'chain-backup-fixed', 'chain-backup-failover', 'chain-backup-round_robin', 'chain-backup-latency', 'reverse', 'reverse-accept', 'reverse-exit']
+    relay_hop: bool
+    relay_chain: list[Tunnel]
+    relay_paths: list[RelayPath]
+    alternatives: list[Tunnel]
+    external_profile: str
+    wireguard: WireGuard
+    transport: Transport
+    restart_token: str
+    node_limits: NodeLimits
+    limits: ServiceLimits
+    up_mbps: int
+    down_mbps: int
+    node_up_mbps: int
+    node_down_mbps: int
+
+
+class ExitBranch(TypedDict):
+    node_id: str
+    endpoint: str
+    listener_id: str
+
+
+class _RelayBranch(TypedDict):
+    listener_ids: list[str] | None
+    via: list[str] | None
+
+
+class RelayBranch(_RelayBranch, total=False):
+    exits: list[ExitBranch]
+
+
+class _Route(TypedDict):
+    service_id: str
+    entry: str
+    port: int
+    endpoint: str
+    via: list[str] | None
+    target: str
+    listener_ids: list[str] | None
+
+
+class Route(_Route, total=False):
+    exits: list[ExitBranch]
+    relay_paths: list[RelayBranch]
+
+
+class Plan(TypedDict):
+    listeners: list[Listener] | None
+    routes: list[Route] | None
+    order: list[str] | None
+    changes: list[str] | None
+
+
+class Preview(TypedDict):
+    id: str
+    plan: Plan
+
+
+class PublishedEndpoint(TypedDict):
+    entry: str
+    endpoint: str
+
+
+class Endpoints(TypedDict):
+    service_id: str
+    revision: int
+    endpoints: list[PublishedEndpoint]
+
+
+class _NICLimitReport(TypedDict):
+    interface: str
+    direction: NICDirection
+    rx_rate: int
+    tx_rate: int
+    cap_mbps: int
+    burst_bytes: int
+    state: Literal['sampling', 'normal', 'reducing', 'limited', 'recovering', 'degraded']
+
+
+class NICLimitReport(_NICLimitReport, total=False):
+    error: str
+
+
+class _LimitUsage(TypedDict):
+    service_id: str
+    connections: int
+    ips: int
+    used_bytes: int
+
+
+class LimitUsage(_LimitUsage, total=False):
+    paused: Literal['expired', 'quota', 'storage']
+    next_reset: str
+
+
+class _LimitReport(TypedDict):
+    upload_limited: bool
+    download_limited: bool
+    connections: int
+    ips: int
+
+
+class LimitReport(_LimitReport, total=False):
+    nic: NICLimitReport
+    entries: list[LimitUsage]
+    error: str
+
+
+class _ExitStatus(TypedDict):
+    listener_id: str
+    service_id: str
+    connected: bool
+    branch: int
+    latency_ms: int
+
+
+class ExitStatus(_ExitStatus, total=False):
+    relay_path: int
+
+
+class _NodeStatus(TypedDict):
+    id: str
+    enrolled: bool
+    online: bool
+    last_seen: str | None
+    version: str
+    drivers: list[str] | None
+    revision: int
+    error: str
+    interfaces: list[str] | None
+    rx_rate: int
+    tx_rate: int
+
+
+class NodeStatus(_NodeStatus, total=False):
+    diverged: bool
+    meter_error: str
+    limits: LimitReport
+    exits: list[ExitStatus]
+
+
+class Job(TypedDict):
+    id: str
+    revision: int
+    status: Literal['pending', 'rolling_back', 'failed', 'succeeded']
+    nodes: list[str] | None
+    completed: int
+    error: str
+    created_at: str
+    updated_at: str
+    actor: str
+    changes: list[str] | None
+
+
+class Usage(TypedDict):
+    day: str
+    node_id: str
+    role: Literal['host', 'entry', 'transit']
+    service_id: str
+    listener_id: str
+    rx: int
+    tx: int
+    incomplete: bool
+
+
+class History(TypedDict):
+    revision: int
+    created_at: str
+    actor: str
+    changes: list[str] | None
+
+
+class State(TypedDict):
+    version: str
+    revision: int
+    catalog: Catalog
+    plan: Plan
+    nodes: list[NodeStatus] | None
+    jobs: list[Job] | None
+    usage: list[Usage] | None
+    history: list[History] | None
+    fingerprint: Literal['']
+    controller: Literal['']
+    keys: None
+# End models
 
 
 class APIError(Exception):
@@ -34,7 +475,7 @@ class Client:
         self._token, self._timeout = token, timeout
         self._tls = ssl.create_default_context(cafile=ca_file)
 
-    def _request(self, path: str, payload: dict | None = None) -> dict:
+    def _request(self, path: str, payload: dict | None = None) -> dict[str, Any]:
         conn = http.client.HTTPSConnection(
             self._host, self._port, context=self._tls, timeout=self._timeout
         )
@@ -54,29 +495,52 @@ class Client:
                 raise APIError(response.status, "expected an object")
             if response.status != 200:
                 raise APIError(response.status, value.get("error", "request failed"))
+            # Node-only credentials must not reach callers, even if a
+            # controller accidentally includes them in a state or preview.
+            for listener in value.get("plan", {}).get("listeners") or []:
+                if "fxp" in listener:
+                    listener["fxp"].pop("key", None)
+                tunnels = [listener.get("tunnel"), *listener.get("relay_chain", []),
+                           *listener.get("alternatives", [])]
+                for path in listener.get("relay_paths", []):
+                    tunnels.extend(path.get("relay_chain", []))
+                    tunnels.extend(path.get("exits", []))
+                for tunnel in tunnels:
+                    if tunnel is not None:
+                        for field in ("username", "password", "ca", "cert", "key", "server_name"):
+                            tunnel.pop(field, None)
             return value
         finally:
             conn.close()
 
-    def state(self) -> dict:
-        return self._request("state")
+    def state(self) -> State:
+        state = cast(State, self._request("state"))
+        # Older controllers mix management capabilities into forwarding drivers.
+        for node in state["nodes"] or []:
+            if node["drivers"] is not None:
+                node["drivers"] = [d for d in node["drivers"] if d not in ("plugins-v1", "bbr-write-v1")]
+        return state
 
-    def preview(self, revision: int, catalog: dict) -> dict:
-        if not all(k in catalog for k in ("nodes", "mappings", "templates", "services")):
+    def preview(self, revision: int, catalog: Catalog) -> Preview:
+        if not all(k in catalog and (catalog.get(k) is None or isinstance(catalog.get(k), list))
+                   for k in ("nodes", "mappings", "templates", "services")):
             raise ValueError("full catalog required")
-        return self._request("plans", {"revision": revision, "catalog": catalog})
+        for collection in ("entry_groups", "exit_groups", "destinations"):
+            if catalog.get(collection) is not None and not isinstance(catalog.get(collection), list):
+                raise ValueError(f"expected a {collection} list")
+        return cast(Preview, self._request("plans", {"revision": revision, "catalog": catalog}))
 
-    def apply(self, plan_id: str) -> dict:
-        return self._request("plans/" + _id(plan_id) + "/apply", {})["job"]
+    def apply(self, plan_id: str) -> Job:
+        return cast(Job, self._request("plans/" + _id(plan_id) + "/apply", {})["job"])
 
-    def job(self, job_id: str) -> dict:
-        return self._request("jobs/" + _id(job_id))
+    def job(self, job_id: str) -> Job:
+        return cast(Job, self._request("jobs/" + _id(job_id)))
 
-    def cancel(self, job_id: str) -> dict:
+    def cancel(self, job_id: str) -> dict[str, Literal[True]]:
         return self._request("jobs/" + _id(job_id) + "/cancel", {})
 
-    def rollback_preview(self, revision: int) -> dict:
-        return self._request("history/" + _id(str(revision)) + "/preview", {})
+    def rollback_preview(self, revision: int) -> Preview:
+        return cast(Preview, self._request("history/" + _id(str(revision)) + "/preview", {}))
 
-    def endpoints(self, service_id: str) -> dict:
-        return self._request("services/" + _id(service_id) + "/endpoints")
+    def endpoints(self, service_id: str) -> Endpoints:
+        return cast(Endpoints, self._request("services/" + _id(service_id) + "/endpoints"))

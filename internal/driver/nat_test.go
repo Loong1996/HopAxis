@@ -3,6 +3,7 @@ package driver
 import (
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,18 +65,29 @@ func TestIsolatedNAT(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if n == 512 && b[0] == 0x71 {
+				n = 97
+			}
 			_, _ = udp.WriteToUDP(b[:n], peer)
 		}
 	case "nat":
-		m := manager(t, Options{EnableNFT: true})
+		ipt := os.Getenv("NAT_DRIVER") == "iptables"
+		m := manager(t, Options{EnableNFT: !ipt, EnableIPTables: ipt})
+		engine := "nftables"
+		if ipt {
+			engine = "iptables"
+		}
 		listener := spec.Listener{
-			ID: "test", Driver: "nftables", Bind: me, Port: 24681, Protocol: "both",
+			ID: "test", ServiceID: "entry-service", Role: "entry", Driver: engine, Bind: me, Port: 24681, Protocol: "both",
 			Target: os.Getenv("NAT_ECHO") + ":23451", Allow: []string{os.Getenv("NAT_CLIENT") + "/32"},
 		}
 		for _, change := range []func(*spec.Listener){
 			func(s *spec.Listener) { s.Target = "example.com:80" },
 			func(s *spec.Listener) { s.Target = me + ":80" },
-			func(s *spec.Listener) { s.Meter = true },
+			func(s *spec.Listener) {
+				s.Meter = true
+				s.Limits = &spec.ServiceLimits{QuotaBytes: 50000}
+			},
 			func(s *spec.Listener) { s.UpMbps = 10 },
 			func(s *spec.Listener) { s.NodeDownMbps = 1 },
 		} {
@@ -86,7 +98,24 @@ func TestIsolatedNAT(t *testing.T) {
 			}
 		}
 		apply(t, m, listener)
-		if _, err := m.nft.run(t.Context(), "", "delete", "table", "ip", m.nft.name); err != nil {
+		if len(m.Stats()) != 0 {
+			t.Fatal("NAT counted an unmetered listener")
+		}
+		capability := "nft-meter-v1"
+		if ipt {
+			capability = "ipt-meter-v1"
+		}
+		if !slices.Contains(m.Capabilities(), capability) {
+			t.Fatal("missing", capability)
+		}
+		listener.Meter = true
+		second := listener
+		second.ID, second.Port, second.Protocol = "udp", 24682, "udp"
+		second.Role, second.ServiceID = "transit", ""
+		apply(t, m, listener, second)
+		if ipt {
+			breakIPTMeter(t, m)
+		} else if _, err := m.nft.run(t.Context(), "", "delete", "table", "ip", m.nft.name); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, func() bool { return m.Health() == nil }, 6*time.Second)
@@ -94,13 +123,70 @@ func TestIsolatedNAT(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitFor(t, func() bool { _, err := os.Stat("/tmp/nat-stop"); return err == nil }, 30*time.Second)
+		counts := m.Stats()
+		if len(counts) != 2 || counts[0].ID != "test" || counts[0].RX <= 2048 || counts[0].TX <= 2048 || counts[1].ID != "udp" || counts[1].RX != 6*(512+28) || counts[1].TX != 6*(97+28) {
+			t.Fatalf("NAT per packet direction or attribution: %+v, health %v", counts, m.Health())
+		}
+		if counts[0].Role != "entry" || counts[0].ServiceID != listener.ServiceID || counts[1].Role != "transit" || counts[1].ServiceID != "" {
+			t.Fatal("shared transit attributed to an entry", counts)
+		}
+		if !slices.Equal(counts, m.Stats()) {
+			t.Fatal("double counted repeated sample")
+		}
+		if err := m.Health(); err != nil {
+			t.Fatal("packet counts caused drift", err)
+		}
+		if !counts[0].Incomplete || !counts[1].Incomplete {
+			t.Fatal("rule drift not marked incomplete", counts)
+		}
+		if ipt {
+			checkIPTMeterRollback(t, m, listener)
+		} else {
+			checkMeterRollback(t, m, listener)
+		}
+		if !slices.Equal(counts, m.Stats()) {
+			t.Fatal("rollback lost or duplicated bytes")
+		}
+		apply(t, m, listener)
+		got := m.Stats()
+		if len(got) != 2 || got[0] != counts[1] || got[1] != counts[0] {
+			t.Fatal("counter retirement or continuity", got)
+		}
+		listener.Meter = false
+		apply(t, m, listener)
+		if again := m.Stats(); !slices.Equal(got, again) {
+			t.Fatal("lost final meter", again)
+		}
+		t.Logf("%s metered both transports and isolated repeated UDP: %+v", engine, counts)
 		apply(t, m)
-		got, err := m.nft.run(t.Context(), "", "list", "tables")
-		if err != nil || strings.Contains(string(got), m.nft.name) {
-			t.Fatal("NAT teardown", err, string(got))
+		if ipt {
+			checkIPTMeterClose(t, m, listener)
+			for _, table := range []string{"mangle", "nat"} {
+				if b, e := m.ipt.inspect(table); e != nil || b != "" {
+					t.Fatal("iptables left managed chains", b, e)
+				}
+			}
+			return
+		}
+		tables, err := m.nft.run(t.Context(), "", "list", "tables")
+		if err != nil || strings.Contains(string(tables), m.nft.name) {
+			t.Fatal("NAT teardown", err, string(tables))
 		}
 	case "allow":
 		ping(t, me+":24681", 1024)
+		c := dial(t, "udp", me+":24682")
+		defer c.Close()
+		var payload [512]byte
+		payload[0] = 0x71
+		for range 6 {
+			if _, err := c.Write(payload[:]); err != nil {
+				t.Fatal(err)
+			}
+			var reply [512]byte
+			if n, err := c.Read(reply[:]); err != nil || n != 97 || reply[0] != payload[0] {
+				t.Fatal("short echo", n, err)
+			}
+		}
 	case "deny":
 		for _, p := range []string{"udp", "tcp"} {
 			addr := me + ":24681"

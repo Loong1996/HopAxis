@@ -1,102 +1,196 @@
 // Package spec defines the versioned API shared by the planner, controller and Nodes.
 package spec
 
+// MaxServices bounds one controller catalog, independently of a single import.
+const MaxServices = 12000
+
+type Location struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+type Destination struct {
+	Location *Location `json:"location,omitempty"`
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Target   string    `json:"target"`
+}
+
+type EntryGroup struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Nodes []string `json:"nodes"`
+}
+type ExitGroup = EntryGroup
+
 type Catalog struct {
-	Nodes     []Node     `json:"nodes"`
-	Mappings  []Mapping  `json:"mappings"`
-	Templates []Template `json:"templates"`
-	Services  []Service  `json:"services"`
+	EntryGroups  []EntryGroup  `json:"entry_groups,omitempty"`
+	ExitGroups   []ExitGroup   `json:"exit_groups,omitempty"`
+	Destinations []Destination `json:"destinations,omitempty"`
+	Nodes        []Node        `json:"nodes"`
+	Mappings     []Mapping     `json:"mappings"`
+	Templates    []Template    `json:"templates"`
+	Services     []Service     `json:"services"`
 }
 
 type Node struct {
-	UpMbps     int       `json:"up_mbps,omitempty"`
-	DownMbps   int       `json:"down_mbps,omitempty"`
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Address    string    `json:"address"`
-	Bind       string    `json:"bind"`
-	EgressIP   string    `json:"egress_ip"`
-	Pool       string    `json:"pool"`
-	Excluded   []int     `json:"excluded"`
-	NAT        []PortMap `json:"nat"`
-	Interfaces []string  `json:"interfaces,omitempty"`
+	Location      *Location         `json:"location,omitempty"`
+	Limits        *NodeLimits       `json:"limits,omitempty"`
+	ReachableFrom map[string]string `json:"reachable_from,omitempty"`
+	UpMbps        int               `json:"up_mbps,omitempty"`
+	DownMbps      int               `json:"down_mbps,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Address       string            `json:"address"`
+	Bind          string            `json:"bind"`
+	EgressIP      string            `json:"egress_ip"`
+	Pool          string            `json:"pool"`
+	Excluded      []int             `json:"excluded"`
+	NAT           []PortMap         `json:"nat"`
+	Interfaces    []string          `json:"interfaces,omitempty"`
 }
 type PortMap struct {
 	Port     int `json:"port"`
 	External int `json:"external"`
 }
 type Mapping struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Endpoint  string   `json:"endpoint"`
-	Target    string   `json:"target"`
-	Protocol  string   `json:"protocol"`
-	Confirmed bool     `json:"confirmed"`
-	Sources   []string `json:"sources"`
+	Location  *Location `json:"location,omitempty"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Endpoint  string    `json:"endpoint"`
+	Target    string    `json:"target"`
+	Protocol  string    `json:"protocol"`
+	Confirmed bool      `json:"confirmed"`
+	Sources   []string  `json:"sources"`
 }
 type Template struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Driver       string   `json:"driver"`
-	Protocol     string   `json:"protocol"`
-	Paths        []Path   `json:"paths"`
-	Allow        []string `json:"allow"`
-	Meter        bool     `json:"meter"`
-	TransitMeter bool     `json:"transit_meter"`
+	Carrier         string      `json:"carrier,omitempty"`
+	EntryGroup      string      `json:"entry_group,omitempty"`
+	ExitGroup       string      `json:"exit_group,omitempty"`
+	GroupPath       *Path       `json:"group_path,omitempty"`
+	ExternalProfile string      `json:"external_profile,omitempty"`
+	WireGuard       string      `json:"wireguard,omitempty"`
+	Policy          *ExitPolicy `json:"policy,omitempty"`
+	Transport       *Transport  `json:"transport,omitempty"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Driver          string      `json:"driver"`
+	Protocol        string      `json:"protocol"`
+	Paths           []Path      `json:"paths"`
+	Allow           []string    `json:"allow"`
+	Meter           bool        `json:"meter"`
+	TransitMeter    bool        `json:"transit_meter"`
 }
 type Path struct {
-	Entry   string   `json:"entry"`
-	Hops    []string `json:"hops"`
-	Mapping string   `json:"mapping"`
+	HopCandidates [][]string `json:"hop_candidates,omitempty"`
+	Entry         string     `json:"entry"`
+	Hops          []string   `json:"hops"`
+	Mapping       string     `json:"mapping"`
+}
+
+// TargetPool contains the primary Service.Target followed by authorized
+// alternatives. A nil pool preserves the original fixed destination.
+type TargetPool struct {
+	Strategy  string   `json:"strategy"`
+	Addresses []string `json:"addresses"`
 }
 type Service struct {
-	UpMbps     int    `json:"up_mbps,omitempty"`
-	DownMbps   int    `json:"down_mbps,omitempty"`
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	TemplateID string `json:"template_id"`
-	Target     string `json:"target"`
-	Owner      string `json:"owner"`
-	Port       int    `json:"port"`
-	Disabled   bool   `json:"disabled"`
-	WarnBytes  uint64 `json:"warn_bytes,omitempty"`
+	Targets       *TargetPool    `json:"targets,omitempty"`
+	DestinationID string         `json:"destination_id,omitempty"`
+	Groups        []string       `json:"groups,omitempty"`
+	RestartToken  string         `json:"restart_token,omitempty"`
+	Limits        *ServiceLimits `json:"limits,omitempty"`
+	UpMbps        int            `json:"up_mbps,omitempty"`
+	DownMbps      int            `json:"down_mbps,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	TemplateID    string         `json:"template_id"`
+	Target        string         `json:"target"`
+	Owner         string         `json:"owner"`
+	Port          int            `json:"port"`
+	Disabled      bool           `json:"disabled"`
+	WarnBytes     uint64         `json:"warn_bytes,omitempty"`
 }
 type Plan struct {
-	Listeners []Listener `json:"listeners"`
-	Routes    []Route    `json:"routes"`
-	Order     []string   `json:"order"`
-	Changes   []string   `json:"changes"`
+	// Rehydrated from the billing ledger on every controller snapshot read.
+	// Never accept these private holds from a catalog or send them to Nodes.
+	EntryHolds map[string]EntryHold `json:"-"`
+	Listeners  []Listener           `json:"listeners"`
+	Routes     []Route              `json:"routes"`
+	Order      []string             `json:"order"`
+	Changes    []string             `json:"changes"`
+}
+type EntryHold struct {
+	Owner string
+	Ports map[string]EntryPort // entry node -> local and advertised tuple
+}
+type EntryPort struct {
+	Port     int
+	Endpoint string
 }
 type Route struct {
-	ServiceID   string   `json:"service_id"`
-	Entry       string   `json:"entry"`
-	Port        int      `json:"port"`
-	Endpoint    string   `json:"endpoint"`
-	Via         []string `json:"via"`
-	Target      string   `json:"target"`
-	ListenerIDs []string `json:"listener_ids"`
+	RelayPaths  []RelayBranch `json:"relay_paths,omitempty"`
+	Exits       []ExitBranch  `json:"exits,omitempty"`
+	ServiceID   string        `json:"service_id"`
+	Entry       string        `json:"entry"`
+	Port        int           `json:"port"`
+	Endpoint    string        `json:"endpoint"`
+	Via         []string      `json:"via"`
+	Target      string        `json:"target"`
+	ListenerIDs []string      `json:"listener_ids"`
 }
+
+// FXPLink binds a private external runtime to one authorized exit.
+// Key is attached only to a per-Node assignment, like Tunnel credentials.
+type FXPLink struct {
+	LinkID   string `json:"link_id"`
+	Protocol string `json:"protocol"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Key      string `json:"key,omitempty"`
+}
+
+func FXPDriver(driver string) bool {
+	switch driver {
+	case "fxp-v1", "fxp-v2udp", "fxp-v3":
+		return true
+	}
+	return false
+}
+
 type Listener struct {
-	NodeUpMbps   int      `json:"node_up_mbps,omitempty"`
-	NodeDownMbps int      `json:"node_down_mbps,omitempty"`
-	UpMbps       int      `json:"up_mbps,omitempty"`
-	DownMbps     int      `json:"down_mbps,omitempty"`
-	ID           string   `json:"id"`
-	NodeID       string   `json:"node_id"`
-	Driver       string   `json:"driver"`
-	Bind         string   `json:"bind"`
-	Target       string   `json:"target"`
-	Protocol     string   `json:"protocol"`
-	Port         int      `json:"port"`
-	Allow        []string `json:"allow"`
-	Meter        bool     `json:"meter"`
-	ServiceID    string   `json:"service_id"`
-	Role         string   `json:"role"`
-	Tunnel       *Tunnel  `json:"tunnel,omitempty"`
+	RelayPaths      []RelayPath    `json:"relay_paths,omitempty"`
+	ExternalProfile string         `json:"external_profile,omitempty"`
+	FXP             *FXPLink       `json:"fxp,omitempty"`
+	RelayHop        bool           `json:"relay_hop,omitempty"`
+	Targets         *TargetPool    `json:"targets,omitempty"`
+	RelayChain      []Tunnel       `json:"relay_chain,omitempty"`
+	WireGuard       string         `json:"wireguard,omitempty"`
+	Strategy        string         `json:"strategy,omitempty"`
+	Alternatives    []Tunnel       `json:"alternatives,omitempty"`
+	Transport       *Transport     `json:"transport,omitempty"`
+	RestartToken    string         `json:"restart_token,omitempty"`
+	NodeLimits      *NodeLimits    `json:"node_limits,omitempty"`
+	Limits          *ServiceLimits `json:"limits,omitempty"`
+	NodeUpMbps      int            `json:"node_up_mbps,omitempty"`
+	NodeDownMbps    int            `json:"node_down_mbps,omitempty"`
+	UpMbps          int            `json:"up_mbps,omitempty"`
+	DownMbps        int            `json:"down_mbps,omitempty"`
+	ID              string         `json:"id"`
+	NodeID          string         `json:"node_id"`
+	Driver          string         `json:"driver"`
+	Bind            string         `json:"bind"`
+	Target          string         `json:"target"`
+	Protocol        string         `json:"protocol"`
+	Port            int            `json:"port"`
+	Allow           []string       `json:"allow"`
+	Meter           bool           `json:"meter"`
+	ServiceID       string         `json:"service_id"`
+	Role            string         `json:"role"`
+	Tunnel          *Tunnel        `json:"tunnel,omitempty"`
 }
 
 // Tunnel credentials only travel on authenticated Node sessions.
 type Tunnel struct {
+	Carrier    string   `json:"carrier,omitempty"`
 	RelayID    string   `json:"relay_id,omitempty"`
 	Protocol   string   `json:"protocol,omitempty"`
 	Endpoint   string   `json:"endpoint,omitempty"`
@@ -109,8 +203,12 @@ type Tunnel struct {
 	Targets    []string `json:"targets,omitempty"`
 }
 type Counter struct {
-	ID    string `json:"id"`
-	RX    uint64 `json:"rx"`
-	TX    uint64 `json:"tx"`
-	Epoch string `json:"epoch"`
+	ID         string `json:"id"`
+	RX         uint64 `json:"rx"`
+	TX         uint64 `json:"tx"`
+	Epoch      string `json:"epoch"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+	// Retired counters may outlive their assignment. Keep attribution local.
+	Role      string `json:"-"`
+	ServiceID string `json:"-"`
 }

@@ -13,8 +13,10 @@ const (
 )
 
 type udpSession struct {
-	peer netip.AddrPort
-	send chan *datagram
+	ctx    context.Context
+	permit *lease
+	peer   netip.AddrPort
+	send   chan *datagram
 }
 
 type datagram struct{ b []byte }
@@ -57,7 +59,12 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 	if s == nil {
 		select {
 		case w.slots.udp <- struct{}{}:
-			s = &udpSession{peer: peer, send: make(chan *datagram, 64)}
+			ctx, permit, ok := w.admit(peer.Addr())
+			if !ok {
+				<-w.slots.udp
+				return
+			}
+			s = &udpSession{peer: peer, send: make(chan *datagram, 64), ctx: ctx, permit: permit}
 			w.sessions[peer] = s
 			w.wg.Go(func() { w.runSession(s) })
 		default:
@@ -85,6 +92,7 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 }
 
 func (w *worker) runSession(s *udpSession) {
+	defer s.permit.close()
 	defer func() {
 		w.sessionsMu.Lock()
 		delete(w.sessions, s.peer)
@@ -95,11 +103,11 @@ func (w *worker) runSession(s *udpSession) {
 		}
 		<-w.slots.udp
 	}()
-	remote, err := w.dial("udp", w.cfg.Target)
+	remote, err := w.dialTarget(s.ctx, "udp", s.peer.Addr())
 	if err != nil {
 		return
 	}
-	stop := context.AfterFunc(w.ctx, func() { remote.Close() })
+	stop := context.AfterFunc(s.ctx, func() { remote.Close() })
 	defer stop()
 	done := make(chan struct{})
 	go func() {
@@ -116,8 +124,19 @@ func (w *worker) runSession(s *udpSession) {
 			if !w.flow.down.packet(n) {
 				continue
 			}
+			allowed, epoch := n, int64(0)
+			if g := w.flow.down.guard; g != nil {
+				allowed, epoch = g.grant(time.Now(), true, true, n)
+			}
+			if allowed != n {
+				continue
+			}
 			sent, err := w.udp.WriteToUDPAddrPort(buf[:n], s.peer)
+			if sent < n {
+				w.flow.down.guard.refund(epoch, true, n-sent)
+			}
 			w.flow.down.add(sent)
+			w.recordSource(s.peer.Addr(), true, sent)
 			if err != nil {
 				return
 			}
@@ -128,12 +147,28 @@ func (w *worker) runSession(s *udpSession) {
 		select {
 		case <-done:
 			return
-		case <-w.ctx.Done():
+		case <-s.ctx.Done():
 			return
 		case p := <-s.send:
+			if w.flow.up.account.paused() {
+				w.release(p)
+				continue
+			}
 			_ = remote.SetDeadline(time.Now().Add(udpIdle))
+			allowed, epoch := len(p.b), int64(0)
+			if g := w.flow.up.guard; g != nil {
+				allowed, epoch = g.grant(time.Now(), false, true, len(p.b))
+			}
+			if allowed != len(p.b) {
+				w.release(p)
+				continue
+			}
 			n, err := remote.Write(p.b)
+			if n < allowed {
+				w.flow.up.guard.refund(epoch, false, allowed-n)
+			}
 			w.flow.up.add(n)
+			w.recordSource(s.peer.Addr(), false, n)
 			w.release(p)
 			if err != nil {
 				return

@@ -1,0 +1,46 @@
+#observe-page {display:grid; gap:var(--gap,18px)}
+.observe-panel,#observe-inputs,.observe-result {display:grid; gap:16px; grid-template-columns:minmax(0,1fr)}
+.observe-metrics {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px}
+.observe-metrics>div {border-left:var(--line);padding-left:16px;display:grid;gap:3px;align-content:start}
+.observe-metrics>div:first-child {border-left:0;padding-left:0}
+.observe-metrics strong {font-size:clamp(20px,2vw,30px);font-weight:620;letter-spacing:-.5px}
+.observe-metrics small {font-size:12px}
+.observe-panel .tabs {max-width:100%;flex-wrap:wrap}
+.observe-panel .tabs button {padding-inline:10px}
+.observe-panel label {display:grid;gap:6px;min-width:0;font-size:13px}
+.observe-panel label span {color:var(--hint)}
+.observe-panel .between>label {display:flex;align-items:center;max-width:100%}
+.observe-panel .between>label span {white-space:nowrap}
+.observe-panel select {max-width:100%;font-size:14px}
+.observe-select {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(236px,100%),1fr)); gap:12px}
+.observe-addresses .details>div {grid-template-columns:112px minmax(0,1fr)}
+.observe-addresses {border-block:var(--line);padding-block:8px}
+.observe-chart svg {display:block;width:100%;height:150px;color:var(--accent);border-block:var(--line);margin:8px 0;overflow:visible}
+.observe-legend {display:flex;gap:9px;align-items:center;justify-content:space-between;font-size:12px;color:var(--hint)}
+.observe-result {border-top:var(--line);padding:16px 0;gap:9px}
+.observe-leg {display:grid;gap:4px; padding:10px 14px; background:var(--recess);border-radius:13px;font-size:13px}
+.observe-panel .empty {min-height:200px}
+@media(max-width:800px){
+ .observe-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .observe-metrics>div:nth-child(odd) {padding-left:0;border-left:0}
+ .observe-panel label {width:100%}
+ .observe-panel select {font-size:16px}
+ .observe-addresses .details>div {grid-template-columns:86px minmax(0,1fr)}
+}
+#observe-latency {display:grid; grid-template-columns:minmax(0,1fr); gap:12px; border-block:var(--line); padding-block:17px}
+#observe-latency .inline {max-width:100%}
+.latency-line svg {height:72px}
+.latency-line .failed {color:var(--bad)}
+@media(max-width:600px){
+ #observe-latency .inline {display:flex;width:100%;align-items:center}
+ #observe-latency label {flex:1;min-width:0}
+ .latency-line .observe-legend {font-size:11px;flex-wrap:wrap}
+}
+#observe-quality {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#observe-quality .observe-leg {grid-template-columns:minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+#observe-quality .observe-events summary {cursor:pointer;color:var(--accent);padding-block:5px}
+#observe-quality .observe-events .between {border-top:var(--line);padding-block:6px}
+#observe-quality .observe-events {max-height:240px;overflow:auto}
+.observe-grant {overflow-wrap:anywhere;user-select:all}
+.observe-leg:has(.observe-trace) {grid-template-columns:minmax(0,1fr)}
+.observe-trace {max-width:100%;overflow:auto;max-height:22rem;line-height:1.6;tab-size:4;margin:6px 0}

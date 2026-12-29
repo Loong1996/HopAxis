@@ -1,33 +1,278 @@
-"""Check public contract against the Go models from a source checkout.
-
-Requires PyYAML and openapi-spec-validator. Run python3 sdk/tests/schema.py.
-"""
+"""Check the Bearer API against internal/spec, the router and all three SDKs."""
 from pathlib import Path
+import json
 import re
 
+from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate
 import yaml
 
+import models
+
 root = Path(__file__).resolve().parents[2]
 doc = yaml.safe_load((root / "sdk/openapi.yaml").read_text())
-validate(doc)
 schemas = doc["components"]["schemas"]
-go = "\n".join((root / "internal/spec" / name).read_text() for name in ("catalog.go", "state.go"))
+
+# Explicit allowlists: new admin or Node-session structs must never become
+# public simply because they were added to internal/spec.
+public = set("""
+    Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service TargetPool
+    DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
+    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink State History
+    NodeStatus Job Usage Preview
+""".split())
 private = {
     "Tunnel": {"username", "password", "ca", "cert", "key", "server_name"},
+    "FXPLink": {"key"},
+    "NodeStatus": {"resources"},
+    "State": {"external_database", "disabled_pages", "hidden_pages"},  # Administrator session only.
 }
-checked = 0
-for name, body in re.findall(r"type (\w+) struct \{(.*?)\n\}", go, re.S):
-    if name in ("APIKey", "Counter"):
-        continue
-    fields = set(re.findall(r'json:"(\w+)', body)) - private.get(name, set())
-    props = schemas[name]["properties"]
-    assert props.keys() == fields, (name, fields ^ props.keys())
-    checked += 1
-http = (root / "internal/control/http.go").read_text()
-for path, actions in doc["paths"].items():
-    for method, operation in actions.items():
-        route = method.upper() + " " + path.replace("{revision}", "{id}")
-        assert f'"{route}"' in http, route
-        assert operation["x-required-scope"] == ("read" if method == "get" else "write")
-print(f"PASS OpenAPI 3.1, {checked} models, {len(doc['paths'])} API key paths")
+routes = {
+    "GET /state": "state",
+    "GET /jobs/{id}": "job",
+    "GET /services/{id}/endpoints": "endpoints",
+    "POST /plans": "preview",
+    "POST /plans/{id}/apply": "apply",
+    "POST /history/{revision}/preview": "rollbackPreview",
+    "POST /jobs/{id}/cancel": "cancel",
+}
+
+
+def validator(name):
+    return Draft202012Validator({"components": doc["components"], "$ref": f"#/components/schemas/{name}"},
+                                format_checker=Draft202012Validator.FORMAT_CHECKER)
+
+
+def check_type(go_type, spec, field):
+    if field == "Template.group_path":
+        assert go_type == "Path" and spec["$ref"] == "#/components/schemas/GroupPath"
+        return
+    if go_type in public:
+        assert spec.get("$ref") == f"#/components/schemas/{go_type}", field
+        return
+    if "$ref" in spec:
+        spec = schemas[spec["$ref"].split("/")[-1]]
+    kind = spec["type"]
+    if go_type.startswith("[]"):
+        assert kind in ("array", ["array", "null"]), field
+        check_type(go_type[2:], spec["items"], field)
+    elif go_type == "map[string]string":
+        assert kind == "object" and spec["additionalProperties"]["type"] == "string", field
+    else:
+        expected = {"string": "string", "bool": "boolean", "float64": "number",
+                    "int": "integer", "int64": "integer", "uint64": "integer",
+                    "time.Time": "string", "*time.Time": ["string", "null"]}
+        assert kind == expected[go_type], (field, kind, go_type)
+
+
+def check_models():
+    sources = (root / "internal/spec").glob("*.go")
+    go = "\n".join(p.read_text() for p in sources if not p.name.endswith("_test.go"))
+    structs = dict(re.findall(r"type (\w+) struct \{(.*?)\n\}", go, re.S))
+    for alias, original in re.findall(r"type (\w+) = (\w+)", go):
+        if alias in public:
+            structs[alias] = structs[original]
+    objects = {name for name, spec in schemas.items() if spec.get("type") == "object"}
+    expected = public | {"Endpoints", "PublishedEndpoint", "Error", "GroupPath"}
+    assert objects == expected, objects ^ expected
+    for name in sorted(public):
+        fields = {}
+        always = set()
+        for kind, key, omit in re.findall(r'(\S+)\s+`json:"(\w+)(,omitempty)?"', structs[name]):
+            if key not in private.get(name, ()):
+                fields[key] = kind.removeprefix("*") if omit else kind
+                if not omit:
+                    always.add(key)
+        spec = schemas[name]
+        props = spec["properties"]
+        assert spec["additionalProperties"] is False, name
+        assert props.keys() == fields.keys(), (name, props.keys() ^ fields.keys())
+        # Catalog inputs may omit Go zero values. Response records must still
+        # distinguish an absent optional field from a required nullable field.
+        if name in {"State", "Job", "History", "Usage", "Preview", "Plan", "Listener", "Route",
+                    "ExitBranch", "ExitStatus", "NodeStatus", "LimitReport", "LimitUsage", "Catalog",
+                    "FXPLink", "TargetPool", "EntryGroup", "ExitGroup", "NICLimitReport", "RelayPath", "RelayBranch"}:
+            assert set(spec["required"]) == always, (name, always ^ set(spec["required"]))
+        for key, kind in fields.items():
+            if (name, key) == ("State", "keys"):
+                # This placeholder is always null for read/write keys.
+                assert props[key]["type"] == "null"
+            else:
+                check_type(kind, props[key], name + "." + key)
+    for key in ("fingerprint", "controller"):
+        assert schemas["State"]["properties"][key]["const"] == ""
+    assert schemas["GroupPath"]["properties"].keys() == schemas["Path"]["properties"].keys()
+    assert set(schemas["Tunnel"]["properties"]) == {"relay_id", "endpoint", "protocol", "targets", "carrier"}
+    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol"}
+    assert set(schemas["PublishedEndpoint"]["properties"]) == {"entry", "endpoint"}
+    models.sync(schemas)
+
+
+def check_routes():
+    http = (root / "internal/control/http.go").read_text()
+    assert doc["security"] == [{"BearerKey": []}]
+    assert doc["components"]["securitySchemes"]["BearerKey"]["scheme"] == "bearer"
+    actual = {}
+    for path, actions in doc["paths"].items():
+        for method, operation in actions.items():
+            route = method.upper() + " " + path
+            assert '"' + route.replace("{revision}", "{id}") + '"' in http, route
+            assert operation["x-required-scope"] == ("read" if method == "get" else "write")
+            assert operation.get("security", doc["security"]) == doc["security"], route
+            actual[route] = operation["operationId"]
+    assert actual == routes, actual
+    # Match the controller's API-key allowlist independently of the admin
+    # router, so a new admin method never expands the SDK by accident.
+    dispatch = http.split('else if p.scope != "admin" {', 1)[1].split("default:", 1)[0]
+    assert set(re.findall(r'"(/[^"]+)"', dispatch)) == {
+        path.replace("{revision}", "{id}") for path in doc["paths"]
+    }
+
+
+def check_examples():
+    catalog = doc["paths"]["/plans"]["post"]["requestBody"]["content"]["application/json"]["example"]["catalog"]
+    validator("Catalog").validate(catalog)
+    service = {"id": "app", "template_id": "tpl", "port": 0}
+    assert not validator("Service").is_valid(service)
+    service.update(destination_id="land", groups=["香港"], restart_token="r1")
+    validator("Service").validate(service)
+    for groups in (["a", "a"], ["x" * 33], [str(i) for i in range(17)]):
+        assert not validator("Service").is_valid(dict(service, groups=groups))
+    assert not validator("ExitPolicy").is_valid({"strategy": "reverse", "exits": ["a", "b"]})
+    tunnel = {"protocol": "tcp", "relay_id": "hop"}
+    validator("Tunnel").validate(tunnel)
+    for key in private["Tunnel"]:
+        assert not validator("Tunnel").is_valid({**tunnel, key: "hidden"}), key
+    for key in ("password", "totp", "plugin", "maintenance", "batch", "staff", "blocked_relays"):
+        assert not validator("Catalog").is_valid({**catalog, key: {}}), key
+    status = dict(id="n", enrolled=False, online=False, last_seen=None, version="", drivers=None,
+                  revision=0, error="", interfaces=None, rx_rate=0, tx_rate=0)
+    validator("NodeStatus").validate(status)
+    assert not validator("NodeStatus").is_valid(dict(status, resources=None))
+    assert not validator("Template").is_valid({
+        "id": "tpl", "driver": "native", "protocol": "tcp", "paths": [{"entry": "n"}],
+        "allow": ["127.0.0.1"], "wireguard": {"private_key": "hidden"},
+    })
+
+
+def check_targets():
+    addresses = [f"192.0.2.{i}:443" for i in range(1, 13)]
+    service = {"id": "app", "template_id": "tpl", "port": 0, "target": addresses[0]}
+    for strategy in ("failover", "round_robin", "ip_hash", "random"):
+        pool = {"strategy": strategy, "addresses": addresses[:11]}
+        validator("Service").validate(dict(service, targets=pool))
+    for invalid in (addresses[:1], addresses, addresses[:1] * 2):
+        assert not validator("TargetPool").is_valid(dict(pool, addresses=invalid))
+    assert not validator("TargetPool").is_valid(dict(pool, strategy="latency"))
+    assert not validator("Service").is_valid(dict(service, targets=pool, destination_id="land"))
+
+
+def check_groups():
+    # Ensure the default-path examples can be submitted without adding
+    # placeholder entry IDs or a second copy of the exit group's members.
+    api = (root / "docs/api.md").read_text().split("## 入口组、出口组与默认路径", 1)[1]
+    validator("Template").validate(json.loads(api.split("```json", 1)[1].split("```", 1)[0]))
+    for kind, size in (("EntryGroup", 1000), ("ExitGroup", 8)):
+        nodes = [str(i) for i in range(size)]
+        group = {"id": "g", "name": "分组", "nodes": nodes}
+        validator(kind).validate(group)
+        for invalid in ([], ["a", "a"], [*nodes, "overflow"]):
+            assert not validator(kind).is_valid(dict(group, nodes=invalid))
+    path = {"hops": ["a", "b"], "hop_candidates": [[], ["c"]]}
+    template = {"id": "tpl", "driver": "gost", "protocol": "tcp", "allow": ["127.0.0.1"],
+                "entry_group": "in", "group_path": path, "exit_group": "out", "policy": {"strategy": "latency"}}
+    for carrier in ("tls", "wss", "mux-tls", "mux-wss"):
+        validator("Template").validate(dict(template, carrier=carrier))
+    for key in ("group_path", "entry_group", "exit_group", "policy"):
+        assert not validator("Template").is_valid({k: v for k, v in template.items() if k != key})
+    assert not validator("Template").is_valid(dict(template, group_path=dict(path, entry="a")))
+    assert not validator("Template").is_valid(dict(template, carrier="http"))
+    for choices in (["c"], [["c", "c"]], [[str(i) for i in range(8)]], [[]] * 9):
+        assert not validator("GroupPath").is_valid(dict(path, hop_candidates=choices))
+    direct = dict(template, paths=[{"entry": "edge"}])
+    for key in ("entry_group", "group_path", "exit_group", "policy"):
+        del direct[key]
+    assert not validator("Template").is_valid(dict(direct, carrier="wss"))
+    assert not validator("Template").is_valid(dict(direct, driver="native", paths=[dict(path, entry="edge")]))
+    reverse = dict(direct, policy={"strategy": "reverse", "exits": ["x"]}, carrier="mux-wss")
+    assert not validator("Template").is_valid(reverse)
+
+
+def check_nic_limits():
+    limit = dict(trigger_mbps=100, limit_mbps=80, release_mbps=50, trigger_seconds=30, release_seconds=60)
+    validator("DynamicLimit").validate(limit)
+    for direction in ("tx", "rx", "max"):
+        validator("DynamicLimit").validate(dict(limit, interface="eth0", direction=direction,
+                                                burst_ms=100, step_mbps=20))
+    for extra in ({"interface": "lo"}, {"interface": "dev/0"}, {"direction": "rx"}, {"step_mbps": 1},
+                  {"interface": "eth0", "burst_ms": 101}, {"interface": "eth0", "direction": "total"}):
+        assert not validator("DynamicLimit").is_valid({**limit, **extra})
+    report = dict(interface="eth0", direction="tx", rx_rate=42, tx_rate=10, cap_mbps=100, burst_bytes=62500)
+    for state in ("sampling", "normal", "reducing", "limited", "recovering", "degraded"):
+        validator("LimitReport").validate(dict(upload_limited=False, download_limited=False,
+                                               connections=1, ips=1, nic=dict(report, state=state)))
+    assert not validator("NICLimitReport").is_valid(dict(report, state="unknown"))
+
+
+def check_links():
+    hops = [f"hop-{i}" for i in range(8)]
+    template = {"id": "tpl", "driver": "gost", "protocol": "both", "allow": ["127.0.0.1"],
+                "paths": [{"entry": "a"}, {"entry": "b"}]}
+    reverse = {"strategy": "reverse", "exits": ["x"]}
+    validator("Template").validate(dict(template, policy=reverse))
+    assert not validator("Template").is_valid(dict(template, policy=reverse, wireguard="wg"))
+    assert not validator("Template").is_valid(dict(template, wireguard="wg"))
+    chained = dict(template, paths=[{"entry": "a", "hops": hops}])
+    policy = {"strategy": "round_robin", "exits": ["x", "y"]}
+    validator("Template").validate(dict(chained, policy=policy, wireguard="wg"))
+    assert not validator("Template").is_valid(dict(chained, policy=reverse))
+    validator("Template").validate(chained)
+    assert not validator("ExitPolicy").is_valid(dict(policy, strategy="chain-round_robin"))
+    tunnel = {"protocol": "tcp", "relay_id": "x", "endpoint": "192.0.2.1:443"}
+    chain = [dict(tunnel, relay_id=hop) for hop in hops]
+    listener = dict(id="l", node_id="a", driver="gost", bind="", target="192.0.2.4:443",
+                    port=443, protocol="tcp", allow=[], meter=False, service_id="app", role="entry")
+    entry = dict(listener, tunnel=tunnel, relay_chain=chain, alternatives=[dict(tunnel, relay_id="y")])
+    for strategy in ("chain-failover", "chain-round_robin", "chain-latency"):
+        entry["strategy"] = strategy
+        validator("Listener").validate(entry)
+    for invalid in ([], chain * 2, [dict(tunnel, protocol="udp")], [dict(tunnel, password="hidden")]):
+        assert not validator("Listener").is_valid(dict(entry, relay_chain=invalid))
+    assert not validator("Listener").is_valid(dict(entry, strategy="chain-reverse"))
+    fixed = dict(listener, tunnel=tunnel, relay_chain=chain[:2], strategy="chain-fixed")
+    validator("Listener").validate(fixed)
+    alt = {"relay_chain": chain[2:4], "exits": [tunnel]}
+    backup = dict(fixed, strategy="chain-backup-fixed", relay_paths=[alt])
+    validator("Listener").validate(backup)
+    assert not validator("Listener").is_valid(dict(fixed, strategy="chain-backup-fixed"))
+    assert not validator("Listener").is_valid(dict(backup, relay_paths=[alt] * 8))
+    for branch in ("relay_chain", "exits"):
+        for key in private["Tunnel"]:
+            assert not validator("RelayPath").is_valid({**alt, branch: [{**tunnel, key: "secret"}]})
+    status = dict(listener_id="l", service_id="s", connected=True, branch=1, latency_ms=3)
+    validator("ExitStatus").validate(dict(status, relay_path=7))
+    assert not validator("ExitStatus").is_valid(dict(status, relay_path=8))
+    for driver in ("fxp-v1", "fxp-v2udp", "fxp-v3"):
+        fxp = dict(template, driver=driver, paths=[{"entry": "a", "hops": ["x"]}])
+        for protocol in ("tcp", "udp", "both"):
+            validator("Template").validate(dict(fxp, protocol=protocol))
+        validator("Template").validate(fxp)
+        assert not validator("Template").is_valid(dict(fxp, wireguard="wg"))
+        for invalid in (None, [], ["x", "y"]):
+            assert not validator("Template").is_valid(dict(fxp, paths=[{"entry": "a", "hops": invalid}]))
+        link = {"link_id": "x", "protocol": fxp["protocol"], "endpoint": "192.0.2.1:443"}
+        linked = dict(listener, driver=driver, protocol=fxp["protocol"], fxp=link)
+        validator("Listener").validate(linked)
+        assert not validator("Listener").is_valid(dict(linked, fxp=dict(link, key="hidden")))
+
+
+if __name__ == "__main__":
+    validate(doc)
+    check_models()
+    check_routes()
+    check_examples()
+    check_targets()
+    check_groups()
+    check_nic_limits()
+    check_links()
+    print(f"PASS OpenAPI 3.1, {len(public)} Go models, {len(routes)} API key paths, Python/PHP/TypeScript types")

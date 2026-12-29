@@ -1,0 +1,13 @@
+{
+  "luci-app-hopaxis": {
+    "description": "Manage the HopAxis Node and its public configuration",
+    "read": {
+      "uci": ["hopaxis"],
+      "ubus": { "hopaxis": ["status"] }
+    },
+    "write": {
+      "uci": ["hopaxis"],
+      "ubus": { "hopaxis": ["start", "stop", "restart", "enable", "disable"] }
+    }
+  }
+}

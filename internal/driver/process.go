@@ -54,6 +54,14 @@ func detectBinaries(opt Options) map[string]string {
 	if runtime.GOOS != "linux" {
 		return found
 	}
+	if path := os.Getenv("HOPAXIS_FXP"); path != "" {
+		if file, err := openFXP(path); err == nil {
+			file.Close()
+			for _, driver := range []string{"fxp-v1", "fxp-v2udp", "fxp-v3"} {
+				found[driver] = path
+			}
+		}
+	}
 	for _, d := range []struct{ name, path, versionFlag, version string }{
 		{"realm", opt.RealmPath, "--version", RealmVersion},
 		{"gost", opt.GOSTPath, "-V", GOSTVersion},
@@ -73,6 +81,27 @@ func detectBinaries(opt Options) map[string]string {
 		fields := strings.Fields(string(output))
 		if err == nil && len(fields) >= 2 && strings.EqualFold(fields[0], d.name) && fields[1] == d.version {
 			found[d.name] = path
+		}
+	}
+	for _, name := range []string{"nginx", "socat"} {
+		path := os.Getenv("HOPAXIS_" + strings.ToUpper(name))
+		if path == "" {
+			path, _ = exec.LookPath(name)
+		}
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cmd := exec.CommandContext(ctx, path, "-V")
+		sandbox(cmd)
+		output, err := cmd.CombinedOutput()
+		cancel()
+		data := string(output)
+		if err != nil {
+			continue
+		}
+		if (name == "socat" && strings.Contains(data, "socat version 1.") && strings.Contains(data, "WITH_TCP")) || (name == "nginx" && strings.Contains(data, "nginx version:") && strings.Contains(data, "--with-stream") && (!strings.Contains(data, "--with-stream=dynamic") || streamModule() != "")) {
+			found[name] = path
 		}
 	}
 	return found
@@ -96,18 +125,60 @@ func privateAddr(c *config) (string, int, error) {
 		if _, p, _ := parseTarget(c.Target); p == a.Port {
 			continue
 		}
+		if c.FXP != nil {
+			if _, p, _ := parseTarget(c.FXP.Endpoint); p == a.Port {
+				continue
+			}
+		}
 		return a.String(), a.Port, nil
 	}
 	return "", 0, errors.New("no private socket available")
 }
 
-func launch(ctx context.Context, c *config) (*child, error) {
+func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
+	var bridge *worker
+	if c.FXP != nil && c.Role == "entry" && (c.udp() || c.Driver == "fxp-v2udp") {
+		var err error
+		bridge, err = fxpBridge(ctx, c, limits)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if bridge != nil {
+				bridge.close()
+			}
+		}()
+	}
 	addr, port, err := privateAddr(c)
 	if err != nil {
 		return nil, err
 	}
 	var args []string
+	var dir string
+	var cmd *exec.Cmd
+	defer func() {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	switch c.Driver {
+	case "fxp-v1", "fxp-v2udp", "fxp-v3":
+		cmd, err = fxpCommand(c, port, bridge)
+		if err != nil {
+			return nil, err
+		}
+		defer cmd.ExtraFiles[0].Close()
+	case "socat":
+		args = []string{"TCP4-LISTEN:" + strconv.Itoa(port) + ",bind=127.0.0.1,reuseaddr,fork,max-children=4096", "TCP:" + c.Target + ",connect-timeout=10"}
+	case "nginx":
+		dir, err = os.MkdirTemp("", "hopaxis-stream-")
+		if err != nil {
+			return nil, err
+		}
+		if err = os.WriteFile(filepath.Join(dir, "nginx.conf"), []byte(nginxRules(c, addr)), 0600); err != nil {
+			return nil, err
+		}
+		args = []string{"-p", dir + "/", "-c", "nginx.conf", "-e", "stderr"}
 	case "realm":
 		args = []string{"-l", addr, "-r", c.Target, "--udp-timeout", "60"}
 		if c.udp() {
@@ -126,14 +197,35 @@ func launch(ctx context.Context, c *config) (*child, error) {
 	default:
 		return nil, errors.New("unknown external driver")
 	}
-	cmd := exec.Command(c.binary, args...)
+	if cmd == nil {
+		cmd = exec.Command(c.binary, args...)
+	}
 	sandbox(cmd)
 	parentDeathSignal(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	p := &child{cmd: cmd, address: addr, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(p.done) }()
+	runDir := dir
+	dir = ""
+	outbound := bridge
+	bridge = nil
+	go func() {
+		defer close(p.done)
+		if outbound != nil {
+			stop := context.AfterFunc(outbound.ctx, func() { _ = cmd.Process.Kill() })
+			defer outbound.close()
+			defer stop()
+			outbound.serve()
+		}
+		_ = cmd.Wait()
+		if c.Driver == "socat" {
+			stopChildren(cmd)
+		}
+		if runDir != "" {
+			_ = os.RemoveAll(runDir)
+		}
+	}()
 	timeout := time.NewTimer(4 * time.Second)
 	poll := time.NewTicker(15 * time.Millisecond)
 	defer timeout.Stop()
@@ -191,4 +283,29 @@ func ownsSockets(pid, port int, tcp, udp bool) bool {
 		return false
 	}
 	return (!tcp || check("tcp", "0A")) && (!udp || check("udp", "07"))
+}
+
+// Load the distribution's own Stream module in a standalone non-daemon
+// process. The target has already been normalized by parseTarget.
+func streamModule() string {
+	for _, p := range []string{"/usr/lib/nginx/modules/ngx_stream_module.so", "/usr/lib64/nginx/modules/ngx_stream_module.so", "/usr/local/nginx/modules/ngx_stream_module.so"} {
+		if info, e := os.Stat(p); e == nil && info.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+func nginxRules(c *config, addr string) string {
+	var b strings.Builder
+	if p := streamModule(); p != "" {
+		fmt.Fprintf(&b, "load_module %s;\n", p)
+	}
+	b.WriteString("master_process off; daemon off; pid nginx.pid; error_log stderr error;\nevents {worker_connections 8192;}\nstream {\n")
+	if c.tcp() {
+		fmt.Fprintf(&b, "server { listen %s; proxy_connect_timeout 10s; proxy_timeout 10m; proxy_pass %s; }\n", addr, c.Target)
+	}
+	if c.udp() {
+		fmt.Fprintf(&b, "server { listen %s udp; proxy_timeout 60s; proxy_buffer_size 65535; proxy_pass %s; }\n", addr, c.Target)
+	}
+	return b.String() + "}\n"
 }

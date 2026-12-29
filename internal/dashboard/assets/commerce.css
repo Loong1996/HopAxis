@@ -1,0 +1,120 @@
+.biz-section {display:grid; gap:14px; min-width:0}
+.biz-section .tabs {max-width:100%; overflow-x:auto; flex-wrap:wrap; border-radius:20px}
+.biz-section .tabs button {flex:0 0 auto}
+.biz-section h3:not(:first-child) {margin-top:10px}
+.biz-row {display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap; padding:10px 0; min-width:0; border-bottom:var(--line)}
+.biz-row:last-child {border-bottom:0}
+.biz-row>div {max-width:100%;min-width:0;overflow-wrap:anywhere}
+.biz-row p {font-size:13px;margin-top:4px}
+.biz-row .actions {gap:6px}
+.biz-empty {color:var(--hint);text-align:center;padding:32px 10px}
+.biz-thread {display:grid;gap:10px}
+.biz-thread article {background:var(--recess);padding:14px 18px;border-radius:16px}
+.biz-thread article p {white-space:pre-wrap;color:var(--ink);margin-top:7px}
+.biz-entries {display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
+.biz-entries code {display:inline-flex;align-items:center;gap:3px;padding-left:10px;background:var(--recess);border-radius:13px;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:620px){.biz-section .tabs button{padding:7px 9px}.biz-row .actions{gap:3px}.biz-row p{font-size:12px}}
+
+/* The customer portal shares colors, type and touch controls with the console. */
+.biz-page {
+  --inset:clamp(12px,3vw,35px);
+  max-width:1070px; margin:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:20px;
+  padding:max(var(--inset),env(safe-area-inset-top)) max(var(--inset),env(safe-area-inset-right))
+    max(22px,env(safe-area-inset-bottom)) max(var(--inset),env(safe-area-inset-left))
+}
+.portal-header {display:flex; align-items:center; gap:12px}
+.portal-header .brand {padding:0; margin-right:auto; gap:9px; font-size:21px}
+.portal-header .actions {padding-left:12px; border-left:var(--line)}
+.portal-header .btn {color:var(--ink); min-height:40px}
+.portal-header .icon {color:var(--accent)}
+#portal [aria-busy=true]:before {border-color:var(--thin); border-top-color:currentColor}
+#portal [aria-busy=true]>.icon {display:none}
+.biz-auth {
+  width:min(435px,100%); margin:7vh auto auto; padding:clamp(20px,5vw,32px); display:grid;
+  grid-template-columns:minmax(0,1fr); gap:16px; background:color-mix(in srgb,var(--surface) 75%,transparent)
+}
+.biz-auth .btn.primary {width:100%; min-height:46px; font-size:16px}
+.biz-auth .field input:not([type=checkbox]) {font-size:16px}
+.portal-shell {display:grid; grid-template-columns:218px minmax(0,1fr)}
+.biz-account {
+  grid-column:1/-1; padding:22px var(--pad); border-bottom:var(--line);
+  display:grid; align-items:center; column-gap:10px; grid-template-columns:minmax(0,1fr) auto
+}
+.biz-account small {font-size:14px}
+.biz-account h2 {font-size:32px; letter-spacing:-.8px; margin-top:2px}
+.biz-account .actions {grid-area:1/2/3; gap:10px}
+.biz-account .btn {min-height:44px}
+#portal-nav {background:var(--column); padding:20px 15px; border-right:var(--line); border-bottom-left-radius:var(--radius)}
+.portal-group+.portal-group {margin-top:20px}
+.portal-caption {display:flex; align-items:center; gap:8px; padding:0 10px 8px; font-size:13px; color:var(--hint); font-weight:550}
+.portal-caption .icon {width:17px; height:17px}
+#portal-nav .tabs {display:grid; width:100%; padding:0; background:transparent; border:0; gap:2px}
+#portal-nav .tabs button {
+  font-size:14px; padding:8px 12px; min-height:40px; min-width:0; justify-content:start;
+  gap:5px; border-radius:12px; color:var(--ink); white-space:normal
+}
+#portal-nav button:hover {background:var(--hover)}
+#portal-nav button[aria-pressed=true] {box-shadow:none; color:var(--accent-ink); background:var(--picked)}
+.portal-count {min-width:19px; padding-inline:4px; font-size:12px; line-height:19px; background:var(--bad); color:var(--surface); border-radius:20px}
+.portal-detail {padding:var(--pad); min-width:0}
+#portal-order:not(:empty) {margin-bottom:16px}
+#portal-content,#portal-content>[id] {display:grid; grid-template-columns:minmax(0,1fr); gap:14px}
+#portal-content :is(.between,.actions,.inline)>* {max-width:100%; min-width:0}
+#portal-content>.btn {justify-self:start}
+#portal-content h3 {font-size:18px; margin:0}
+#portal-content .biz-row {padding:12px 0 18px}
+#portal-content .biz-row p {font-size:14px}
+#portal-content .biz-row>.actions:empty {display:none}
+#portal-content .btn.small {min-height:38px}
+#portal-content .record {grid-template-columns:minmax(0,1fr)}
+#portal-content .status {white-space:normal}
+.portal-empty {
+  display:grid; justify-items:center; align-content:center; min-height:350px;
+  text-align:center; gap:18px
+}
+.portal-empty>.icon {width:50px; height:50px; stroke-width:1.4; color:var(--accent)}
+@media(max-width:760px) {
+  .biz-page {gap:10px}
+  .portal-header {flex-wrap:wrap; column-gap:6px; row-gap:0}
+  .portal-header .brand {flex:1}
+  .portal-header .actions {width:100%; justify-content:space-between; padding:0; gap:0; border:0}
+  .portal-header .btn {padding-inline:4px; min-height:44px}
+  .portal-shell {grid-template-columns:minmax(0,1fr)}
+  .biz-account {display:flex; flex-wrap:wrap; row-gap:4px; padding:16px var(--pad)}
+  .biz-account small {flex-basis:100%}
+  .biz-account h2 {font-size:26px; margin-right:auto}
+  .biz-account .actions {gap:5px}
+  .biz-account .btn {padding-inline:12px}
+  #portal-nav {border:0; border-bottom:var(--line); border-radius:0; padding:7px 10px}
+  .portal-group {display:flex; align-items:center; gap:6px; min-width:0}
+  .portal-group+.portal-group {margin-top:3px; padding-top:3px; border-top:var(--line)}
+  .portal-caption {padding:0 2px}
+  .portal-caption span {display:none}
+  #portal-nav .tabs {display:flex; align-items:stretch; flex-wrap:wrap; min-width:0; gap:1px}
+  #portal-nav .tabs button {flex:1 1 auto; padding:4px; justify-content:center; min-height:44px; font-size:13px}
+  :root:lang(en) #portal-nav .tabs button {min-width:min-content; flex-basis:78px; overflow-wrap:normal; text-wrap:balance;white-space:normal}
+  #portal-content .btn.small {min-height:44px}
+  .portal-empty {min-height:240px}
+}
+@media(max-width:400px) {
+  :root:lang(en) .portal-header .actions .icon {display:none}
+  :root:lang(en) #portal-nav .tabs button {font-size:12px; padding-inline:2px}
+  .biz-account .btn {padding-inline:10px}
+}
+@media(max-width:350px) {
+  .portal-caption {display:none}
+  .portal-header .actions .btn {font-size:12px; padding-inline:2px}
+  #portal-nav {padding-inline:6px}
+  #portal-nav .tabs button {padding-inline:2px}
+  .biz-account {column-gap:5px}
+  .biz-account h2 {font-size:23px}
+  .biz-account .btn {padding-inline:8px; font-size:13px}
+  :root:lang(en) .biz-account .btn .icon {display:none}
+}
+@media(forced-colors:active) {
+  #portal-nav button[aria-pressed=true] {outline:2px solid Highlight; outline-offset:-4px}
+}
+#ticket-desk {display:grid; grid-template-columns:minmax(0,1fr); gap:14px}
+.ticket-filters {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); gap:10px}
+.ticket-note {border-left:3px solid var(--warn); padding:6px 14px}
+.ticket-note p {white-space:pre-wrap; color:var(--ink)}

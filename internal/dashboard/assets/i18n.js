@@ -1,0 +1,196 @@
+import { html, icon } from './ui.js'
+import { english, formatEnglish } from './i18n-en.js'
+import { accentFields, libraryFields, bindThemes, defaultAccents, readable, safeName, localThemes, themeEnglish } from './theme-library.js'
+import { bindLabels } from './i18n-labels.js'
+
+// The source language is also the fallback for individual missing keys.
+const languages = {
+  'zh-CN': { name:'简体中文', messages:{} },
+  en: { name:'English', messages:english, format:formatEnglish },
+}
+const themes = { system:'跟随系统', light:'浅色', dark:'深色' }
+const colors = { blue:'蓝色', teal:'青色', violet:'紫色', custom:'自定义' }
+const media = matchMedia('(prefers-color-scheme: dark)')
+const root = document.documentElement
+const storage = { language:'hopaxis-language', theme:'hopaxis-theme', brand:'hopaxis-brand', color:'hopaxis-color', light:'hopaxis-accent-light', dark:'hopaxis-accent-dark' }
+function read(key) {
+  try { return localStorage.getItem(storage[key]) } catch { return null }
+}
+function brandName(value) {
+  return (value || '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,'').trim().slice(0,24) || 'HopAxis'
+}
+function load() {
+  const language = read('language'), theme = read('theme'), color = read('color')
+  const light=read('light'), dark=read('dark')
+  return {
+    ...(readable(light,dark)?{light,dark}:defaultAccents),
+    language:Object.hasOwn(languages,language) ? language : 'zh-CN',
+    theme:Object.hasOwn(themes,theme) ? theme : 'system',
+    color:Object.hasOwn(colors,color) ? color : 'blue',
+    brand:brandName(read('brand')),
+  }
+}
+const personal = load()
+const prefs = {...personal}
+const valid=({language,theme,color})=>[[languages,language],[themes,theme],[colors,color]].every(
+  ([options,v])=>typeof v==='string' && Object.hasOwn(options,v))
+export const storedThemes=()=>localThemes(valid)
+let published, themeFetch=0
+
+// Keep the local library intact when the controller publishes or withdraws
+// branding. A slow initial request must not undo a subsequent publication.
+export async function refreshBrand() {
+  const turn=++themeFetch
+  try {
+    const response=await fetch('/api/v2/public/theme',{mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error'})
+    if (!response.ok) return
+    const data=await response.json()
+    if (turn!==themeFetch || !data) return
+    const {brand,layout,light,dark}=data
+    const next=safeName(brand,24) && ['classic','compact','top'].includes(layout) && readable(light,dark)
+      ? {brand,layout,light,dark} : null
+    if (JSON.stringify(next)===JSON.stringify(published)) return
+    published=next
+    applyPreferences()
+  } catch { /* Retain the last usable palette when offline. */ }
+}
+let updateLabels, admin, picker
+const paths = new Map()
+
+function themePath(glyph) {
+  if (!paths.has(glyph)) {
+    const template = document.createElement('template')
+    template.innerHTML = icon(glyph)
+    paths.set(glyph,template.content.querySelector('path').getAttribute('d'))
+  }
+  return paths.get(glyph)
+}
+
+export function t(key) {
+  const { messages, format } = languages[prefs.language]
+  if (prefs.language==='en' && Object.hasOwn(themeEnglish,key)) return themeEnglish[key]
+  if (Object.hasOwn(messages,key)) return messages[key]
+  return format ? format(key,t) : key
+}
+
+function themeControl(el) {
+  if (!el.matches('[data-do="theme"]')) return
+  if (el.hasAttribute('aria-pressed')) {
+    el.setAttribute('aria-pressed',String(el.dataset.id===prefs.theme))
+  } else if (el.matches('.tool')) {
+    const dark = root.dataset.dark === 'true'
+    const label = t(dark ? '切换为浅色' : '切换为深色')
+    el.dataset.id = dark ? 'light' : 'dark'
+    if (el.title!==label) el.title = label
+    if (el.getAttribute('aria-label')!==label) el.setAttribute('aria-label',label)
+    const path = el.querySelector('svg.icon path')
+    const d = themePath(dark ? 'sun' : 'moon')
+    if (path && path.getAttribute('d')!==d) path.setAttribute('d',d)
+  }
+}
+function applyTheme() {
+  if (admin) admin.theme = prefs.theme
+  root.dataset.dark = String(prefs.theme==='dark' || prefs.theme==='system' && media.matches)
+  document.querySelectorAll('[data-do="theme"]').forEach(themeControl)
+}
+function applyPreferences() {
+  Object.assign(prefs,personal)
+  if (published) {
+    const {brand,layout,light,dark}=published
+    Object.assign(prefs,{brand,light,dark,color:'custom'})
+    root.dataset.themeLayout=layout
+  } else delete root.dataset.themeLayout
+  if (picker) picker.querySelector('#published-brand').hidden=!published
+  root.lang = prefs.language
+  root.dataset.brandColor = prefs.color
+  root.style.setProperty('--custom-light',prefs.light)
+  root.style.setProperty('--custom-dark',prefs.dark)
+  applyTheme()
+  updateLabels?.()
+}
+function save(values) {
+  Object.assign(personal,values)
+  try {
+    for (const key of Object.keys(values)) localStorage.setItem(storage[key],personal[key])
+  } catch { /* Private browsing can make these preferences page-local. */ }
+  applyPreferences()
+}
+export function setTheme(theme) {
+  if (Object.hasOwn(themes,theme)) save({theme})
+}
+export function setLanguage(language) {
+  if (Object.hasOwn(languages,language)) save({language})
+}
+
+function createPicker() {
+  const dialog = document.createElement('dialog')
+  dialog.id = 'language-picker'
+  dialog.setAttribute('aria-labelledby','language-title')
+  const choices = (items,name) => html`<div class="language-options">
+    ${Object.entries(items).map(([key,label])=>html`<label>
+      <input type="radio" name="${name}" value="${key}" required>
+      <span>${name==='color' && html`<i class="swatch-${key}"></i>`}${label}</span>
+    </label>`)}
+  </div>`
+  dialog.innerHTML = html`<form autocomplete="off">
+    <h2 id="language-title">语言与外观</h2>
+    <fieldset><legend>界面语言</legend>
+      <div class="language-options">
+        ${Object.entries(languages).map(([code,entry])=>html`<label>
+          <input type="radio" name="language" value="${code}" required>
+          <span lang="${code}" translate="no">${entry.name}</span>
+        </label>`)}
+      </div>
+    </fieldset>
+    <fieldset><legend>主题模式</legend>${choices(themes,'theme')}</fieldset>
+    <small id="published-brand" data-i18n hidden>站点已统一品牌与配色，本地方案将在取消统一设置后生效。</small>
+    <fieldset><legend>品牌色</legend>${choices(colors,'color')}</fieldset>
+    ${accentFields}
+    <label class="field"><span>品牌名称</span>
+      <input name="brand" maxlength="24" placeholder="HopAxis" spellcheck="false">
+      <small>仅保存在此浏览器，留空恢复 HopAxis。</small>
+    </label>
+    ${libraryFields}
+    <div class="language-actions">
+      <button type="button" class="btn">取消</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>`
+  dialog.querySelector('.language-actions [type=button]').onclick = ()=>dialog.close()
+  dialog.resetDraft=bindThemes(dialog,{t,valid,brandName,save})
+  document.body.append(dialog)
+  return dialog
+}
+
+export function openLanguage() {
+  picker ??= createPicker()
+  if (picker.open) return
+  picker.resetDraft(personal)
+  picker.querySelector('#published-brand').hidden=!published
+  updateLabels?.(picker)
+  picker.showModal()
+  picker.querySelector('[name=language]:checked').focus()
+}
+
+export function installI18n({ui} = {}) {
+  if (ui) admin = ui
+  if (!updateLabels) {
+    updateLabels = bindLabels(t,prefs,themeControl)
+    refreshBrand()
+    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refreshBrand() })
+    media.addEventListener('change',applyTheme)
+    window.addEventListener('storage',event=>{
+      if (event.key!==null && !Object.values(storage).includes(event.key)) return
+      Object.assign(personal,load())
+      applyPreferences()
+    })
+    document.addEventListener('click',event=>{
+      const trigger = event.target.closest('button[data-language]')
+      if (!trigger || trigger.disabled) return
+      // WebKit does not focus a clicked button. Give showModal a return point.
+      trigger.focus({preventScroll:true})
+      openLanguage()
+    })
+  }
+  applyPreferences()
+}

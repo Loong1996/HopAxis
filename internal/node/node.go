@@ -23,9 +23,13 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/updater"
 )
 
 type Options struct {
+	Announce, DisplayName                           string
+	Updates                                         bool
+	ProxyFile, PackageDir                           string
 	ID, Controller, Fingerprint, TokenFile, Version string
 	Driver                                          driver.Options
 }
@@ -34,19 +38,24 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
-	o          Options
-	db         *persist.Store
-	driver     *driver.Manager
-	auth       enrollment
-	client     *http.Client
-	interfaces []string
-	meter      meter
-	applied    spec.Assignment
-	rejected   int64
-	lastError  string
-	renewAfter time.Time
-	backlog    bool
-	batchError string
+	accountLimits []spec.AccountLimit
+	blockedRelays []string
+	proxy         string
+	features      []string
+	observer      observation
+	o             Options
+	db            *persist.Store
+	driver        *driver.Manager
+	auth          enrollment
+	client        *http.Client
+	interfaces    []string
+	meter         meter
+	applied       spec.Assignment
+	rejected      int64
+	lastError     string
+	renewAfter    time.Time
+	backlog       bool
+	batchError    string
 }
 
 func Run(ctx context.Context, o Options) error {
@@ -59,12 +68,15 @@ func Run(ctx context.Context, o Options) error {
 		return e
 	}
 	defer db.Close()
+	o.Driver.LimitDB = db.DB
+	configureNICLimits(&o.Driver)
 	m, e := driver.New(o.Driver)
 	if e != nil {
 		return e
 	}
 	defer m.Close()
 	n := Node{db: db, driver: m, o: o}
+	defer n.observer.close()
 	if err := n.start(); err != nil {
 		return err
 	}
@@ -99,6 +111,9 @@ func (n *Node) start() error {
 	if n.auth.ID != n.o.ID || n.auth.Pin != n.o.Fingerprint {
 		return errors.New("数据目录绑定的节点 ID 或控制器指纹不符，请检查配置")
 	}
+	if e := n.loadProxy(); e != nil {
+		return e
+	}
 	if e := n.transport(); e != nil {
 		return e
 	}
@@ -109,6 +124,13 @@ func (n *Node) start() error {
 		return err
 	}
 	if err = persist.Load(n.db, "baselines", &n.meter.previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err = persist.Load(n.db, "blocked-relays", &n.blockedRelays); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	n.driver.SetBlockedRelays(n.blockedRelays)
+	if err := n.loadAccountLimits(); err != nil {
 		return err
 	}
 	if n.applied.Generation > 0 {
@@ -139,7 +161,11 @@ func (n *Node) transport() error {
 	if n.client != nil {
 		n.client.CloseIdleConnections()
 	}
-	n.client = &http.Client{Transport: &http.Transport{TLSClientConfig: config, Proxy: http.ProxyFromEnvironment, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second,
+	transport := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 60 * time.Second}
+	if err := proxyTransport(transport, n.o.Controller, n.proxy, nil); err != nil {
+		return err
+	}
+	n.client = &http.Client{Transport: transport, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return nil
 }
@@ -172,6 +198,7 @@ func (n *Node) register(ctx context.Context) error {
 	path := "renew"
 	if n.auth.Pair.Cert == "" {
 		path = "enroll"
+		req.Address, req.Name = n.o.Announce, n.o.DisplayName
 		b, e := os.ReadFile(n.o.TokenFile)
 		if e != nil {
 			return fmt.Errorf("无法读取一次性登记文件: %w", e)
@@ -231,7 +258,14 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 			log.Printf("证书续期失败 %v", e)
 		}
 	}
-	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: n.driver.Capabilities(), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
+	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: append(n.driver.Capabilities(), spec.RestartFeature), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
+	if slices.Contains(n.features, "limits-v1") {
+		st.Limits = n.driver.LimitReport()
+		if st.Limits != nil && !slices.Contains(n.features, spec.NICLimitFeature) {
+			st.Limits.NIC = nil
+		}
+		st.Exits = n.driver.ExitStatus()
+	}
 	if e := n.driver.Health(); e != nil {
 		st.Error = e.Error()
 	}
@@ -250,9 +284,37 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if n.batchError != "" {
 		report.Status.MeterError = n.batchError
 	}
+	if slices.Contains(n.features, "observe-v1") {
+		n.observeReport(&report)
+	}
+	n.maintenanceReport(&report)
+	report.Plugin = n.pluginReport(&report.Status)
+	n.accountLimitReport(&report)
+	n.sourceReport(&report)
 	var reply spec.Reply
 	if err := n.post(ctx, "exchange", report, &reply); err != nil {
 		return false, err
+	}
+	n.sourceReply(reply)
+	if n.o.Updates {
+		if e := updater.Ready(n.o.Driver.DataDir); e != nil {
+			return false, e
+		}
+	}
+	n.features = reply.Features
+	if err := n.accountLimitReply(reply); err != nil {
+		return false, err
+	}
+	if slices.Contains(reply.Features, "dispatch-v1") && !slices.Equal(reply.BlockedRelays, n.blockedRelays) {
+		if e := persist.Save(n.db, "blocked-relays", reply.BlockedRelays); e != nil {
+			return false, e
+		}
+		n.driver.SetBlockedRelays(reply.BlockedRelays)
+		n.blockedRelays = reply.BlockedRelays
+	}
+	n.observeReply(ctx, reply)
+	if e := n.pluginReply(reply.Plugin); e != nil {
+		log.Printf("插件任务处理失败 %v", e)
 	}
 	if reply.Ack != "" && report.Batch != nil && reply.Ack == report.Batch.ID {
 		n.backlog = len(report.Batch.Usage) >= 2000
@@ -276,7 +338,13 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		log.Printf("版本 %d 已生效，共 %d 个监听", a.Revision, len(a.Listeners))
 		return true, nil
 	}
-	return false, nil
+	return false, n.maintain(ctx, reply)
+}
+func (n *Node) reportPeriod() time.Duration {
+	if slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.Meter && l.Role == "entry" }) {
+		return 10 * time.Second
+	}
+	return 30 * time.Second
 }
 func (n *Node) loop(ctx context.Context) error {
 	var nextSync, nextSample, nextBatch time.Time
@@ -298,6 +366,8 @@ func (n *Node) loop(ctx context.Context) error {
 			send := now.After(nextBatch)
 			updated, e := n.exchange(ctx, send, metricError)
 			switch {
+			case errors.Is(e, updater.ErrRestart):
+				return e
 			case ctx.Err() != nil:
 				return nil
 			case e != nil:
@@ -307,13 +377,16 @@ func (n *Node) loop(ctx context.Context) error {
 			default:
 				delay = time.Second
 				if send {
-					nextBatch = now.Add(30 * time.Second)
+					nextBatch = now.Add(n.reportPeriod())
 					if n.backlog {
 						nextBatch = now
 						n.backlog = false
 					}
 				}
 				if updated {
+					if nextBatch.After(now.Add(n.reportPeriod())) {
+						nextBatch = now.Add(n.reportPeriod())
+					}
 					nextSync = time.Time{}
 					nextSample = time.Time{}
 					continue

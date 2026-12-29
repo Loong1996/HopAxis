@@ -1,0 +1,23 @@
+#!/bin/sh
+# No arguments, shell interpolation of request data, or general service ACLs.
+case "$1" in
+	list)
+		echo '{"status":{},"start":{},"stop":{},"restart":{},"enable":{},"disable":{}}'
+		exit 0 ;;
+	call) ;;
+	*) exit 1 ;;
+esac
+case "$2" in
+	status)
+		running=false
+		enabled=false
+		/etc/init.d/hopaxis running >/dev/null 2>&1 && running=true
+		/etc/init.d/hopaxis enabled >/dev/null 2>&1 && enabled=true
+		printf '{"running":%s,"enabled":%s}\n' "$running" "$enabled"
+		exit 0 ;;
+	start|restart|enable)
+		/etc/init.d/hopaxis check >/dev/null 2>&1 || { echo '{"ok":false,"check":false}'; exit 0; } ;;
+	stop|disable) ;;
+	*) exit 1 ;;
+esac
+if /etc/init.d/hopaxis "$2" >/dev/null 2>&1; then echo '{"ok":true}'; else echo '{"ok":false}'; fi

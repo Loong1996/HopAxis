@@ -1,0 +1,195 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+)
+
+var errFXPDisabled = errors.New("FXP requires an authorized Linux executable, matching SHA-256 and trusted peers")
+
+// Authorization is entirely local. Recheck before each launch, including
+// crash recovery, and exec through the same file descriptor we verified.
+func openFXP(path string) (*os.File, error) {
+	pin := os.Getenv("HOPAXIS_FXP_SHA256")
+	if runtime.GOOS != "linux" || !filepath.IsAbs(path) || path != os.Getenv("HOPAXIS_FXP") ||
+		len(pin) != 2*sha256.Size || os.Getenv("HOPAXIS_FXP_TRUSTED_PEERS") != "yes" {
+		return nil, errFXPDisabled
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
+		return nil, errFXPDisabled
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errFXPDisabled
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), pin) {
+		f.Close()
+		return nil, errFXPDisabled
+	}
+	return f, nil
+}
+
+// The V2 stream format changed in upstream 2.2.126. Verify compatibility
+// independently of the local administrator's existing executable trust pin.
+func fxpStreamAvailable() bool {
+	switch strings.ToLower(os.Getenv("HOPAXIS_FXP_SHA256")) {
+	case "65b00a52a62df1689c1cb69e5828fc5c003c668aa33818babff48f4e17efcca9",
+		"ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961":
+		return true
+	}
+	return false
+}
+
+func (m *Manager) prepareFXP(c *config) (*config, error) {
+	if !spec.FXPDriver(c.Driver) || c.FXP == nil || c.Tunnel != nil || c.Targets != nil || c.WireGuard != "" {
+		return nil, errors.New("FXP requires one dedicated link and a fixed target")
+	}
+	c.binary = m.binaries[c.Driver]
+	if c.binary == "" {
+		return nil, errFXPDisabled
+	}
+	link := *c.FXP
+	c.FXP = &link
+	if len(link.LinkID) != 24 || len(link.Key) != 64 {
+		return nil, errors.New("invalid FXP credentials")
+	}
+	if _, err := hex.DecodeString(link.LinkID); err != nil {
+		return nil, errors.New("invalid FXP link ID")
+	}
+	if _, err := hex.DecodeString(link.Key); err != nil {
+		return nil, errors.New("invalid FXP key")
+	}
+	wire := link.Protocol
+	if c.Driver == "fxp-v2udp" {
+		if link.Protocol != "udp" && !fxpStreamAvailable() {
+			return nil, errors.New("FXP V2 stream requires a compatible runtime")
+		}
+		if c.Role == "transit" {
+			wire = "udp"
+		}
+	}
+	if (link.Protocol != "tcp" && link.Protocol != "udp" && link.Protocol != "both") || c.Protocol != wire {
+		return nil, errors.New("invalid FXP payload protocol")
+	}
+	switch c.Role {
+	case "entry":
+		if c.ID == link.LinkID {
+			return nil, errors.New("invalid FXP entry")
+		}
+		// Only the exit dials the business target. Its private address may
+		// coincide with a local address in the entry's network namespace.
+		host, port, err := parseTarget(c.Target)
+		if err != nil {
+			return nil, err
+		}
+		c.Target = net.JoinHostPort(host, strconv.Itoa(port))
+		if link.Endpoint, err = c.target(link.Endpoint); err != nil {
+			return nil, err
+		}
+	case "transit":
+		if c.ID != link.LinkID || link.Endpoint != "" {
+			return nil, errors.New("invalid FXP exit")
+		}
+		var err error
+		if c.Target, err = c.target(c.Target); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("invalid FXP listener role")
+	}
+	return c, nil
+}
+
+// The runtime transmits UDP from its own loopback listener. Let a private
+// native worker dial the real exit so the kernel can choose a routable source.
+// FXP uses one exit host for both protocols. Share Node resource limits and
+// count/shape the business payload only once, at the outer listener.
+func fxpBridge(ctx context.Context, c *config, limits *slots) (*worker, error) {
+	addr, port, err := privateAddr(c)
+	if err != nil {
+		return nil, err
+	}
+	local := netip.MustParseAddrPort(addr)
+	carrier := c.Protocol
+	if c.Driver == "fxp-v2udp" {
+		carrier = "udp"
+	}
+	out := &config{
+		Listener: spec.Listener{Driver: "native", Bind: local.Addr().String(), Port: port, Protocol: carrier, Target: c.FXP.Endpoint},
+		address:  local, hosts: map[netip.Addr]bool{local.Addr(): true},
+	}
+	return start(ctx, out, flow{}, limits)
+}
+
+// Only pass fields required by the standalone worker. No panel, control
+// socket, optional HTTP/WS transport or external traffic reporter is enabled.
+func fxpConfig(c *config, port int, bridge *worker) ([]byte, error) {
+	// Each process has a single link with its own secret. The external
+	// program expects positive integer identifiers, including on 32-bit.
+	id, _ := strconv.ParseUint(c.FXP.LinkID[:7], 16, 32)
+	rule, _ := strconv.ParseUint(c.FXP.LinkID[7:14], 16, 32)
+	host, dest, err := parseTarget(c.Target)
+	if err != nil {
+		return nil, err
+	}
+	cfg := map[string]any{
+		"transportVersion": strings.TrimPrefix(c.Driver, "fxp-"),
+		"listenHost":       "127.0.0.1", "listenPort": port, "protocol": c.FXP.Protocol,
+		"tunnelId": id + 1, "ruleId": rule + 1, "key": c.FXP.Key,
+		"targetIp": host, "targetPort": dest,
+	}
+	if c.Driver == "fxp-v3" {
+		cfg["v3Transport"] = "tls"
+	}
+	if c.Role == "entry" {
+		peer := c.FXP.Endpoint
+		if bridge != nil {
+			peer = bridge.cfg.address.String()
+		}
+		addr, p, err := parseTarget(peer)
+		if err != nil {
+			return nil, err
+		}
+		cfg["role"], cfg["exitHost"], cfg["exitPort"] = "entry", addr, p
+	} else {
+		cfg["role"] = "exit"
+		if c.FXP.Protocol != "tcp" || c.Driver == "fxp-v2udp" {
+			cfg["udpTargets"] = []map[string]any{{"ruleId": rule + 1, "targetIp": host, "targetPort": dest}}
+		}
+	}
+	return json.Marshal(cfg)
+}
+
+func fxpCommand(c *config, port int, bridge *worker) (*exec.Cmd, error) {
+	b, err := fxpConfig(c, port, bridge)
+	if err != nil {
+		return nil, err
+	}
+	file, err := openFXP(c.binary)
+	if err != nil {
+		return nil, err
+	}
+	// A one-shot anonymous pipe avoids persistent plaintext files, including
+	// during a Node crash. No secret appears in argv, environment or logs.
+	cmd := exec.Command("/proc/self/fd/3", "-config", "/proc/self/fd/0")
+	cmd.ExtraFiles = []*os.File{file}
+	cmd.Stdin = bytes.NewReader(b)
+	return cmd, nil
+}

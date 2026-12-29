@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>充值 · HopAxis</title>
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/console.css">
+  <link rel="stylesheet" href="/assets/mobile.css">
+  <link rel="stylesheet" href="/assets/payments.css">
+  <link rel="stylesheet" href="/assets/i18n.css">
+  <script type="module" src="/assets/pay.js"></script>
+</head>
+<body>
+  <main class="pay-portal">
+    <header class="between">
+      <a href="/portal" class="brand"><img src="/assets/logo.svg" width="38" height="38" alt="">HopAxis</a>
+      <button type="button" class="btn small plain" data-language>语言</button>
+      <a class="btn" href="/portal">返回用户中心</a>
+    </header>
+    <h1>余额充值</h1>
+    <div id="pay-message" class="notice" role="status" aria-live="polite">正在核对订单…</div>
+    <div id="pay-body" class="pay-columns"></div>
+    <noscript>请启用 JavaScript 后打开充值页面。</noscript>
+  </main>
+</body>
+</html>

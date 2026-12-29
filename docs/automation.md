@@ -1,0 +1,59 @@
+# 批量接入、节点维护与动态 DNS
+
+这些功能由管理员配置。常规转发不要求开启批量发现、在线升级、DNS 同步或通知。
+
+## 接入一批自管 Node
+
+1. 打开「系统运维 → 节点维护 → 批量接入」，指定 1 至 100 个名额，生成有效期 10 分钟的密钥。重新生成或撤销将使旧密钥剩余的名额失效。保管好密钥，任何持有人在有效期内都能注册新的机器。
+2. 核对控制器日志中的公钥指纹。把密钥分别写入各设备的私有令牌文件。每台机器使用独立数据目录和唯一 ID。下例在 IX 机器上执行，请替换管理地址、公钥指纹和业务地址。
+
+```sh
+hopaxis node --data /var/lib/hopaxis/node \
+  --controller https://control.example.org:9810 --fingerprint "$PIN" \
+  --id ix-a --name 'IX 甲' --announce-address 10.21.0.8 \
+  --token-file /run/secrets/enrollment
+```
+
+3. 确认新节点出现在「节点管理」，核对身份、地址和上报驱动，然后清理临时密钥。登记不会自动创建监听。新设备不能用发现密钥覆盖同名节点。已有设备换机按[单机登记流程](operations.md#首次接入与授权)办理。
+4. 按供应商开放范围分别设置端口池。如果不同上游接入同一台 IX 时使用不同网段，可在该 IX 展开「按上游指定连接地址」。参阅[线路规划](routing.md)。
+
+## 管理连接经过代理
+
+首次接入可以加 `--proxy-file /run/secrets/manager-proxy` 或设置 `HOPAXIS_PROXY_FILE`。文件一行，填写 `socks5h://proxy.example.org:1080`、`socks5://host:port`、`http://host:port` 或 `https://host:port`。需要认证时将用户信息编码进 URL，限制文件读取权限。优先使用可信的加密管理通道。明文代理可能暴露代理凭据。控制器公钥指纹仍须从可信渠道核对。
+
+- 代理仅承载管理连接和可选的升级下载。Node 仍然按线路配置连接 IX 与落地。HTTPS 代理使用系统信任库校验，隧道中的控制器独立核验公钥指纹。通过环境变量使用私有代理时，请检查 `NO_PROXY` 是否匹配控制器地址。
+- 已在线的节点从「节点维护 → 管理代理」切换。可选指定地址、`direct` 直连或 `system` 系统代理。首次未显式配置时按系统环境选择。Node 用新参数检查控制器 `/healthz`，成功后才持久化。保存的设置优先于首次接入文件。
+- 本机没有 VLESS 客户端。已有合规网络接入软件可向本机提供受控的 HTTP 或 SOCKS 接口。无法经任何路径连到控制器的 IX 仍需先建立[管理通道](ix.md)。只有映射端口的供应商 IX 无法安装 Node。
+
+## 升级和回退
+
+GitHub 访问受限时，参阅[节点多镜像和缓存](node-mirrors.md)与[自建分发站](distribution.md)。
+
+每批可选 1 至 100 个在线节点，任务领取有效期 15 分钟。同一个节点同一时间仅接收一个待处理任务。控制器显示最近 100 条回执。提交前核对当前版本与活动变更，升级可能中断业务，先在一台非关键节点试运行。
+
+- **默认不允许自升级**。Linux 原生正式版 Node 在本机加 `--allow-updates` 或 `HOPAXIS_ALLOW_UPDATES=1`，重启后才上报升级能力。开发版不作为正式升级源。容器请重新部署镜像，OpenWrt 请使用匹配的系统包。
+- 只接受更高的 `v2.x.y` 正式版本号。联网模式从 HopAxis 官方发布页读取匹配架构的程序和 `SHA256SUMS`。离线环境可设置 `--package-dir /srv/hopaxis-releases`，按 `/srv/hopaxis-releases/v2.x.y/` 放置程序及其清单。校验清单需由可信渠道取得。离线模式不会回退到网络下载。
+- 本机核对 SHA-256 和程序报告的版本。监管进程启动候选程序，若候选程序启动失败或未在 90 秒内完成控制器交换，则尝试恢复上一程序。保留原启动文件与数据目录，并确保本地安全策略允许该目录中的授权程序执行。
+- 回退只切换程序版本。升级前先备份，另行确认旧版本的数据格式兼容性。短暂失联期间到面板的回执可能延后，先查当前版本和节点日志。
+
+## 动态 DNS
+
+下文为兼容的单值配置。入口组、A+AAAA、多值健康记录和观察窗口见[双栈与健康切换](dns-groups.md)。
+
+将服务商凭据存为控制器可读的私有 JSON 文件，设置 `HOPAXIS_DNS_FILE` 指向它。以下仅展示格式，保留实际使用的配置并替换示例值。按区域授予最小读写权限。使用 Docker 时需只读挂载，并将容器内路径传给控制器。
+
+```json
+{
+  "cf": {"provider":"cloudflare","secret":"TOKEN"},
+  "ali": {"provider":"alidns","key":"ACCESS_KEY_ID","secret":"ACCESS_KEY_SECRET","region":"cn-hangzhou"},
+  "tencent": {"provider":"dnspod","key":"SECRET_ID","secret":"SECRET_KEY","region":"ap-guangzhou"},
+  "hw": {"provider":"huaweicloud","key":"ACCESS_KEY_ID","secret":"ACCESS_KEY_SECRET","region":"cn-north-4"},
+  "own": {"provider":"webhook","secret":"https://dns.example.org/update","key":"BEARER_TOKEN"}
+}
+```
+
+在「网络资源 → 动态 DNS」为专用单值记录选择凭据、区域、记录名和地址族。例如区域 `example.org`，记录名 `edge`，类型 `A`。根域名用 `@`。用下拉框选一台节点可以固定地址来源。添加多个节点后，点向上箭头调整优先级，最多 16 台。移除节点前先在所有 DNS 任务中解除引用，以免同名新机器继承同步权限。指定多个时按顺序选择第一个已登记、在线、无上报错误且能提供对应地址族的节点。先看登记 IP，再看最近三分钟的网卡候选地址。地址不一定是 NAT 后的实际公网地址。无合适候选时保留原记录。
+
+启用后约每分钟检查一次。同一地址成功同步后约 30 分钟复核一次。云服务商模式遇到多个同名同类型记录时拒绝覆盖。Webhook 使用 HTTPS POST，发送 `zone`、`name`、`type`、`address`，非空 `key` 用作 Bearer 令牌。对端须保证幂等并返回 2xx。移除任务不会删除原 DNS 记录。
+
+管理在线状态不能证明业务可用，DNS 缓存也会延迟生效。DNS 同步不修改线路的 IX 路径，切换出口须单独选择[出口策略](policies.md)。边界告警和日报见[多渠道通知](notifications.md)。

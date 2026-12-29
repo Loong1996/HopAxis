@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"errors"
+	"filippo.io/age"
 	"fmt"
 	"io"
 	"net/url"
@@ -13,7 +14,8 @@ import (
 )
 
 // Restore uses a staged database and never replaces a live database or a WAL.
-func Restore(from, dir string) error {
+func Restore(from, dir string) error { return RestoreProtected(from, dir, "") }
+func RestoreProtected(from, dir, passphrase string) error {
 	src, err := os.Open(from)
 	if err != nil {
 		return err
@@ -41,7 +43,21 @@ func Restore(from, dir string) error {
 		return e
 	}
 	defer os.Remove(tmp.Name())
-	if _, e = io.Copy(tmp, src); e == nil {
+	var source io.Reader = src
+	if passphrase != "" {
+		id, err := age.NewScryptIdentity(passphrase)
+		if err != nil {
+			tmp.Close()
+			return err
+		}
+		id.SetMaxWorkFactor(20)
+		source, err = age.Decrypt(src, id)
+		if err != nil {
+			tmp.Close()
+			return errors.New("备份口令不正确或加密包已损坏")
+		}
+	}
+	if _, e = io.Copy(tmp, source); e == nil {
 		e = tmp.Sync()
 	}
 	closeErr := tmp.Close()

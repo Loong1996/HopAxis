@@ -46,7 +46,7 @@ paths:
       operationId: preview
       summary: 预览完整目录变更
       description: |
-        先读取 /state，再修改同一 revision 下的完整 catalog。任何省略的资源组都可能被清空。
+        先读取 /state，再修改同一 revision 下的完整 catalog。必填资源组须完整提交。可选资源组省略或为 null 时保留原配置，显式 [] 才清空。
         预览不预留端口。控制器保留预览五分钟，重启后失效。首次登记前先单独保存节点。
       x-required-scope: write
       requestBody:
@@ -97,6 +97,7 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [job]
                 properties:
                   job: { $ref: '#/components/schemas/Job' }
@@ -137,6 +138,7 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [ok]
                 properties:
                   ok: { type: boolean, const: true }
@@ -235,6 +237,7 @@ components:
   schemas:
     Error:
       type: object
+      additionalProperties: false
       required: [error]
       properties:
         error: { type: string }
@@ -259,13 +262,14 @@ components:
       minimum: 0
       maximum: 1000000
       default: 0
-      description: 按客户端方向计算的十进制 Mbit/s。0 表示不限速。nftables 不支持限速。
+      description: 按客户端方向计算的十进制 Mbit/s。0 表示不限速。内核 NAT 不支持限速。
     Port:
       type: integer
       minimum: 1
       maximum: 65535
     Endpoint:
       type: string
+      minLength: 1
       description: IP 或域名及端口，IPv6 地址须用方括号包围
       examples: ['hk.example.com:443', '[2001:db8::1]:443']
     Protocol:
@@ -273,17 +277,32 @@ components:
       enum: [tcp, udp, both]
     Driver:
       type: string
-      enum: [native, realm, gost, nftables]
-      description: gost 经自管 IX 时启用内置 gost-relay，共享隧道最多使用一层自管中转。
+      enum: [native, realm, gost, nginx, socat, nftables, iptables, fxp-v1, fxp-v2udp, fxp-v3, external]
+      description: |
+        gost 通过自管节点时使用内置 gost-relay。固定路径最多 8 跳，多出口策略允许在候选出口前加 0 至 8 级中转。
+        三种 FXP 驱动都要求每个入口指定一个自管出口，且入口和出口都已启用相应驱动。fxp-v2udp 承载 tcp 或 both 时两端还需 fxp-v2-stream-v1。
     Strings:
       type: [array, 'null']
       items: { type: string }
     Catalog:
       type: object
-      description: 整体替换。客户端总是提交全部四组资源，空组允许 [] 或 null。
+      description: 提交完整目录。entry_groups、exit_groups、destinations 省略或为 null 时沿用当前值，显式 [] 才清空。旧控制器可能清空省略的资源，建议始终保留已有字段。
       additionalProperties: false
       required: [nodes, mappings, templates, services]
       properties:
+        entry_groups:
+          type: [array, 'null']
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/EntryGroup' }
+        exit_groups:
+          type: [array, 'null']
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/ExitGroup' }
+        destinations:
+          type: [array, 'null']
+          maxItems: 5000
+          description: 落地资源。空时响应省略此字段。
+          items: { $ref: '#/components/schemas/Destination' }
         nodes:
           type: [array, 'null']
           maxItems: 1000
@@ -298,8 +317,101 @@ components:
           items: { $ref: '#/components/schemas/Template' }
         services:
           type: [array, 'null']
-          maxItems: 5000
+          maxItems: 12000
           items: { $ref: '#/components/schemas/Service' }
+    EntryGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, nodes]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name', minLength: 1 }
+        nodes:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    ExitGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, nodes]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name', minLength: 1 }
+        nodes:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    Location:
+      type: object
+      additionalProperties: false
+      required: [latitude, longitude]
+      properties:
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+    Destination:
+      type: object
+      additionalProperties: false
+      required: [id, name, target]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { $ref: '#/components/schemas/Name', minLength: 1 }
+        target: { $ref: '#/components/schemas/Endpoint' }
+        location: { $ref: '#/components/schemas/Location' }
+    SessionCap:
+      type: integer
+      minimum: 0
+      maximum: 36864
+    NICInterface:
+      type: string
+      pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,14}$'
+      not: { const: lo }
+    NICDirection:
+      type: string
+      enum: [tx, rx, max]
+      description: 发送、接收或观察期内两者较大值。默认 tx。
+    DynamicLimit:
+      type: object
+      additionalProperties: false
+      description: 默认按上下行独立判断。指定 interface 后按单张非回环网卡反馈调节双向共享限速，要求 nic-limit-v1。解除值须小于临时限速，临时限速须小于触发值。
+      required: [trigger_mbps, limit_mbps, release_mbps, trigger_seconds, release_seconds]
+      properties:
+        trigger_mbps: { type: integer, minimum: 2, maximum: 1000000 }
+        limit_mbps: { type: integer, minimum: 1, maximum: 999999 }
+        release_mbps: { type: integer, minimum: 0, maximum: 999998 }
+        trigger_seconds: { type: integer, minimum: 1, maximum: 86400 }
+        release_seconds: { type: integer, minimum: 1, maximum: 86400 }
+        interface: { $ref: '#/components/schemas/NICInterface' }
+        direction: { $ref: '#/components/schemas/NICDirection' }
+        burst_ms: { type: integer, minimum: 0, maximum: 100, description: 突发毫秒数，0 表示默认 5 }
+        step_mbps: { type: integer, minimum: 0, maximum: 999999, description: 不超过触发值与临时限速之差，0 表示自动 }
+      if: { not: { required: [interface] } }
+      then:
+        not: { required: [direction] }
+        properties: { burst_ms: { const: 0 }, step_mbps: { const: 0 } }
+    NodeLimits:
+      type: object
+      additionalProperties: false
+      properties:
+        dynamic: { $ref: '#/components/schemas/DynamicLimit' }
+        max_ips: { $ref: '#/components/schemas/SessionCap' }
+        max_connections: { $ref: '#/components/schemas/SessionCap' }
+    ServiceLimits:
+      type: object
+      additionalProperties: false
+      description: 每个入口独立执行。方向、周期、重置日和倍率要求额度大于零。
+      properties:
+        max_ips: { $ref: '#/components/schemas/SessionCap' }
+        max_connections: { $ref: '#/components/schemas/SessionCap' }
+        expires_at: { type: string, format: date-time }
+        quota_bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        direction: { type: string, enum: [total, upload, download, max] }
+        reset: { type: string, enum: [never, daily, weekly, monthly] }
+        reset_day: { type: integer, minimum: 0, maximum: 31, description: 仅按月重置时可指定 1 至 31 日 }
+        multiplier_milli: { type: integer, minimum: 0, maximum: 1000000, description: 千分倍率，0 和 1000 均表示 1 倍 }
     Node:
       type: object
       additionalProperties: false
@@ -309,6 +421,14 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { $ref: '#/components/schemas/Name' }
         address: { type: string, minLength: 1, description: 业务 IP 或域名，不含端口 }
+        location: { $ref: '#/components/schemas/Location' }
+        limits: { $ref: '#/components/schemas/NodeLimits' }
+        reachable_from:
+          type: object
+          description: 按直接上游节点 ID 指定访问本节点的 IP 或域名，不含端口
+          maxProperties: 1000
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties: { type: string, minLength: 1 }
         bind: { type: string, description: 本机监听 IP。留空时根据地址选择通配监听。 }
         egress_ip: { type: string, description: 下一跳看到的实际来源 IP。业务地址为域名的上游节点须指定。 }
         pool: { type: string, description: 逗号分隔的端口或区间，自动分配时必须提供, examples: ['23007,23010-23020'] }
@@ -338,6 +458,7 @@ components:
       additionalProperties: false
       required: [id, endpoint, target, protocol, confirmed]
       properties:
+        location: { $ref: '#/components/schemas/Location' }
         id: { $ref: '#/components/schemas/Id' }
         name: { $ref: '#/components/schemas/Name' }
         endpoint: { $ref: '#/components/schemas/Endpoint' }
@@ -349,19 +470,70 @@ components:
           description: 允许使用该映射的直接上游节点 ID，空列表表示无额外限制
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
+    WireGuard:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$'
+      description: 节点本地配置名。支持 native 直达私网 IP、gost 固定多跳、备用中转及多出口，不能用于反向隧道。密钥和对端配置只保存在节点本机。
+    Transport:
+      type: object
+      additionalProperties: false
+      description: 仅用于非内核 NAT 的 TCP 入口。接收 PROXY 必须列出可信来源。WSS 需要 TLS 校验名。
+      properties:
+        proxy_receive: { type: boolean }
+        proxy_trusted:
+          type: array
+          maxItems: 64
+          items: { type: string }
+        proxy_send: { type: string, enum: [v1, v2] }
+        fast_open: { type: boolean }
+        tls_server_name: { type: string, maxLength: 253 }
+        websocket_path: { type: string, maxLength: 512, pattern: '^/' }
+    Carrier:
+      type: string
+      enum: [tls, wss, mux-tls, mux-wss]
+      description: 正向 GOST 自管隧道逐跳承载。省略等同 tls，其他值要求所有相关节点具备 gost-carrier-v1。
+    ExitPolicy:
+      type: object
+      additionalProperties: false
+      description: |
+        仅用于 gost。可配置多个入口，不可与商家映射并用。指定 exit_group 时按组成员展开 exits，可省略该数组。
+        正向策略需要 2 至 8 个候选出口，每个入口的 hops 可包含 0 至 8 级固定中转。
+        reverse 只指定一个出口，由该出口向每个入口独立回连，不能设置固定中转或 WireGuard。
+      required: [strategy]
+      properties:
+        strategy: { type: string, enum: [failover, round_robin, latency, reverse] }
+        exits:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+      if: { properties: { strategy: { const: reverse } } }
+      then: { properties: { exits: { maxItems: 1 } } }
+      else: { properties: { exits: { minItems: 2 } } }
     Template:
       type: object
       additionalProperties: false
-      required: [id, driver, protocol, paths, allow]
+      required: [id, driver, protocol, allow]
+      anyOf:
+        - required: [paths]
+        - required: [entry_group, group_path]
       properties:
+        carrier: { $ref: '#/components/schemas/Carrier' }
+        entry_group: { $ref: '#/components/schemas/Id', description: 按入口组展开路径，已有的逐入口路径优先 }
+        exit_group: { $ref: '#/components/schemas/Id', description: 按出口组成员顺序重填 policy.exits，仍须指定策略 }
+        group_path: { $ref: '#/components/schemas/GroupPath' }
+        external_profile: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$', description: 入口本机已授权传输配置名 }
+        wireguard: { $ref: '#/components/schemas/WireGuard' }
+        policy: { $ref: '#/components/schemas/ExitPolicy' }
+        transport: { $ref: '#/components/schemas/Transport' }
         id: { $ref: '#/components/schemas/Id' }
         name: { $ref: '#/components/schemas/Name' }
         driver: { $ref: '#/components/schemas/Driver' }
         protocol: { $ref: '#/components/schemas/Protocol' }
         paths:
           type: array
-          minItems: 1
-          description: 同一入口只能出现一次，按固定路径转发
+          description: 同一入口只能出现一次。指定入口组和默认路径后可仅列出覆盖项。
           items: { $ref: '#/components/schemas/Path' }
         allow:
           type: array
@@ -371,28 +543,149 @@ components:
           items: { type: string }
         meter: { type: boolean, default: false, description: 启用入口计量 }
         transit_meter: { type: boolean, default: false, description: 独立采集中转用量 }
+      dependentRequired:
+        group_path: [entry_group]
+        exit_group: [policy]
+      allOf:
+        - if: { not: { required: [group_path] } }
+          then: { properties: { paths: { minItems: 1 } } }
+        - if: { not: { required: [exit_group] } }
+          then: { properties: { policy: { required: [exits] } } }
+        - if: { properties: { driver: { const: external } } }
+          then:
+            required: [external_profile]
+            properties:
+              paths: { items: { $ref: '#/components/schemas/DirectPath' } }
+              group_path: { $ref: '#/components/schemas/DirectPath' }
+            not: { anyOf: [{ required: [policy] }, { required: [wireguard] }, { required: [transport] }] }
+          else: { not: { required: [external_profile] } }
+        - if: { required: [policy] }
+          then:
+            properties:
+              driver: { const: gost }
+              paths: { items: { properties: { mapping: { const: '' } } } }
+              group_path: { properties: { mapping: { const: '' } } }
+            if: { properties: { policy: { properties: { strategy: { const: reverse } } } } }
+            then:
+              not: { anyOf: [{ required: [wireguard] }, { required: [carrier] }] }
+              properties:
+                paths: { items: { $ref: '#/components/schemas/DirectPath' } }
+                group_path: { $ref: '#/components/schemas/DirectPath' }
+        - if: { properties: { driver: { enum: [fxp-v1, fxp-v2udp, fxp-v3] } } }
+          then:
+            properties:
+              paths: { items: { $ref: '#/components/schemas/FXPPath' } }
+              group_path: { $ref: '#/components/schemas/FXPPath' }
+        - if: { required: [wireguard] }
+          then:
+            properties: { driver: { enum: [native, gost] } }
+            if: { properties: { driver: { const: native } } }
+            then:
+              properties:
+                paths: { items: { $ref: '#/components/schemas/DirectPath' } }
+                group_path: { $ref: '#/components/schemas/DirectPath' }
+        - if: { required: [carrier] }
+          then: { properties: { driver: { const: gost } } }
+        - if:
+            properties: { driver: { const: gost } }
+            not: { required: [policy] }
+            anyOf: [{ required: [wireguard] }, { required: [carrier] }]
+          then:
+            properties:
+              paths: { items: { $ref: '#/components/schemas/ManagedPath' } }
+              group_path: { $ref: '#/components/schemas/ManagedPath' }
+        - if: { properties: { driver: { not: { const: gost } } } }
+          then:
+            properties:
+              paths: { items: { properties: { hop_candidates: { maxItems: 0 } } } }
+              group_path: { properties: { hop_candidates: { maxItems: 0 } } }
+    DirectPath:
+      properties:
+        hops: { maxItems: 0 }
+        hop_candidates: { maxItems: 0 }
+        mapping: { const: '' }
+    ManagedPath:
+      required: [hops]
+      properties: { hops: { type: array, minItems: 1 } }
+    FXPPath:
+      required: [hops]
+      properties:
+        hops: { type: array, minItems: 1, maxItems: 1 }
+        mapping: { const: '' }
+    Hops:
+      type: [array, 'null']
+      maxItems: 8
+      uniqueItems: true
+      description: 顺序经过的自管节点。无策略时末级为固定出口。多出口时在 policy.exits 中另列出口。FXP 在此指定唯一出口。
+      items: { $ref: '#/components/schemas/Id' }
+    HopCandidates:
+      type: array
+      maxItems: 8
+      description: 正向 GOST 按 hops 下标列出的备选中转，空层填 []。固定末级出口不可备选，包含主路径最多 8 种组合。
+      items:
+        type: [array, 'null']
+        maxItems: 7
+        uniqueItems: true
+        items: { $ref: '#/components/schemas/Id' }
+    GroupPath:
+      type: object
+      additionalProperties: false
+      description: 新入口的默认路径。请求时省略 entry，已保存的目录中该字段为空字符串。
+      properties:
+        entry: { type: string, const: '' }
+        hops: { $ref: '#/components/schemas/Hops' }
+        hop_candidates: { $ref: '#/components/schemas/HopCandidates' }
+        mapping: { type: string }
     Path:
       type: object
       additionalProperties: false
       required: [entry]
       properties:
         entry: { $ref: '#/components/schemas/Id' }
-        hops:
-          type: [array, 'null']
-          maxItems: 8
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/Id' }
+        hops: { $ref: '#/components/schemas/Hops' }
+        hop_candidates: { $ref: '#/components/schemas/HopCandidates' }
         mapping: { type: string, description: 最后一个受管节点使用的外部映射 ID，空字符串表示不用商家映射 }
+    TargetPool:
+      type: object
+      additionalProperties: false
+      required: [strategy, addresses]
+      description: |
+        新连接按策略选择落地。首项必须与线路 target 一致。仅限不使用 WireGuard 的 native 直连或正向 gost 自管隧道。
+        可组合多级中转、备选、出口策略和 GOST WireGuard 承载。不可与落地资源引用、商家映射或反向隧道并用。
+      properties:
+        strategy: { type: string, enum: [failover, round_robin, random, ip_hash] }
+        addresses:
+          type: array
+          minItems: 2
+          maxItems: 11
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Endpoint' }
     Service:
       type: object
       additionalProperties: false
-      required: [id, template_id, target, port]
+      required: [id, template_id, port]
+      anyOf:
+        - required: [target]
+        - required: [destination_id]
+      if: { required: [targets] }
+      then:
+        required: [target]
+        not: { required: [destination_id] }
       description: 每个入口分别执行本线路上限，同一入口的并发连接共享额度。节点限速同时生效。
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { $ref: '#/components/schemas/Name' }
         template_id: { $ref: '#/components/schemas/Id' }
+        destination_id: { $ref: '#/components/schemas/Id', description: 预览时按该落地资源重新填充 target }
         target: { $ref: '#/components/schemas/Endpoint' }
+        targets: { $ref: '#/components/schemas/TargetPool' }
+        groups:
+          type: array
+          uniqueItems: true
+          maxItems: 16
+          items: { type: string, minLength: 1, maxLength: 32 }
+        restart_token: { $ref: '#/components/schemas/Id', description: 改变此标识以重建启用的入口监听 }
+        limits: { $ref: '#/components/schemas/ServiceLimits' }
         owner: { $ref: '#/components/schemas/Name' }
         port: { type: integer, minimum: 0, maximum: 65535, description: 设为 0 从所有入口端口池的交集中分配 }
         disabled: { type: boolean, default: false }
@@ -401,12 +694,14 @@ components:
         warn_bytes: { $ref: '#/components/schemas/Bytes', description: UTC 当月的入口用量预警值，正值要求模板开启入口计量，0 关闭 }
     Preview:
       type: object
+      additionalProperties: false
       required: [id, plan]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         plan: { $ref: '#/components/schemas/Plan' }
     Plan:
       type: object
+      additionalProperties: false
       required: [listeners, routes, order, changes]
       properties:
         listeners:
@@ -419,6 +714,7 @@ components:
         changes: { $ref: '#/components/schemas/Strings' }
     Listener:
       type: object
+      additionalProperties: false
       required: [id, node_id, driver, bind, target, protocol, port, allow, meter, service_id, role]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -427,30 +723,121 @@ components:
         bind: { type: string }
         target: { type: string, description: 下一跳或隧道目标，共享隧道出口为空 }
         protocol: { $ref: '#/components/schemas/Protocol' }
-        port: { $ref: '#/components/schemas/Port' }
+        port: { type: integer, minimum: 0, maximum: 65535, description: 反向隧道主动连接端不监听，端口为 0 }
         allow: { $ref: '#/components/schemas/Strings' }
         meter: { type: boolean }
         service_id: { type: string, description: 中转监听为空 }
         role: { type: string, enum: [entry, transit] }
+        fxp: { $ref: '#/components/schemas/FXPLink' }
+        targets: { $ref: '#/components/schemas/TargetPool' }
         tunnel: { $ref: '#/components/schemas/Tunnel' }
+        strategy:
+          type: string
+          enum: [failover, round_robin, latency, chain-failover, chain-round_robin, chain-latency, chain-fixed, chain-backup-fixed, chain-backup-failover, chain-backup-round_robin, chain-backup-latency, reverse, reverse-accept, reverse-exit]
+          description: 固定多级单出口使用 chain-fixed，多级多出口使用 chain- 加策略名，有备选时前缀改为 chain-backup-。
+        relay_hop: { type: boolean, description: 固定中转监听标记。仅授权其连接下一跳。 }
+        relay_chain: { $ref: '#/components/schemas/RelayChain' }
+        relay_paths:
+          type: array
+          minItems: 1
+          maxItems: 7
+          description: 按尝试顺序列出的备用路径，不包含主路径。
+          items: { $ref: '#/components/schemas/RelayPath' }
+        alternatives:
+          type: array
+          minItems: 1
+          maxItems: 7
+          description: 首选出口列在 tunnel，其他候选出口按顺序列在这里。
+          items: { $ref: '#/components/schemas/Tunnel' }
+        external_profile: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$', description: 入口本机已授权传输配置名 }
+        wireguard: { $ref: '#/components/schemas/WireGuard' }
+        transport: { $ref: '#/components/schemas/Transport' }
+        restart_token: { $ref: '#/components/schemas/Id' }
+        node_limits: { $ref: '#/components/schemas/NodeLimits' }
+        limits: { $ref: '#/components/schemas/ServiceLimits' }
         up_mbps: { $ref: '#/components/schemas/Mbps' }
         down_mbps: { $ref: '#/components/schemas/Mbps' }
         node_up_mbps: { $ref: '#/components/schemas/Mbps' }
         node_down_mbps: { $ref: '#/components/schemas/Mbps' }
+      allOf:
+        - if: { required: [strategy], properties: { strategy: { pattern: '^chain-' } } }
+          then:
+            required: [relay_chain, tunnel]
+            if: { properties: { strategy: { enum: [chain-fixed, chain-backup-fixed] } } }
+            then: { not: { required: [alternatives] } }
+            else: { required: [alternatives] }
+          else: { not: { required: [relay_chain] } }
+        - if: { required: [strategy], properties: { strategy: { pattern: '^chain-backup-' } } }
+          then: { required: [relay_paths] }
+          else: { not: { required: [relay_paths] } }
+    RelayChain:
+      type: array
+      minItems: 1
+      maxItems: 8
+      description: 入口按经过顺序列出的固定中转，不包含出口。
+      items:
+        $ref: '#/components/schemas/Tunnel'
+        required: [endpoint]
+        properties: { protocol: { const: tcp } }
+    RelayPath:
+      type: object
+      additionalProperties: false
+      required: [relay_chain, exits]
+      properties:
+        relay_chain: { $ref: '#/components/schemas/RelayChain' }
+        exits:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/Tunnel'
+            required: [endpoint]
+    RelayBranch:
+      type: object
+      additionalProperties: false
+      required: [listener_ids, via]
+      properties:
+        listener_ids: { $ref: '#/components/schemas/Strings' }
+        via: { $ref: '#/components/schemas/Strings' }
+        exits:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items: { $ref: '#/components/schemas/ExitBranch' }
+    FXPLink:
+      type: object
+      additionalProperties: false
+      required: [link_id, protocol]
+      description: FXP 承载的规划信息。仅入口列出出口地址，密钥仅下发给对应节点。
+      properties:
+        link_id: { $ref: '#/components/schemas/Id' }
+        protocol: { $ref: '#/components/schemas/Protocol', description: 业务协议 }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
     Tunnel:
       type: object
       description: 仅包含隧道规划信息，公开接口不会返回隧道凭据。
       additionalProperties: false
       required: [relay_id, protocol]
       properties:
+        carrier: { $ref: '#/components/schemas/Carrier' }
         relay_id: { $ref: '#/components/schemas/Id' }
         protocol: { $ref: '#/components/schemas/Protocol' }
         endpoint: { $ref: '#/components/schemas/Endpoint' }
         targets:
           type: array
+          description: 当前隧道允许的下一跳或落地地址，独立于线路的调度策略。
           items: { $ref: '#/components/schemas/Endpoint' }
+    ExitBranch:
+      type: object
+      additionalProperties: false
+      required: [node_id, endpoint, listener_id]
+      properties:
+        node_id: { $ref: '#/components/schemas/Id' }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
+        listener_id: { $ref: '#/components/schemas/Id' }
     Route:
       type: object
+      additionalProperties: false
       required: [service_id, entry, port, endpoint, via, target, listener_ids]
       properties:
         service_id: { $ref: '#/components/schemas/Id' }
@@ -460,8 +847,26 @@ components:
         via: { $ref: '#/components/schemas/Strings', description: 顺序排列的各级受管中转及商家映射连接地址 }
         target: { $ref: '#/components/schemas/Endpoint' }
         listener_ids: { $ref: '#/components/schemas/Strings' }
+        exits:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: '#/components/schemas/ExitBranch' }
+        relay_paths:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items: { $ref: '#/components/schemas/RelayBranch' }
+    PublishedEndpoint:
+      type: object
+      required: [entry, endpoint]
+      additionalProperties: false
+      properties:
+        entry: { $ref: '#/components/schemas/Id' }
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
     Endpoints:
       type: object
+      additionalProperties: false
       required: [service_id, revision, endpoints]
       properties:
         service_id: { $ref: '#/components/schemas/Id' }
@@ -469,15 +874,10 @@ components:
         endpoints:
           type: array
           minItems: 1
-          items:
-            type: object
-            required: [entry, endpoint]
-            additionalProperties: false
-            properties:
-              entry: { $ref: '#/components/schemas/Id' }
-              endpoint: { $ref: '#/components/schemas/Endpoint' }
+          items: { $ref: '#/components/schemas/PublishedEndpoint' }
     State:
       type: object
+      additionalProperties: false
       required: [version, revision, catalog, plan, nodes, jobs, usage, history, fingerprint, controller, keys]
       properties:
         version: { type: string }
@@ -502,8 +902,59 @@ components:
         fingerprint: { type: string, const: '' }
         controller: { type: string, const: '' }
         keys: { type: 'null', description: API 密钥调用不会返回密钥清单 }
+    ExitStatus:
+      type: object
+      additionalProperties: false
+      required: [listener_id, service_id, connected, branch, latency_ms]
+      properties:
+        listener_id: { $ref: '#/components/schemas/Id' }
+        service_id: { $ref: '#/components/schemas/Id' }
+        connected: { type: boolean, description: 反向连接是否已建立 }
+        branch: { type: integer, minimum: -1, description: 上次成功选择的出口下标，-1 表示尚无记录 }
+        relay_path: { type: integer, minimum: 0, maximum: 7, description: 省略或 0 为主路径，1 起按 relay_paths 顺序编号 }
+        latency_ms: { type: integer, format: int64 }
+    LimitUsage:
+      type: object
+      additionalProperties: false
+      required: [service_id, connections, ips, used_bytes]
+      properties:
+        service_id: { $ref: '#/components/schemas/Id' }
+        connections: { type: integer, minimum: 0 }
+        ips: { type: integer, minimum: 0 }
+        used_bytes: { $ref: '#/components/schemas/Bytes' }
+        paused: { type: string, enum: [expired, quota, storage] }
+        next_reset: { type: string, format: date-time }
+    NICLimitReport:
+      type: object
+      additionalProperties: false
+      required: [interface, direction, rx_rate, tx_rate, cap_mbps, burst_bytes, state]
+      properties:
+        interface: { $ref: '#/components/schemas/NICInterface' }
+        direction: { $ref: '#/components/schemas/NICDirection' }
+        rx_rate: { $ref: '#/components/schemas/Bytes', description: 反馈网卡每秒接收字节数 }
+        tx_rate: { $ref: '#/components/schemas/Bytes', description: 反馈网卡每秒发送字节数 }
+        cap_mbps: { type: integer, minimum: 1, maximum: 1000000 }
+        burst_bytes: { type: integer, minimum: 0 }
+        state: { type: string, enum: [sampling, normal, reducing, limited, recovering, degraded] }
+        error: { type: string }
+    LimitReport:
+      type: object
+      additionalProperties: false
+      required: [upload_limited, download_limited, connections, ips]
+      properties:
+        nic: { $ref: '#/components/schemas/NICLimitReport' }
+        upload_limited: { type: boolean }
+        download_limited: { type: boolean }
+        connections: { type: integer, minimum: 0 }
+        ips: { type: integer, minimum: 0 }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/LimitUsage' }
+        error: { type: string }
     NodeStatus:
       type: object
+      additionalProperties: false
+      description: API 密钥仅可读取线路、节点状态与用量，主机资源采样只对管理员可见。
       required: [id, enrolled, online, last_seen, version, drivers, revision, error, interfaces, rx_rate, tx_rate]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -511,16 +962,25 @@ components:
         online: { type: boolean }
         last_seen: { type: [string, 'null'], format: date-time }
         version: { type: string }
-        drivers: { $ref: '#/components/schemas/Strings', description: 实际提供的能力列表，包括独立的 gost-relay 能力 }
+        drivers:
+          $ref: '#/components/schemas/Strings'
+          maxItems: 64
+          description: 节点上报的驱动与能力标识。多目标需 targets-v1，多出口需 exit-policy-v1，带中转链的入口另需 gost-chain-v1。固定多级、备用路径或特定组合另需 gost-chain-v2，非默认承载需 gost-carrier-v1。FXP 按已启用的驱动名上报。
+          examples: [[native, gost-relay, targets-v1, exit-policy-v1, gost-chain-v1, gost-chain-v2, gost-carrier-v1, nic-limit-v1, wireguard-v1, wireguard-mesh-v1, dispatch-v1, fxp-v1, fxp-v2udp, fxp-v2-stream-v1, fxp-v3]]
         revision: { $ref: '#/components/schemas/Revision' }
         error: { type: string }
         diverged: { type: boolean, description: 版本或操作标识与控制器不一致 }
         meter_error: { type: string }
+        limits: { $ref: '#/components/schemas/LimitReport' }
+        exits:
+          type: array
+          items: { $ref: '#/components/schemas/ExitStatus' }
         interfaces: { $ref: '#/components/schemas/Strings' }
         rx_rate: { $ref: '#/components/schemas/Bytes', description: 所选网卡每秒接收字节数 }
         tx_rate: { $ref: '#/components/schemas/Bytes', description: 所选网卡每秒发送字节数 }
     Usage:
       type: object
+      additionalProperties: false
       required: [day, node_id, role, service_id, listener_id, rx, tx, incomplete]
       description: 业务用量只加总 entry。host 网卡收发、transit 中转承载和 entry 入口用量各自独立。
       properties:
@@ -534,6 +994,7 @@ components:
         incomplete: { type: boolean, description: 已知采集缺口。节点离线未补报时也须按已知下限展示。 }
     Job:
       type: object
+      additionalProperties: false
       required: [id, revision, status, nodes, completed, error, created_at, updated_at, actor, changes]
       properties:
         id: { $ref: '#/components/schemas/Id', description: 原预览 ID }
@@ -548,6 +1009,7 @@ components:
         changes: { $ref: '#/components/schemas/Strings' }
     History:
       type: object
+      additionalProperties: false
       required: [revision, created_at, actor, changes]
       properties:
         revision: { $ref: '#/components/schemas/Revision' }

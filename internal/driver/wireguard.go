@@ -1,0 +1,112 @@
+package driver
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+)
+
+func (m *Manager) prepareWG(c *config) error {
+	if c.WireGuard == "" {
+		return nil
+	}
+	n := m.wire[c.WireGuard]
+	if n == nil || strings.HasPrefix(c.Strategy, "reverse") {
+		return errors.New("未配置 WireGuard 网络或与出口策略不兼容")
+	}
+	c.wire = n
+	switch {
+	case c.Driver == "native" && c.Role == "entry" && c.Tunnel == nil:
+		if !n.CanDial(c.Target) {
+			return errors.New("未授权 WireGuard 私网落地")
+		}
+	case c.Driver == "gost" && c.Role == "entry" && c.Tunnel != nil && !c.exit():
+		// Direct choices all need a local grant. Nested endpoints are
+		// dialed by the immediately preceding relay, never by this entry.
+		check := func(address string, adjacent bool) bool {
+			ep, err := netip.ParseAddrPort(address)
+			return err == nil && spec.WireGuardIP(ep.Addr()) && ep.Addr().BitLen() == n.Local.BitLen() &&
+				ep.Port() != 0 && (!adjacent || n.CanDialPeer(address))
+		}
+		for i, hop := range c.RelayChain {
+			if !check(hop.Endpoint, i == 0) {
+				return errors.New("WireGuard 私网中转地址无效或首跳未授权")
+			}
+		}
+		direct := len(c.RelayChain) == 0
+		if !check(c.Tunnel.Endpoint, direct) {
+			return errors.New("WireGuard 私网出口地址无效或未授权")
+		}
+		for _, alt := range c.Alternatives {
+			if !check(alt.Endpoint, direct) {
+				return errors.New("WireGuard 备用出口地址无效或未授权")
+			}
+		}
+		for _, path := range c.RelayPaths {
+			for i, hop := range path.RelayChain {
+				if !check(hop.Endpoint, i == 0) {
+					return errors.New("WireGuard 备用中转地址无效或首跳未授权")
+				}
+			}
+			for _, exit := range path.Exits {
+				if !check(exit.Endpoint, false) {
+					return errors.New("WireGuard 备用中转路径的出口地址无效")
+				}
+			}
+		}
+	case c.Driver == "gost" && c.Role == "transit" && c.exit():
+		bind := c.address.Addr()
+		if (bind != n.Local && !bind.IsUnspecified()) || bind.BitLen() != n.Local.BitLen() ||
+			len(c.hosts) == 0 || len(c.hosts) != len(c.Allow) {
+			return errors.New("WireGuard 监听地址须匹配本机私网，来源须逐个指定对端 IP")
+		}
+		for source := range c.hosts {
+			if !n.CanAccept(source, c.address.Port()) {
+				return errors.New("WireGuard 私网监听端口未授权给所有指定对端")
+			}
+		}
+		if c.RelayHop {
+			for _, endpoint := range c.Tunnel.Targets {
+				if !n.CanDialPeer(endpoint) {
+					return errors.New("WireGuard 中转的下一跳未获本机授权")
+				}
+			}
+		}
+	default:
+		return errors.New("WireGuard 只允许私网直转和正向 GOST 共享中转")
+	}
+	return nil
+}
+
+// Only a WireGuard peer explicitly authorized in the local file may reach
+// the relay. Its TLS handshake, relay credentials and destinations are
+// checked by the same path as an ordinary relay, before any outbound dial.
+func (w *worker) acceptPrivate() {
+	for {
+		conn, e := w.private.Accept()
+		if e != nil {
+			w.serveError(e)
+			return
+		}
+		from, e := netip.ParseAddrPort(conn.RemoteAddr().String())
+		if e != nil || !w.policy.Load().accepts(from.Addr()) || w.ctx.Err() != nil {
+			conn.Close()
+			continue
+		}
+		select {
+		case w.slots.tcp <- struct{}{}:
+			w.wg.Go(func() {
+				defer func() { <-w.slots.tcp }()
+				defer conn.Close()
+				stop := context.AfterFunc(w.ctx, func() { conn.Close() })
+				defer stop()
+				w.serveRelay(conn)
+			})
+		default:
+			conn.Close()
+		}
+	}
+}

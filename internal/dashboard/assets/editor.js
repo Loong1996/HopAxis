@@ -1,5 +1,11 @@
+import { locationFields, getLocation } from './fleet.js'
+import { wireguardFields, readWireguard } from './wireguard.js'
+import { policyFields, readPolicy, updatePolicy } from './policy.js'
+import { changePath, expandedPaths, pathFields, readPaths, updatePaths } from './group-paths.js'
+import { transportFields, readTransport } from './transport.js'
+import { limitFields, readLimits } from './limits.js'
 import {
-  html, $, $$, input, check, select, options, tool, button, notice, list, makeID,
+  html, $, input, check, select, notice, list, makeID,
 } from './ui.js'
 import {
   catalog, drivers, protocols, find, node, driverName,
@@ -21,7 +27,7 @@ function limits(item, onNode) {
       ${input('上传 (Mbit/s)','up_mbps',item.up_mbps || '',limitAttrs)}
       ${input('下载 (Mbit/s)','down_mbps',item.down_mbps || '',limitAttrs)}
     </div>
-    <small>限制峰值无法保证避免运营商 QoS。nftables 不支持此选项。</small>
+    <small>限制峰值无法保证避免运营商 QoS。nftables 和 iptables 不支持此选项。</small>
   </details>`
 }
 function nodeFields(item) {
@@ -32,6 +38,9 @@ function nodeFields(item) {
     </div>
     ${input('可用端口池','pool',item.pool,html`placeholder="23001, 23007-23011"`,'留空时只能手动指定入口端口。中转或自动分配需要端口池。')}
     ${limits(item,true)}
+    ${networkOverrides(item)}
+    ${locationFields(item)}
+    ${limitFields(item,'nodes')}
     <details class="fold">
       <summary>监听地址、端口映射与统计网卡</summary>
       <div class="fields">
@@ -44,6 +53,23 @@ function nodeFields(item) {
       ${input('统计网卡','interfaces',item.interfaces?.join(', '),html`placeholder="全部非回环网卡"`,node(item.id).interfaces?.length ?
         '检测到 ' + node(item.id).interfaces.join('、') : '多个网卡用逗号隔开。避免同时统计物理接口和关联的虚拟接口。')}
     </details>`
+}
+
+function networkOverrides(item) {
+  const others=catalog().nodes.filter(n=>n.id!==item.id)
+  if (!others.length) return ''
+  const detected=node(item.id).resources?.addresses || []
+  return html`<details class="fold">
+    <summary>按上游指定连接地址</summary>
+    <p>填写这台机器在各上游网络中可达的 IP 或域名。留空时沿用对外地址，端口仍遵循本机 NAT 映射。</p>
+    ${detected.length>0 && html`<small>本机网卡地址　${detected.join('、')}</small>`}
+    <div class="fields">${others.map(n=>input('从 '+(n.name||n.id)+' 访问','reach_'+n.id,item.reachable_from?.[n.id]||'',html`maxlength="254" placeholder="${item.address||'默认地址'}"`))}</div>
+  </details>`
+}
+function destinationFields(item) {
+  return html`${idName(item,'香港 01')}${input('落地地址与端口','target',item.target,targetAttrs,addressHints)}
+    ${locationFields(item)}
+    ${savedTargets()}${notice('引用此资源的线路将同时更新。已有商家映射需要重新核对。')}`
 }
 
 function savedTargets() {
@@ -64,49 +90,34 @@ function mappingFields(item) {
       <p>不勾选时允许所有节点使用该映射。</p>
       <div class="checks">${catalog().nodes.map(n => html`<label class="check"><input type="checkbox" name="sources" value="${n.id}" ${item.sources?.includes(n.id) ? 'checked' : ''}>${n.name}</label>`)}</div>
     </details>
+    ${locationFields(item)}
     ${check('已核对商家配置','confirmed',item.confirmed,'仅已确认的映射可用于线路。HopAxis 不会修改商家端口。')}`
 }
-function nodeOptions(chosen) {
-  const nodes = catalog().nodes.map(n => [n.id, n.name + ' · ' + n.address + (node(n.id).online ? '' : '（未连接）')])
-  return options([['','选择节点'], ...nodes],chosen)
-}
-function hopRow(chosen) {
-  return html`<div class="hop-row"><select name="hop" aria-label="中转节点" required>${nodeOptions(chosen)}</select>
-    ${tool('remove-hop','移除中转','close')}</div>`
-}
-function pathRow(path = {}) {
-  const entries = catalog().nodes
-  const mappingChoices = catalog().mappings.map(m => [m.id, m.name + ' · ' + m.endpoint + (m.confirmed ? '' : '（未核对）')])
-  return html`<div class="path-row">
-    <div class="path-entry">
-      <label class="field"><span>入口</span><select name="entry" required>${nodeOptions(path.entry || (entries.length === 1 && entries[0].id))}</select></label>
-      ${tool('remove-path','移除此入口','trash','','red')}
-    </div>
-    <div class="hops">${path.hops?.map(hopRow)}</div>
-    <div class="path-options">
-      ${button('add-hop','添加中转','add','plain small')}
-      ${mappingChoices.length > 0 && html`<select aria-label="末端商家映射" name="mapping">
-        ${options([['','直达落地'], ...mappingChoices],path.mapping || '')}
-      </select>`}
-    </div>
-  </div>`
-}
+const carriers = [['','TLS 1.3（默认）'],['wss','WSS'],['mux-tls','多路复用 · TLS'],['mux-wss','多路复用 · WSS']]
+
 function templateFields(item, inline) {
   const meter = item.transit_meter ? 'transit' : item.meter ? 'entry' : 'host'
   return html`
     ${inline ? input('新模板名称','template_name','', html`${maxName} placeholder="留空按入口命名"`) : idName(item,'华南双线')}
-    <div class="paths">${(item.paths?.length ? item.paths : [{}]).map(pathRow)}</div>
-    <div>${button('add-path','添加入口','add','small')}</div>
     <div class="fields">
       ${select('转发内核','driver',Object.entries(drivers),item.driver)}
       ${select('协议','protocol',Object.entries(protocols),item.protocol)}
     </div>
     <small class="driver-hint"></small>
+    <div class="group-carrier" hidden>
+      ${select('GOST 隧道承载','carrier',carriers,item.carrier||'',html`data-original="${item.carrier||''}"`)}
+      <small>非默认承载要求所有入口使用正向自管隧道。请添加中转或选择正向出口策略。</small>
+    </div>
+    ${pathFields(item)}
+    <div id="external-config" hidden>${input('传输配置名','external_profile',item.external_profile,html`maxlength="63" autocomplete="off"`,'只使用入口节点预先授权的本地固定目标服务。')}</div>
     <label class="field"><span>允许访问入口的来源</span>
       <textarea name="allow" placeholder="203.0.113.8, 192.0.2.0/24" rows="2" required>${item.allow?.join(', ')}</textarea>
       <small>请填写可信 IP 或 CIDR，多个来源用逗号隔开。此设置适用于本模板的所有入口。</small>
     </label>
     ${select('流量统计','meter',[['host','仅网卡'],['entry','网卡与入口'],['transit','网卡、入口及自管中转']],meter)}
+    ${transportFields(item)}
+    ${policyFields(item)}
+    ${wireguardFields(item)}
     ${!inline && item.id && notice('修改后，引用此模板的线路会一并更新。确认前请核对影响范围。')}`
 }
 
@@ -117,13 +128,24 @@ function serviceFields(item) {
     ${select('线路模板','template_id',[...templates.map(t => [t.id,t.name]),['','新建模板并保存']],chosen)}
     <small class="template-info" hidden></small>
     <fieldset id="inline-template" hidden disabled>${templateFields({},true)}</fieldset>
+    ${catalog().destinations.length>0 && select('落地资源','destination_id',[['','直接填写'],...catalog().destinations.map(d=>[d.id,d.name+' · '+d.target])],item.destination_id||'')}
     <div class="fields service-main">
       ${input('入口端口','port',item.port || '',html`${numericPort} placeholder="自动分配"`)}
       ${input('落地地址与端口','target',item.target,targetAttrs)}
     </div>
     ${savedTargets()}
+    <details class="fold" ${item.targets?'open':''}>
+      <summary>多落地与负载均衡</summary>
+      ${select('落地策略','target_strategy',[['','固定落地'],['failover','主备'],['round_robin','轮询'],['random','随机'],['ip_hash','来源 IP 哈希']],item.targets?.strategy||'')}
+      <label class="field"><span>其他落地地址与端口</span>
+        <textarea name="other_targets" placeholder="backup.example.org:443" rows="3">${item.targets?.addresses?.slice(1).join('\n')||''}</textarea>
+        <small>上面填写首个落地，其他地址每行一个，最多 10 个。支持内置直连（无 WireGuard）或正向 GOST 自管隧道，可组合固定多跳、备选中转和多出口。不可同时使用商家映射或落地资源。只对新连接和新 UDP 会话选路。</small>
+      </label>
+    </details>
     ${input('线路名称','name',item.name,html`${maxName} placeholder="留空以落地地址命名"`)}
+    ${input('线路分组','groups',item.groups?.join('，')||'',html`placeholder="可选，用逗号分隔"`)}
     ${limits(item,false)}
+    ${limitFields(item,'services')}
     <details class="fold" ${item.warn_bytes || item.owner ? 'open' : ''}>
       <summary>用量预警与归属</summary>
       ${input('本月入口用量预警 (GiB)','warn_gib',item.warn_bytes ? item.warn_bytes / 2**30 : '',
@@ -134,20 +156,25 @@ function serviceFields(item) {
     ${item.disabled && notice('此线路已停用。保存修改后仍保持停用状态。','warn')}`
 }
 
-export const editorFields = { nodes: nodeFields, templates: templateFields, services: serviceFields, mappings: mappingFields }
+export const editorFields = { nodes: nodeFields, destinations:destinationFields, templates: templateFields, services: serviceFields, mappings: mappingFields }
 
 function parseTemplate(form, data) {
-  const paths = $$('.path-row',form).map(el => ({
-    entry: $('select[name="entry"]',el).value,
-    hops: $$('select[name="hop"]',el).map(hop => hop.value),
-    mapping: $('select[name="mapping"]',el)?.value || '',
-  }))
-  if (!paths.length) throw new Error('请至少保留一个入口。')
-  if (new Set(paths.map(p=>p.entry)).size !== paths.length) throw new Error('同一个入口只能选择一次。')
+  const driver=data.get('driver')
+  const policy=readPolicy(data)
+  const paths=readPaths(form,driver,policy)
+  const forward=driver==='gost' && policy?.strategy!=='reverse' &&
+    (policy || expandedPaths(paths).every(p=>p.hops?.length))
+  // Older API clients may have written an explicit "tls" for the default.
+  const legacy=forward && form.elements.carrier.dataset.original==='tls'
+  const carrier=data.get('carrier') || (legacy?'tls':undefined)
+  if (carrier && (!forward || !policy && paths.group_path && !paths.group_path.hops?.length)) {
+    throw new Error('所选承载仅支持正向 GOST 自管隧道。请为每个入口添加中转或选择正向出口策略。')
+  }
   const allow = list(data.get('allow'))
   if (!allow.length) throw new Error('请至少填写一个允许访问的 IP 或网段。')
   return {
-    paths, allow, protocol:data.get('protocol'), driver:data.get('driver'),
+    ...paths, carrier, policy, exit_group:data.get('exit_group')||undefined,
+    allow, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard:readWireguard(data),
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
 }
@@ -168,11 +195,14 @@ export function readFields(kind, form, data, draft) {
         if (!/^\d+$/.test(value)) throw new Error('排除端口请逐个填写数字，使用逗号分隔。')
         return +value
       })
-      return { name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'),
-        pool:list(text('pool')).join(','), interfaces:list(text('interfaces')), excluded, nat, ...rates }
+      const reachable_from = Object.fromEntries(catalog().nodes.filter(n=>text('reach_'+n.id)).map(n=>[n.id,text('reach_'+n.id)]))
+      return { location:getLocation(data), reachable_from, name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'),
+        pool:list(text('pool')).join(','), interfaces:list(text('interfaces')), excluded, nat, limits:readLimits(data,kind), ...rates }
     }
+    case 'destinations':
+      return {name,target:text('target'),location:getLocation(data)}
     case 'mappings':
-      return { name, endpoint:text('endpoint'), target:text('target'), protocol:text('protocol'),
+      return { location:getLocation(data), name, endpoint:text('endpoint'), target:text('target'), protocol:text('protocol'),
         confirmed: data.has('confirmed'), sources:data.getAll('sources') }
     case 'templates':
       return {name, ...parseTemplate(form,data)}
@@ -181,70 +211,84 @@ export function readFields(kind, form, data, draft) {
       if (!template_id) {
         const fields = parseTemplate(form,data)
         template_id = makeID('t')
-        const first = find('nodes',fields.paths[0].entry)
-        const label = (first?.name || '默认') + (fields.paths.length > 1 ? ' 等 ' + fields.paths.length + ' 个入口' : ' 入口')
+        const paths = expandedPaths(fields,draft)
+        const first = find('nodes',paths[0].entry)
+        const label = (first?.name || '默认') + (paths.length > 1 ? ' 等 ' + paths.length + ' 个入口' : ' 入口')
         draft.templates.push({id:template_id, name:text('template_name') || label, ...fields})
       }
       const template = draft.templates.find(t => t.id === template_id)
       const warn_bytes = Math.round(+text('warn_gib') * 2**30)
       if (!Number.isSafeInteger(warn_bytes)) throw new Error('预警阈值超出可设置范围。')
       if (!template?.meter && warn_bytes) throw new Error('设置用量预警前，请先在模板开启入口计量，或将预警值留空。')
-      return {name:name || text('target'), template_id, port:+text('port'), target:text('target'),
+      const destination_id = text('destination_id')
+      const groups = text('groups').split(/[,，\n]/u).map(s=>s.trim()).filter(Boolean)
+      const strategy=text('target_strategy')
+      const others=list(text('other_targets'))
+      if(strategy&&(!others.length||others.length>10||destination_id))throw new Error('使用多落地时请直接填写主落地，并补充 1 至 10 个其他落地。')
+      if (strategy && !supportsTargets(template,draft)) throw new Error('多落地需要内置直连或正向 GOST 自管隧道，不能使用商家映射。')
+      const targets=strategy?{strategy,addresses:[text('target'),...others]}:undefined
+      if(!strategy&&others.length)throw new Error('请为其他落地选择调度策略，或清空其他落地。')
+      return {targets,destination_id,groups,name:name || find('destinations',destination_id)?.name || text('target'), template_id, limits:readLimits(data,kind), port:+text('port'), target:text('target'),
         owner:text('owner'), warn_bytes, ...rates}
     }
   }
 }
 
+function supportsTargets(t,c) {
+  const direct=t.driver==='native' && !t.wireguard
+  const gost=t.driver==='gost' && t.policy?.strategy!=='reverse'
+  return expandedPaths(t,c).every(p=>!p.mapping &&
+    (direct && !p.hops?.length || gost && (t.policy || p.hops?.length)))
+}
+
 export function updateEditor(form) {
   const inline = $('#inline-template',form)
   if (inline) {
+    const target = form.elements.target
+    const resource = find('destinations',form.elements.destination_id?.value)
+    if (resource) {
+      if (!target.readOnly) target.dataset.direct = target.value
+      target.value = resource.target
+    } else if (target.readOnly) target.value = target.dataset.direct || ''
+    target.readOnly=!!resource
     const current = find('templates',form.elements.template_id.value)
     inline.disabled = inline.hidden = !!current
     const hint = $('.template-info',form)
     hint.hidden = !current
     if (current) {
-      const names = current.paths.map(p => find('nodes',p.entry)?.name)
+      const paths = expandedPaths(current)
+      const names = paths.map(p => find('nodes',p.entry)?.name)
       hint.textContent = names.join('、') + ' / ' + driverName(current.driver) + ' / ' + protocols[current.protocol] + ' / ' + (current.meter ? '已开入口计量' : '仅网卡')
-      const targets = current.paths.map(p=>find('mappings',p.mapping)?.target).filter(Boolean)
+      const targets = paths.map(p=>find('mappings',p.mapping)?.target).filter(Boolean)
       if (targets.length && new Set(targets).size === 1 && !form.elements.target.value) form.elements.target.value = targets[0]
       return
     }
   }
   const el = $('.driver-hint',form)
   if (!el) return
-  const rows = $$('.path-row',form)
-  $('[data-do="add-path"]',form).disabled = rows.length >= catalog().nodes.length
-  for (const row of rows) {
-    $('[data-do="remove-path"]',row).hidden = rows.length <= 1
-    $('[data-do="add-hop"]',row).disabled = $$('.hop-row',row).length >= catalog().nodes.length-1
-  }
   const driver = form.elements.driver.value
-  const hasHops = !!$('.hop-row',form)
+  const strategy = form.elements.policy_strategy.value
+  updatePolicy(form)
+  updatePaths(form,driver,strategy)
+  $('.group-carrier',form).hidden=driver!=='gost' && !form.elements.carrier.value
+  $('#external-config',form).hidden = driver!=='external'
+  form.elements.external_profile.required = driver==='external'
   el.textContent = ({
     native:'内置 TCP / UDP 转发，无需额外安装内核。',
+    external:'仅支持直连。请预先配置 HOPAXIS_TRANSPORT_FILE 并核对本机固定服务的目标及协议。',
+    'fxp-v1':'两端需在 Linux Node 授权安装受信 FXP 程序。每个入口请选择一台自管出口，限制出口网络访问范围。',
+    'fxp-v2udp':'两端需授权使用受信 FXP。承载使用 UDP，TCP 业务需要两端支持 fxp-v2-stream-v1。每个入口请选择一台自管出口。',
+    'fxp-v3':'使用官方 FXP V3 TLS 承载 TCP，UDP 使用原生 FXP 数据报。每个入口请选择一台互信自管出口。',
     realm:'请先在每个相关节点安装 Realm 并检查驱动状态。',
-    gost:hasHops ? '有自管 IX 时使用 GOST 共享隧道，仅支持一层自管中转。' : '直转需要在入口节点安装 GOST。',
-    nftables:'要求明确的 IPv4 监听地址、固定 IPv4 目标和 IPv4 来源，不支持限速或端口计量。',
+    gost:'直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',
+    socat:'需安装 socat，仅支持 TCP。', nginx:'需安装含 Stream 模块的 Nginx。',
+    iptables:'需开启内核转发与相应授权，仅支持 IPv4 固定目标。支持 IP 层计量，不支持限速或配额。',
+    nftables:'要求明确的 IPv4 监听地址、固定 IPv4 目标和 IPv4 来源，支持 IP 层计量，需要新版节点；不支持限速或配额。',
   })[driver]
-  if (driver === 'nftables') form.elements.meter.value = 'host'
-  form.elements.meter.disabled = driver === 'nftables'
 }
 
 export function editPath(action, el) {
   const form = el.closest('form')
-  if (action === 'add-path') {
-    const used = new Set($$('select[name="entry"]',form).map(s=>s.value))
-    const next = catalog().nodes.find(n => !used.has(n.id))
-    $('.paths',form).insertAdjacentHTML('beforeend',pathRow({entry:next?.id}))
-    $('.path-row:last-child select',form)?.focus()
-  } else if (action === 'remove-path') {
-    el.closest('.path-row').remove()
-  } else if (action === 'add-hop') {
-    const hops = $('.hops',el.closest('.path-row'))
-    hops.insertAdjacentHTML('beforeend',hopRow())
-    $('.hop-row:last-child select',hops)?.focus()
-  } else if (action === 'remove-hop') {
-    el.closest('.hop-row').remove()
-  }
+  changePath(action,el)
   updateEditor(form)
 }

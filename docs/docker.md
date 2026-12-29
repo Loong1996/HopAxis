@@ -2,6 +2,28 @@
 
 控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
 
+## 试用当前开发版
+
+下文的下载示例对应 v2.0.0。当前工作区的新增功能请先按[源码试用说明](../README.md#从当前源码试用开发版)构建独立镜像。开发版也可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
+
+```yaml
+services:
+  controller:
+    environment:
+      HOPAXIS_DNS_FILE: /run/secrets/dns.json
+      HOPAXIS_PAYMENT_FILE: /run/secrets/payment.json
+    volumes:
+      - /secure/dns.json:/run/secrets/dns.json:ro
+      - /secure/payment.json:/run/secrets/payment.json:ro
+  node:
+    environment:
+      HOPAXIS_PROXY_FILE: /run/secrets/proxy
+    volumes:
+      - /secure/proxy:/run/secrets/proxy:ro
+```
+
+将片段保存为 `compose.local.yaml` 后，用 `docker compose -f compose.yaml -f compose.local.yaml --profile node config --quiet` 检查合并结果，启动时也使用这两个文件。配置文件的格式分别见[节点维护](automation.md)与[支付](payments.md)。默认使用 SQLite，使用 MySQL 或 PostgreSQL 前先阅读[主库的目录和凭据要求](databases.md)。请勿给只读容器启用原生自升级。
+
 ## 获取镜像与 Compose 文件
 
 以下命令适用于 Linux、Docker Engine 和 Docker Compose v2 或更高版本，交互输入使用 Bash。在每台主机上为 HopAxis 选择独立目录。已有部署升级前先备份，保留原来的 Compose 项目名与数据卷。
@@ -48,7 +70,7 @@ curl --cacert private/controller-ca.pem https://127.0.0.1:9810/healthz
 
 ## 在管理机或其他转发机接入 Node
 
-1. 在面板「资源 → 节点 → 接入节点」填写机器信息，确认保存。生成接入凭据，记录节点 ID 和一次性令牌，核对控制器日志里的公钥指纹。
+1. 在面板「节点管理 → 接入节点」（手机上进入「资源 → 节点」）填写机器信息，确认保存。生成接入凭据，记录节点 ID 和一次性令牌，核对控制器日志里的公钥指纹。
 2. 在转发机的 Compose 目录中把以下三行加入 `.env`。如果与控制器同机，保留原有配置。控制器采用默认本机发布方式时，同机 Node 可以填 `https://127.0.0.1:9810`。
 3. 将令牌通过标准输入写入 Node 卷，启动 Node。令牌有效期 10 分钟，勿写入 `.env`、命令行参数或镜像。
 
@@ -73,7 +95,7 @@ Node 默认采用 [Linux 主机网络](https://docs.docker.com/engine/network/dr
 
 ## 备份、恢复与升级
 
-在「设置」下载控制器数据库备份。备份含身份私钥，应加密保存在异机。另存管理员密码和 `.env`。每台 Node 的身份、已确认的转发配置和待补报用量保存在它自己的卷中。普通升级和停止都应保留这些卷，[带 `--volumes` 的 down](https://docs.docker.com/reference/cli/docker/compose/down/) 会删除项目的命名卷。
+使用 SQLite 时在「系统设置」下载控制器数据库备份。开发版可直接选择加密备份，恢复时还需单独挂载并指定 `--passphrase-file`。备份含身份私钥，应加密保存在异机。另存管理员密码和 `.env`。每台 Node 的身份、已确认的转发配置和待补报用量保存在它自己的卷中。普通升级和停止都应保留这些卷，[带 `--volumes` 的 down](https://docs.docker.com/reference/cli/docker/compose/down/) 会删除项目的命名卷。
 
 恢复时先停用、隔离旧控制器。以下示例假定在新主机使用空的控制器卷，并已准备好相同版本的镜像、Compose 文件和管理地址。把 `/secure/hopaxis.db` 替换为可信备份路径。为只读挂载准备仅管理员可进入的临时目录，容器 UID 65532 可读取其中单独挂载的文件。
 
@@ -96,6 +118,6 @@ Node 默认采用 [Linux 主机网络](https://docs.docker.com/engine/network/dr
 在源码仓库根目录执行下面的命令。需要支持 `!reset` 的 Compose 和 Python 3.10 或以上。验收脚本使用随机 Compose 项目名、临时数据卷、隔离的桥接网络与本机临时端口，验证双向 TLS、真实转发、重启和异卷恢复。结束时清理测试项目。
 
 ```bash
-docker build --build-arg VERSION=v2.0.0 -t hopaxis:docker-qa .
+docker build --build-arg VERSION=dev -t hopaxis:docker-qa .
 python3 scripts/test_docker.py --image hopaxis:docker-qa
 ```

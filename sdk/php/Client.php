@@ -7,6 +7,342 @@ use RuntimeException;
 
 final class APIError extends RuntimeException {}
 
+/**
+ * Generated from openapi.yaml by tests/models.py
+ * @phpstan-type Protocol 'tcp'|'udp'|'both'
+ * @phpstan-type Driver 'native'|'realm'|'gost'|'nginx'|'socat'|'nftables'|'iptables'|'fxp-v1'|'fxp-v2udp'|'fxp-v3'|'external'
+ * @phpstan-type EntryGroup array{
+ *     id: string,
+ *     name: string,
+ *     nodes: list<string>
+ * }
+ * @phpstan-type ExitGroup array{
+ *     id: string,
+ *     name: string,
+ *     nodes: list<string>
+ * }
+ * @phpstan-type Location array{
+ *     latitude: float,
+ *     longitude: float
+ * }
+ * @phpstan-type Destination array{
+ *     id: string,
+ *     name: string,
+ *     target: string,
+ *     location?: Location
+ * }
+ * @phpstan-type NICDirection 'tx'|'rx'|'max'
+ * @phpstan-type DynamicLimit array{
+ *     trigger_mbps: int,
+ *     limit_mbps: int,
+ *     release_mbps: int,
+ *     trigger_seconds: int,
+ *     release_seconds: int,
+ *     interface?: string,
+ *     direction?: NICDirection,
+ *     burst_ms?: int,
+ *     step_mbps?: int
+ * }
+ * @phpstan-type NodeLimits array{
+ *     dynamic?: DynamicLimit,
+ *     max_ips?: int,
+ *     max_connections?: int
+ * }
+ * @phpstan-type PortMap array{
+ *     port: int,
+ *     external: int
+ * }
+ * @phpstan-type Node array{
+ *     id: string,
+ *     name?: string,
+ *     address: string,
+ *     location?: Location,
+ *     limits?: NodeLimits,
+ *     reachable_from?: array<array-key, string>,
+ *     bind?: string,
+ *     egress_ip?: string,
+ *     pool?: string,
+ *     excluded?: list<int>|null,
+ *     nat?: list<PortMap>|null,
+ *     interfaces?: list<string>|null,
+ *     up_mbps?: int,
+ *     down_mbps?: int
+ * }
+ * @phpstan-type Mapping array{
+ *     location?: Location,
+ *     id: string,
+ *     name?: string,
+ *     endpoint: string,
+ *     target: string,
+ *     protocol: Protocol,
+ *     confirmed: bool,
+ *     sources?: list<string>|null
+ * }
+ * @phpstan-type Carrier 'tls'|'wss'|'mux-tls'|'mux-wss'
+ * @phpstan-type GroupPath array{
+ *     entry?: '',
+ *     hops?: list<string>|null,
+ *     hop_candidates?: list<list<string>|null>,
+ *     mapping?: string
+ * }
+ * @phpstan-type WireGuard string
+ * @phpstan-type ExitPolicy array{
+ *     strategy: 'failover'|'round_robin'|'latency'|'reverse',
+ *     exits?: list<string>
+ * }
+ * @phpstan-type Transport array{
+ *     proxy_receive?: bool,
+ *     proxy_trusted?: list<string>,
+ *     proxy_send?: 'v1'|'v2',
+ *     fast_open?: bool,
+ *     tls_server_name?: string,
+ *     websocket_path?: string
+ * }
+ * @phpstan-type Path array{
+ *     entry: string,
+ *     hops?: list<string>|null,
+ *     hop_candidates?: list<list<string>|null>,
+ *     mapping?: string
+ * }
+ * @phpstan-type Template array{
+ *     carrier?: Carrier,
+ *     entry_group?: string,
+ *     exit_group?: string,
+ *     group_path?: GroupPath,
+ *     external_profile?: string,
+ *     wireguard?: WireGuard,
+ *     policy?: ExitPolicy,
+ *     transport?: Transport,
+ *     id: string,
+ *     name?: string,
+ *     driver: Driver,
+ *     protocol: Protocol,
+ *     paths?: list<Path>,
+ *     allow: list<string>,
+ *     meter?: bool,
+ *     transit_meter?: bool
+ * }
+ * @phpstan-type TargetPool array{
+ *     strategy: 'failover'|'round_robin'|'random'|'ip_hash',
+ *     addresses: list<string>
+ * }
+ * @phpstan-type ServiceLimits array{
+ *     max_ips?: int,
+ *     max_connections?: int,
+ *     expires_at?: string,
+ *     quota_bytes?: int,
+ *     direction?: 'total'|'upload'|'download'|'max',
+ *     reset?: 'never'|'daily'|'weekly'|'monthly',
+ *     reset_day?: int,
+ *     multiplier_milli?: int
+ * }
+ * @phpstan-type Service array{
+ *     id: string,
+ *     name?: string,
+ *     template_id: string,
+ *     destination_id?: string,
+ *     target?: string,
+ *     targets?: TargetPool,
+ *     groups?: list<string>,
+ *     restart_token?: string,
+ *     limits?: ServiceLimits,
+ *     owner?: string,
+ *     port: int,
+ *     disabled?: bool,
+ *     up_mbps?: int,
+ *     down_mbps?: int,
+ *     warn_bytes?: int
+ * }
+ * @phpstan-type Catalog array{
+ *     entry_groups?: list<EntryGroup>|null,
+ *     exit_groups?: list<ExitGroup>|null,
+ *     destinations?: list<Destination>|null,
+ *     nodes: list<Node>|null,
+ *     mappings: list<Mapping>|null,
+ *     templates: list<Template>|null,
+ *     services: list<Service>|null
+ * }
+ * @phpstan-type FXPLink array{
+ *     link_id: string,
+ *     protocol: Protocol,
+ *     endpoint?: string
+ * }
+ * @phpstan-type Tunnel array{
+ *     carrier?: Carrier,
+ *     relay_id: string,
+ *     protocol: Protocol,
+ *     endpoint?: string,
+ *     targets?: list<string>
+ * }
+ * @phpstan-type RelayPath array{
+ *     relay_chain: list<Tunnel>,
+ *     exits: list<Tunnel>
+ * }
+ * @phpstan-type Listener array{
+ *     id: string,
+ *     node_id: string,
+ *     driver: Driver,
+ *     bind: string,
+ *     target: string,
+ *     protocol: Protocol,
+ *     port: int,
+ *     allow: list<string>|null,
+ *     meter: bool,
+ *     service_id: string,
+ *     role: 'entry'|'transit',
+ *     fxp?: FXPLink,
+ *     targets?: TargetPool,
+ *     tunnel?: Tunnel,
+ *     strategy?: 'failover'|'round_robin'|'latency'|'chain-failover'|'chain-round_robin'|'chain-latency'|'chain-fixed'|'chain-backup-fixed'|'chain-backup-failover'|'chain-backup-round_robin'|'chain-backup-latency'|'reverse'|'reverse-accept'|'reverse-exit',
+ *     relay_hop?: bool,
+ *     relay_chain?: list<Tunnel>,
+ *     relay_paths?: list<RelayPath>,
+ *     alternatives?: list<Tunnel>,
+ *     external_profile?: string,
+ *     wireguard?: WireGuard,
+ *     transport?: Transport,
+ *     restart_token?: string,
+ *     node_limits?: NodeLimits,
+ *     limits?: ServiceLimits,
+ *     up_mbps?: int,
+ *     down_mbps?: int,
+ *     node_up_mbps?: int,
+ *     node_down_mbps?: int
+ * }
+ * @phpstan-type ExitBranch array{
+ *     node_id: string,
+ *     endpoint: string,
+ *     listener_id: string
+ * }
+ * @phpstan-type RelayBranch array{
+ *     listener_ids: list<string>|null,
+ *     via: list<string>|null,
+ *     exits?: list<ExitBranch>
+ * }
+ * @phpstan-type Route array{
+ *     service_id: string,
+ *     entry: string,
+ *     port: int,
+ *     endpoint: string,
+ *     via: list<string>|null,
+ *     target: string,
+ *     listener_ids: list<string>|null,
+ *     exits?: list<ExitBranch>,
+ *     relay_paths?: list<RelayBranch>
+ * }
+ * @phpstan-type Plan array{
+ *     listeners: list<Listener>|null,
+ *     routes: list<Route>|null,
+ *     order: list<string>|null,
+ *     changes: list<string>|null
+ * }
+ * @phpstan-type Preview array{
+ *     id: string,
+ *     plan: Plan
+ * }
+ * @phpstan-type PublishedEndpoint array{
+ *     entry: string,
+ *     endpoint: string
+ * }
+ * @phpstan-type Endpoints array{
+ *     service_id: string,
+ *     revision: int,
+ *     endpoints: list<PublishedEndpoint>
+ * }
+ * @phpstan-type NICLimitReport array{
+ *     interface: string,
+ *     direction: NICDirection,
+ *     rx_rate: int,
+ *     tx_rate: int,
+ *     cap_mbps: int,
+ *     burst_bytes: int,
+ *     state: 'sampling'|'normal'|'reducing'|'limited'|'recovering'|'degraded',
+ *     error?: string
+ * }
+ * @phpstan-type LimitUsage array{
+ *     service_id: string,
+ *     connections: int,
+ *     ips: int,
+ *     used_bytes: int,
+ *     paused?: 'expired'|'quota'|'storage',
+ *     next_reset?: string
+ * }
+ * @phpstan-type LimitReport array{
+ *     nic?: NICLimitReport,
+ *     upload_limited: bool,
+ *     download_limited: bool,
+ *     connections: int,
+ *     ips: int,
+ *     entries?: list<LimitUsage>,
+ *     error?: string
+ * }
+ * @phpstan-type ExitStatus array{
+ *     listener_id: string,
+ *     service_id: string,
+ *     connected: bool,
+ *     branch: int,
+ *     relay_path?: int,
+ *     latency_ms: int
+ * }
+ * @phpstan-type NodeStatus array{
+ *     id: string,
+ *     enrolled: bool,
+ *     online: bool,
+ *     last_seen: string|null,
+ *     version: string,
+ *     drivers: list<string>|null,
+ *     revision: int,
+ *     error: string,
+ *     diverged?: bool,
+ *     meter_error?: string,
+ *     limits?: LimitReport,
+ *     exits?: list<ExitStatus>,
+ *     interfaces: list<string>|null,
+ *     rx_rate: int,
+ *     tx_rate: int
+ * }
+ * @phpstan-type Job array{
+ *     id: string,
+ *     revision: int,
+ *     status: 'pending'|'rolling_back'|'failed'|'succeeded',
+ *     nodes: list<string>|null,
+ *     completed: int,
+ *     error: string,
+ *     created_at: string,
+ *     updated_at: string,
+ *     actor: string,
+ *     changes: list<string>|null
+ * }
+ * @phpstan-type Usage array{
+ *     day: string,
+ *     node_id: string,
+ *     role: 'host'|'entry'|'transit',
+ *     service_id: string,
+ *     listener_id: string,
+ *     rx: int,
+ *     tx: int,
+ *     incomplete: bool
+ * }
+ * @phpstan-type History array{
+ *     revision: int,
+ *     created_at: string,
+ *     actor: string,
+ *     changes: list<string>|null
+ * }
+ * @phpstan-type State array{
+ *     version: string,
+ *     revision: int,
+ *     catalog: Catalog,
+ *     plan: Plan,
+ *     nodes: list<NodeStatus>|null,
+ *     jobs: list<Job>|null,
+ *     usage: list<Usage>|null,
+ *     history: list<History>|null,
+ *     fingerprint: '',
+ *     controller: '',
+ *     keys: null
+ * }
+ */
 final class Client
 {
     private string $base;
@@ -70,38 +406,102 @@ final class Client
         if (!is_array($value) || $status !== 200) {
             throw new APIError($value['error'] ?? 'Invalid HopAxis response', $status);
         }
+        // Keep Node credentials out of public plans even on a nonconforming response.
+        foreach ($value['plan']['listeners'] ?? [] as $index => $listener) {
+            $public = &$value['plan']['listeners'][$index];
+            unset($public['fxp']['key']);
+            if (isset($listener['tunnel'])) {
+                $public['tunnel'] = self::publicTunnel($listener['tunnel']);
+            }
+            foreach (['relay_chain', 'alternatives'] as $field) {
+                if (isset($listener[$field])) {
+                    $public[$field] = array_map(self::publicTunnel(...), $listener[$field]);
+                }
+            }
+            foreach ($listener['relay_paths'] ?? [] as $i => $path) {
+                foreach (['relay_chain', 'exits'] as $field) {
+                    if (isset($path[$field])) {
+                        $public['relay_paths'][$i][$field] = array_map(self::publicTunnel(...), $path[$field]);
+                    }
+                }
+            }
+            unset($public);
+        }
         return $value;
     }
 
-    public function state(): array { return $this->request('state'); }
+    private static function publicTunnel(array $tunnel): array
+    {
+        unset($tunnel['username'], $tunnel['password'], $tunnel['ca'], $tunnel['cert'],
+              $tunnel['key'], $tunnel['server_name']);
+        return $tunnel;
+    }
 
+    /** @return State */
+    public function state(): array
+    {
+        $state = $this->request('state');
+        // Older controllers mix management capabilities into forwarding drivers.
+        foreach ($state['nodes'] ?? [] as $index => $node) {
+            if (isset($node['drivers'])) {
+                $state['nodes'][$index]['drivers'] = array_values(
+                    array_diff($node['drivers'], ['plugins-v1', 'bbr-write-v1'])
+                );
+            }
+        }
+        return $state;
+    }
+
+    /**
+     * @param Catalog $catalog
+     * @return Preview
+     */
     public function preview(int $revision, array $catalog): array
     {
-        foreach (['nodes', 'mappings', 'templates', 'services'] as $key) {
-            if (!array_key_exists($key, $catalog)) {
+        $optional = array_intersect(['entry_groups', 'exit_groups', 'destinations'], array_keys($catalog));
+        foreach (['nodes', 'mappings', 'templates', 'services', ...$optional] as $key) {
+            if (!array_key_exists($key, $catalog) || ($catalog[$key] !== null
+                && (!is_array($catalog[$key]) || !array_is_list($catalog[$key])))) {
                 throw new InvalidArgumentException('Full catalog required');
+            }
+        }
+        // Associative decoding loses the distinction between {} and [] and
+        // between a map keyed by numeric Node IDs and a JSON array.
+        foreach (['nodes' => ['reachable_from', 'limits'], 'services' => ['limits', 'targets'],
+                  'templates' => ['transport', 'policy', 'group_path']] as $group => $objects) {
+            foreach ($catalog[$group] ?? [] as $index => $item) {
+                foreach ($objects as $field) {
+                    if (isset($item[$field]) && is_array($item[$field])) {
+                        $catalog[$group][$index][$field] = (object)$item[$field];
+                    }
+                }
             }
         }
         return $this->request('plans', compact('revision', 'catalog'));
     }
 
+    /** @return Job */
     public function apply(string $id): array
     {
         return $this->request('plans/' . self::id($id) . '/apply', [])['job'];
     }
 
+    /** @return Job */
     public function job(string $id): array { return $this->request('jobs/' . self::id($id)); }
 
+    /** @return array{ok: true} */
     public function cancel(string $id): array
     {
         return $this->request('jobs/' . self::id($id) . '/cancel', []);
     }
 
+    /** @return Preview */
     public function rollbackPreview(int $revision): array
     {
         return $this->request("history/$revision/preview", []);
     }
 
+    /** @return Endpoints */
     public function endpoints(string $serviceId): array
     {
         return $this->request('services/' . self::id($serviceId) . '/endpoints');

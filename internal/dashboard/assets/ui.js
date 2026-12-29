@@ -17,7 +17,19 @@ export function html(parts, ...values) {
 }
 
 const icons = {
+  bell:'M6 10a6 6 0 0 1 12 0c0 4 1 5 2 7H4c1-2 2-3 2-7ZM10 20q2 2 4 0M12 4V2',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  card:'M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 10h18M6 15h3m3 0h1',
+  people:'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM2 20a7 6 0 0 1 14 0m0-16a4 4 0 0 1 0 8m1 2a6 6 0 0 1 5 6',
+  gauge:'M4 18a10 10 0 1 1 16 0M5 18h14M12 14l5-6M8 10l-1-1M12 8V6M5 14h1m12 0h1',
+  dns:'M10 8H7a4 4 0 0 0 0 8h3m4-8h3a4 4 0 0 1 0 8h-3M8 12h8',
+  display:'M4 3h16a1 1 0 0 1 1 1v12H3V4a1 1 0 0 1 1-1ZM12 16v5m-4 0h8M6 10h2l2-3 3 6 2-3h3',
+  tools:'M21 8a6 6 0 0 1-8 6L6 21a2 2 0 0 1-3-3l7-7a6 6 0 0 1 6-8l-3 3 1 3 3 1 4-4z',
+  assistant:'M10 4Q9 12 2 13q7 1 8 8 1-7 8-8-7-1-8-9ZM18 2v6m-3-3h6m-2 12v4m-2-2h4',
+  package:'M12 2l9 5v10l-9 5-9-5V7l9-5Zm0 10L3 7m9 5 9-5m-9 5v10M7.5 4.5l9 5',
   route: 'M5 12V5m0 0 4 4M5 5 1 9m4 10h9c4 0 5-5 5-8M5 12c0 6 7 0 7-5 0-4 7-4 7 0',
+  diagram:'M3 4h5v5H3zM3 15h5v5H3zM16 9.5h5v5h-5zM8 6.5h2a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8m4-5.5h4',
+  rows:'M3 5h18M3 12h18M3 19h18M8 5v14',
   routes: 'M3 6h3c6 0 6 12 12 12h3m-4-4 4 4-4 4M3 18h3c6 0 6-12 12-12h3m-4-4 4 4-4 4',
   stack: 'm12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',
   flow: 'M3 4v16h18M7 16v-5m6 5V5m6 11V8',

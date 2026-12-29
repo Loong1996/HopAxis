@@ -2,19 +2,17 @@ import {
   html, title, button, tool, icon, input, select, status, tabs, empty, stamp, notice, details,
 } from './ui.js'
 import {
-  ui, name, speed, lastSeen, nodeStatus, jobStatus, request, activeJob,
+  ui, name, speed, lastSeen, nodeStatus, jobStatus, request,
 } from './state.js'
 import { changes } from './changes.js'
 import { pathChain } from './routes.js'
 import { ask, open, copyField, close, notify } from './sheet.js'
+import { trackJob, jobMessage } from './feedback.js'
 
-export function progress() {
-  const job = activeJob()
-  if (!job) return ''
-  return html`<div class="progress">
-    ${icon('refresh')}<span>${job.status === 'rolling_back' ? '正在回退' : '正在下发'}版本 ${job.revision}，已收到 ${job.completed} / ${job.nodes?.length || 0} 个节点回执。</span>
-    ${button('view-jobs','查看进度','next','plain small')}
-  </div>`
+export function jobDetails(id) {
+  const job = ui.state.jobs.find(j=>j.id===id)
+  if (!job) throw new Error('请刷新变更作业列表。')
+  open({title:'变更记录',body:logRow(job,false),secondary:button('view-jobs','所有作业','stack','plain')})
 }
 function logRow(job,history) {
   const nodes = (job.nodes || []).map(id=>name('nodes',id))
@@ -31,7 +29,8 @@ function logRow(job,history) {
       </div>
     </div>
     <small>${stamp(job.created_at)}　${job.actor}</small>
-    ${job.error && notice(job.error,'bad')}
+    ${job.error && notice(jobMessage(job.error),'bad')}
+    ${job.error && job.error!==jobMessage(job.error) && html`<details class="log-details"><summary>原始错误</summary><p>${job.error}</p></details>`}
     ${nodes.length > 0 && html`<div class="inline">${pathChain(nodes)}<small>回执 ${job.completed} / ${nodes.length}</small></div>`}
     ${job.changes?.length > 0 && html`<details class="log-details"><summary>${job.changes.length} 项变更</summary>${changes(job.changes)}</details>`}
   </div>`
@@ -55,9 +54,11 @@ function diagnosis() {
 export function activityPage() {
   const section = ui.activity
   const rows = ui.state[section]
-  return html`${title('诊断')}
-    <section class="glass block">
-      ${tabs('activity',{nodes:'节点状态',jobs:'变更作业',history:'配置历史'},section,'诊断内容')}
+  const labels = {nodes:'节点诊断',jobs:'变更作业',history:'配置历史'}
+  const descriptions = {nodes:'查看各节点的连接状态、速率和最近上报时间。',jobs:'跟踪下发进度，查看每次变更的执行结果。',history:'选择已提交的版本，预览恢复后的变化。'}
+  return html`${title(labels[section],descriptions[section])}
+    <section class="surface block activity">
+      ${tabs('activity',labels,section,'诊断内容')}
       ${section === 'nodes' ? diagnosis() :
         rows.length ? rows.map(job=>logRow(job,section==='history')) :
           empty('history','暂无变更记录','提交线路或资源变更后，可以在这里跟踪执行结果。')}
@@ -69,14 +70,17 @@ export function cancelJob(id) {
     '取消并回退', async()=>{
       await request('/jobs/'+encodeURIComponent(id)+'/cancel',{})
       close()
+      const job = ui.state.jobs.find(j=>j.id===id)
+      if (job) trackJob(job,{label:'取消变更'})
       await ui.refresh()
+      window.scrollTo(0,0)
     })
 }
 export function settingsPage() {
-  return html`${title('设置',null,button('view-audit','操作记录','history'))}
+  return html`${title('系统设置',null,button('view-audit','操作记录','history'))}
     <div class="settings">
-      <section class="glass block">
-        <h2>控制器</h2>
+      <section class="surface block">
+        <div class="between"><h2>控制器</h2><button type="button" data-language class="btn small">${icon('globe')}语言与外观</button></div>
         ${details([
           ['管理地址',ui.state.controller || location.origin],['程序版本',ui.state.version],
           ['配置版本',ui.state.revision],['管理指纹',ui.state.fingerprint],
@@ -85,17 +89,26 @@ export function settingsPage() {
           <h3>外观</h3>${tabs('theme',{system:'自动',light:'浅色',dark:'深色'},ui.theme,'界面外观')}
         </div>
       </section>
-      <section class="glass block">
+      <section class="surface block">
         <h2>备份与恢复</h2>
+        ${ui.state.external_database === true ? html`
+          <p>当前使用外部主库。请用 MySQL 或 PostgreSQL 的原生工具备份和恢复整个数据库，保留数据目录与自有 TLS 凭据。</p>
+          ${notice('恢复前先隔离旧控制器。恢复时请保留安装标识、约束、触发器和编号生成器。')}` : html`
         <p>下载一致的控制器数据库副本。备份包含身份与访问凭据，请加密离线保存，另行保管外部 TLS 证书和密钥。</p>
-        <a href="/api/v2/backup" download="hopaxis.db" class="btn">${icon('backup')}下载备份</a>
+        <div class="inline">${button('backup-encrypted','加密备份','lock','primary')}
+          <a href="/api/v2/backup" data-backup download="hopaxis.db" class="btn">${icon('backup')}下载明文备份</a></div>
         <details class="fold">
           <summary>如何在新控制器恢复</summary>
           <p>隔离旧控制器，使用全新的数据目录离线恢复。启动后核对各节点已执行的配置版本。</p>
           ${copyField('restore','离线恢复命令','hopaxis restore --data /var/lib/hopaxis/controller --from /path/to/hopaxis.db')}
-        </details>
+        </details>`}
       </section>
-      <section class="glass block keys">
+      <section class="surface block">
+        <h2>管理员两步验证</h2>
+        <p>使用验证器动态码保护控制台和管理员密码登录。用户中心的验证器单独设置。</p>
+        ${button('admin-factor','管理验证器','lock')}
+      </section>
+      <section class="surface block keys">
         <div class="between"><h2>API 密钥</h2>${button('new-key','新建密钥','add')}</div>
         <p>使用 Bearer 令牌访问 <code>/api/v2</code>。可按应用分别签发密钥并随时撤销。</p>
         ${ui.state.keys.map(key=>html`<div class="between key-line">
@@ -105,6 +118,45 @@ export function settingsPage() {
       </section>
     </div>`
 }
+export function protectedBackup() {
+  open({title:'加密备份',apply:'加密并下载',body:html`${input('备份口令','passphrase','',html`type="password" autocomplete="new-password" minlength="16" required`,'至少 16 个字符。请使用独立口令并另行保管，遗失后无法恢复。')}
+    ${input('再次输入口令','repeat','',html`type="password" autocomplete="new-password" required`)}
+    ${notice('使用 age 格式加密整个控制器数据库。恢复时指定 --passphrase-file。')}`,
+    confirm:async data=>{
+      const passphrase=data.get('passphrase')
+      if (passphrase!==data.get('repeat')) throw new Error('两次输入的口令不一致。')
+      const link=document.querySelector('[data-backup]')
+      await downloadBackup(link,passphrase)
+      close()
+    }})
+}
+export async function downloadBackup(link,passphrase='') {
+  link.setAttribute('aria-busy','true')
+  link.innerHTML = html`${icon('refresh')}正在准备备份…`
+  try {
+    const options = {cache:'no-store',credentials:'same-origin',redirect:'error'}
+    if (passphrase) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({passphrase})})
+    const response = await fetch(link.href+(passphrase?'/encrypted':''),options)
+    if (response.status===401) return window.dispatchEvent(new Event('session-expired'))
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/octet-stream')) {
+      throw new Error('控制器未能生成备份，请检查连接和磁盘空间。')
+    }
+    const file = await response.blob()
+    if (!file.size) throw new Error('备份文件为空，请重新下载。')
+    const download = document.createElement('a')
+    download.href = URL.createObjectURL(file)
+    download.download = 'hopaxis-' + new Date().toISOString().slice(0,19).replaceAll(':','-') + (passphrase?'.db.age':'.db')
+    download.click()
+    setTimeout(()=>URL.revokeObjectURL(download.href),60000)
+    notify('备份已生成，请在浏览器中查看下载')
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('下载备份中断，请检查连接后重试。')
+    throw error
+  } finally {
+    link.removeAttribute('aria-busy')
+    link.innerHTML=html`${icon('backup')}下载明文备份`
+  }
+}
 export function newKey() {
   open({title:'新建 API 密钥',apply:'生成密钥',body:html`
     ${input('应用名称','name','',html`required maxlength="128" placeholder="例如 Xboard"`)}
@@ -112,7 +164,7 @@ export function newKey() {
     ${notice('只读可查看全部资源、用量与作业。读写还可提交目录变更。密钥不能管理身份或下载备份。')}`,
     confirm:async(data)=>{
       const {token} = await request('/keys',{name:data.get('name').trim(),scope:data.get('scope')})
-      open({ title:'保存 API 密钥',body:html`
+      open({ title:'API 密钥已生成',body:html`
         ${notice('密钥仅显示一次。请保存到安全位置，关闭后将无法再次查看。','warn')}
         ${copyField('api-key','Bearer 令牌',token,true)}` })
       await ui.refresh()
@@ -126,6 +178,6 @@ export function deleteKey(id) {
       await request('/keys/'+encodeURIComponent(id), undefined, 'DELETE')
       close()
       await ui.refresh()
-      notify('密钥已撤销')
+      notify('已撤销「'+key.name+'」的密钥')
     })
 }

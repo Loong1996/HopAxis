@@ -1,0 +1,248 @@
+package control
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Every request, including Node exchange, is drained before taking the last
+// snapshot. The same gate covers all handlers created by this Server.
+type handoffState struct {
+	gate    sync.RWMutex
+	stopped bool
+}
+
+const retiredDir = "handed-off"
+
+type HandoffRecord struct {
+	Revision    int64     `json:"revision"`
+	Fingerprint string    `json:"fingerprint"`
+	Digest      string    `json:"sha256"`
+	At          time.Time `json:"at"`
+}
+type HandoffRequest struct {
+	Revision    *int64 `json:"revision"`
+	Fingerprint string `json:"fingerprint"`
+	Passphrase  string `json:"passphrase"`
+	Retire      bool   `json:"retire"`
+}
+
+// This fence lives outside the database. A restore on the new host therefore
+// does not inherit a disabled state. A partial or malformed marker fails shut.
+func checkHandoff(dir string) error {
+	_, err := os.Lstat(filepath.Join(dir, retiredDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("控制器已交接，禁止重启旧写入端；请检查数据目录下的 handed-off 回执")
+}
+
+func RetiredSource(dir string) (HandoffRecord, error) {
+	var rec HandoffRecord
+	raw, err := os.ReadFile(filepath.Join(dir, retiredDir, "receipt.json"))
+	if err != nil {
+		return rec, err
+	}
+	if json.Unmarshal(raw, &rec) != nil || rec.Revision < 0 || len(rec.Digest) != 64 || len(rec.Fingerprint) != 64 || rec.At.IsZero() {
+		return rec, errors.New("交接回执无效")
+	}
+	return rec, nil
+}
+
+func (s *Server) withHandoff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v2/handoff" {
+			if e := s.exportHandoff(w, r); e != nil {
+				write(w, nil, e)
+			}
+			return
+		}
+		s.handoff.gate.RLock()
+		defer s.handoff.gate.RUnlock()
+		if s.handoff.stopped {
+			write(w, nil, problem(503, "控制器已停止写入，请连接接管后的实例"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// capture receives the encrypted backup locally before any bytes are sent
+// to the caller. Record copy errors also when ServeContent drops the error.
+type capture struct {
+	header http.Header
+	w      io.Writer
+	status int
+	err    error
+}
+
+func (c *capture) Header() http.Header { return c.header }
+func (c *capture) WriteHeader(n int)   { c.status = n }
+func (c *capture) Write(p []byte) (int, error) {
+	if c.err != nil {
+		return 0, c.err
+	}
+	n, e := c.w.Write(p)
+	c.err = e
+	return n, e
+}
+func syncDirectory(dir string) error {
+	f, e := os.Open(dir)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
+	who, ok := s.authenticate(r)
+	if !ok || who.scope != "admin" {
+		return problem(403, "交接需要管理员登录")
+	}
+	if s.db.External() {
+		return problem(409, "外部数据库请使用原生迁移工具")
+	}
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if typ != "application/json" {
+		return problem(415, "请使用 application/json")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	var req HandoffRequest
+	if e := decode(r, &req); e != nil {
+		return e
+	}
+	if !req.Retire || req.Revision == nil || req.Fingerprint != s.fingerprint || len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 {
+		return problem(400, "请确认源控制器指纹、目录版本、独立加密口令和停写操作")
+	}
+	s.handoff.gate.Lock()
+	defer s.handoff.gate.Unlock()
+	if s.handoff.stopped {
+		return problem(409, "控制器已经交接或正在等待本机恢复")
+	}
+	if _, ok := s.authenticate(r); !ok {
+		return problem(403, "管理员会话已过期")
+	}
+	if e := checkHandoff(s.options.DataDir); e != nil {
+		return e
+	}
+	cur, e := current(s.db)
+	if e != nil {
+		return e
+	}
+	if cur.Revision != *req.Revision {
+		return problem(409, "源目录版本已改变，请重新核对")
+	}
+	d, e := active(s.db)
+	if e != nil {
+		return e
+	}
+	if d.Job.ID != "" {
+		return problem(409, "作业未结束，暂不能交接")
+	}
+	if e = r.Context().Err(); e != nil {
+		return e
+	}
+	dir, e := os.MkdirTemp(s.options.DataDir, ".transfer-*")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(dir)
+	f, e := os.OpenFile(filepath.Join(dir, "controller.db.age"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+
+	// Stop the alert, commerce and scheduling workers too. If staging fails
+	// without writing the fence the original process must be restarted. Never
+	// automatically resume a writer after an ambiguous network failure.
+	s.handoff.stopped = true
+	s.stop()
+	s.workers.Wait()
+	cur, e = current(s.db)
+	if e != nil {
+		return e
+	}
+	d, e = active(s.db)
+	if e != nil {
+		return e
+	}
+	if cur.Revision != *req.Revision || d.Job.ID != "" {
+		return problem(409, "作业状态已改变，未交接。请重新启动原控制器")
+	}
+	if err := audit(s.db, "admin", "handoff", fmt.Sprint(cur.Revision)); err != nil {
+		return err
+	}
+	data, e := json.Marshal(map[string]string{"passphrase": req.Passphrase})
+	if e != nil {
+		return e
+	}
+	backupReq, _ := http.NewRequestWithContext(context.WithoutCancel(r.Context()), "POST", "/api/v2/backup/encrypted", strings.NewReader(string(data)))
+	sum := sha256.New()
+	out := &capture{header: make(http.Header), w: io.MultiWriter(f, sum)}
+	if err := s.backup(out, backupReq); err != nil {
+		return err
+	}
+	if out.err != nil {
+		return out.err
+	}
+	if out.status != http.StatusOK {
+		return errors.New("生成交接快照失败")
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	size, e := f.Seek(0, io.SeekCurrent)
+	if e != nil || size <= 0 || out.header.Get("Content-Length") != fmt.Sprint(size) {
+		return errors.New("交接快照长度不一致")
+	}
+	rec := HandoffRecord{Revision: cur.Revision, Fingerprint: s.fingerprint, Digest: hex.EncodeToString(sum.Sum(nil)), At: time.Now().UTC()}
+	receipt, e := os.OpenFile(filepath.Join(dir, "receipt.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(receipt).Encode(rec); e == nil {
+		e = receipt.Sync()
+	}
+	closed := receipt.Close()
+	if e != nil || closed != nil {
+		return errors.Join(e, closed)
+	}
+	if e = syncDirectory(dir); e != nil {
+		return e
+	}
+	if _, e = f.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	if e = os.Rename(dir, filepath.Join(s.options.DataDir, retiredDir)); e != nil {
+		return e
+	}
+	if e = syncDirectory(s.options.DataDir); e != nil {
+		return e
+	}
+	// The old process is now fenced even on restart. A dropped download can be
+	// recovered only from this source's final encrypted file and receipt.
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprint(size))
+	w.Header().Set("X-HopAxis-SHA256", rec.Digest)
+	w.Header().Set("X-HopAxis-Revision", fmt.Sprint(cur.Revision))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+	return nil
+}

@@ -1,12 +1,15 @@
 import { html, $, button, details, notice, makeID } from './ui.js'
 import { ui, node, labels, name, find, catalog, request, normalizePlan, activeJob, limitText } from './state.js'
-import { notify, open, close } from './sheet.js'
+import { open, close } from './sheet.js'
+import { trackJob } from './feedback.js'
+import { rememberPage } from './navigation.js'
 import { editorFields, updateEditor, readFields } from './editor.js'
 import { routeList, pathChain } from './routes.js'
+import { templatePreview } from './group-paths.js'
 import { enroll } from './resources.js'
 
-const plural = { nodes:'n', mappings:'m', templates:'t', services:'s' }
-const token = /\b[nmts][0-9a-f]{18}\b/g
+const plural = { nodes:'n', destinations:'d', mappings:'m', templates:'t', services:'s' }
+const token = /\b[nmdtsgx][0-9a-f]{18}\b/g
 function index(c) {
   return new Map(Object.values(c).flat().filter(Boolean).map(item=>[item.id,item.name]))
 }
@@ -28,29 +31,54 @@ function compactPreview(plan, ctx) {
   const prior = new Map(ui.state.plan.listeners.map(l=>[l.id,l]))
   const byListener = new Map(plan.listeners.map(l=>[l.id,l]))
   const involved = new Set(plan.listeners.filter(l=>JSON.stringify(prior.get(l.id)) !== JSON.stringify(l)).map(l=>l.id))
+  // Each standby branch can use different listeners and upstream addresses.
+  const relays = r => [...new Set([r,...r.relay_paths||[]].flatMap(path=>
+    [...(path.listener_ids||[]).slice(1),...(path.exits||[]).map(b=>b.listener_id)]))]
   const affected = plan.routes.filter(r=>
-    rollback || r.service_id === item?.id || r.listener_ids?.some(id=>involved.has(id)))
+    rollback || r.service_id === item?.id || involved.has(r.listener_ids?.[0]) || relays(r).some(id=>involved.has(id)))
   const missing = plan.order.filter(id=>!node(id).online)
   const changed = new Set(plan.order)
   const unavailable = new Set(plan.listeners.filter(l=>changed.has(l.node_id) && node(l.node_id).online &&
-    !node(l.node_id).drivers?.includes(l.tunnel ? 'gost-relay' : l.driver)).map(l => nodeName(l.node_id)))
+    (!node(l.node_id).drivers?.includes(l.tunnel ? 'gost-relay' : l.driver) ||
+      l.driver==='nftables' && l.meter && !node(l.node_id).drivers?.includes('nft-meter-v1') ||
+      l.driver==='iptables' && l.meter && !node(l.node_id).drivers?.includes('ipt-meter-v1') ||
+      l.targets && !node(l.node_id).drivers?.includes('targets-v1') ||
+      l.relay_chain?.length && !node(l.node_id).drivers?.includes('gost-chain-v1') ||
+      (l.strategy==='chain-fixed' || l.relay_paths?.length || l.strategy?.startsWith('chain-backup-') ||
+        l.targets && (l.strategy||l.wireguard)) && !node(l.node_id).drivers?.includes('gost-chain-v2') ||
+      l.driver==='fxp-v2udp' && l.fxp?.protocol!=='udp' && !node(l.node_id).drivers?.includes('fxp-v2-stream-v1') ||
+      l.tunnel?.carrier && l.tunnel.carrier!=='tls' && !node(l.node_id).drivers?.includes('gost-carrier-v1') ||
+      l.strategy && !node(l.node_id).drivers?.includes('exit-policy-v1') ||
+      l.wireguard && !node(l.node_id).drivers?.includes('wireguard-v1') ||
+      l.wireguard && (l.strategy||l.relay_hop||(l.role==='transit' && l.allow?.length>1)) && !node(l.node_id).drivers?.includes('wireguard-mesh-v1') ||
+      (l.node_limits || l.limits) && !node(l.node_id).drivers?.includes('limits-v1') ||
+      l.node_limits?.dynamic?.interface && (!node(l.node_id).drivers?.includes('nic-limit-v1') || !node(l.node_id).interfaces?.includes(l.node_limits.dynamic.interface)) ||
+      l.transport && (!node(l.node_id).drivers?.includes('transport-v1') || l.transport.fast_open && !node(l.node_id).drivers?.includes('fastopen')) ||
+      prior.has(l.id) && prior.get(l.id).restart_token!==l.restart_token && !node(l.node_id).drivers?.includes('restart-v1'))).map(l => nodeName(l.node_id)))
   const allowed = plan.listeners.filter(l=>involved.has(l.id) && l.role === 'entry')
   const broad = allowed.some(l=>l.allow?.some(a=>a.endsWith('/0')))
   const oldCount = ui.state.plan.listeners.filter(l=>!byListener.has(l.id)).length
   const newCount = plan.listeners.filter(l=>!prior.has(l.id)).length
   const transit = new Map()
-  for (const r of plan.routes) for (const id of r.listener_ids?.slice(1) || []) transit.set(id,(transit.get(id)||0)+1)
-  const used = [...new Set(affected.flatMap(r=>r.listener_ids?.slice(1) || []))]
+  for (const r of plan.routes) for (const id of relays(r)) transit.set(id,(transit.get(id)||0)+1)
+  const used = [...new Set(affected.flatMap(relays))]
+  const template = !remove && (kind==='templates'?item:kind==='services' && draft.templates.find(t=>t.id===item.template_id))
+  const backups = affected.filter(r=>r.relay_paths?.length)
   return html`
+    ${ctx.batchSummary || ''}
     ${rollback && notice('将整个资源目录恢复到版本 ' + ctx.revision + '，按当前占用重新分配监听。请核对所有线路和端口。','warn')}
-    ${remove && notice('将删除' + labels[kind] + '「' + item.name + '」。请先确认使用方已经迁移。','warn')}
-    ${!remove && !rollback && html`<div class="preview-title">
+    ${remove && notice('将删除' + (ctx.typeLabel||labels[kind]) + '「' + item.name + '」。请先确认使用方已经迁移。','warn')}
+    ${!ctx.batchSummary && !remove && !rollback && html`<div class="preview-title">
       <small>${ctx.label}</small><h3>${item.name}</h3>
       ${kind === 'nodes' && html`<p>${item.address}　${limitText(item)}</p>`}
+      ${kind === 'nodes' && item.limits?.dynamic?.interface && html`<p><span data-i18n>反馈网卡</span>　${item.limits.dynamic.interface} · ${(item.limits.dynamic.direction||'tx').toUpperCase()} · ${item.limits.dynamic.trigger_mbps} → ${item.limits.dynamic.limit_mbps} Mbit/s</p>`}
       ${kind === 'services' && html`<p>${item.target}　${limitText(item)}</p>`}
+      ${kind === 'destinations' && html`<p>${item.target} · 关联 ${draft.services.filter(s=>s.destination_id===item.id).length} 条线路</p>`}
       ${kind === 'templates' && html`<p>允许来源　${item.allow.join('、')}</p>`}
       ${kind === 'mappings' && pathChain([item.endpoint,item.target])}
     </div>`}
+    ${ctx.groupSummary}
+    ${template && templatePreview(template,draft,find('templates',template.id))}
     ${missing.length > 0 && notice('这些节点未连接，请先完成接入并重新预览。' + missing.map(nodeName).join('、'),'warn')}
     ${unavailable.size > 0 && notice('缺少所选驱动，请检查 ' + [...unavailable].join('、'),'warn')}
     ${broad && notice('来源包含 /0，将允许该地址族的所有来源访问。请核对暴露范围。','warn')}
@@ -58,11 +86,18 @@ function compactPreview(plan, ctx) {
       <div class="preview-title"><h3>按此顺序下发</h3>${pathChain(plan.order.map(nodeName))}
         <small>新增 ${newCount} 个监听，移除 ${oldCount} 个。更新监听可能中断已有连接。</small></div>`}
     ${affected.length > 0 && html`
-      <div><h3>分配结果</h3>${routeList(affected,r=>nodeName(r.entry) + ' · ' + (byId.get(r.service_id) || r.service_id))}</div>`}
+      <div><h3>分配结果</h3>${routeList(affected,r=>nodeName(r.entry) + ' · ' + (byId.get(r.service_id) || r.service_id),nodeName,r=>byListener.get(r.listener_ids?.[0])?.targets)}</div>`}
+    ${backups.length>0 && html`<details class="fold"><summary>备用中转路径</summary>
+      ${backups.map(r=>html`<div><strong>${byId.get(r.service_id)||r.service_id} · ${nodeName(r.entry)}</strong>
+        ${r.relay_paths.map((path,i)=>html`<div>备选 ${i+1}${pathChain([r.endpoint,...(path.via||[]).slice(0,path.exits?.length?-1:undefined),
+          ...(path.exits?.length?['策略出口 '+path.exits.map(e=>nodeName(e.node_id)).join('、')]:[]),
+          byListener.get(r.listener_ids?.[0])?.targets?.addresses?.join('、')||r.target])}</div>`)}</div>`)}
+    </details>`}
+    ${kind==='services'&&item.targets&&details([['落地策略',item.targets.strategy],['落地目标组',item.targets.addresses.join('、')]])}
     ${used.length > 0 && html`<div><h3>自管中转</h3>${details(used.map(id=>{
       const l = byListener.get(id)
       const count = transit.get(id)
-      return [nodeName(l.node_id) + ' · ' + l.port,
+      return [nodeName(l.node_id) + ' · ' + (l.port || '仅出站'),
         (prior.has(id) ? '沿用' : '新增') + (count > 1 ? '，' + count + ' 条路径共享' : '')]
     }))}</div>`}
     ${allowed.length > 0 && html`<details class="fold"><summary>允许访问入口的来源</summary>
@@ -71,7 +106,7 @@ function compactPreview(plan, ctx) {
     <small>预览保留 5 分钟，不占用端口。确认时会再次检查版本和节点状态。</small>`
 }
 
-async function preview(ctx) {
+export async function preview(ctx) {
   idle()
   const { draft, revision, rollback } = ctx
   let data
@@ -85,7 +120,7 @@ async function preview(ctx) {
   }
   const plan = normalizePlan(data.plan)
   if (!plan.changes.length) throw new Error('与当前配置相同，无需应用。')
-  const destructive = ctx.remove || rollback || ctx.label === '停用线路'
+  const destructive = !!ctx.danger || ctx.remove || rollback || ctx.label === '停用线路'
   open({
     title:rollback ? '回退预览' : '变更预览',
     body:compactPreview(plan,ctx), push:true, wide:true,
@@ -94,20 +129,25 @@ async function preview(ctx) {
       const {job} = await request('/plans/'+encodeURIComponent(data.id)+'/apply',{})
       close()
       if (ctx.kind === 'services') {
+        if (ui.page!=='routes') {
+          ui.page = 'routes'
+          ui.routeView = 'map'
+          rememberPage()
+        }
         ui.current = ctx.remove ? '' : ctx.item.id
         ui.mobileDetail = !ctx.remove
         ui.search = ''
+        ui.routeFilter = 'all'
       }
-      if (job.status === 'pending') {
-        ui.waiting = { id:job.id, label:ctx.label }
-      } else {
-        notify('已应用变更')
-      }
+      trackJob(job,ctx)
+      ctx.onApplied?.(job)
       if (ctx.kind === 'nodes' && ctx.fresh) {
         ui.resource = 'nodes'
         ui.page = 'resources'
+        rememberPage()
       }
       await ui.refresh()
+      window.scrollTo(0,0)
       if (ctx.kind === 'nodes' && ctx.fresh && find('nodes',ctx.item.id)) {
         await enroll(ctx.item.id)
       }
@@ -115,16 +155,18 @@ async function preview(ctx) {
   })
 }
 
-export function edit(kind,id,duplicate = false) {
+export function edit(kind,id,duplicate = false,templateID = '',preset = {}) {
   idle()
   if (['services','templates'].includes(kind) && !catalog().nodes.length) {
     open({title:'先接入入口节点', body:notice('每条线路至少需要一个入口节点。'), secondary:button('new-nodes','接入节点','add','primary')})
     return
   }
   const fresh = !id || duplicate
-  const item = id ? structuredClone(find(kind,id)) : {}
+  const item = id ? structuredClone(find(kind,id)) : structuredClone(preset)
+  if (templateID) item.template_id = templateID
   if (duplicate) {
     delete item.id
+    delete item.restart_token
     item.name = item.name + ' 副本'
     item.port = 0
     item.disabled = false
@@ -139,6 +181,9 @@ export function edit(kind,id,duplicate = false) {
     confirm:async(data,form)=>{
       const draft = structuredClone(catalog())
       const result = { ...item, id:item.id || makeID(plural[kind]), ...readFields(kind,form,data,draft) }
+      if (kind==='destinations') {
+        for (const service of draft.services) if (service.destination_id===result.id) service.target = result.target
+      }
       if (fresh) draft[kind].push(result)
       else draft[kind][draft[kind].findIndex(item=>item.id===id)] = result
       await preview({kind, draft, item:result, label, fresh})

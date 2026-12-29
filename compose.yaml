@@ -14,6 +14,7 @@ services:
     ports:
       - "${HOPAXIS_PUBLISH:-127.0.0.1:9810}:9810"
     environment:
+      HOPAXIS_PROFILE: ${HOPAXIS_PROFILE:-light}
       HOPAXIS_ADVERTISE: ${HOPAXIS_ADVERTISE:-}
     volumes:
       - controller:/data

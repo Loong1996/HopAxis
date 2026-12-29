@@ -1,13 +1,17 @@
 :root {
   color-scheme:light;
-  --base:#edf5ff;
-  --wash1:#b9d8ff;
-  --wash2:#dcdfff;
-  --wash3:#b0efeb;
-  --wash4:#f9fcff;
-  --ink:#102842;
-  --hint:#506780;
-  --faint:#7388a1;
+  --base:#f1f5fb;
+  --surface:#fff;
+  --column:#f8faff;
+  --rail-active:#ffffffdc;
+  --map:#f4f9fe;
+  --wash1:#97c6ff;
+  --wash2:#e0ddff;
+  --wash3:#8ee8e2;
+  --wash4:#f7f9fd;
+  --ink:#172339;
+  --hint:#576982;
+  --faint:#687b93;
   --accent:#075fcf;
   --accent-ink:#024eae;
   --blue:#126def;
@@ -16,13 +20,13 @@
   --warn:#925409;
   --bad:#bc2c22;
   --purple:#6358d6;
-  --glass:#f9fcffb8;
+  --glass:#f7fbff8c;
   --sheet:#f6fafff7;
   --shine:#ffffffed;
   --raised:#ffffffee;
   --veil:#ffffff6b;
-  --rule:#b3c9e066;
-  --thin:#93b3d05e;
+  --rule:#49699529;
+  --thin:#708eb544;
   --field:#ffffffce;
   --hover:#498bdd11;
   --picked:#1579ef17;
@@ -31,9 +35,9 @@
   --shadow:0 16px 44px -18px #234e872b,0 3px 10px #20458207,inset 0 1px 0 #ffffffa1;
   --pop:0 25px 90px -23px #142a5c55,0 6px 20px #1e365312;
   --lift:0 3px 9px -2px #24477421,0 1px 2px #36598f12;
-  --radius:28px;
+  --radius:24px;
   --pad:29px;
-  --side:316px;
+  --side:clamp(250px,21vw,320px);
   --line:1px solid var(--rule);
   --gap:19px;
   font:15px/1.52 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
@@ -44,13 +48,17 @@
 }
 :root[data-dark=true] {
   color-scheme:dark;
-  --base:#0c1525;
+  --base:#0e1522;
+  --surface:#182333;
+  --column:#151f2e;
+  --map:#141f30;
+  --rail-active:#80baff30;
   --wash1:#102e54;
   --wash2:#212952;
   --wash3:#0e4146;
   --wash4:#0e1d2e;
   --ink:#f0f6ff;
-  --hint:#aac0d9;
+  --hint:#b0bfd3;
   --faint:#8ea7c3;
   --accent:#78baff;
   --accent-ink:#a3d2ff;
@@ -60,10 +68,10 @@
   --warn:#f6bc67;
   --bad:#ff9188;
   --purple:#b5a7ff;
-  --glass:#14233ac7;
-  --sheet:#14253afa;
+  --glass:#182940a6;
+  --sheet:#1c293afa;
   --shine:#cfe4ff23;
-  --raised:#294360f5;
+  --raised:#263950;
   --veil:#cfdeff09;
   --rule:#bddaff21;
   --thin:#9ec5f145;
@@ -82,15 +90,16 @@ body,h1,h2,h3,p,dl,dd,ul {margin:0}
 body {position:relative; min-height:100vh; min-height:100dvh; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 body:before {
   content:"";
-  position:absolute; inset:0; pointer-events:none; z-index:-1;
+  position:fixed; inset:0; pointer-events:none; z-index:-1;
   background:
-    radial-gradient(ellipse at -7% 3%,var(--wash1),transparent 49%),
-    radial-gradient(ellipse at 95% -14%,var(--wash2),transparent 52%),
-    radial-gradient(ellipse at 94% 112%,var(--wash3),transparent 47%),
-    linear-gradient(141deg,var(--base),var(--wash4) 70%,var(--base));
+    radial-gradient(ellipse 45% 78% at -12% -8%,var(--wash1),transparent),
+    radial-gradient(ellipse 38% 54% at 2% 100%,var(--wash3),transparent),
+    radial-gradient(ellipse 34% 72% at -9% 66%,var(--wash2),transparent),
+    radial-gradient(ellipse 50% 38% at 93% -8%,var(--wash2),transparent),
+    linear-gradient(141deg,var(--base),var(--wash4) 65%,var(--base));
 }
 h1,h2,h3,.brand {line-height:1.32; font-weight:650}
-h1 {font-size:clamp(27px,2.6vw,36px); letter-spacing:-.85px}
+h1 {font-size:clamp(27px,2.15vw,33px); letter-spacing:-.85px}
 h2 {font-size:22px; letter-spacing:-.42px}
 h3 {font-size:16px; letter-spacing:-.12px}
 p,small,.muted {color:var(--hint)}
@@ -151,6 +160,8 @@ input[type=checkbox] {flex:none; height:18px; width:18px; margin:2px 0; accent-c
 .symbol .icon {width:24px; height:24px}
 .violet {background:color-mix(in srgb,var(--purple) 12%,transparent); color:var(--purple)}
 .teal {background:color-mix(in srgb,var(--teal) 11%,transparent); color:var(--teal)}
+.surface {background:var(--surface); border:1px solid var(--rule); box-shadow:0 7px 24px -15px #162f5717; border-radius:var(--radius)}
+.sr-only {position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; white-space:nowrap; clip-path:inset(50%); padding:0; border:0}
 .glass,dialog {
   border-radius:var(--radius); border:1px solid var(--shine);
   box-shadow:var(--shadow); background:var(--glass);
@@ -187,7 +198,13 @@ details[open]>summary:before {transform:rotate(45deg)}
   padding:12px 20px; border-radius:24px; color:var(--base); background:var(--ink);
   box-shadow:var(--lift); font-size:14px; opacity:0; transition:transform .15s,opacity .15s;
 }
+#toast {display:flex; align-items:center; gap:10px}
 #toast.visible {opacity:1; transform:translate(-50%,0)}
+#toast .icon {width:17px; height:17px}
+#toast.problem {color:var(--bad); background:var(--surface); border:var(--line); padding:8px 9px 8px 15px; max-height:42dvh; overflow:auto; box-shadow:var(--pop)}
+#toast.problem.visible {pointer-events:auto}
+#toast.problem .tool {color:inherit}
+#toast:not(.visible) {visibility:hidden}
 .busy [aria-busy=true] {opacity:.7; cursor:progress}
 .busy [aria-busy=true]:before {
   display:block; content:""; width:13px; height:13px; border-radius:50%;
@@ -202,6 +219,7 @@ details[open]>summary:before {transform:rotate(45deg)}
   width:min(414px,calc(100vw - 40px)); padding:40px 36px 26px; border-radius:35px;
   display:flex; flex-direction:column; align-items:center; text-align:center;
 }
+.login.glass {background:color-mix(in srgb,var(--surface) 68%,transparent)}
 .login img,.brand img {filter:drop-shadow(0 6px 12px #165de82e)}
 .login h1 {font-size:35px; font-weight:670; letter-spacing:-1.4px; margin:12px auto 2px}
 .login p {font-size:16px}
@@ -212,6 +230,10 @@ details[open]>summary:before {transform:rotate(45deg)}
 .password>.tool {right:6px}
 .password .tool:active:not(:disabled) {transform:translateY(-50%)}
 .password input:not([type=checkbox]) {padding-inline:44px; min-height:49px; font-size:16px; border-radius:16px}
+.login label[for=admin-otp],.login label[for=password] {margin-top:14px}
+.login #admin-name {min-height:46px; border-radius:16px; font-size:16px}
+.login #admin-otp {min-height:47px; font-size:16px; border-radius:16px; letter-spacing:.12em}
+.staff-mode :is(button[data-do^="new-"],button[data-do^="edit-"],button[data-do^="delete-"],button[data-do="duplicate"],button[data-do="batch"],button[data-do="toggle"],button[data-do="rollback"],button[data-do="enroll"],button[data-do="revoke"],button[data-do="cancel-job"],button[data-do="use-template"],button[data-do="biz-subscriptions"]) {display:none}
 .login .error {margin-top:12px; width:100%; text-align:start}
 .login .btn {width:100%; font-size:16px; min-height:49px; margin:18px 0 24px}
 .login small {display:flex; gap:6px; align-items:center}

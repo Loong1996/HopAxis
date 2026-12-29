@@ -2,38 +2,65 @@
 # Produce the exact same offline inputs locally or in CI. No private host files.
 set -eu
 version=${1:?expected version such as v2.0.0}
-printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || exit 2
-tag="ghcr.io/loong1996/hopaxis:${version#v}"
-grep -Fq "$tag" compose.yaml
-grep -Fq "HOPAXIS_VERSION:-$version" install.sh
+export COPYFILE_DISABLE=1
+if [ "$version" = dev ]; then
+  out=${HOPAXIS_DEV_DIST:-bin/hopaxis-cn}
+  tag=hopaxis:dev
+  archive=hopaxis-dev-linux.tar.gz
+  opkg=2.1.0~dev-2
+else
+  printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]+\.[0-9]+$' || exit 2
+  out=dist
+  tag="ghcr.io/loong1996/hopaxis:${version#v}"
+  archive=hopaxis-offline-linux.tar.gz
+  opkg="${version#v}-1"
+  grep -Fq "$tag" compose.yaml
+  grep -Fq "HOPAXIS_VERSION:-$version" install.sh
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p dist "$work/empty"
-if [ -n "$(ls -A dist)" ]; then echo 'dist must be empty' >&2; exit 2; fi
+mkdir -p "$out" "$work/empty"
+if [ -n "$(ls -A "$out")" ]; then echo 'Output directory must be empty' >&2; exit 2; fi
 cp -R licenses "$work/"
-cp install.sh compose.yaml deploy/docker/load-image.sh scripts/fetch-drivers.sh deploy/systemd/hopaxis-*.service dist/
-cp docs/releases/"$version".md "$work/notes.md"
+cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh deploy/systemd/hopaxis-*.service "$out/"
+if [ "$version" = dev ]; then
+  sed -E 's@ghcr.io/loong1996/hopaxis:[0-9.]+@hopaxis:dev@; s/^name: hopaxis$/name: hopaxis-dev/' compose.yaml > "$out/compose.yaml"
+  cp docs/try-dev.md "$out/TRY.md"
+else
+  cp compose.yaml "$out/"
+  cp docs/releases/"$version".md "$work/notes.md"
+fi
+python3 -B scripts/openwrt.py --version "$opkg" --out "$work/packages" \
+  --arch amd64=x86_64 --arch arm64=aarch64_generic --arch armv7=arm_cortex-a9_vfpv3-d16
+cp "$work/packages/"*.ipk "$out/"
+if [ -n "${HOPAXIS_VERIFIED_MOBILE:-}" ]; then
+  for asset in HopAxis-unsigned.apk HopAxis-unsigned.ipa HopAxis-debug.apk; do
+    if [ -f "$HOPAXIS_VERIFIED_MOBILE/$asset" ]; then cp "$HOPAXIS_VERIFIED_MOBILE/$asset" "$out/"; fi
+  done
+fi
 for arch in amd64 arm64 armv7; do
   mkdir "$work/$arch"
   if [ -n "${HOPAXIS_VERIFIED_DRIVERS:-}" ]; then
-    cp "$HOPAXIS_VERIFIED_DRIVERS/fetch-$arch/"* "$work/$arch/"
+    for file in realm gost LICENSE.realm LICENSE.gost; do
+      cp "$HOPAXIS_VERIFIED_DRIVERS/fetch-$arch/$file" "$work/$arch/"
+    done
   else
     sh scripts/fetch-drivers.sh "$arch" "$work/$arch"
   fi
-  cp "bin/hopaxis-linux-$arch" "dist/hopaxis-linux-$arch"
-  cp "dist/hopaxis-linux-$arch" "$work/$arch/hopaxis"
+  cp "bin/hopaxis-linux-$arch" "$out/hopaxis-linux-$arch"
+  cp "$out/hopaxis-linux-$arch" "$work/$arch/hopaxis"
   # Docker exports include their repository tag so Compose can run offline.
   platform=linux/$arch
   if [ "$arch" = armv7 ]; then platform=linux/arm/v7; fi
   docker buildx build --platform "$platform" --provenance=false \
     --build-arg "VERSION=$version" --tag "$tag" --file deploy/docker/Dockerfile.release \
     --output "type=docker,dest=$work/$arch.tar" "$work"
-  gzip -1 -c "$work/$arch.tar" >"dist/hopaxis-docker-linux-$arch.tar.gz"
+  gzip -1 -c "$work/$arch.tar" >"$out/hopaxis-docker-linux-$arch.tar.gz"
   rm "$work/$arch.tar"
 done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
-cp -R "$work/licenses" dist/*.service dist/hopaxis-linux-* install.sh scripts/fetch-drivers.sh README.md docs compose.yaml sdk "$bundle/"
+cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh README.md docs "$out/compose.yaml" sdk plugins "$bundle/"
 find "$bundle/sdk" -type d \( -name __pycache__ -o -name node_modules \) -prune -exec rm -rf '{}' ';'
 for arch in amd64 arm64 armv7; do
   mkdir -p "$bundle/drivers/$arch"
@@ -44,11 +71,11 @@ done
 else
   shasum -a 256 *.service *.sh hopaxis-linux-* drivers/*/* > SHA256SUMS
 fi)
-tar -czf dist/hopaxis-offline-linux.tar.gz -C "$work/archive" hopaxis
-python3 - <<'PY'
+tar -czf "$out/$archive" -C "$work/archive" hopaxis
+python3 - "$out" <<'PY'
 from pathlib import Path
-import hashlib, zipfile
-dest=Path('dist')
+import hashlib, sys, zipfile
+dest=Path(sys.argv[1])
 with zipfile.ZipFile(dest/'hopaxis-sdk.zip','w',zipfile.ZIP_DEFLATED) as output:
     for item in [Path('docs/api.md'),*sorted(Path('sdk').rglob('*'))]:
         if item.is_file() and not any(s.startswith('.') or s in ('node_modules','__pycache__') for s in item.parts):
@@ -60,4 +87,4 @@ def sha256(p):
     return h.hexdigest()
 (dest/'SHA256SUMS').write_text(''.join(f'{sha256(p)}  {p.name}\n' for p in sorted(dest.iterdir()) if p.is_file()))
 PY
-cp "$work/notes.md" dist/notes.md
+if [ "$version" != dev ]; then cp "$work/notes.md" "$out/notes.md"; fi

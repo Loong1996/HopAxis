@@ -194,6 +194,48 @@ type request struct {
 	fixed, preferred   int
 }
 
+// Each entry group shares one local port, but its NAT endpoints may differ.
+// A disabled hold is a normal fixed reservation with no listener IDs, so it
+// participates in both collision checks without creating a route or socket.
+// When resuming, pin the actual entry request instead of reserving it twice.
+func (inv *inventory) holdRequests(holds map[string]spec.EntryHold) ([]request, error) {
+	if len(holds) == 0 {
+		return nil, nil
+	}
+	var requests []request
+	found := 0
+	for i, s := range inv.services {
+		h, ok := holds[s.ID]
+		if !ok {
+			continue
+		}
+		found++
+		t := inv.templates[s.TemplateID]
+		if h.Owner == "" || s.Owner != h.Owner || len(h.Ports) != len(t.Paths) {
+			return nil, fmt.Errorf("计费线路 %s 的预留入口需要核对，请检查原授权", s.ID)
+		}
+		r := request{proto: t.Protocol, description: "计费线路预留 " + s.ID, fixed: s.Port}
+		for _, path := range t.Paths {
+			n := inv.nodes[path.Entry]
+			v := h.Ports[path.Entry]
+			if v.Port < 1 || v.Port > 65535 || n.endpoint(v.Port) != v.Endpoint || r.fixed != 0 && r.fixed != v.Port {
+				return nil, fmt.Errorf("计费线路 %s 的预留端口或对外映射已变化", s.ID)
+			}
+			r.fixed = v.Port
+			r.nodes = append(r.nodes, n)
+		}
+		if s.Disabled {
+			requests = append(requests, r)
+		} else {
+			inv.services[i].Port = r.fixed
+		}
+	}
+	if found != len(holds) {
+		return nil, fmt.Errorf("缺少仍有端口预留的计费线路")
+	}
+	return requests, nil
+}
+
 func (r request) eligible(port int) error {
 	for _, n := range r.nodes {
 		if why := n.invalid(port); why != "" {

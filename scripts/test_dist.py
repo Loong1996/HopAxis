@@ -1,0 +1,358 @@
+"""Exercise one signed, multi-architecture release through all three clients.
+
+Only synthetic executables and a loopback HTTPS server are used. See
+docs/mirror-checks.md for the boundaries of these checks.
+"""
+import gzip
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+import test_china_install as sandbox
+
+ROOT = sandbox.ROOT
+VERSION = sandbox.VERSION
+MACHINES = {"amd64": "x86_64", "arm64": "aarch64", "armv7": "armv7l"}
+DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
+SUMS = "SHA256SUMS"
+GO_ENV = {k: v for k, v in os.environ.items() if not k.startswith("HOPAXIS_")}
+GO_ENV.update(GOPROXY="off", GONOPROXY="none", GOVCS="*:off", GOWORK="off", GOFLAGS="")
+
+
+def program(arch):
+    return f'#!/bin/sh\n# {arch}\n[ "$1" = version ] && echo {VERSION}\n'.encode()
+
+
+def run(*args, cwd=ROOT, env=GO_ENV, ok=True):
+    result = subprocess.run(args, env=env, cwd=cwd, text=True, capture_output=True, timeout=180)
+    if (result.returncode == 0) != ok:
+        raise AssertionError(f"{args} returned {result.returncode}\n{result.stdout}{result.stderr}")
+    return result.stdout.strip()
+
+
+def package(work):
+    # Run the release script in a disposable project with no real binaries,
+    # upstream archives, Docker socket, or access to the checkout's dist/.
+    source = work / "project"
+    for name in ("install.sh", "compose.yaml", "README.md", "deploy/docker/load-image.sh",
+                 "scripts/package.sh", "scripts/fetch-drivers.sh", "scripts/hopaxis-manage.sh",
+                 "deploy/systemd/hopaxis-node.service", "deploy/systemd/hopaxis-controller.service",
+                 "docs/api.md", f"docs/releases/{VERSION}.md"):
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, source / name)
+    for folder in ("licenses", "sdk", "plugins", "bin"):
+        (source / folder).mkdir()
+    for arch in MACHINES:
+        (source / "bin" / f"hopaxis-linux-{arch}").write_bytes(program(arch))
+        drivers = source / f"fetch-{arch}"
+        drivers.mkdir()
+        for name in DRIVERS:
+            (drivers / name).write_text(f"{arch}/{name}")
+    # The disposable installers below are shell fixtures, not Linux ELFs.
+    # Exercise IPK distribution with a placeholder and run openwrt_test.py
+    # separately for actual opkg layout and architecture enforcement.
+    (source / "scripts/openwrt.py").write_text("""from pathlib import Path
+import sys
+out = Path(sys.argv[sys.argv.index('--out')+1])
+out.mkdir(parents=True)
+(out / 'hopaxis-node_2.4.1-1_x86_64.ipk').write_bytes(b'fixture')
+""")
+    commands = work / "tools"
+    commands.mkdir()
+    (commands / "python3").symlink_to(sys.executable)
+    (commands / "curl").write_text("#!/bin/sh\nexit 98\n")
+    (commands / "docker").write_text("""#!/bin/sh
+set -eu
+[ "$1 $2" = 'buildx build' ]
+while [ "$#" -gt 1 ]; do
+    case "$1" in
+        --platform) platform=$2 ;;
+        --tag) tag=$2 ;;
+        --output) dest=${2#type=docker,dest=} ;;
+    esac
+    shift
+done
+printf '%s %s' "$platform" "$tag" > "$dest"
+""")
+    for cmd in ("docker", "curl"):
+        (commands / cmd).chmod(0o700)
+    run("/bin/sh", "scripts/package.sh", VERSION, cwd=source,
+        env={"PATH": f"{commands}:/usr/bin:/bin", "HOPAXIS_VERIFIED_DRIVERS": str(source),
+             "HOME": str(work), "TMPDIR": str(work)})
+    return source / "dist"
+
+
+class Distribution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.work = Path(tmp.name)
+        cls.binary = cls.work / "hopaxis"
+        run("go", "build", "-p", "2", "-mod=readonly", "-buildvcs=false",
+            "-o", cls.binary, "./cmd/hopaxis")
+        cls.dist = package(cls.work)
+        cls.pin = sandbox.digest((cls.dist / SUMS).read_bytes())
+        cls.public = cls.work / "public"
+        cls.release = cls.public / VERSION
+        key = cls.work / "signing.key"
+        cls.pub = run(cls.binary, "mirror", "keygen", "--key", key).split("=", 1)[1]
+        run(cls.binary, "mirror", "prepare", "--from", cls.dist, "--to", cls.public,
+            "--version", VERSION, "--sha256", cls.pin, "--key", key)
+
+        cls.cert = cls.work / "server.pem"
+        tls_key = cls.work / "server.key"
+        config = cls.work / "openssl.cnf"
+        config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
+                          "[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\n")
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-config", config, "-out", cls.cert, "-keyout", tls_key)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        addr = f"127.0.0.1:{cls.port}"
+        cls.base = "https://" + addr
+        server = subprocess.Popen([cls.binary, "mirror", "serve", "--listen", addr,
+                                   "--root", cls.public, "--tls-cert", cls.cert,
+                                   "--tls-key", tls_key], env=GO_ENV, cwd=cls.work)
+        cls.addClassCleanup(server.wait, timeout=5)
+        cls.addClassCleanup(server.terminate)
+        for _ in range(100):
+            if server.poll() is not None:
+                raise RuntimeError("mirror serve exited early")
+            try:
+                if cls.request(SUMS) == (200, (cls.dist / SUMS).read_bytes()):
+                    return
+            except ConnectionRefusedError:
+                pass
+            time.sleep(0.05)
+        raise RuntimeError("mirror serve was not ready")
+
+    @classmethod
+    def request(cls, name, method="GET", **headers):
+        conn = http.client.HTTPSConnection("127.0.0.1", cls.port, timeout=3,
+                                           context=ssl.create_default_context(cafile=str(cls.cert)))
+        try:
+            conn.request(method, f"/{VERSION}/{name}", headers=headers)
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def test_read_only_mirror(self):
+        self.assertEqual(self.request(SUMS, "HEAD"), (200, b""))
+        self.assertEqual(self.request(SUMS, Range="bytes=1-6"), (206, (self.dist / SUMS).read_bytes()[1:7]))
+        self.assertEqual(self.request(SUMS, "PUT")[0], 405)
+        for name in ("", "../signing.key", "server.key", "notes.md"):
+            self.assertEqual(self.request(name)[0], 404)
+        self.assertEqual(self.request(SUMS + ".sig"), (200, (self.release / (SUMS + ".sig")).read_bytes()))
+
+    def test_prepare_is_atomic(self):
+        dest = self.work / "reject"
+        damaged = self.work / "damaged"
+        shutil.copytree(self.dist, damaged)
+        (damaged / "hopaxis-linux-armv7").write_bytes(b"incomplete")
+        for src, target, pin in ((self.dist, dest, "0" * 64), (damaged, dest, self.pin),
+                                 (self.dist, self.public, self.pin)):
+            run(self.binary, "mirror", "prepare", "--from", src, "--to", target,
+                "--version", VERSION, "--sha256", pin, ok=False)
+            self.assertEqual(list(dest.glob("*")), [])
+        self.assertEqual((self.release / "hopaxis-linux-armv7").read_bytes(), program("armv7"))
+
+    def client(self, machine):
+        # Reuse the temporary-root installer and stubs, replacing only the
+        # download stub with a TLS client restricted to this exact server.
+        case = sandbox.Downloads()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.stub("uname", 'case "$1" in -s) echo Linux;; -m) echo "$MACHINE";; esac')
+        case.stub("docker", """
+case "$1" in
+    info) echo "$MACHINE" ;;
+    load) [ "$2" = -i ] && cp "$3" "$ROOT/loaded" ;;
+    image) [ "$2" = inspect ] && echo "$3" >"$ROOT/tag" ;;
+    *) exit 1 ;;
+esac""")
+        case.stub("curl", r"""
+for url do :; done
+printf '%s\n' "$url" >> "$ROOT/requests"
+case "$url" in "$BASE/"*) ;; *) exit 90 ;; esac
+while [ "$#" -gt 1 ]; do
+    case "$1" in
+        -o) out=$2 ;;
+        --max-redirs) redirects=$2 ;;
+    esac
+    shift
+done
+[ "$redirects" = 0 ] || exit 91
+exec "$CURL" -q -fsS --globoff --proto '=https' --cacert "$CERT" --max-time 4 -o "$out" "$url"
+""")
+        env = dict(MACHINE=machine, BASE=self.base, CERT=str(self.cert), CURL=shutil.which("curl"),
+                   HOPAXIS_MIRROR_ONLY="1", HOPAXIS_MIRRORS=self.base, HOPAXIS_VERSION=VERSION,
+                   HOPAXIS_SUMS_SHA256=self.pin)
+        return case, env
+
+    def test_install_and_docker(self):
+        for arch, machine in MACHINES.items():
+            for offline in (False, True):
+                with self.subTest(arch=arch, offline=offline):
+                    case, env = self.client(machine)
+                    args = ["--offline", self.release] if offline else []
+                    binary = "hopaxis-linux-" + arch
+                    image = f"hopaxis-docker-linux-{arch}.tar.gz"
+                    services = ["hopaxis-controller.service", "hopaxis-node.service"]
+                    for script, options, files in (
+                        (case.local_install, ["both", "--drivers"], [binary, *services, sandbox.BUNDLE]),
+                        (sandbox.IMAGE, [], [image]),
+                    ):
+                        urls = case.run_script(script, *options, *args, **env)
+                        expected = [f"{self.base}/{VERSION}/{name}" for name in [SUMS, *files]]
+                        self.assertEqual(urls, [] if offline else expected)
+                    self.assertEqual(case.program.read_bytes(), program(arch))
+                    for name in services:
+                        self.assertEqual((case.root / "etc/systemd/system" / name).read_bytes(),
+                                         (self.dist / name).read_bytes())
+                    for name in DRIVERS:
+                        self.assertEqual((case.root / "usr/local/lib/hopaxis" / name).read_text(), f"{arch}/{name}")
+                    tag = "ghcr.io/loong1996/hopaxis:" + VERSION[1:]
+                    platform = "linux/" + ("arm/v7" if arch == "armv7" else arch)
+                    self.assertEqual(gzip.decompress(case.loaded.read_bytes()).decode(), f"{platform} {tag}")
+                    self.assertEqual((case.root / "tag").read_text().strip(), tag)
+
+    def test_reject_corruption_and_origin(self):
+        case, env = self.client("x86_64")
+        case.program.parent.mkdir(parents=True)
+        case.program.write_bytes(b"previous installation")
+        metadata = case.root / "etc/hopaxis"
+        metadata.mkdir(parents=True)
+        (metadata / ".installed-hopaxis").write_text(sandbox.digest(case.program.read_bytes()))
+        for script, asset in ((case.local_install, "hopaxis-linux-amd64"),
+                              (sandbox.IMAGE, "hopaxis-docker-linux-amd64.tar.gz")):
+            for bad in ({"HOPAXIS_MIRRORS": "https://github.com"}, {"HOPAXIS_SUMS_SHA256": ""}):
+                self.assertEqual(case.run_script(script, ok=False, **{**env, **bad}), [])
+            path = self.release / asset
+            try:
+                path.write_bytes(b"tampered")
+                options = ["--upgrade"] if script == case.local_install else []
+                for args in ([], ["--offline", self.release]):
+                    urls = case.run_script(script, *options, *args, ok=False, **env)
+                    self.assertEqual(urls, [] if args else [f"{self.base}/{VERSION}/{f}" for f in (SUMS, asset)])
+                    self.assertEqual(case.program.read_bytes(), b"previous installation")
+                    self.assertFalse(case.loaded.exists())
+            finally:
+                shutil.copyfile(self.dist / asset, path)
+
+    def test_node_updater(self):
+        # Add only a test file through a temporary Go overlay. The real fetch,
+        # signature, version, cache and staging code stays unchanged.
+        probe = self.work / "probe_test.go"
+        probe.write_text(NODE_TEST)
+        overlay = self.work / "overlay.json"
+        virtual = ROOT / "internal/updater/dist_acceptance_test.go"
+        overlay.write_text(json.dumps({"Replace": {str(virtual): str(probe)}}))
+        env = dict(GO_ENV, HOPAXIS_MIRRORS=self.base, HOPAXIS_MIRROR_ONLY="1",
+                   HOPAXIS_RELEASE_KEY=self.pub, HOPAXIS_SUMS_SHA256=self.pin,
+                   DIST_CERT=str(self.cert), DIST_ROOT=str(self.public), DIST_VERSION=VERSION)
+        output = run("go", "test", "-p", "2", "-mod=readonly", "-count=1", "-v", "-overlay", overlay,
+                     "-run", "^TestDistributionAcceptance$", "./internal/updater", env=env)
+        for arch in MACHINES:
+            self.assertIn(f"--- PASS: TestDistributionAcceptance/{arch} ", output)
+
+
+NODE_TEST = r'''package updater
+
+import (
+    "context"
+    "crypto/sha256"
+    "crypto/tls"
+    "crypto/x509"
+    "fmt"
+    "net"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
+    "sync/atomic"
+    "testing"
+)
+
+func TestDistributionAcceptance(t *testing.T) {
+    base := os.Getenv("HOPAXIS_MIRRORS")
+    addr := strings.TrimPrefix(base, "https://")
+    cert, err := os.ReadFile(os.Getenv("DIST_CERT"))
+    roots := x509.NewCertPool()
+    if err != nil || !roots.AppendCertsFromPEM(cert) || !strings.HasPrefix(addr, "127.0.0.1:") {
+        t.Fatal("expected loopback mirror and certificate")
+    }
+    previous := http.DefaultTransport
+    defer func() { http.DefaultTransport = previous }()
+    var calls atomic.Int32
+    http.DefaultTransport = &http.Transport{
+        TLSClientConfig: &tls.Config{RootCAs: roots},
+        DialContext: func(ctx context.Context, network, host string) (net.Conn, error) {
+            calls.Add(1)
+            if host != addr {
+                t.Errorf("unexpected connection to %s", host)
+                return nil, net.ErrClosed
+            }
+            return (&net.Dialer{}).DialContext(ctx, network, host)
+        },
+    }
+    version, local := os.Getenv("DIST_VERSION"), os.Getenv("DIST_ROOT")
+    for _, arch := range []string{"amd64", "arm64", "armv7"} {
+        t.Run(arch, func(t *testing.T) {
+            dir := t.TempDir()
+            asset := "hopaxis-linux-" + arch
+            staged := filepath.Join(dir, "hopaxis-"+version)
+            cache := filepath.Join(dir, "update-cache", version, asset)
+            want, err := os.ReadFile(filepath.Join(local, version, asset))
+            if err != nil { t.Fatal(err) }
+            test := func(source string, success, network bool) {
+                t.Helper()
+                before := calls.Load()
+                err := fetch(t.Context(), dir, source, version, asset, "direct")
+                if (err == nil) != success || (calls.Load() != before) != network {
+                    t.Fatalf("source %q success=%t network=%t: %v", source, success, network, err)
+                }
+                checkFile(t, staged, string(want))
+            }
+            test("", true, true)
+            checkFile(t, cache, string(want))
+            test("", true, false)
+            put(t, cache, "broken cache")
+            test("", true, true)
+            checkFile(t, cache, string(want))
+            test(local, true, false)
+            test(t.TempDir(), false, false)
+            bad := t.TempDir()
+            pkg := filepath.Join(bad, version)
+            if err := os.Mkdir(pkg, 0700); err != nil { t.Fatal(err) }
+            put(t, filepath.Join(pkg, "SHA256SUMS"), fmt.Sprintf("%x  %s\n", sha256.Sum256(want), asset))
+            stale := "#!/bin/sh\necho v2.99.99\n"
+            put(t, filepath.Join(pkg, asset), stale)
+            test(bad, false, false) // Bytes differ from the expected digest.
+            put(t, filepath.Join(pkg, "SHA256SUMS"), fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(stale)), asset))
+            test(bad, false, false) // Digest is correct but the version differs.
+            t.Setenv("HOPAXIS_MIRRORS", "https://github.com")
+            test("", false, false)
+            t.Setenv("HOPAXIS_MIRRORS", base)
+            t.Setenv("HOPAXIS_RELEASE_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+            test("", false, true)
+            test(local, true, false)
+        })
+    }
+}
+'''
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

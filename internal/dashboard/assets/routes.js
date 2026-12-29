@@ -1,9 +1,14 @@
+import { routeTable } from './route-columns.js'
+import { bindPages, pageControls, positionPage, servicePage } from './route-pages.js'
+import { indexServices, matchServices, groupRows, isSubscription, managedBy } from './service-index.js'
+import { canOpen } from './navigation.js'
+import { limitStatus } from './limits.js'
 import {
-  html, $, $$, title, symbol, icon, button, empty, status, tool, details, size, notice,
+  html, $, $$, title, symbol, icon, button, tabs, status, tool, details, size, notice,
 } from './ui.js'
 import {
-  ui, catalog, find, node, driverName, protocolName, routeStatus, currentRoutes,
-  limitText, serviceUsage, monthlyEntry, name,
+  ui, catalog, node, driverName, protocolName, find, activeJob,
+  limitText, serviceUsage, name, exitReport, strategyNames, pathNodes,
 } from './state.js'
 
 // Draw curves between measured DOM nodes, so links follow font changes,
@@ -12,6 +17,7 @@ const observer = new ResizeObserver(entries => {
   for (const entry of entries) drawLinks(entry.target)
 })
 export function watchMaps() {
+  positionPage()
   observer.disconnect()
   for (const el of $$('.topology')) {
     observer.observe(el)
@@ -32,24 +38,29 @@ function drawLinks(map) {
       <path d="M${x2-5} ${y2-3}l5 3-5 3"/>`
   }).join('')
 }
-function station({ address, role, label, kind, id, refs }) {
+function station({ address, role, label, kind, id, refs, reverse }) {
   if (role === 'pass') return html`<span class="station pass">直达</span>`
   const colon = address.lastIndexOf(':')
+  const subtitle = reverse ? html`<small data-i18n>主动回连</small>` :
+    html`<small><span>${address.slice(0,colon)}</span>${address.slice(colon)}</small>`
   const glyph = role === 'entry' ? 'node' : role === 'target' ? 'target' : 'mapping'
   const action = kind ? 'inspect-' + kind : 'show-address'
-  return html`<button type="button" class="station ${role}" data-do="${action}" data-id="${kind ? id : address}" title="${label}  ${address}">
+  return html`<button type="button" class="station ${role}" data-do="${action}" data-id="${kind ? id : address}" title="${label}  ${reverse ? '出口主动回连' : address}">
     ${symbol(glyph)}
-    <span class="station-text"><strong>${label}</strong><small><span>${address.slice(0,colon)}</span>${address.slice(colon)}</small></span>
+    <span class="station-text"><strong>${label}</strong>${subtitle}</span>
     ${refs > 1 && role === 'transit' && html`<span class="shared">共享</span>`}
   </button>`
 }
 
 function topology(routes, service, template) {
-  const depth = Math.max(...routes.map(r => r.via?.length || 0))
+  const reverse = template.policy?.strategy==='reverse'
+  const depth = Math.max(...routes.map(r => Math.max(r.exits?.length?1:0,r.via?.length||0)))
   const lanes = Array.from({length:depth+2}, () => new Map())
   const rows = []
   const paths = new Map(template.paths.map(p => [p.entry,p]))
-  for (const r of routes) {
+  // For a policy the planner keeps only the first branch in via. Side-by-side
+  // alternatives must share a lane even when their addresses differ by entry.
+  function addPath(r,branch) {
     const path = paths.get(r.entry)
     const row = []
     const put = (level, key, info) => {
@@ -59,22 +70,45 @@ function topology(routes, service, template) {
       row.push(item)
     }
     put(0,r.entry,{address:r.endpoint,label:name('nodes',r.entry),role:'entry',kind:'nodes',id:r.entry})
-    for (const [i,address] of (r.via || []).entries()) {
-      const managed = path?.hops?.[i]
-      const id = managed || path?.mapping
-      const kind = managed ? 'nodes' : 'mappings'
-      put(i+1,JSON.stringify([kind,id,address]),{
-        address,label:id ? name(kind,id) : '中转',role:'transit',kind,id,
+    if (branch) {
+      const prefix=reverse?[]:(r.via||[]).slice(0,-1)
+      prefix.forEach((address,i)=>{
+        const id=path?.hops?.[i]
+        put(i+1,JSON.stringify([id,address]),{role:'transit',kind:'nodes',id,label:name('nodes',id),address})
       })
+      for(let i=row.length;i<depth;i++)put(i,'direct',{role:'pass'})
+      const id=branch.node_id
+      put(depth,JSON.stringify([id,branch.endpoint]),{
+        role:'transit', kind:'nodes', id, label:name('nodes',id), address:branch.endpoint, reverse,
+      })
+    } else {
+      for (const [i,address] of (r.via || []).entries()) {
+        const managed = path?.hops?.[i]
+        const id = managed || path?.mapping
+        const kind = managed ? 'nodes' : 'mappings'
+        put(i+1,JSON.stringify([kind,id,address]),{
+          address,label:id ? name(kind,id) : '中转',role:'transit',kind,id,
+        })
+      }
     }
     for (let i = row.length; i <= depth; i++) {
       put(i,'direct',{role:'pass'})
     }
-    put(depth+1,'target',{address:service.target,label:service.name,role:'target'})
-    rows.push(row)
+    const destinations=service.targets?.addresses||[service.target]
+    const targets=lanes[depth+1]
+    destinations.forEach((address,i)=>{
+      const label=service.targets?(service.targets.strategy==='failover'?(i?'备用 '+i:'主落地'):'落地 '+(i+1)):service.name
+      if(!targets.has(address))targets.set(address,{address,label,role:'target'})
+      rows.push([...row,targets.get(address)])
+    })
   }
+  for (const route of routes) {
+    if (route.exits?.length) route.exits.forEach(branch=>addPath(route,branch))
+    else addPath(route)
+  }
+  const tier = reverse ? '反向出口' : template.policy ? '候选出口' : '固定中转'
   const labels = lanes.map((lane,i) =>
-    !i ? '入口' : i === depth+1 ? '落地' : depth === 1 ? '固定中转' : '中转 ' + i)
+    !i ? '入口' : i === depth+1 ? '落地' : (depth === 1 || (template.policy && i===depth)) ? tier : '中转 ' + i)
   const stations = lanes.flatMap(lane => [...lane.values()])
   stations.forEach((item,index) => { item.index = index })
   const seen = new Set(), links = []
@@ -86,7 +120,7 @@ function topology(routes, service, template) {
       links.push(pair)
     })
   }
-  return html`<div class="map-scroll" tabindex="0" aria-label="固定路径拓扑">
+  return html`<div class="map-scroll" tabindex="0" aria-label="${template.policy ? '业务路径拓扑' : '固定路径拓扑'}">
     <div class="topology" data-links="${JSON.stringify(links)}">
       <svg aria-hidden="true" class="traces"></svg>
       ${lanes.map((items,i)=>html`<div class="lane"><span>${labels[i]}</span>
@@ -99,50 +133,82 @@ function topology(routes, service, template) {
 export function pathChain(items) {
   return html`<div class="chain">${items.map((item,i)=>html`${i>0 && icon('forward')}<span>${item}</span>`)}</div>`
 }
-export function routeList(routes, getName) {
+function branchChains(r, nodeName, pool) {
+  if(pool?.addresses?.length)return pool.addresses.map(a=>pathChain([r.endpoint,...r.via||[],a]))
+  if (!r.exits?.length) return pathChain([r.endpoint, ...r.via || [], r.target])
+  // Only reverse routes have exactly one ExitBranch. Its endpoint belongs
+  // to the entry's carrier, never to a listener on the outbound-only exit.
+  if (r.exits.length===1) {
+    const exit=r.exits[0]
+    const label=nodeName(exit.node_id)
+    return html`${pathChain([r.endpoint,label,r.target])}
+      <div class="chain"><span data-i18n>出口主动回连</span><span>${label}</span>${icon('forward')}
+        <span data-i18n>入口承载</span><span>${exit.endpoint}</span></div>`
+  }
+  return r.exits.map(b=>pathChain([r.endpoint,...(r.via||[]).slice(0,-1),nodeName(b.node_id)+' · '+b.endpoint,r.target]))
+}
+export function routeList(routes, getName, nodeName=id=>name('nodes',id), pool=r=>find('services',r.service_id)?.targets) {
   return html`<div class="routes-list">${routes.map(r =>
     html`<div class="route-line"><div><strong>${getName(r)}</strong>
-      ${pathChain([r.endpoint, ...r.via || [], r.target])}</div>
+      ${branchChains(r,nodeName,pool(r))}</div>
       ${tool('copy-address','复制入口地址','copy',r.endpoint)}
     </div>`)}</div>`
 }
 
-function serviceDetails(service) {
-  const template = find('templates',service.template_id)
-  const routes = currentRoutes(service.id)
+function managementAction(service,compact=false){
+  const section=managedBy(service)
+  if (!canOpen(section)) return ''
+  const text=({commerce:'订阅管理',selfservice:'自助转发',metered:'按流量计费'})[section]
+  const action=section==='commerce'?'biz-subscriptions':'page'
+  return compact?tool(action,text,'key',section):button(action,text,'key','small',section)
+}
+function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
   const id = service.id
   const meter = template?.meter
-  const usage = monthlyEntry(id)
-  const warning = service.warn_bytes && usage.total >= service.warn_bytes
-  const alerts = [...new Set(template?.paths.flatMap(p=>[p.entry,...p.hops||[]]))]
-    .filter(id => !node(id).online || node(id).error)
+  const warning = service.warn_bytes && stats?.total >= service.warn_bytes
+  const alerts = [...new Set([...pathNodes(template),...(template?.policy?.exits||[])])]
+    .filter(id => !node(id).enrolled || !node(id).online || node(id).error)
   return html`<section class="service">
     <div class="service-head">
-      <div class="service-heading"><h2>${service.name}</h2>${routeStatus(service)}</div>
+      <div class="service-heading"><h2 tabindex="-1">${service.name || service.target}</h2>${status(text,tone)}</div>
       <div class="service-actions">
-        ${button('edit-services','编辑','edit','small',id)}
-        ${tool('duplicate','复制为新线路','copy',id)}
-        ${tool('toggle',service.disabled ? '启用线路' : '停用线路',service.disabled ? 'play' : 'pause',id)}
-        ${tool('delete-services','删除线路','trash',id,'red')}
+        ${isSubscription(service) ? managementAction(service) : html`
+          ${button('edit-services','编辑','edit','small',id)}
+          ${tool('duplicate','复制为新线路','copy',id)}
+          ${tool('toggle',service.disabled ? '启用线路' : '停用线路',service.disabled ? 'play' : 'pause',id)}
+          ${tool('delete-services','删除线路','trash',id,'red')}`}
       </div>
     </div>
     <div class="subhead">
       ${button('inspect-templates',template?.name || '模板','stack','plain small',service.template_id)}
       <span>${driverName(template?.driver)}</span><span>${protocolName(template?.protocol)}</span>
     </div>
+    ${managedBy(service)==='commerce' && notice('此线路由套餐订阅管理。请在「订阅与订单」中查看账户或停用订阅。')}
     ${!service.disabled && alerts.length > 0 && notice('请检查节点 ' + alerts.map(id=>name('nodes',id)).join('、') + ' 的管理连接和执行状态。','warn')}
     ${routes.length && template ? topology(routes,service,template) : notice(service.disabled ? '此线路已停用。重新启用时会重新检查端口。' : '尚未分配路径。')}
+    ${template?.policy && details([
+      ['出口策略',html`<span data-i18n>${strategyNames[template.policy.strategy]}</span>`],
+      ...routes.filter(r=>r.exits?.length).map(r=>{
+        const state=exitReport(service,node(r.entry),r)
+        const last = !node(r.entry).online?'入口离线':!state?'等待上报':template.policy.strategy==='reverse'?(state.connected?'回连已就绪':'等待回连'):
+          state.branch>=0&&r.exits[state.branch]?('上次连接 '+name('nodes',r.exits[state.branch].node_id)+' · '+state.latency_ms+' ms'):'暂无连接样本'
+        return [name('nodes',r.entry)+' 出口',last]
+      })
+    ])}
+    ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')]])}
+    ${limitStatus('services',service)}
     <div class="service-summary">
       <div><small>入口监听端口</small><strong>${routes[0]?.port || service.port || '自动分配'}</strong></div>
       <div><small>入口数量</small><strong>${template?.paths?.length || 0}</strong></div>
-      <div><small>本月入口用量</small><strong>${meter ? serviceUsage(service) : '未采集'}</strong></div>
+      <div><small>上传 / 下载限速</small><strong class="rate-limit">${service.up_mbps || service.down_mbps ? html`${service.up_mbps||'不限'} / ${service.down_mbps||'不限'} <em>Mbit/s</em>` : '不限速'}</strong></div>
+      <div><small>本月入口用量</small>${!canOpen('traffic') ? html`<strong>—</strong>` : meter ? html`<button type="button" class="usage-link" data-do="service-usage" data-id="${id}" title="查看此线路流量"><strong>${stats ? serviceUsage(service,stats) : service.disabled?'暂无用量':'待上报'}</strong>${icon('next')}</button>` : html`<strong>未采集</strong>`}</div>
     </div>
     ${warning ? notice('本月入口用量已达到 ' + size(service.warn_bytes) + ' 的预警值。','warn') : ''}
     ${routes.length > 0 && html`<h3>连接地址</h3>${routeList(routes,r=>name('nodes',r.entry))}`}
     <details class="fold">
       <summary>访问权限与更多参数</summary>
       ${details([
-        ['线路 ID',id],['归属',service.owner || '未指定'],['落地地址',service.target],
+        ['线路 ID',id],['分组',service.groups?.join('、')||'未分组'],['归属',service.owner || '未指定'],['落地地址',service.target],
         ['允许来源',template?.allow?.join('、')],['各入口限速',limitText(service)],
         ['月用量预警',service.warn_bytes ? size(service.warn_bytes) : '关闭'],
       ])}
@@ -151,7 +217,7 @@ function serviceDetails(service) {
 }
 
 function welcome(hasNodes) {
-  return html`<section class="glass welcome">
+  return html`<section class="surface welcome">
     <div class="welcome-map" aria-hidden="true">
       <svg viewBox="0 0 440 170" preserveAspectRatio="none">
         <path d="M42 31C146 31 129 85 220 85H398M42 139C146 139 129 85 220 85"/>
@@ -166,45 +232,81 @@ function welcome(hasNodes) {
     ${hasNodes && button('new-templates','先建立线路模板','stack','plain')}
   </section>`
 }
-export function filterServices() {
-  const query = ui.search.trim().toLowerCase()
-  let found = false
-  for (const row of $$('.service-item')) {
-    row.hidden = !row.dataset.tags.toLowerCase().includes(query)
-    if (!row.hidden) found = true
-  }
-  const nothing = $('#no-matches')
-  if (nothing) nothing.hidden = found
+const filters = {all:'全部',enabled:'已启用',attention:'需关注',disabled:'已停用'}
+function serviceIndex(groups,selected) {
+  return html`<div class="service-list">${groups.map(items=>html`
+    <section class="list-section">
+      <h3>${icon('layers')}<span>${items[0].template?.name || '未命名模板'}</span><small>${items.length}</small></h3>
+      ${items.map(({item,text,tone,port})=>html`<button type="button" class="service-item" data-do="select-service" data-id="${item.id}" aria-current="${String(selected.id===item.id)}">
+        <span><strong>${item.name || item.target}</strong>${status(text,tone)}</span>
+        <small><b>${port || '自动'}</b>${icon('forward')}<span>${item.target}</span></small>
+      </button>`)}
+    </section>`)}
+    </div>`
 }
-
+function listView(sorted) {
+  return routeTable(sorted,{
+    name:({item,text,tone})=>html`<button type="button" class="open-line" data-do="select-service" data-id="${item.id}">${item.name || item.target}</button>${status(text,tone)}`,
+    template:({template})=>html`${template?.name || '—'}<small>${template?.paths?.length||0} 个入口 · ${driverName(template?.driver)}</small>`,
+    port:({port,template})=>html`${port || '自动'}<small>${protocolName(template?.protocol)}</small>`,
+    target:({item})=>item.targets?html`${item.target}<small>共 ${item.targets.addresses.length} 个落地</small>`:item.target,
+    rate:({item})=>item.up_mbps || item.down_mbps ? html`${item.up_mbps || '不限'} / ${item.down_mbps || '不限'}<small>Mbit/s</small>` : '不限速',
+    usage:({item,template,usage,missing})=>!canOpen('traffic') ? '—' : !template?.meter ? '未采集' : usage===undefined ? (item.disabled?'暂无用量':'待上报') : (missing?'≥ ':'') + size(usage),
+    groups:({item})=>item.groups?.join('、') || '—',
+    owner:({item})=>item.owner || '—',
+    quota:({item})=>item.limits?.quota_bytes ? size(item.limits.quota_bytes) : '不限',
+    actions:({item})=>html`<div class="actions">${tool('select-service','查看路径','diagram',item.id)}
+      ${isSubscription(item) ? managementAction(item,true) : tool('edit-services','编辑线路','edit',item.id)}</div>`,
+  })
+}
+function routeResults(all) {
+  const {rows, groups} = matchServices(all)
+  const {visible,selected,start} = servicePage(rows,!!groups)
+  if (!rows.length) return html`<div class="empty no-matches">${symbol('search')}<h2>没有匹配的线路</h2>
+    <p>尝试其他名称、端口、节点或目标地址。</p>${button('clear-search','清除筛选','refresh')}</div>`
+  const controls = pageControls(start,rows.length,all.length)
+  if (!groups) return html`${controls}${listView(visible)}`
+  return html`${controls}<div class="workspace ${ui.mobileDetail ? 'show-detail' : ''}">
+    <aside class="service-index" aria-label="按模板分组的线路">${serviceIndex(groupRows(visible),selected.item)}</aside>
+    <div class="inspector">
+      ${button('back-to-list','全部线路','back','plain mobile-only')}
+      ${serviceDetails(selected)}
+    </div>
+  </div>`
+}
+export function filterServices() {
+  const results = $('#route-results')
+  if (!results) return
+  ui.mobileDetail=false
+  results.innerHTML = routeResults(indexServices())
+  watchMaps()
+}
+bindPages(filterServices)
 export function routesPage() {
   const { services, nodes } = catalog()
-  if (!services.length) return html`${title('转发线路')}${welcome(nodes.length > 0)}`
-  const selected = find('services',ui.current) || services[0]
-  const byService = new Map(ui.state.plan.routes.map(r=>[r.service_id,r.port]))
-  const count = services.filter(s=>!s.disabled).length
+  if (!services.length) {
+    ui.routePager=null
+    if (!activeJob()) {ui.current='';ui.mobileDetail=false}
+    return html`${title('转发线路',null,button('batch','批量管理','layers'))}${welcome(nodes.length>0)}`
+  }
+  const all = indexServices()
+  const attention = all.filter(r=>r.category==='attention').length
+  const subtitle = '共 '+services.length+' 条线路'+ (attention?'，'+attention+' 条需关注':'')
   return html`
-    ${title('转发线路', '已启用 ' + count + ' 条，共 ' + services.length + ' 条线路',
-      button('new-services','新建线路','add','primary'))}
-    <section class="glass workspace ${ui.mobileDetail ? 'show-detail' : ''}">
-      <aside class="service-index">
-        <label class="search">
-          ${icon('search')}<input type="search" id="search" autocomplete="off" aria-label="查找线路" placeholder="名称、端口或落地" value="${ui.search}">
-        </label>
-        <div class="service-list">
-          ${services.map(item => {
-            const port = byService.get(item.id) || item.port || '自动'
-            return html`<button type="button" class="service-item" data-do="select-service" data-id="${item.id}" data-tags="${[item.name,item.target,port,item.owner].join(' ')}" aria-current="${String(selected.id === item.id)}">
-              <span><strong>${item.name}</strong>${routeStatus(item)}</span>
-              <small>${port}${icon('forward')}<span>${item.target}</span></small>
-            </button>`
-          })}
-          <p id="no-matches" class="muted" hidden>没有匹配的线路。</p>
-        </div>
-      </aside>
-      <div class="inspector">
-        ${button('back-to-list','全部线路','back','plain mobile-only')}
-        ${serviceDetails(selected)}
+    ${title('转发线路',subtitle,html`<div class="page-actions">
+      <div class="tabs view-switch" role="group" aria-label="显示方式">
+        ${[['map','拓扑','diagram'],['list','列表','rows']].map(([id,caption,glyph])=>html`<button type="button" data-do="route-view" data-id="${id}" aria-pressed="${ui.routeView===id}">${icon(glyph)}<span>${caption}</span></button>`)}
       </div>
+      ${button('batch','批量管理','layers')}
+      ${button('new-services','新建线路','add','primary')}
+    </div>`)}
+    <section class="surface route-area">
+      <div class="route-toolbar">
+        <label class="search">
+          ${icon('search')}<input type="search" id="search" autocomplete="off" aria-label="查找线路" placeholder="搜索线路、节点、端口或落地" value="${ui.search}">
+        </label>
+        ${tabs('route-filter',filters,ui.routeFilter,'线路状态')}
+      </div>
+      <div id="route-results">${routeResults(all)}</div>
     </section>`
 }

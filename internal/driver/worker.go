@@ -14,6 +14,9 @@ import (
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
+	sources  sourceMeter
+	dispatch dispatchMask
+	reverse  reverseHub
 	tcp, udp chan struct{}
 	queued   atomic.Int64
 }
@@ -23,6 +26,9 @@ func newSlots() *slots {
 }
 
 type worker struct {
+	private    net.Listener
+	exits      *exitSet
+	cursor     targetCursor
 	cfg        *config
 	policy     atomic.Pointer[config]
 	flow       flow
@@ -41,14 +47,34 @@ type worker struct {
 func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 	w := &worker{cfg: c, flow: f, slots: s}
 	w.policy.Store(c)
+	w.exits = newExitSet(c)
+	if w.exits != nil {
+		w.exits.dispatch = &s.dispatch
+	}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
+	if c.wire != nil && c.exit() {
+		conn, e := c.wire.ListenTCP(c.address.Port())
+		if e != nil {
+			w.close()
+			return nil, e
+		}
+		w.private = conn
+		return w, nil
+	}
+	if c.Strategy == "reverse-exit" {
+		return w, nil
+	}
 	family := "4"
 	if c.address.Addr().Is6() {
 		family = "6"
 	}
 	var err error
 	if c.tcp() {
-		w.tcp, err = net.ListenTCP("tcp"+family, net.TCPAddrFromAddrPort(c.address))
+		if c.Transport != nil && c.Transport.FastOpen {
+			w.tcp, err = fastListen(ctx, "tcp"+family, c.address.String())
+		} else {
+			w.tcp, err = net.ListenTCP("tcp"+family, net.TCPAddrFromAddrPort(c.address))
+		}
 		if err != nil {
 			w.close()
 			return nil, err
@@ -63,7 +89,7 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 		w.sessions = map[netip.AddrPort]*udpSession{}
 	}
 	if c.binary != "" {
-		w.child, err = launch(ctx, c)
+		w.child, err = launch(ctx, c, s)
 		if err != nil {
 			w.close()
 			return nil, err
@@ -73,8 +99,16 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 }
 
 func (w *worker) serve() {
+	if w.private != nil {
+		w.wg.Go(w.acceptPrivate)
+		return
+	}
+	if w.cfg.Strategy == "reverse-exit" {
+		w.wg.Go(w.reconnect)
+		return
+	}
 	// For NAT the sockets serve only to reserve the DNAT address.
-	if w.cfg.Driver == "nftables" {
+	if w.cfg.Driver == "nftables" || w.cfg.Driver == "iptables" {
 		return
 	}
 	if w.child != nil {
@@ -93,6 +127,10 @@ func (w *worker) serve() {
 
 func (w *worker) close() {
 	w.cancel()
+	w.cfg.closeRelaySessions()
+	if w.private != nil {
+		w.private.Close()
+	}
 	if w.tcp != nil {
 		_ = w.tcp.Close()
 	}
@@ -137,28 +175,13 @@ func (w *worker) accept() {
 			w.serveError(err)
 			return
 		}
-		if w.ctx.Err() != nil || !w.policy.Load().accepts(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()) {
+		if w.ctx.Err() != nil || !w.policy.Load().trustedPeer(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()) {
 			conn.Close()
 			continue
 		}
 		select {
 		case w.slots.tcp <- struct{}{}:
-			w.wg.Go(func() {
-				defer func() { <-w.slots.tcp }()
-				defer conn.Close()
-				stop := context.AfterFunc(w.ctx, func() { conn.Close() })
-				defer stop()
-				if w.cfg.exit() {
-					w.serveRelay(conn)
-					return
-				}
-				remote, err := w.dial("tcp", w.cfg.Target)
-				if err != nil {
-					return
-				}
-				defer remote.Close()
-				pipeTCP(w.ctx, conn, remote, w.flow)
-			})
+			w.wg.Go(func() { w.forwardClient(conn) })
 		default:
 			conn.Close()
 		}
@@ -170,6 +193,16 @@ const dialTimeout = 10 * time.Second
 func (w *worker) dial(network, target string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(w.ctx, dialTimeout)
 	defer cancel()
+	return w.dialContext(ctx, network, target)
+}
+
+func (w *worker) dialContext(ctx context.Context, network, target string) (net.Conn, error) {
+	// Native private targets and the next hop of a fixed private relay
+	// can only be reached via the local userspace stack. A GOST entry
+	// selects an authenticated relay below, including on retries.
+	if w.cfg.wire != nil && (w.cfg.Tunnel == nil || w.cfg.RelayHop) {
+		return w.cfg.wire.DialContext(ctx, network, target)
+	}
 	dialer := net.Dialer{Timeout: dialTimeout}
 	if w.child != nil {
 		if !w.child.alive() {
@@ -190,8 +223,14 @@ func (w *worker) dial(network, target string) (net.Conn, error) {
 			return nil
 		}
 	}
-	if w.cfg.Tunnel != nil && !w.cfg.exit() {
-		return w.dialRelay(ctx, &dialer, network, target)
+	if w.exits != nil {
+		return w.exits.dial(ctx, &dialer, network, target)
+	}
+	if w.cfg.Strategy == "reverse" {
+		return w.dialReverse(ctx, network, target)
+	}
+	if w.cfg.Tunnel != nil && !w.cfg.exit() && w.cfg.Strategy != "reverse-exit" {
+		return w.cfg.dialRelay(ctx, &dialer, network, target)
 	}
 	return dialer.DialContext(ctx, network, target)
 }

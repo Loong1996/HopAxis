@@ -10,13 +10,13 @@
 | --- | --- |
 | `read` | 整个控制器的目录、节点状态、线路、目标、用量、变更历史、作业及订阅入口。用于可信的订阅服务 |
 | `write` | 包括读取，还可替换完整目录、回退版本、取消作业。移除持有身份或登记凭据的节点需要管理员操作。适用于可信运维系统 |
-| 管理员会话 | 另可签发及撤销节点身份与 API 密钥、下载备份、查询审计。上述密钥均无这些权限 |
+| 超级管理员会话 | 另可管理节点身份、子管理员与 API 密钥、下载备份、查询审计、查看主机资源和执行运维操作。上述密钥均无这些权限 |
 
 **两个密钥范围都覆盖整个控制器。** `owner` 用于区分线路归属与复用边界，无法限制密钥只能操作某个租户或某条线路。给 Xboard 用的只读密钥也应保留在可信后台，只向客户端发布选定的入口。不要将管理 API 透传给浏览器。
 
-## 接口
+## Bearer 密钥接口
 
-下表均省略 `/api/v2`。成功返回 HTTP 200 和 JSON 对象，失败返回非 200 和 `{"error":"说明"}`。空列表有时编码为 `null`。字段定义见 [目录模型](../internal/spec/catalog.go) 和 [状态模型](../internal/spec/state.go)。
+下表均省略 `/api/v2`。成功返回 HTTP 200 和 JSON 对象，失败返回非 200 和 `{"error":"说明"}`。请求体上限为 8 MiB，单份目录最多 12,000 条线路。空列表有时编码为 `null`，部分可选字段为空时会省略。完整的字段、取值与最低权限见 [OpenAPI 3.1 契约](../sdk/openapi.yaml)。
 
 | 方法和路径 | 请求与响应 |
 | --- | --- |
@@ -28,14 +28,90 @@
 | POST `/jobs/{id}/cancel` | 发送 `{}` 请求取消待执行或执行中的变更。继续查作业，确认回退结果 |
 | POST `/history/{revision}/preview` | 发送 `{}`，以历史目录生成新预览，仍需确认应用 |
 
+使用任一密钥读取 `/state` 时，`keys` 为 `null`，`controller` 和 `fingerprint` 为 `""`，不返回 `staff`、`disabled_pages`、`hidden_pages`、`external_database` 和 `nodes[].resources`。未报告的资源或限额读数不能按零处理。[子管理员权限](staff.md)、用户登录与双因素认证、插件管理、[调度流量额度](dispatch-quota.md)、节点采样与维护命令均在此契约之外。节点上报的流量批次走单独的认证通道，SDK 读取汇总后的 `usage`。
+
+SDK 的 `state()` 还会从 `drivers` 过滤控制器可能混入的插件与内核写入能力标识。预览、历史回退预览和已提交计划里的隧道只含 `relay_id`、`protocol` 和可选的 `endpoint`、`targets`、`carrier`。这一限制适用于监听的 `tunnel`、`alternatives[]`、`relay_chain[]`，以及备用路径 `relay_paths[]` 的 `relay_chain[]` 和 `exits[]`。`fxp` 只含 `link_id`、业务 `protocol` 和入口侧的 `endpoint`。接口不返回 FXP 密钥、隧道凭据或节点会话的 `blocked_relays`。WireGuard 只传节点本地的配置名。
+
 ## 写入规则
 
-1. 先读 `/state`，保留 `catalog` 的四组资源 `nodes`、`mappings`、`templates` 和 `services`。**提交的是完整目录，遗漏一组可能会删除其中的资源。** 修改前保存本次版本号。首次接入先单独保存节点，再由管理员完成登记。
+1. 先读 `/state`，保存 `revision` 并复制完整的 `catalog`。**必须完整提交 `nodes`、`mappings`、`templates` 和 `services`。** 为兼容旧客户端，本版控制器会保留省略或为 `null` 的 `entry_groups`、`exit_groups` 和 `destinations`，只有显式提交 `[]` 才会清空对应集合。此保护仅限这三个顶层集合，单个对象内省略的属性不会自动合并。若控制器较旧，请原样保留所有已有集合，避免误删。首次接入先单独保存节点，再由管理员完成登记。
 2. 修改副本后预览，逐项核对允许来源、路径、端口、限速与停用影响。预览不占用端口，保留 5 分钟并绑定发起身份，控制器重启后要重新预览。跨版本冲突会返回 409。
 3. 保存预览 ID 后，用原密钥确认。等待作业从 `pending` 进入 `succeeded`，或经过 `rolling_back` 到达 `failed`。只在成功后发布订阅。控制器按节点确认配置生效，应用层连通性需要独立检查。入口列表来自已提交版本，不代表实时在线。
 4. 响应丢失时先查原 ID。必要时使用原密钥与原 ID 重试，已创建的作业不会再次下发。不能确认状态时保留待核对记录，避免另开一份重复变更。过期或版本冲突时重新读取、合并、预览和确认。权限不足返回 403，凭据无效返回 401，目录规则校验失败返回 422。
 
 按客户端视角，`up_mbps` 是上传、`down_mbps` 是下载，单位 Mbit/s，0 为不限速。节点级限制覆盖该机转发，线路限制按入口执行。月度 `warn_bytes` 为入口流量预警。统计业务量只合计 `role=entry` 的 `rx` 和 `tx`。网卡和中转量独立显示。有缺口或节点未补报时按已知下限处理。
+
+## 批量调整线路
+
+多条线路共用一次目录预览、一次确认和一个作业，无需单独的批量接口。以下 Python 示例沿用已初始化的写密钥客户端 `client`，为两条已有线路追加分组并改用同一落地。它只生成预览。
+
+```python
+from copy import deepcopy
+
+state = client.state()
+catalog = deepcopy(state["catalog"])
+selected = {"hk-01", "hk-02"}
+land = "hk-origin"
+if not any(d["id"] == land for d in catalog.get("destinations") or []):
+    raise ValueError("请先登记落地资源")
+services = [s for s in catalog["services"] or [] if s["id"] in selected]
+if len(services) != len(selected):
+    raise ValueError("线路清单已变动，请重新核对")
+for service in services:
+    if service.get("targets"):
+        raise ValueError(f"{service['id']} 使用目标组，请先核对是否要改为固定落地")
+    service["destination_id"] = land
+    service["groups"] = list(dict.fromkeys([*service.get("groups", []), "香港"]))
+preview = client.preview(state["revision"], catalog)
+print(preview["id"], preview["plan"]["changes"])
+```
+
+- 每条线路最多 16 个不重复的分组，每个名称 1 至 32 字。分组用于整理和筛选。修改已启用线路的 `restart_token` 需要入口 Node 上报 `restart-v1`，会重建入口监听，重试同一批操作时要保留原标识。停用用 `disabled`。详见[批量管理](batch.md)。
+- `destination_id` 引用 `destinations[].id`，控制器在预览时按落地资源重填 `target`。改回固定目标时需移除引用并填写 `target`。商家映射的固定落地必须另行核对。节点、映射和落地可填写 `location.latitude` 和 `location.longitude`。
+- `nodes[].reachable_from` 是从直接上游节点 ID 到访问地址的映射，值不带端口。它只影响下一跳拨号。订阅仍以 `/services/{id}/endpoints` 为准。
+
+## 入口组、出口组与默认路径
+
+`catalog.entry_groups`、`catalog.exit_groups` 各最多 1000 组。每组有 `id`、`name` 和有序、不重复的节点 ID 列表 `nodes`。入口组允许 1 至 1000 个节点，出口组允许 1 至 8 个节点。修改组时需核对所有引用该组的模板。
+
+下面是一个模板片段。假设入口组 `in` 包含 `edge-a` 和 `edge-b`，出口组 `out` 包含两个节点。入口 `edge-a` 使用单独配置，`edge-b` 使用默认路径，第二级中转有一个备选。
+
+```json
+{
+  "id": "grouped", "driver": "gost", "protocol": "both", "carrier": "mux-wss",
+  "allow": ["192.0.2.0/24"], "entry_group": "in", "exit_group": "out",
+  "policy": {"strategy": "failover"},
+  "group_path": {"hops": ["relay-a", "relay-b"], "hop_candidates": [[], ["relay-c"]]},
+  "paths": [{"entry": "edge-a", "hops": ["relay-a"]}]
+}
+```
+
+- `entry_group` 决定入口成员。控制器先按入口 ID 匹配 `paths`，未匹配的成员使用 `group_path`。默认路径中省略 `entry`，直连可写 `{}`。没有默认路径时，必须为每个成员指定路径。已有成员的展开路径会保存到目录，更改默认值时应检查这些覆盖项。
+- `exit_group` 按组内顺序展开 `policy.exits`，提交时可省略这个数组，仍须显式指定策略。解除引用时要保留所需的实际出口列表。详见[入口与出口组](groups.md)。
+
+## 目录配置与运行状态
+
+| 目录字段 | 预览与状态 |
+| --- | --- |
+| `nodes[].limits` | 节点共享 `max_ips`、`max_connections` 和动态限速 `dynamic`。监听的 `node_limits` 为节点配置，状态的 `nodes[].limits` 提供上下行限速标志及连接数 |
+| `nodes[].limits.dynamic.interface` | 按指定网卡调整双向共享上限。需 Linux 节点具备 `nic-limit-v1`，网卡名须在 `nodes[].interfaces` 状态列表中。方向 `direction` 可用 `tx`（默认）、`rx` 或 `max`。`burst_ms` 为 1 至 100 毫秒，0 使用默认 5 毫秒。`step_mbps` 不超过触发值与临时限速之差，0 表示自动。状态 `nodes[].limits.nic` 的 `rx_rate`、`tx_rate` 单位为字节/秒，`cap_mbps` 为当前共享上限。省略网卡及相关参数时，沿用上下行独立限速。见[网卡反馈](limits.md#按出口网卡的实际收发调节) |
+| `services[].limits` | 每个入口独立执行连接限制、有效期和字节额度。时间使用带时区的 RFC 3339。方向和 UTC 重置周期要求先设置额度。状态的 `limits.entries[]` 按线路列出用量、暂停原因及下次重置时间。见[限额说明](limits.md) |
+| `services[].targets` | `addresses` 包含 2 至 11 个不重复的地址，第一项与 `target` 一致。`strategy` 可选 `failover`、`round_robin`、`random` 或 `ip_hash`。支持 `native` 直连或正向 `gost` 自管隧道（含多跳、多出口和 WireGuard 承载），不支持 `destination_id`、商家映射、私网直达或反向隧道。见[目标组](targets.md) |
+| `templates[].carrier` | [正向 GOST 自管隧道](gost-carriers.md)默认使用 `tls`。改用 `wss`、`mux-tls` 或 `mux-wss` 时，入口、所有中转、备选和出口都须具备 `gost-carrier-v1` 和 `gost-relay`。反向、无自管出口的直连及其他驱动请省略该字段 |
+| `templates[].transport` | 非内核 NAT 的 TCP 入口可配置 PROXY 接收和可信来源、发送版本、Fast Open、TLS 校验名及 WSS 路径。仅入口监听应用这些选项。见[传输说明](transports.md) |
+| `templates[].external_profile` | 使用 `external` 时必填。节点本机[已授权的固定传输配置名](managed-transport.md)，不能与隧道、商家映射或多目标组并用 |
+| `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳、备用中转或多入口多出口。逐跳使用同地址族的私网 IP。不可与反向隧道并用 |
+| `templates[].paths[].hops` | GOST 不设出口策略时，依次经过指定的 1 至 8 台自管 IX，最后一台为唯一出口。空列表表示没有自管 IX |
+| `templates[].paths[].hop_candidates` | 仅正向 GOST。二维节点 ID 数组，为同位置的中转增加有序备用节点。每级最多 7 个备选，空数组保留固定层级，固定末级出口不能设置备用。将每层的主节点数 1 加上备选数后逐层相乘，含主路径最多 8 种组合。见[备用中转](policies.md#显式备用中转) |
+| `templates[].policy` | GOST 的 `failover`、`round_robin`、`latency` 要求按顺序指定 2 至 8 个出口。各入口可在 `paths[].hops` 中设置 0 至 8 级固定中转。`reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
+| `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。每条入口路径在 `hops` 指定一个自管出口，不可与商家映射、WireGuard、目标组或出口策略并用 |
+
+### 核对计划和节点能力
+
+- 目标组出现在入口的 `listeners[].targets`，路由的 `target` 保留首选落地。出口的 `tunnel.targets` 是授权地址列表。两者都不会增加订阅入口数。
+- 多出口的 `routes[].via` 按顺序列出固定中转和首选出口，`routes[].exits` 列出全部分支。带固定中转时，入口的 `relay_chain` 逐级列出中转，`strategy` 带 `chain-` 前缀，如 `chain-round_robin`。模板仍填写 `round_robin`。中转监听标记 `relay_hop: true`。固定多级单出口的入口策略为 `chain-fixed`，有备用路径时为 `chain-backup-fixed` 或 `chain-backup-<出口策略>`。预览的 `routes[].relay_paths` 只列备用组合，每项含 `listener_ids`、`via` 和可选的 `exits`。对应的入口 `listeners[].relay_paths` 按同一顺序列出每条备用路径的中转链 `relay_chain` 和完整出口列表 `exits`。
+- 每个反向入口对应独立的 `reverse-accept` 承载监听和 `reverse-exit` 主动连接端。后者的 `port` 为 0。状态中的 `nodes[].exits[].branch` 为最近成功选择的出口下标，从 0 开始，-1 表示尚无记录。最近成功的中转路径下标 `relay_path` 为 0 或缺省时表示主路径，1 起对应 `relay_paths` 中的备用路径。
+- 提交前检查 `nodes[].drivers`。目标组入口需要 `targets-v1`，多出口、固定多级或反向连接需要 `exit-policy-v1`，有 `relay_chain` 的入口还需要 `gost-chain-v1`。固定多级单出口、备用中转、目标组与出口策略或 WireGuard 组合时，入口还需 `gost-chain-v2`。WireGuard 多出口入口、固定中转和接受多个来源的中转监听另需 `wireguard-mesh-v1`。FXP 两端都要上报对应驱动名。`dispatch-v1` 表示入口可按调度额度过滤候选出口。
 
 ## 从 realmctl 切换
 

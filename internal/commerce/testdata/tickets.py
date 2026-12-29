@@ -1,0 +1,178 @@
+"""Local tickets, staff-only notes, file transfer and feedback. Pass a HopAxis binary."""
+import base64
+import contextlib
+import secrets
+import socket
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_ui import launch, running, spare_port
+
+
+def exercise(pw, engine, binary):
+    with contextlib.ExitStack() as stack:
+        folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="hopaxis-ticket-"))
+        port = spare_port(socket.AF_INET)
+        url = f"https://127.0.0.1:{port}"
+        password = secrets.token_urlsafe(22)
+        stack.enter_context(running(binary, ["controller", "--data", folder, "--listen", url[8:]],
+                                    HOPAXIS_ADMIN_PASSWORD=password))
+        browser = launch(pw, engine)
+        stack.callback(browser.close)
+        errors = []
+
+        def page(width):
+            p = browser.new_page(base_url=url, ignore_https_errors=True, reduced_motion="reduce",
+                                 viewport={"width": width, "height": 820})
+            p.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url + "/") else r.abort())
+            p.on("pageerror", lambda e: errors.append(str(e)))
+            p.set_default_timeout(5500)
+            return p
+
+        admin, user = page(1280), page(350)
+        for _ in range(120):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                    break
+            except OSError:
+                time.sleep(.04)
+
+        def post(p, path, obj):
+            r = p.request.post("/api/v2/" + path, data=obj)
+            assert r.ok, (path, r.status)
+
+        def click(p, name, value=None):
+            selector = f'[data-do="{name}"]'
+            if value is not None:
+                selector += f'[data-id="{value}"]'
+            p.locator(selector).first.click()
+
+        def submit(p):
+            p.click("#sheet [type=submit]")
+            expect(p.locator("#sheet")).to_be_hidden()
+
+        def desk(p):
+            p.reload(wait_until="networkidle")
+            click(p, "biz-section" if p is admin else "tab", "tickets")
+            expect(p.locator(".ticket-results")).to_be_visible()
+
+        post(admin, "login", {"password": password})
+        account = {"email": "buyer@example.test", "password": password}
+        post(admin, "commerce/accounts", account)
+        post(admin, "commerce/action", {"action": "settings", "settings": {"tickets": True}})
+        post(user, "portal/login", account)
+        admin.goto("/#commerce", wait_until="networkidle")
+        click(admin, "biz-section", "tickets")
+        click(admin, "ticket-policy")
+        submit(admin)
+        expect(admin.locator("[data-do=ticket-policy]")).to_have_text("关闭附件")
+        click(admin, "ticket-library")
+        click(admin, "ticket-add-snippet")
+        custom = "处理完成 <b>仅文本</b>"
+        admin.locator("#sheet [name=snippet]").last.fill(custom)
+        admin.locator("#sheet [name=snippet]").first.fill("")
+        submit(admin)
+        user.goto("/portal", wait_until="networkidle")
+        click(user, "tab", "tickets")
+        click(user, "biz-new-ticket")
+        user.fill("#sheet [name=subject]", "Test <b>literal</b>")
+        user.fill("#sheet [name=text]", "Connection issue")
+        user.select_option("#sheet [name=category]", "service")
+        user.select_option("#sheet [name=priority]", "high")
+        content = b"Only a local test"
+        image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        user.set_input_files("#sheet [name=file]", [
+            {"name": "sample.txt", "mimeType": "text/plain", "buffer": content},
+            {"name": "sample.png", "mimeType": "image/png", "buffer": image},
+        ])
+        submit(user)
+        expect(user.locator(".ticket-results")).to_contain_text("Test <b>literal</b>")
+        desk(admin)
+        admin.fill("#ticket-desk [name=q]", "missing-001")
+        click(admin, "ticket-search")
+        expect(admin.locator(".ticket-results")).to_contain_text("暂无匹配")
+        admin.fill("#ticket-desk [name=q]", "BUYER@EXAMPLE")
+        admin.select_option("#ticket-desk [name=state]", "unread")
+        click(admin, "biz-ticket")
+        with admin.expect_download() as saved:
+            click(admin, "ticket-download")
+        assert saved.value.path().read_bytes() == content
+        expect(admin.locator("#sheet [data-do=ticket-download]")).to_have_count(2)
+        expect(admin.locator(".biz-thread img, .biz-thread embed, .biz-thread iframe")).to_have_count(0)
+        with admin.expect_download() as saved:
+            admin.locator("#sheet [data-do=ticket-download]").last.click()
+        assert saved.value.suggested_filename == "sample.png"
+        assert saved.value.path().read_bytes() == image
+        click(admin, "ticket-assign")
+        admin.select_option("#sheet [name=assignee]", "admin")
+        submit(admin)
+        expect(admin.locator(".ticket-results")).to_contain_text(" · admin")
+        click(admin, "biz-ticket")
+        click(admin, "ticket-note")
+        admin.fill("#sheet [name=note]", "internal-only")
+        submit(admin)
+        click(admin, "biz-ticket")
+        expect(admin.locator(".ticket-note")).to_contain_text("internal-only")
+        admin.click("#sheet summary")
+        expect(admin.locator("#sheet [data-do=ticket-snippet]")).to_have_count(3)
+        admin.fill("#sheet [name=text]", "已有草稿")
+        admin.locator("#sheet [data-do=ticket-snippet]").last.click()
+        expect(admin.locator("#sheet [name=text]")).to_have_value("已有草稿\n" + custom)
+        admin.fill("#sheet [name=text]", custom)
+        admin.set_input_files("#sheet [name=file]", {"name": "notes.log", "mimeType": "text/plain", "buffer": content})
+        submit(admin)
+        desk(user)
+        click(user, "biz-ticket")
+        expect(user.locator("#sheet")).not_to_contain_text("internal-only")
+        expect(user.locator(".biz-thread p")).to_have_count(2)
+        expect(user.locator(".biz-thread p").last).to_have_text(custom)
+        expect(user.locator("#sheet [data-do=ticket-download]")).to_have_count(3)
+        assert user.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        click(user, "ticket-close")
+        submit(user)
+        click(user, "biz-ticket")
+        user.select_option("#sheet [name=rating]", "5")
+        user.fill("#sheet [name=comment]", "问题已解决 <b>感谢</b>")
+        submit(user)
+        desk(admin)
+        expect(admin.locator(".ticket-results")).to_contain_text("5 / 5")
+        click(admin, "biz-ticket")
+        expect(admin.locator("#sheet")).to_contain_text("问题已解决 <b>感谢</b>")
+        click(admin, "ticket-reopen")
+        submit(admin)
+        desk(user)
+        click(user, "biz-new-ticket")
+        user.fill("#sheet [name=subject]", "第二张")
+        user.fill("#sheet [name=text]", "批量关闭测试")
+        submit(user)
+        desk(admin)
+        expect(admin.locator("#ticket-desk [name=selected]")).to_have_count(2)
+        for checkbox in admin.locator("#ticket-desk [name=selected]").all():
+            checkbox.check()
+        click(admin, "ticket-bulk")
+        submit(admin)
+        expect(admin.locator(".ticket-results .status").filter(has_text="已关闭")).to_have_count(2)
+        owner = user.request.get("/api/v2/portal/state").json()["accounts"][0]["id"]
+        for i in range(4):
+            post(user, "portal/action", {"action": "create", "account": owner, "subject": f"旧接口工单{i}", "text": "分页"})
+        desk(user)
+        user.select_option("#ticket-desk [name=limit]", "5")
+        expect(user.locator(".ticket-results .biz-row")).to_have_count(5)
+        click(user, "ticket-page", "2")
+        expect(user.locator(".ticket-results .biz-row")).to_have_count(1)
+        click(user, "ticket-page", "1")
+        expect(user.locator(".ticket-results .biz-row")).to_have_count(5)
+        assert user.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors, errors
+        print("PASS", engine, "tickets, search, pagination, multi-file downloads, notes, shared replies, feedback, reopen and bulk close")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        for name in ("chromium", "webkit"):
+            exercise(pw, name, Path(sys.argv[1]).resolve())

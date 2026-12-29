@@ -1,0 +1,104 @@
+:root[data-brand-color=teal] {
+  --accent:#00756c; --accent-ink:#006259; --blue:#078b83; --picked:#078b831a; --icon-bg:#078b831c;
+  --wash1:#90ded5; --wash2:#d6f2e9; --wash3:#91cdea; --brand-button:#00766b; --brand-hue:-40deg
+}
+:root[data-brand-color=violet] {
+  --accent:#6843c0; --accent-ink:#54329d; --blue:#7954d2; --picked:#7954d21a; --icon-bg:#7954d21c;
+  --wash1:#c2abf6; --wash2:#eeddfa; --wash3:#b7cdfc; --brand-button:#6740bc; --brand-hue:45deg
+}
+:root[data-brand-color=teal][data-dark=true] {
+  --accent:#57d2c6; --accent-ink:#8eece2; --blue:#27b7aa;
+  --wash1:#103d43; --wash2:#18332e; --wash3:#18283e; --picked:#57d2c625; --icon-bg:#57d2c627
+}
+:root[data-brand-color=violet][data-dark=true] {
+  --accent:#c1a7ff; --accent-ink:#d6c5ff; --blue:#b99cff;
+  --wash1:#352650; --wash2:#282149; --wash3:#17244e; --picked:#b99cff25; --icon-bg:#b99cff27
+}
+:root:is([data-brand-color=teal],[data-brand-color=violet]) .btn.primary:not(.danger) {
+  background:var(--brand-button); box-shadow:var(--lift)
+}
+:root:is([data-brand-color=teal],[data-brand-color=violet]) :is(.brand,.login) img[src="/assets/logo.svg"] {
+  filter:hue-rotate(var(--brand-hue)) drop-shadow(0 6px 12px var(--picked))
+}
+.brand {min-width:0; overflow-wrap:anywhere}
+.brand img {flex:none}
+.login-theme {display:flex; align-items:center; gap:8px}
+[data-language] {white-space:nowrap}
+#language-picker {border:var(--line); border-radius:var(--radius); width:min(420px,calc(100% - 24px)); margin:auto}
+#language-picker form {
+  display:grid; gap:20px; padding:clamp(16px,5vw,26px);
+  max-height:calc(100dvh - 32px); overflow:auto; overscroll-behavior:contain
+}
+#language-picker fieldset {border:0; margin:0; padding:0; min-width:0}
+#language-picker legend {font-weight:570; font-size:14px; padding:0 0 8px}
+.language-options {display:flex; flex-wrap:wrap; gap:6px}
+.language-options label {flex:1 1 auto; position:relative; cursor:pointer}
+#language-picker .language-options input {
+  position:absolute; inset:0; width:100%; height:100%; min-height:0; opacity:0; margin:0; cursor:pointer
+}
+.language-options span {
+  display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:6px 9px;
+  border-radius:13px; border:1px solid var(--thin); font-size:14px; font-weight:500; background:var(--field)
+}
+.language-options input:checked + span {color:var(--accent-ink); background:var(--picked); border-color:var(--accent); font-weight:650}
+.language-options input:focus-visible + span {outline:3px solid var(--accent); outline-offset:2px}
+.language-options i {width:11px; height:11px; border-radius:50%}
+.swatch-blue {background:#126def}
+.swatch-teal {background:#078b83}
+.swatch-violet {background:#7954d2}
+.language-actions {display:flex; gap:10px; justify-content:flex-end}
+.language-actions .btn {min-height:44px; padding-inline:22px}
+:root:lang(en) :is(.tabs,.page-actions,.title,.route-toolbar,.sheet-foot,.actions) {flex-wrap:wrap}
+:root:lang(en) .tabs {max-width:100%; border-radius:18px}
+:root:lang(en) .tabs button {white-space:normal; min-width:fit-content; padding-inline:10px}
+:root:lang(en) .settings .details>div {grid-template-columns:minmax(96px,32%) minmax(0,1fr)}
+:root:lang(en) .nav-group h2 {letter-spacing:normal}
+:root:lang(en) .nav-group button > span {min-width:0; line-height:1.3; overflow-wrap:anywhere}
+:root:lang(en) :is(.staff-identity .inline,.staff-option .inline,.plugin-bar,#dispatch-quota .between,#customer-inbox .between) {flex-wrap:wrap}
+:root:lang(en) :is(.staff-actions,#portal-content,#dispatch-quota,.sheet-foot) .btn {
+  max-width:100%; white-space:normal; text-wrap:balance; overflow-wrap:anywhere
+}
+:root:lang(en) .service-item>span {flex-wrap:wrap}
+@media(max-width:600px) {
+  :root:lang(en) .tab-bar button {font-size:11px}
+  :root:lang(en) .tabs button {padding-inline:6px}
+  :root:lang(en) .sheet-foot .btn {flex-shrink:1}
+  :root:lang(en) .biz-page .actions {flex-wrap:wrap}
+  :root:lang(en) :is(#customer-inbox,#metered-portal,#tg-portal,#discord-portal) .between {flex-wrap:wrap; row-gap:8px}
+  :root:lang(en) #staff-picker .staff-option .inline {gap:8px 14px}
+}
+@media(forced-colors:active) {
+  .language-options input:checked + span {outline:2px solid Highlight; outline-offset:-4px}
+}
+:root[data-brand-color=custom] {
+  --accent:var(--custom-light); --accent-ink:var(--accent); --blue:var(--accent);
+  --picked:color-mix(in srgb,var(--accent) 8%,transparent);
+  --icon-bg:color-mix(in srgb,var(--accent) 11%,transparent);
+  --wash1:color-mix(in srgb,var(--accent) 26%,var(--base));
+  --wash2:color-mix(in srgb,var(--accent) 9%,var(--base));
+  --wash3:color-mix(in srgb,var(--accent) 17%,var(--base));
+}
+:root[data-brand-color=custom][data-dark=true] { --accent:var(--custom-dark) }
+:root[data-brand-color=custom] .btn.primary:not(.danger) {
+  background:var(--custom-light); box-shadow:var(--lift)
+}
+.swatch-custom { background:conic-gradient(#047966,#2a70cc,#9f3cac,#e7a600,#047966) }
+#language-picker form {grid-template-columns:minmax(0,1fr)}
+#language-picker .language-options:has(input[name=color]) {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr))
+}
+#language-picker .language-options:has(input[name=color]) span {padding-inline:3px;gap:4px}
+#custom-accents {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px}
+#custom-accents input {height:44px;padding:4px;cursor:pointer}
+#theme-contrast {grid-column:1/-1}
+#theme-library {border-top:var(--line);padding-top:14px}
+#theme-library summary {font-size:14px;padding:5px 0}
+#theme-library small {display:block;line-height:1.5}
+.theme-tools {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin:11px 0}
+.theme-files {display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 12px}
+#theme-library .btn {min-height:42px;white-space:normal}
+.theme-files .btn {flex:1 1 auto}
+#theme-result.bad,#theme-contrast.bad {color:var(--bad)}
+@media(max-width:380px) {
+  #language-picker .language-options:has(input[name=color]) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

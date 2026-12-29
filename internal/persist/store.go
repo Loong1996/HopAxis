@@ -1,4 +1,4 @@
-// Package persist provides local-only, single-writer SQLite storage.
+// Package persist provides single-writer controller and local Node storage.
 package persist
 
 import (
@@ -14,8 +14,11 @@ import (
 
 type Store struct {
 	*sql.DB
-	lock *os.File
+	lock     *os.File
+	external bool
 }
+
+func (s *Store) External() bool { return s.external }
 
 func Open(dir, role, schema string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -33,6 +36,16 @@ func Open(dir, role, schema string) (*Store, error) {
 		f.Close()
 		return nil, fmt.Errorf("%s 已在此数据目录运行: %w", role, err)
 	}
+	if role == "controller" {
+		db, err := controllerDB(path, schema)
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		if db != nil {
+			return &Store{DB: db, lock: f, external: true}, nil
+		}
+	}
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		f.Close()
@@ -46,7 +59,7 @@ func Open(dir, role, schema string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	store := &Store{db, f}
+	store := &Store{DB: db, lock: f}
 	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v BLOB NOT NULL);" + schema); err != nil {
 		store.Close()
 		return nil, err
@@ -67,6 +80,7 @@ func (s *Store) Update(fn func(*sql.Tx) error) error {
 }
 
 type DB interface {
+	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *sql.Row
 	Exec(string, ...any) (sql.Result, error)
 }

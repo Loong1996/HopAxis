@@ -18,15 +18,32 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 )
 
+// Omit otp for the original password-only protocol, including an upgrade
+// handoff where the old controller rejects unrecognized JSON fields.
+func adminLogin(password, otpFile string) (map[string]string, error) {
+	login := map[string]string{"password": password}
+	if otpFile != "" {
+		otp, err := readSecret(otpFile)
+		if err != nil || otp == "" || len(otp) > 128 || strings.ContainsAny(otp, "\r\n\x00") {
+			return nil, errors.New("请检查本次登录的动态码或恢复码文件")
+		}
+		login["otp"] = otp
+	}
+	return login, nil
+}
+
 func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	address := fs.String("controller", env("CONTROLLER", "https://127.0.0.1:9810"), "控制器 HTTPS 地址")
 	fp := fs.String("fingerprint", env("FINGERPRINT", ""), "控制器公钥指纹")
 	pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "管理员密码文件")
+	username := fs.String("username", "admin", "控制台登录名，子管理员按授权读取")
+	otpFile := fs.String("otp-file", "", "本次管理员登录的动态码或一次性恢复码文件")
 	key := fs.String("key-file", env("KEY_FILE", ""), "API 密钥文件")
 	action := fs.String("action", "state", "state | plan | apply | job | backup | enroll | audit")
 	id := fs.String("id", "", "作业、预览或节点 ID")
 	catalog := fs.String("catalog", "", "完整目录 JSON 文件")
 	revision := fs.Int64("revision", -1, "欲修改的目录版本")
+	passphrase := fs.String("passphrase-file", "", "备份加密口令文件")
 	out := fs.String("out", "", "输出到新的私有文件，备份或登记时必填")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -86,7 +103,14 @@ func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		if e != nil {
 			return e
 		}
-		if e = send("login", map[string]string{"password": pass}, io.Discard); e != nil {
+		login, e := adminLogin(pass, *otpFile)
+		if e != nil {
+			return e
+		}
+		if *username != "" && *username != "admin" {
+			login["username"] = *username
+		}
+		if e = send("login", login, io.Discard); e != nil {
 			return e
 		}
 		defer send("logout", struct{}{}, io.Discard)
@@ -122,6 +146,14 @@ func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		path = "nodes/" + url.PathEscape(*id) + "/enroll"
 		request = struct{}{}
 	case "backup":
+		if *passphrase != "" {
+			secret, e := readSecret(*passphrase)
+			if e != nil {
+				return e
+			}
+			path = "backup/encrypted"
+			request = map[string]string{"passphrase": secret}
+		}
 		if *out == "" {
 			return errors.New("请用 --out 指定备份文件")
 		}

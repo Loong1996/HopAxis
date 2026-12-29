@@ -1,6 +1,8 @@
 """Run all three clients against a temporary TLS controller and independent Node."""
 import contextlib
+from copy import deepcopy
 import http.cookiejar
+import http.server
 import json
 import os
 from pathlib import Path
@@ -9,12 +11,139 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
 SDK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SDK / "python"))
 from hopaxis import APIError, Client
+
+
+def check_schema(name, value):
+    if "--schema" in sys.argv:
+        from schema import validator
+        validator(name).validate(value)
+
+
+def extended_previews(writer, state, raw_preview):
+    """Exercise planner-only options without deploying tunnels or contacting any target."""
+    catalog = deepcopy(state["catalog"])
+    catalog["nodes"][0].update(pool="24000-24003", egress_ip="10.0.0.1")
+    hops = [f"hop-{i}" for i in range(8)]
+    catalog["nodes"].extend([
+        {"id": "x", "address": "10.0.0.2", "pool": "25001"},
+        {"id": "y", "address": "10.0.0.3", "pool": "25002", "reachable_from": {"edge": "10.0.1.3"}},
+        {"id": "second", "address": "10.0.0.4", "pool": "24000-24003"},
+    ])
+    catalog["nodes"].extend({"id": hop, "address": f"10.0.2.{i}", "pool": "25003-25010"}
+                            for i, hop in enumerate(hops, 1))
+    template = catalog["templates"][0]
+    service = catalog["services"][0]
+    catalog["services"] = [service]
+    service["port"] = 24001
+
+    def preview():
+        check_schema("Catalog", catalog)
+        result = writer.preview(state["revision"], catalog)
+        check_schema("Preview", result)
+        plan = result["plan"]
+        # Check the wire response too. SDK redaction must not hide a leak in
+        # the controller itself, even in runs without the schema dependencies.
+        assert raw_preview(catalog)["plan"] == plan
+        for listener in plan["listeners"]:
+            assert listener.get("fxp", {}).keys() <= {"link_id", "protocol", "endpoint"}
+            tunnels = [listener.get("tunnel", {}), *listener.get("alternatives", []),
+                       *listener.get("relay_chain", [])]
+            for path in listener.get("relay_paths", []):
+                tunnels.extend(path["relay_chain"] + path["exits"])
+            for tunnel in tunnels:
+                assert tunnel.keys() <= {"relay_id", "protocol", "endpoint", "targets", "carrier"}
+        return plan
+
+    template["wireguard"] = "wg-edge"
+    catalog["destinations"][0]["target"] = "10.0.0.8:443"
+    assert preview()["listeners"][0]["wireguard"] == "wg-edge"
+    del template["wireguard"]
+    template["driver"] = "gost"
+    template["paths"].append({"entry": "second"})
+    template["policy"] = {"strategy": "reverse", "exits": ["x"]}
+    plan = preview()
+    connectors = [l for l in plan["listeners"] if l["strategy"] == "reverse-exit"]
+    assert len(plan["routes"]) == len(connectors) == 2
+    assert all(l["port"] == 0 for l in connectors)
+    assert len({l["tunnel"]["relay_id"] for l in connectors}) == 2
+
+    for strategy in ("failover", "round_robin", "latency"):
+        template["policy"] = {"strategy": strategy, "exits": ["x", "y"]}
+        template["paths"] = [{"entry": "edge"}, {"entry": "second", "hops": hops}]
+        plan = preview()
+        for route in plan["routes"]:
+            assert [branch["node_id"] for branch in route["exits"]] == ["x", "y"]
+        entries = {l["node_id"]: l for l in plan["listeners"] if l["role"] == "entry"}
+        assert entries["edge"]["strategy"] == strategy
+        assert entries["edge"]["alternatives"][0]["endpoint"] == "10.0.1.3:25002"
+        assert entries["second"]["strategy"] == "chain-" + strategy
+        assert [t["endpoint"] for t in entries["second"]["relay_chain"]] == [
+            f"10.0.2.{i}:25003" for i in range(1, 9)]
+        assert {l["node_id"] for l in plan["listeners"] if l.get("relay_hop")} == set(hops)
+    # The same WireGuard peer must have one inner address from every upstream.
+    del catalog["nodes"][2]["reachable_from"]
+    template["wireguard"] = "wg-mesh"
+    assert all(l["wireguard"] == "wg-mesh" for l in preview()["listeners"])
+    del template["policy"], template["wireguard"], template["transport"]
+    template["paths"] = [{"entry": "edge", "hops": ["x"]}]
+    for driver, protocol in (("fxp-v1", "both"), ("fxp-v2udp", "udp"), ("fxp-v2udp", "tcp"),
+                             ("fxp-v2udp", "both"), ("fxp-v3", "both")):
+        template.update(driver=driver, protocol=protocol)
+        plan = preview()
+        entry, exit_node = plan["listeners"]
+        link = {"link_id": exit_node["id"], "protocol": template["protocol"]}
+        assert exit_node["fxp"] == link
+        assert entry["fxp"] == dict(link, endpoint="10.0.0.2:25001")
+
+    del service["destination_id"]
+    addresses = [service["target"], "127.0.0.1:1236"]
+    for driver in ("native", "gost"):
+        template.update(driver=driver, paths=[{"entry": "edge", "hops": ["x"] if driver == "gost" else []}])
+        for strategy in ("failover", "round_robin", "random", "ip_hash"):
+            service["targets"] = {"strategy": strategy, "addresses": addresses}
+            plan = preview()
+            assert plan["listeners"][0]["targets"] == service["targets"]
+            assert len(plan["routes"]) == 1 and plan["routes"][0]["target"] == addresses[0]
+            if driver == "gost":
+                assert plan["listeners"][1]["tunnel"]["targets"] == addresses
+
+    # Exercise the feedback configuration in preview only. No real NIC is needed.
+    dynamic = catalog["nodes"][0]["limits"]["dynamic"]
+    dynamic.update(interface="eth0", direction="max", burst_ms=8, step_mbps=5)
+    primary = {"entry": "edge", "hops": [*hops[:2], "x"], "hop_candidates": [[], [hops[2]]]}
+    template.update(paths=[primary], wireguard="wg-mesh")
+    fixed = preview()
+    assert fixed["listeners"][0]["strategy"] == "chain-backup-fixed"
+    assert len(fixed["routes"][0]["relay_paths"]) == 1
+    assert "exits" not in fixed["routes"][0]["relay_paths"][0]
+    del primary["hop_candidates"]
+    assert preview()["listeners"][0]["strategy"] == "chain-fixed"
+
+    catalog["entry_groups"] = [{"id": "in", "name": "入口", "nodes": ["edge", "second"]}]
+    catalog["exit_groups"] = [{"id": "out", "name": "出口", "nodes": ["x", "y"]}]
+    template.update(entry_group="in", exit_group="out", policy={"strategy": "failover"},
+                    paths=[{"entry": "second", "hops": [hops[0]]}],
+                    group_path={"hops": hops[:2], "hop_candidates": [[], [hops[2]]]})
+    for carrier in ("tls", "wss", "mux-tls", "mux-wss"):
+        template["carrier"] = carrier
+        plan = preview()
+        entries = {l["node_id"]: l for l in plan["listeners"] if l["role"] == "entry"}
+        assert entries["edge"]["node_limits"]["dynamic"] == dynamic
+        assert entries["second"]["strategy"] == "chain-failover"
+        assert entries["edge"]["strategy"] == "chain-backup-failover"
+        alt, = entries["edge"]["relay_paths"]
+        assert len(alt["relay_chain"]) == len(alt["exits"]) == 2
+        assert all(t.get("carrier", "tls") == carrier for t in alt["relay_chain"] + alt["exits"])
+        route = next(r for r in plan["routes"] if r["entry"] == "edge")
+        assert [e["node_id"] for e in route["relay_paths"][0]["exits"]] == ["x", "y"]
+    return catalog
 
 
 def wait(fn):
@@ -41,6 +170,45 @@ def run(*args):
         proc.wait(timeout=15)
 
 
+@contextlib.contextmanager
+def credential_fixture(cert, key):
+    """Send deliberately invalid Node-only fields to all three SDKs over loopback."""
+    tunnel = {"relay_id": "t", "protocol": "tcp", "endpoint": "192.0.2.1:443", "carrier": "mux-wss"}
+    fxp = {"link_id": "f", "protocol": "udp"}
+
+    def listener(t):
+        return {"tunnel": t, "relay_chain": [t], "alternatives": [t],
+                "relay_paths": [{"relay_chain": [t], "exits": [t]}]}
+
+    expected = [{"fxp": fxp}, listener(tunnel)]
+    exposed = dict(tunnel, username="u", password="p", ca="ca", cert="c", key="k", server_name="s")
+    listeners = [{"fxp": dict(fxp, key="k")}, listener(exposed)]
+    body = json.dumps({"nodes": [], "plan": {"listeners": listeners}}).encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"https://127.0.0.1:{server.server_port}", expected
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def integration(tmp):
     ca, key = tmp / "cert.pem", tmp / "key.pem"
     subprocess.run(["openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
@@ -61,20 +229,30 @@ def integration(tmp):
         except urllib.error.URLError:
             return False
 
-    def post(path, payload):
+    def post(path, payload, bearer=None):
         req = urllib.request.Request(origin + "/api/v2/" + path, json.dumps(payload).encode(),
                                      {"Content-Type": "application/json"})
+        if bearer is not None:
+            req.add_header("Authorization", "Bearer " + bearer)
         with admin.open(req, timeout=5) as response:
             return json.load(response)
 
-    with run("controller", "--listen", addr, "--data", tmp / "ctl", "--password-file", password,
+    with run("controller", "--profile", "full", "--listen", addr, "--data", tmp / "ctl", "--password-file", password,
              "--tls-cert", ca, "--tls-key", key):
         wait(ready)
         post("login", {"password": password.read_text()})
         read, write = [post("keys", {"name": scope, "scope": scope})["token"] for scope in ("read", "write")]
         reader, writer = [Client(origin, k, ca_file=str(ca)) for k in (read, write)]
         state = reader.state()
-        assert not state["keys"]
+        check_schema("State", state)
+        assert state["keys"] is None
+        for client in (reader, writer):
+            for path in ("audit", "plugins", "observe/history", "staff", "staff/me", "dispatch-quota"):
+                try:
+                    client._request(path)
+                    raise AssertionError(f"admin route accepted API key: {path}")
+                except APIError as e:
+                    assert e.status == 403, path
         catalog = state["catalog"]
         port = free_port()
         catalog["nodes"] = [{"id": "edge", "address": "127.0.0.1", "bind": "127.0.0.1"}]
@@ -93,19 +271,90 @@ def integration(tmp):
         with run("node", "--controller", origin, "--fingerprint", registration["fingerprint"],
                  "--data", tmp / "node", "--id", "edge", "--token-file", token):
             wait(lambda: reader.state()["nodes"][0]["online"])
+            catalog["nodes"][0]["limits"] = {
+                "max_ips": 12,
+                "dynamic": {"trigger_mbps": 90, "limit_mbps": 60, "release_mbps": 30,
+                            "trigger_seconds": 10, "release_seconds": 20},
+            }
+            catalog["destinations"] = [{"id": "land", "name": "本地", "target": "127.0.0.1:1234",
+                                        "location": {"latitude": 0, "longitude": 0}}]
+            catalog["entry_groups"] = [{"id": "in", "name": "入口", "nodes": ["edge"]}]
+            catalog["exit_groups"] = [{"id": "out", "name": "出口", "nodes": ["edge"]}]
             catalog["templates"] = [{"id": "test", "driver": "native", "protocol": "tcp",
+                                    "transport": {"proxy_send": "v2"},
                                     "paths": [{"entry": "edge"}], "allow": ["127.0.0.1"]}]
-            catalog["services"] = [{"id": "app", "template_id": "test", "port": port, "target": "127.0.0.1:1234"}]
+            catalog["services"] = [
+                {"id": "app", "template_id": "test", "port": port, "destination_id": "land",
+                 "groups": ["测试", "本地"], "restart_token": "batch-1",
+                 "limits": {"quota_bytes": 1048576, "reset": "monthly", "reset_day": 3}},
+                {"id": "paused", "template_id": "test", "port": 0, "disabled": True, "target": "127.0.0.1:1235",
+                 "targets": {"strategy": "ip_hash", "addresses": ["127.0.0.1:1235", "127.0.0.1:1236"]}},
+            ]
+            check_schema("Catalog", catalog)
             plan = writer.preview(job["revision"], catalog)
+            check_schema("Preview", plan)
+            listener, = plan["plan"]["listeners"]
+            assert listener["node_limits"]["max_ips"] == 12 and listener["restart_token"] == "batch-1"
             created = writer.apply(plan["id"])
             wait(lambda: reader.job(created["id"])["status"] == "succeeded")
+            # Nodes negotiate resource sampling on their first exchange.
+            with admin.open(origin + "/api/v2/state", timeout=5) as response:
+                privileged = json.load(response)
+            assert privileged["nodes"][0]["resources"]["sampled_at"]
+            assert privileged["keys"] and privileged["fingerprint"] and privileged["controller"]
+            for client in (reader, writer):
+                state = client.state()
+                assert state["keys"] is None and state["fingerprint"] == state["controller"] == ""
+                assert not {"staff", "disabled_pages", "hidden_pages", "external_database"}.intersection(state)
+                assert "resources" not in state["nodes"][0]
+                drivers = state["nodes"][0]["drivers"]
+                assert {"native", "targets-v1", "gost-chain-v1", "exit-policy-v1"}.issubset(drivers)
+                assert not {"plugins-v1", "bbr-write-v1"}.intersection(drivers)
+                assert state["catalog"]["services"][0]["target"] == "127.0.0.1:1234"
+                assert state["catalog"]["services"][1]["targets"] == catalog["services"][1]["targets"]
+                for collection in ("entry_groups", "exit_groups", "destinations"):
+                    assert state["catalog"][collection] == catalog[collection]
+                check_schema("State", state)
+            for method, arg in ((reader.cancel, created["id"]), (reader.apply, plan["id"]),
+                                (reader.rollback_preview, job["revision"])):
+                try:
+                    method(arg)
+                    raise AssertionError("read-only accepted")
+                except APIError as e:
+                    assert e.status == 403
+            rollback = writer.rollback_preview(job["revision"])
+            check_schema("Preview", rollback)
+            assert not rollback["plan"]["listeners"]
+            grouped = extended_previews(writer, state, lambda c: post(
+                "plans", {"revision": state["revision"], "catalog": c}, write))
             entry = f"127.0.0.1:{port}"
-            assert reader.endpoints("app")["endpoints"] == [{"entry": "edge", "endpoint": entry}]
+            endpoints = reader.endpoints("app")
+            check_schema("Endpoints", endpoints)
+            assert endpoints["endpoints"] == [{"entry": "edge", "endpoint": entry}]
             env = dict(os.environ, SDK_ORIGIN=origin, SDK_READ=read, SDK_WRITE=write, SDK_ENTRY=entry,
                        SDK_CA=str(ca), NODE_EXTRA_CA_CERTS=str(ca), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-            for exe, name in [("php", "sdk.php"), ("node", "sdk.ts")]:
-                subprocess.run([exe, SDK / "tests" / name], env=env, check=True, timeout=30)
-            print("PASS Python, PHP, TypeScript: TLS, scopes, preview, apply, retry, job, published endpoints")
+            with credential_fixture(ca, key) as (fixture, expected):
+                assert Client(fixture, "fixture", ca_file=str(ca)).state()["plan"]["listeners"] == expected
+                env.update(SDK_FIXTURE=fixture, SDK_EXPECTED=json.dumps(expected), SDK_GROUP_CATALOG=json.dumps(grouped))
+                for exe, name in [("php", "sdk.php"), ("node", "sdk.ts")]:
+                    subprocess.run([exe, SDK / "tests" / name], env=env, check=True, timeout=30)
+                    saved = reader.state()["catalog"]
+                    for collection in ("entry_groups", "exit_groups", "destinations"):
+                        assert saved[collection] == catalog[collection]
+            # Only an explicit empty list should remove an optional collection.
+            latest = reader.state()
+            clear = latest["catalog"]
+            for collection in ("entry_groups", "exit_groups", "destinations"):
+                clear[collection] = []
+            del clear["services"][0]["destination_id"]  # keep the materialized target
+            cleared = writer.apply(writer.preview(latest["revision"], clear)["id"])
+            wait(lambda: reader.job(cleared["id"])["status"] == "succeeded")
+            saved = reader.state()["catalog"]
+            assert not any(saved.get(k) for k in ("entry_groups", "exit_groups", "destinations"))
+            assert saved["services"][0]["target"] == "127.0.0.1:1234"
+            print("PASS Python, PHP, TypeScript: TLS, scopes, redaction, batch, limits, transport, "
+                  "target pools, reverse, 8-hop chains, groups, standby paths, GOST carriers, NIC limits, "
+                  "WireGuard mesh, FXP preview, apply, retry, job, published endpoints")
 
 
 if __name__ == "__main__":

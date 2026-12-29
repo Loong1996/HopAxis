@@ -1,48 +1,340 @@
 // Server-side client, Node.js 24+. Use NODE_EXTRA_CA_CERTS for a private CA.
+// Generated from openapi.yaml by tests/models.py
 export type Protocol = 'tcp' | 'udp' | 'both'
-type Limits = { up_mbps?: number, down_mbps?: number }
-type Resource = { id: string, name?: string }
-type Group<T> = T[] | null
-export type NodeSpec = Resource & Limits & {
-  address: string, bind?: string, egress_ip?: string, pool?: string, excluded?: Group<number>,
-  nat?: Group<{port: number, external: number}>, interfaces?: Group<string>
+export type Driver = 'native' | 'realm' | 'gost' | 'nginx' | 'socat' | 'nftables' | 'iptables' | 'fxp-v1' | 'fxp-v2udp' | 'fxp-v3' | 'external'
+export type EntryGroup = {
+  id: string
+  name: string
+  nodes: string[]
 }
-export type Mapping = Resource & {
-  endpoint: string, target: string, protocol: Protocol, confirmed: boolean, sources?: Group<string>
+export type ExitGroup = {
+  id: string
+  name: string
+  nodes: string[]
 }
-export type Template = Resource & {
-  driver: 'native' | 'realm' | 'gost' | 'nftables', protocol: Protocol,
-  paths: {entry: string, hops?: Group<string>, mapping?: string}[], allow: string[],
-  meter?: boolean, transit_meter?: boolean
+export type Location = {
+  latitude: number
+  longitude: number
 }
-export type Service = Resource & Limits & {
-  template_id: string, target: string, owner?: string, port: number, disabled?: boolean, warn_bytes?: number
+export type Destination = {
+  id: string
+  name: string
+  target: string
+  location?: Location
 }
+export type NICDirection = 'tx' | 'rx' | 'max'
+export type DynamicLimit = {
+  trigger_mbps: number
+  limit_mbps: number
+  release_mbps: number
+  trigger_seconds: number
+  release_seconds: number
+  interface?: string
+  direction?: NICDirection
+  burst_ms?: number
+  step_mbps?: number
+}
+export type NodeLimits = {
+  dynamic?: DynamicLimit
+  max_ips?: number
+  max_connections?: number
+}
+export type PortMap = {
+  port: number
+  external: number
+}
+export type Node = {
+  id: string
+  name?: string
+  address: string
+  location?: Location
+  limits?: NodeLimits
+  reachable_from?: Record<string, string>
+  bind?: string
+  egress_ip?: string
+  pool?: string
+  excluded?: number[] | null
+  nat?: PortMap[] | null
+  interfaces?: string[] | null
+  up_mbps?: number
+  down_mbps?: number
+}
+export type Mapping = {
+  location?: Location
+  id: string
+  name?: string
+  endpoint: string
+  target: string
+  protocol: Protocol
+  confirmed: boolean
+  sources?: string[] | null
+}
+export type Carrier = 'tls' | 'wss' | 'mux-tls' | 'mux-wss'
+export type GroupPath = {
+  entry?: ''
+  hops?: string[] | null
+  hop_candidates?: (string[] | null)[]
+  mapping?: string
+}
+export type WireGuard = string
+export type ExitPolicy = {
+  strategy: 'failover' | 'round_robin' | 'latency' | 'reverse'
+  exits?: string[]
+}
+export type Transport = {
+  proxy_receive?: boolean
+  proxy_trusted?: string[]
+  proxy_send?: 'v1' | 'v2'
+  fast_open?: boolean
+  tls_server_name?: string
+  websocket_path?: string
+}
+export type Path = {
+  entry: string
+  hops?: string[] | null
+  hop_candidates?: (string[] | null)[]
+  mapping?: string
+}
+export type Template = {
+  carrier?: Carrier
+  entry_group?: string
+  exit_group?: string
+  group_path?: GroupPath
+  external_profile?: string
+  wireguard?: WireGuard
+  policy?: ExitPolicy
+  transport?: Transport
+  id: string
+  name?: string
+  driver: Driver
+  protocol: Protocol
+  paths?: Path[]
+  allow: string[]
+  meter?: boolean
+  transit_meter?: boolean
+} & ({ paths: Path[] } | { entry_group: string, group_path: GroupPath })
+export type TargetPool = {
+  strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash'
+  addresses: string[]
+}
+export type ServiceLimits = {
+  max_ips?: number
+  max_connections?: number
+  expires_at?: string
+  quota_bytes?: number
+  direction?: 'total' | 'upload' | 'download' | 'max'
+  reset?: 'never' | 'daily' | 'weekly' | 'monthly'
+  reset_day?: number
+  multiplier_milli?: number
+}
+export type Service = {
+  id: string
+  name?: string
+  template_id: string
+  destination_id?: string
+  target?: string
+  targets?: TargetPool
+  groups?: string[]
+  restart_token?: string
+  limits?: ServiceLimits
+  owner?: string
+  port: number
+  disabled?: boolean
+  up_mbps?: number
+  down_mbps?: number
+  warn_bytes?: number
+} & ({ target: string } | { destination_id: string })
 export type Catalog = {
-  nodes: Group<NodeSpec>, mappings: Group<Mapping>, templates: Group<Template>, services: Group<Service>
+  entry_groups?: EntryGroup[] | null
+  exit_groups?: ExitGroup[] | null
+  destinations?: Destination[] | null
+  nodes: Node[] | null
+  mappings: Mapping[] | null
+  templates: Template[] | null
+  services: Service[] | null
 }
-export type Job = {
-  id: string, revision: number, status: 'pending' | 'rolling_back' | 'failed' | 'succeeded',
-  nodes: Group<string>, completed: number, error: string, changes: Group<string>,
-  created_at: string, updated_at: string, actor: string
+export type FXPLink = {
+  link_id: string
+  protocol: Protocol
+  endpoint?: string
+}
+export type Tunnel = {
+  carrier?: Carrier
+  relay_id: string
+  protocol: Protocol
+  endpoint?: string
+  targets?: string[]
+}
+export type RelayPath = {
+  relay_chain: Tunnel[]
+  exits: Tunnel[]
+}
+export type Listener = {
+  id: string
+  node_id: string
+  driver: Driver
+  bind: string
+  target: string
+  protocol: Protocol
+  port: number
+  allow: string[] | null
+  meter: boolean
+  service_id: string
+  role: 'entry' | 'transit'
+  fxp?: FXPLink
+  targets?: TargetPool
+  tunnel?: Tunnel
+  strategy?: 'failover' | 'round_robin' | 'latency' | 'chain-failover' | 'chain-round_robin' | 'chain-latency' | 'chain-fixed' | 'chain-backup-fixed' | 'chain-backup-failover' | 'chain-backup-round_robin' | 'chain-backup-latency' | 'reverse' | 'reverse-accept' | 'reverse-exit'
+  relay_hop?: boolean
+  relay_chain?: Tunnel[]
+  relay_paths?: RelayPath[]
+  alternatives?: Tunnel[]
+  external_profile?: string
+  wireguard?: WireGuard
+  transport?: Transport
+  restart_token?: string
+  node_limits?: NodeLimits
+  limits?: ServiceLimits
+  up_mbps?: number
+  down_mbps?: number
+  node_up_mbps?: number
+  node_down_mbps?: number
+}
+export type ExitBranch = {
+  node_id: string
+  endpoint: string
+  listener_id: string
+}
+export type RelayBranch = {
+  listener_ids: string[] | null
+  via: string[] | null
+  exits?: ExitBranch[]
+}
+export type Route = {
+  service_id: string
+  entry: string
+  port: number
+  endpoint: string
+  via: string[] | null
+  target: string
+  listener_ids: string[] | null
+  exits?: ExitBranch[]
+  relay_paths?: RelayBranch[]
 }
 export type Plan = {
-  changes: Group<string>, order: Group<string>,
-  listeners: Group<Limits & { id: string, node_id: string, role: string, port: number, target: string,
-    driver: string, allow: Group<string>, protocol: Protocol, bind: string, meter: boolean, service_id: string }>,
-  routes: Group<{ entry: string, endpoint: string, via: Group<string>, listener_ids: string[],
-    service_id: string, target: string, port: number }>
+  listeners: Listener[] | null
+  routes: Route[] | null
+  order: string[] | null
+  changes: string[] | null
 }
-export type Preview = {id: string, plan: Plan}
+export type Preview = {
+  id: string
+  plan: Plan
+}
+export type PublishedEndpoint = {
+  entry: string
+  endpoint: string
+}
+export type Endpoints = {
+  service_id: string
+  revision: number
+  endpoints: PublishedEndpoint[]
+}
+export type NICLimitReport = {
+  interface: string
+  direction: NICDirection
+  rx_rate: number
+  tx_rate: number
+  cap_mbps: number
+  burst_bytes: number
+  state: 'sampling' | 'normal' | 'reducing' | 'limited' | 'recovering' | 'degraded'
+  error?: string
+}
+export type LimitUsage = {
+  service_id: string
+  connections: number
+  ips: number
+  used_bytes: number
+  paused?: 'expired' | 'quota' | 'storage'
+  next_reset?: string
+}
+export type LimitReport = {
+  nic?: NICLimitReport
+  upload_limited: boolean
+  download_limited: boolean
+  connections: number
+  ips: number
+  entries?: LimitUsage[]
+  error?: string
+}
+export type ExitStatus = {
+  listener_id: string
+  service_id: string
+  connected: boolean
+  branch: number
+  relay_path?: number
+  latency_ms: number
+}
+export type NodeStatus = {
+  id: string
+  enrolled: boolean
+  online: boolean
+  last_seen: string | null
+  version: string
+  drivers: string[] | null
+  revision: number
+  error: string
+  diverged?: boolean
+  meter_error?: string
+  limits?: LimitReport
+  exits?: ExitStatus[]
+  interfaces: string[] | null
+  rx_rate: number
+  tx_rate: number
+}
+export type Job = {
+  id: string
+  revision: number
+  status: 'pending' | 'rolling_back' | 'failed' | 'succeeded'
+  nodes: string[] | null
+  completed: number
+  error: string
+  created_at: string
+  updated_at: string
+  actor: string
+  changes: string[] | null
+}
+export type Usage = {
+  day: string
+  node_id: string
+  role: 'host' | 'entry' | 'transit'
+  service_id: string
+  listener_id: string
+  rx: number
+  tx: number
+  incomplete: boolean
+}
+export type History = {
+  revision: number
+  created_at: string
+  actor: string
+  changes: string[] | null
+}
 export type State = {
-  version: string, revision: number, catalog: Catalog, plan: Plan, jobs: Group<Job>,
-  nodes: Group<{id: string, enrolled: boolean, online: boolean, drivers: Group<string>,
-    last_seen: string | null, error: string, revision: number, tx_rate: number, rx_rate: number}>,
-  usage: Group<{day: string, node_id: string, service_id: string, listener_id: string,
-    role: 'host' | 'entry' | 'transit', rx: number, tx: number, incomplete: boolean}>,
-  history: Group<Pick<Job, 'revision' | 'changes' | 'actor' | 'created_at'>>
+  version: string
+  revision: number
+  catalog: Catalog
+  plan: Plan
+  nodes: NodeStatus[] | null
+  jobs: Job[] | null
+  usage: Usage[] | null
+  history: History[] | null
+  fingerprint: ''
+  controller: ''
+  keys: null
 }
-export type Endpoints = {revision: number, service_id: string, endpoints: {entry: string, endpoint: string}[]}
+export type NodeSpec = Node
+// End models
 
 export class APIError extends Error {
   readonly status: number
@@ -81,11 +373,33 @@ export class Client {
     if (!data || response.status !== 200) {
       throw new APIError(response.status, data?.error ?? 'Invalid HopAxis response')
     }
+    // Keep Node credentials out of public plans even on a nonconforming response.
+    for (const listener of data.plan?.listeners ?? []) {
+      if (listener.fxp) delete listener.fxp.key
+      const tunnels = [listener.tunnel, ...(listener.relay_chain ?? []), ...(listener.alternatives ?? [])]
+      for (const path of listener.relay_paths ?? []) {
+        tunnels.push(...(path.relay_chain ?? []), ...(path.exits ?? []))
+      }
+      for (const tunnel of tunnels) {
+        if (tunnel) {
+          for (const field of ['username', 'password', 'ca', 'cert', 'key', 'server_name']) delete tunnel[field]
+        }
+      }
+    }
     return data as T
   }
-  state() { return this.#request<State>('state') }
+  async state() {
+    const state = await this.#request<State>('state')
+    // Older controllers mix management capabilities into forwarding drivers.
+    for (const node of state.nodes ?? []) {
+      if (node.drivers) node.drivers = node.drivers.filter(d => d !== 'plugins-v1' && d !== 'bbr-write-v1')
+    }
+    return state
+  }
   preview(revision: number, catalog: Catalog) {
-    if (![catalog.nodes, catalog.mappings, catalog.templates, catalog.services].every(x => x === null || Array.isArray(x))) {
+    if (![catalog.nodes, catalog.mappings, catalog.templates, catalog.services, catalog.destinations ?? null,
+      catalog.entry_groups ?? null, catalog.exit_groups ?? null]
+      .every(x => x === null || Array.isArray(x))) {
       throw Error('Full catalog required')
     }
     return this.#request<Preview>('plans', {revision, catalog})

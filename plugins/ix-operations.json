@@ -1,0 +1,8 @@
+{
+  "id": "ix-operations",
+  "name": "IX 值班看板",
+  "version": "1.0.0",
+  "description": "汇总异常节点、中转引用、入口流量和最近变更。只读本地快照。",
+  "actions": [],
+  "widgets": ["nodes.health", "routes.ix", "nodes.throughput", "traffic.entries", "jobs.recent"]
+}

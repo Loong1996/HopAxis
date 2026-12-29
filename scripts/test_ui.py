@@ -39,7 +39,7 @@ def running(binary, args, **env):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("HOPAXIS_")}
     with subprocess.Popen(
         [binary, *args],
-        env={**clean, **env},
+        env={**clean, "HOPAXIS_PROFILE":"full", **env},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ) as proc:
@@ -92,7 +92,7 @@ def exercise(args, engine, playwright):
             if args.screenshots and engine == "chromium":
                 args.screenshots.mkdir(exist_ok=True, parents=True)
                 page.wait_for_selector("#toast.visible", state="detached")
-                page.screenshot(path=args.screenshots / f"{engine}-{label}.png", full_page=True, caret="initial")
+                page.screenshot(path=args.screenshots / f"{engine}-{label}.png", full_page=label!="mobile", caret="initial")
 
         def action(what, key=None):
             sel = f'[data-do="{what}"]'
@@ -118,6 +118,9 @@ def exercise(args, engine, playwright):
             submit()
 
         def goto(name):
+            if name=="settings" and page.viewport_size["width"]<=1000:
+                action("page","more")
+                ready()
             action("page", name)
             ready()
 
@@ -144,7 +147,7 @@ def exercise(args, engine, playwright):
             field("bind").fill(address)
             field("egress_ip").fill("127.0.0.1")
             if name == "广州 A":
-                loc("#sheet details").first.locator("summary").click()
+                loc("#sheet details summary").filter(has_text="带宽限制").first.click()
                 field("up_mbps").fill("120")
                 field("down_mbps").fill("500")
                 shot("node")
@@ -217,7 +220,7 @@ def exercise(args, engine, playwright):
         field("port").fill(str(entry))
         field("target").fill(target)
         field("name").fill("香港 01")
-        loc("#sheet details").first.locator("summary").click()
+        loc("#sheet details summary").filter(has_text="带宽限制").first.click()
         field("up_mbps").fill("30")
         field("down_mbps").fill("90")
         shot("editor")
@@ -232,7 +235,33 @@ def exercise(args, engine, playwright):
         verify("127.0.0.1")
         verify("::1")
         fit()
+        expect(loc(".job-result.success")).to_contain_text("新建线路「香港 01」")
+        expect(loc(".job-result")).to_contain_text("3 / 3 个节点已确认")
         shot("routes")
+        action("job-details")
+        expect(loc("#sheet-title")).to_have_text("变更记录")
+        action("close")
+        action("dismiss-result")
+        expect(loc(".job-result")).to_have_count(0)
+        page.fill("#search", "IX 甲")
+        expect(loc(".service-item")).to_have_count(1)
+        page.fill("#search", "不存在的中转")
+        expect(loc(".no-matches")).to_be_visible()
+        expect(loc(".service-head")).to_have_count(0)
+        action("clear-search")
+        action("route-filter","attention")
+        expect(loc(".no-matches")).to_be_visible()
+        action("route-filter","all")
+        action("route-view","list")
+        expect(loc(".route-table tbody tr")).to_have_count(1)
+        action("route-sort","port")
+        expect(loc(".route-table [aria-sort=ascending]")).to_contain_text("端口")
+        shot("list")
+        action("select-service")
+        expect(loc(".station")).to_have_count(4)
+        action("service-usage")
+        expect(loc("[data-filter=serviceFilter] option:checked")).to_have_text("香港 01")
+        goto("routes")
         action("duplicate")
         field("port").fill(str(entry))
         loc('#sheet [type="submit"]').click()
@@ -260,10 +289,17 @@ def exercise(args, engine, playwright):
         field("confirmed").check()
         confirm()
         expect(loc(".inventory")).to_contain_text("商家 IX 乙")
+        expect(loc(".job-result")).to_contain_text("商家 IX 乙")
         action("select-resource", "templates")
+        expect(loc(".job-result")).to_have_count(0)
+        action("use-template")
+        expect(field("template_id").locator("option:checked")).to_have_text("华南双入口")
+        action("close")
         action("inspect-templates")
         expect(loc("#sheet")).to_contain_text("广州 A")
-        action("close")
+        loc(".fold summary").last.click()
+        action("show-line")
+        expect(loc(".service-head")).to_contain_text("香港 01")
         goto("activity")
         action("activity","jobs")
         shot("jobs")
@@ -283,6 +319,7 @@ def exercise(args, engine, playwright):
             loc('a[download]').click()
         event.value.save_as(temp / "backup.db")
         assert (temp / "backup.db").read_bytes().startswith(b"SQLite format 3")
+        expect(loc("#toast")).to_contain_text("备份已生成")
         shot("settings")
         action("theme","dark")
         goto("routes")
@@ -304,7 +341,9 @@ def exercise(args, engine, playwright):
         action("theme","light")
         goto("traffic")
         action("scope","entry")
-        # Usage is sampled on Nodes and sent to the controller every 30s.
+        loc('[data-filter="serviceFilter"]').select_option("")
+        # Metered entries report every 10 seconds. A transit-only Node may
+        # still be waiting for its own 30 second batch plus one heartbeat.
         for _ in range(40):
             action("refresh")
             ready()
@@ -314,7 +353,8 @@ def exercise(args, engine, playwright):
         expect(loc(".usage-row")).to_have_count(3)
         shot("traffic")
         action("scope","transit")
-        for _ in range(12):
+        limit = time.monotonic() + 42
+        while time.monotonic() < limit:
             if loc(".usage-row").count() == 2:
                 break
             page.wait_for_timeout(600)
@@ -322,6 +362,23 @@ def exercise(args, engine, playwright):
             ready()
         expect(loc(".usage-row")).to_have_count(2)
         goto("routes")
+        # Force a real Node-side bind failure after a successful preview.
+        with socket.socket() as blocker:
+            blocker.bind(("127.0.0.1",0))
+            blocker.listen()
+            action("edit-services")
+            field("port").fill(str(blocker.getsockname()[1]))
+            confirm()
+            expect(loc(".job-result.failure")).to_contain_text("已回退",timeout=30000)
+            expect(loc(".job-result.failure")).to_contain_text(f"端口 {blocker.getsockname()[1]} 已被占用")
+            expect(loc(".job-result.failure")).not_to_contain_text("start listener")
+            action("job-details")
+            expect(loc("#sheet")).to_contain_text("address already in use")
+            action("close")
+            expect(loc(".service-head")).to_contain_text("香港 01")
+            verify("127.0.0.1")
+            shot("failure")
+            action("dismiss-result")
         action("toggle")
         ready()
         submit()
@@ -330,7 +387,9 @@ def exercise(args, engine, playwright):
         ready()
         submit()
         expect(loc(".welcome")).to_be_visible()
+        expect(loc(".job-result.success")).to_contain_text("删除线路")
         action("logout")
+        expect(loc(".job-result")).to_have_count(0)
         expect(loc("#login")).to_be_visible()
         assert not errors, errors
         print(f"PASS {engine}: HTTPS auth, 3 Nodes, shared IX, TCP echo, ACL, rates, usage, "

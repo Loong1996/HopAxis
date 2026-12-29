@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,9 @@ func (s *Server) registration(id string, revoke bool) (map[string]any, error) {
 			return problem(404, "未找到节点")
 		}
 		if revoke {
+			if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'", id); err != nil {
+				return err
+			}
 			if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
 				return err
 			}
@@ -64,6 +68,10 @@ func (s *Server) enroll(req spec.Enrollment) (string, error) {
 		var digest, cert string
 		var expires int64
 		err := tx.QueryRow("SELECT token,expires,cert FROM nodes WHERE id=?", req.ID).Scan(&digest, &expires, &cert)
+		if errors.Is(err, sql.ErrNoRows) && req.Address != "" {
+			issued, err = s.discover(tx, req)
+			return err
+		}
 		if err != nil || !identity.Matches(digest, identity.Hash(req.Token)) || expires <= time.Now().Unix() {
 			return fail
 		}
@@ -131,53 +139,60 @@ func (s *Server) renew(peer *x509.Certificate, csr []byte) (string, error) {
 	return cert, err
 }
 func saveBatch(tx *sql.Tx, id string, b spec.Batch) error {
+	_, err := recordUsageBatch(tx, id, b)
+	return err
+}
+
+// A replay is acknowledged but must not advance live account totals twice.
+func recordUsageBatch(tx *sql.Tx, id string, b spec.Batch) (bool, error) {
 	if len(b.ID) < 8 || len(b.ID) > 96 || len(b.Usage) > 20000 {
-		return problem(400, "统计批次格式错误")
+		return false, problem(400, "统计批次格式错误")
 	}
 	data, err := json.Marshal(b)
 	if err != nil {
-		return err
+		return false, err
 	}
 	digest := identity.Hash(string(data))
 	res, e := tx.Exec("INSERT OR IGNORE INTO batches VALUES(?,?,?,?)", id, b.ID, digest, time.Now().Unix())
 	if e != nil {
-		return e
+		return false, e
 	}
 	n, e := res.RowsAffected()
 	if e != nil {
-		return e
+		return false, e
 	}
 	if n == 0 {
 		var prev string
 		if e = tx.QueryRow("SELECT digest FROM batches WHERE node=? AND id=?", id, b.ID).Scan(&prev); e != nil {
-			return e
+			return false, e
 		}
 		if prev != digest {
-			return problem(409, "重复批次内容冲突")
+			return false, problem(409, "重复批次内容冲突")
 		}
-		return nil
+		return false, nil
 	}
 	for _, u := range b.Usage {
 		_, e := time.Parse(time.DateOnly, u.Day)
 		if e != nil || u.NodeID != id || len(u.ServiceID) > 80 || len(u.ListenerID) > 256 || u.RX > 1<<60 || u.TX > 1<<60 ||
 			(u.Role != "host" && u.Role != "entry" && u.Role != "transit") {
-			return problem(400, "统计记录无效")
+			return false, problem(400, "统计记录无效")
 		}
 		if _, e = tx.Exec(`INSERT INTO usage VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(day,node,role,service,listener)
   DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,incomplete=max(incomplete,excluded.incomplete)`, u.Day, id, u.Role, u.ServiceID, u.ListenerID, u.RX, u.TX, u.Incomplete); e != nil {
-			return e
+			return false, e
 		}
 	}
-	return nil
+	return true, nil
 }
 func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, error) {
 	var reply spec.Reply
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := peer.Subject.CommonName
-	if id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > 16 || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
+	if id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > spec.MaxNodeCapabilities || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
 		return reply, problem(400, "节点上报格式错误")
 	}
+	var accountCacheTouched, diverged bool
 	e := s.db.Update(func(tx *sql.Tx) error {
 		if e := authorized(tx, peer); e != nil {
 			return e
@@ -190,11 +205,12 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 			}
 		}
 		st.LastSeen = &now
-		a, e := read[spec.Assignment](tx, "SELECT body FROM assignments WHERE id=?", id)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		a, dynamic, e := heartbeatAssignment(tx, id, r.Applied)
+		if e != nil {
 			return e
 		}
 		st.Diverged = r.Applied > a.Generation || (r.Applied == a.Generation && r.Operation != a.Operation)
+		diverged = st.Diverged
 		if st.Diverged {
 			st.Error = "控制器版本落后于本机，暂停覆盖，请核对备份与节点"
 		}
@@ -205,24 +221,35 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		if _, err = tx.Exec("UPDATE nodes SET status=?, token='', expires=0 WHERE id=?", b, id); err != nil {
 			return err
 		}
+		var fresh bool
 		if r.Batch != nil {
-			if err = saveBatch(tx, id, *r.Batch); err != nil {
+			if fresh, err = recordUsageBatch(tx, id, *r.Batch); err != nil {
 				return err
 			}
 			reply.Ack = r.Batch.ID
 		}
-		cur, err := current(tx)
+		catalog, err := s.heartbeatCatalog(tx)
 		if err != nil {
 			return err
 		}
-		item, _ := getNode(cur.Catalog, id)
-		reply.Interfaces = item.Interfaces
-		d, err := active(tx)
+		reply.Interfaces = slices.Clone(catalog.interfaces[id])
+		d, err := loadDeployment(tx, &s.inflight)
 		if err != nil {
 			return err
 		}
 		if !st.Diverged && d.Job.ID != "" && d.Job.Nodes[d.Job.Completed] == id && a.Generation > 0 {
 			switch {
+			case d.expired(time.Now()):
+				// A delayed acknowledgement must never settle an expired purchase.
+				// Compensate even when the Node applied before losing connectivity.
+				d.rollback(deadlineReason)
+				if err = d.advance(tx); err != nil {
+					return err
+				}
+				a, err = read[spec.Assignment](tx, "SELECT body FROM assignments WHERE id=?", id)
+				if err != nil {
+					return err
+				}
 			case a.Generation == r.Applied && r.Status.Error == "":
 				d.Job.Completed++
 				if err = d.advance(tx); err != nil {
@@ -242,7 +269,68 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		if a.Generation > r.Applied {
 			reply.Target = &a
 		}
-		return nil
+		reply.Features = []string{"limits-v1", "maint-v1", spec.PluginFeature, spec.NICLimitFeature}
+		if s.appEnabled("observe") {
+			reply.Features = append(reply.Features, "observe-v1")
+		}
+		if slices.Contains(st.Drivers, "dispatch-v1") && !st.Diverged {
+			reply.Features = append(reply.Features, "dispatch-v1")
+			// A Node may still be running the previous dynamic program until it
+			// has acknowledged a replacement. An unsuccessful static replacement
+			// must not accidentally lift the previous quota policy.
+			if dynamic || len(catalog.candidates[id]) > 0 || (reply.Target != nil && d.Job.Status == "rolling_back") {
+				excluded, err := s.excludedNodes(tx, now)
+				if err != nil {
+					return err
+				}
+				reply.BlockedRelays = blockedForEntry(id, excluded, spec.Plan{Routes: catalog.candidates[id]}, d.Next.Plan, d.Previous.Plan)
+			}
+		}
+		if err := maintenanceExchange(tx, id, r, &reply); err != nil {
+			return err
+		}
+		if s.appEnabled("observe") {
+			if err := s.observeExchange(tx, id, r, &reply); err != nil {
+				return err
+			}
+		}
+		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil && !st.Diverged
+		reply.Plugin, err = pluginExchange(tx, id, r.Plugin, eligible)
+		if err != nil {
+			return err
+		}
+		accountCacheTouched = true
+		return s.accountLimitExchange(tx, r, &reply, st.Diverged, now, d, fresh)
 	})
+	if e == nil && !diverged && s.appEnabled("sources") {
+		s.sourceExchange(r, &reply)
+	}
+	if e != nil && accountCacheTouched {
+		// Never retain uncommitted usage or shaping state.
+		s.accountLimits = nil
+	}
 	return reply, e
+}
+
+// Include pending and reverting plans so no dispatched assignment can select
+// an excluded relay while a multi-Node change is still being acknowledged.
+func blockedForEntry(entry string, excluded map[string]bool, plans ...spec.Plan) []string {
+	if len(excluded) == 0 {
+		return nil
+	}
+	var ids []string
+	for _, p := range plans {
+		for _, route := range p.Routes {
+			if route.Entry != entry || len(route.Exits) < 2 {
+				continue
+			}
+			for _, branch := range route.Exits {
+				if excluded[branch.NodeID] {
+					ids = append(ids, branch.ListenerID)
+				}
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }

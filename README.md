@@ -4,14 +4,35 @@
 
 [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.0.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-![两个前置经共享 IX 连接香港落地，回环测试环境截图](docs/images/routes.png)
+> **当前源码为开发版。** 下方正式版安装命令仍指向 v2.0.0。要体验本轮功能，请在独立测试目录从源码构建。先读[功能清单与验证范围](docs/capabilities.md)，其中列出了与 ForwardX 的差异和仍需实机验证的部分。
 
-[移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
+**只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。旧数据库保留已有功能。内置功能随程序升级，外部插件可独立安装、更新和停用。
+
+[本轮交付与限制](docs/review-wave.md) · [国内离线部署](docs/deployment-cn.md) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
+
+![开发版转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
+
+[控制台操作说明](docs/console.md) · [轻量模式](docs/images/app-center.png) · [全部功能](docs/images/features.png) · [线路列表](docs/images/route-list.png) · [移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
+
+**本地构建**　运行 `make -j3 VERSION=dev linux build` 和 `sh scripts/package.sh dev` 即可生成三架构镜像、原生包、SDK 和 OpenWrt 包，默认输出到空目录 `bin/hopaxis-cn`。可用 `HOPAXIS_DEV_DIST` 另选新目录。首次构建需有 Go 依赖、Buildx 和可获取的基础镜像与驱动。国内服务器可直接用已校验的离线包和 `--pull never` 运行，无需在本机构建。
+
+## 按任务查找
+
+| 任务 | 使用说明 |
+| --- | --- |
+| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
+| 控制带宽与用量 | [固定限速](docs/shaping.md) · [动态限速、配额与有效期](docs/limits.md) · [nftables](docs/nat-meter.md) · [iptables](docs/iptables-meter.md) · [调度额度](docs/dispatch-quota.md) · [传输选项](docs/transports.md) · [WireGuard](docs/wireguard.md) · [FXP](docs/fxp.md) · [外部服务](docs/managed-transport.md) |
+| 发现异常与维护 | [测速诊断](docs/observe.md) · [状态看板](docs/status.md) · [通知与日报](docs/notifications.md) · [Telegram](docs/telegram.md) · [Discord](docs/discord.md) · [SSH 运维](docs/manage.md) · [批量接入、管理代理、升级和动态 DNS](docs/automation.md) |
+| 登录、订阅与支付 | [管理员权限](docs/staff.md) · [两步验证](docs/admin-factor.md) · [用户登录与绑定](docs/federation.md) · [套餐与经营概览](docs/commerce.md) · [工单](docs/tickets.md) · [收银台](docs/payments.md) |
+| 客户自助与结算 | [自助转发](docs/selfservice.md) · [续费、加量与签到](docs/renewals.md) · [按量账单](docs/metered.md) · [站内通知](docs/customer-notices.md) |
+| 性能验证 | [千节点万线路](docs/scale.md) · [大目录界面](docs/large-lists.md) · [转发吞吐](docs/bench-forward.md) |
+| 数据与扩展 | [主库与加密快照](docs/databases.md) · [在线交接](docs/handoff.md) · [运维助手与 MCP](docs/assistant.md) · [插件商店](docs/plugins.md) · [主题市场](docs/themes.md) · [来源分析](docs/source-stats.md) · [公告](docs/bulletins.md) |
+| 界面与设备 | [界面语言及外观](docs/languages.md) · [Android 和 iOS](docs/mobile.md) · [OpenWrt 与 LuCI](docs/openwrt.md) |
 
 ## 部署结构
 
 ```text
-                   Controller（HTTPS 面板、API、SQLite）
+                   Controller（HTTPS 面板、API、默认 SQLite）
                           ↑             ↑
                 管理连接由每个自管 Node 主动建立
 
@@ -23,7 +44,25 @@
 
 Controller 只负责管理。需要在管理机上转发时，另外运行一个独立 Node，使用自己的数据目录、身份和生命周期。没有可安装软件的 IX 只登记商家映射。没有公网但有内网路径的机器可经[私网或 SSH 管理通道](docs/ix.md)接入。落地只需已有服务。
 
-## 用 Docker 启动面板
+## 从当前源码试用开发版
+
+在仓库根目录执行以下命令。首次启动使用单独的 Compose 项目和本地端口，避免接触原控制器的数据卷。请勿同时启动两个使用相同身份的控制器。
+
+```sh
+umask 077
+docker build --build-arg VERSION=dev -t hopaxis:dev .
+(
+export HOPAXIS_IMAGE=hopaxis:dev HOPAXIS_PUBLISH=127.0.0.1:19810
+docker compose -p hopaxis-dev up -d controller
+docker compose -p hopaxis-dev logs controller
+docker compose -p hopaxis-dev cp controller:/data/admin-password ./dev-admin-password
+docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-controller-ca.pem
+)
+```
+
+核对并信任本次测试的 CA 后，访问 [https://127.0.0.1:19810](https://127.0.0.1:19810)。也可以在本机运行 `make build` 后执行 `bin/hopaxis controller --data ./data/dev-controller --listen 127.0.0.1:19810`。测试数据与凭据须妥善保管。开通线路还要接入独立的 Node。
+
+## 用 Docker 启动正式版面板
 
 在 Linux 机器的新目录中运行。默认只将控制器发布到本机回环地址。初次启动会生成私有证书和随机密码。
 
@@ -41,22 +80,22 @@ docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 
 从管理电脑用 SSH 转发 `127.0.0.1:9810`，访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
 
-1. 进入「资源」，保存节点和业务地址，签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
-2. 在「线路」新建直连，或先在「资源」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。
-3. 核对监听端口、复用关系和变更范围，再确认应用。在「诊断」查看回执。监听成功后还应从允许的来源验证业务。停用或删除时保留其他线路仍在使用的中转。
+1. 打开「节点管理」（手机上选择「资源 → 节点」），保存节点和业务地址，签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
+2. 在「转发线路」新建直连，或先在「线路模板」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。
+3. 核对监听端口、复用关系和变更范围，再确认应用。在「变更作业」查看回执。监听成功后还应从允许的来源验证业务。停用或删除时保留其他线路仍在使用的中转。
 
 ## 运维要点
 
-- **内核**　内置 TCP/UDP、GOST Relay + TLS 共享中转。可选外置 Realm、GOST。Linux nftables NAT 需单独授权，仅支持固定 IPv4，标准容器默认不提供该能力。
+- **内核**　内置 TCP/UDP、GOST Relay + TLS 共享中转。可选外置 Realm、GOST、Nginx Stream 和 socat。Linux nftables 和 iptables NAT 需单独授权，仅支持固定 IPv4。标准容器附带 Realm 和 GOST。
 - **[限速](docs/shaping.md)**　按前置整机和单条线路分别限制上传、下载。节点上限由同机的受管转发共享，线路上限由该线路在每个入口上的连接共享。0 表示不限速。TCP 平滑发送，UDP 超限丢包。应给协议开销和其他网络流量预留余量。
-- **流量**　默认读取网卡。入口与中转可按模板开启计量，业务总量只计算入口一次。支持月用量预警。线路统计无法识别共享端口中的个人账号，个人计费由认证系统负责。
+- **流量**　默认读取网卡。入口与中转可按模板开启计量，业务总量只计算入口一次。用户态计量按有效载荷，nftables 与 iptables 按 IP 字节。支持月用量预警。线路统计无法识别共享端口中的个人账号，个人计费由认证系统负责。
 - **离线与恢复**　节点保留最近成功配置，可在控制器离线期间重启转发。控制器数据库备份含私钥，须加密保管。详见[备份与运维](docs/operations.md)。
 - **集成**　[Open API v2](docs/api.md)、[OpenAPI 3.1](sdk/openapi.yaml) 和 [PHP、Python、TypeScript SDK](sdk/README.md) 支持预览、提交、查询和获取可发布的入口。写密钥有全目录权限，只能交给可信后台。
 - **升级**　v2.0.0 采用新目录、新身份和新 API。请按[迁移文档](docs/migration.md)从备份转换。原有 [realmctl v0.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v0.12.0) 和[旧版代码](legacy/realmctl/)保留，切换前避免争用监听端口。
 
 ## 开发与验证
 
-使用 Go 1.26.12。`make build` 生成 `bin/hopaxis`，`make verify` 运行静态检查和竞态测试，`make smoke` 启动临时控制器与三台 Node 实测共享隧道、故障补偿和恢复。`make -j3 linux` 交叉编译三种架构。运行 `python3 scripts/test_ui.py --binary bin/hopaxis --browser both` 需要 Python Playwright、Chromium 和 WebKit。Docker、驱动和 SDK 另有独立测试。
+使用 Go 1.26.12。`make build` 生成 `bin/hopaxis`，`make verify` 运行静态检查和竞态测试，`make smoke` 启动临时控制器与三台 Node 实测共享隧道、故障补偿和恢复。`make -j3 linux` 交叉编译三种架构。运行 `python3 scripts/test_ui.py --binary bin/hopaxis --browser both` 需要 Python Playwright、Chromium 和 WebKit。完整界面回归使用 `sh scripts/test_console.sh bin/hopaxis`。Docker、驱动、数据库和 SDK 的[验证命令](docs/capabilities.md#验收入口)可分别执行。
 
 | 目录 | 内容 |
 | --- | --- |

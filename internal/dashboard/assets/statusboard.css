@@ -1,0 +1,41 @@
+.sb-public {max-width:1050px;margin:auto;padding:clamp(15px,4vw,45px);display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+.sb-public .between,.sb-public header,.sb-summary,.sb-row {display:flex;align-items:center;gap:10px}
+.sb-public .between,.sb-summary {justify-content:space-between;flex-wrap:wrap}
+.sb-public header>div {min-width:0;overflow-wrap:anywhere}
+.sb-public [data-language] {margin-left:auto;flex:none;min-height:44px}
+.sb-public .surface {padding:clamp(17px,3vw,27px)}
+.sb-root,.sb-root .block {display:grid;gap:16px;min-width:0;align-content:start;grid-template-columns:minmax(0,1fr)}
+.sb-columns,.sb-cards {display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.sb-cards {gap:12px}
+.sb-summary {gap:14px}
+.sb-summary>div {flex:1;min-width:92px;border-left:2px solid var(--thin);padding-left:12px}
+.sb-summary strong {display:block;font-size:22px;letter-spacing:-.4px}
+.sb-uptime {padding:15px;background:var(--column);border:var(--line);border-radius:17px}
+.sb-uptime:only-child {grid-column:1/-1}
+.sb-uptime strong,.sb-row,.sb-event {overflow-wrap:anywhere}
+.sb-uptime small,.sb-legend {display:block;margin-top:5px}
+.sb-legend {line-height:1.7;margin-top:12px}
+.sb-uptime strong {font-size:15px}
+.sb-days {margin-top:15px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.sb-days span {font-size:11px;text-align:center}
+.sb-days i {display:block;height:9px;border-radius:8px;background:currentColor;margin-bottom:4px}
+.sb-days .empty-day {color:var(--faint)}
+.sb-days .empty-day i {background:var(--rule)}
+.sb-row {min-width:0}
+.sb-row .btn {max-width:65%;text-align:start}
+.sb-row strong {margin-left:auto;white-space:nowrap}
+.sb-row+.sb-row,.sb-event {padding-top:10px;border-top:var(--line)}
+.sb-event {margin-top:12px}
+.sb-choices {display:grid;gap:10px}
+.sb-choices .sb-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,1fr)}
+@media(max-width:760px){
+  .sb-columns,.sb-cards {grid-template-columns:minmax(0,1fr)}
+  .sb-summary {display:grid;grid-template-columns:1fr 1fr}
+  .sb-uptime {padding:12px}
+  .sb-days {gap:3px}
+  .sb-public .status {white-space:nowrap}
+}
+@media(max-width:390px){
+  .sb-days span {font-size:10px}
+  .sb-choices .sb-row {grid-template-columns:minmax(0,1fr)}
+}

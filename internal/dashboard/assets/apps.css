@@ -1,0 +1,27 @@
+#app-center{min-width:0;overflow-wrap:anywhere}
+.app-row,.app-mode,.app-filter,.app-mode>div:first-child,.app-row h3{display:flex;align-items:center;gap:15px}
+.app-row {padding:18px 4px;border-bottom:var(--line)}
+.app-row:last-child{border:0;padding-bottom:4px}
+.app-row .app-copy{flex:1;min-width:0}
+.app-row h3{flex-wrap:wrap;gap:9px;font-size:16px}
+.app-row p,.app-mode p{margin-top:5px;color:var(--hint);font-size:13px;line-height:1.55}
+.app-row small{display:block;color:var(--hint);margin-top:5px}
+.app-row .symbol,.app-mode .symbol{width:42px;height:42px;border-radius:13px;flex-shrink:0}
+.app-mode,.app-filter{justify-content:space-between;flex-wrap:wrap}
+.app-mode{padding:20px;border-radius:19px;margin-bottom:22px;background:linear-gradient(120deg,color-mix(in srgb,var(--accent) 9%,var(--surface)),color-mix(in srgb,var(--teal) 6%,var(--surface)))}
+.app-mode .symbol{color:var(--surface);background:var(--accent)}
+.app-mode h2{font-size:20px}
+.app-filter{border-bottom:var(--line);padding-bottom:14px}
+.app-filter .tabs{max-width:100%;flex-wrap:wrap;border-radius:18px}
+.app-filter .search{max-width:100%;width:220px;margin:0}
+.app-filter .search input{width:100%}
+.app-rows>p{padding:32px 0;text-align:center;color:var(--hint)}
+@media(max-width:730px){
+ .app-row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:start;gap:12px}
+ .app-row .actions{grid-column:2;justify-content:flex-start}
+ .app-row .symbol{width:38px;height:38px}
+ .app-filter .search{width:100%}
+ .app-mode{padding:15px}
+ .app-mode .symbol{display:none}
+ .app-row .btn,.app-mode .btn{min-height:38px}
+}

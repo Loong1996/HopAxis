@@ -1,0 +1,4 @@
+config node 'main'
+	option controller ''
+	option id ''
+	option fingerprint ''

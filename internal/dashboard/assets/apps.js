@@ -1,0 +1,97 @@
+import {html,$,$$,button,title,symbol,check,notice,status,tabs,icon} from './ui.js'
+import {downloads} from './release-links.js'
+import {ui,request} from './state.js'
+import {open,close,notify} from './sheet.js'
+
+const actionsText={enable:'启用',disable:'停用',install:'安装',remove:'卸载',light:'切到轻量模式',full:'启用全部应用'}
+const glyphs={commerce:'people',dns:'dns',statusboard:'display',accounting:'flow',payments:'card',observe:'gauge',notifications:'bell',tickets:'rows',bots:'link',assistant:'assistant',bulletins:'bell',sources:'globe'}
+const filters={all:'全部应用',enabled:'已启用',disabled:'已停用',available:'未安装'}
+let filter='all',query=''
+function view(){
+ return html`${title('应用中心','按需启用本机组件，在这里管理菜单和插件。',html`<div class="actions">${button('apps-downloads','国内下载','down')}${button('apps-menu','菜单偏好','rows')}${button('apps-store','插件商店','package')}</div>`)}
+ <section class="surface block" id="app-center"><p role="status">正在读取应用…</p></section>`
+}
+function describe(d,a){
+ return a.requires?.map(id=>d.apps.find(x=>x.id===id)?.name).join('、')||''
+}
+function list(){
+ const el=$('#app-center')
+ if(!el?.payload)return
+ const d=el.payload
+ const apps=d.apps.filter(a=>(filter==='all'||(d.status[a.id]||'available')===filter)&&
+   [a.name,a.id,a.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ $('.app-rows',el).innerHTML=html`${apps.map(a=>{
+  const state=d.status[a.id]||'available',on=state==='enabled',off=state==='disabled'
+  const deps=describe(d,a)
+  return html`<article data-component="${a.id}" class="app-row">
+   ${symbol(glyphs[a.id]||'grid')}
+   <div class="app-copy"><h3><span data-i18n>${a.name}</span> ${status(filters[state],on?'ok':'muted')}</h3>
+   <p data-i18n>${a.description}</p>${deps&&html`<small><span data-i18n>依赖</span> · ${deps}</small>`}</div>
+   <div class="actions">
+   ${on&&a.pages?.length>0&&button('page','打开','next','small plain',a.pages[0])}
+   ${off&&button('apps-remove','卸载','','small red',a.id)}
+   ${!on&&!off&&button('apps-install','仅安装','','small plain',a.id)}
+   ${button(on?'apps-disable':'apps-enable',on?'停用':off?'启用':'安装并启用',on?'pause':'add',on?'small':'small primary',a.id)}
+   </div></article>`
+ })}${!apps.length&&html`<p role="status" data-i18n>没有匹配的应用。</p>`}`
+}
+async function mount(){
+ const el=$('#app-center')
+ if(!el)return
+ const d=await request('/apps')
+ if(!el.isConnected)return
+ el.payload=d
+ const count=d.apps.filter(a=>d.status[a.id]==='enabled').length
+ el.innerHTML=html`<header class="app-mode">
+  <div>${symbol('layers')}<div><h2 data-i18n>${!count?'轻量模式':count===d.apps.length?'完整模式':'自定义模式'}</h2>
+  <p><span data-i18n>已启用</span> ${count} / ${d.apps.length} · <span data-i18n>核心转发始终可用</span></p></div></div>
+  <div class="actions">${count>0&&button('apps-light','轻量模式','','small')}${count<d.apps.length&&button('apps-full','启用全部','','small')}</div></header>
+  <div class="app-filter">${tabs('apps-filter',filters,filter,'筛选应用')}
+   <label class="search">${icon('search')}<input type="search" id="apps-search" value="${query}" placeholder="搜索应用" aria-label="搜索应用"></label></div>
+  <div class="app-rows"></div>`
+ $('#apps-search',el).oninput=e=>{query=e.target.value;list()}
+ list()
+}
+async function save(payload,feedback){
+ await request('/apps',payload)
+ close()
+ notify(feedback)
+ await ui.refresh()
+}
+function confirmAction(action,id){
+ const d=$('#app-center')?.payload
+ if(!d)return
+ const a=d.apps.find(a=>a.id===id)
+ const enabled=action==='enable'||action==='full'
+ const subject=actionsText[action]+(a?'「'+a.name+'」':'')
+ let text=action==='light'?'移除所有可选应用，保留数据。存在客户账户时，请使用菜单偏好精简界面。':
+  action==='full'?'将启用所有内置应用。外部接入、公开注册和支付开关仍需分别配置。':
+  action==='remove'?'移除本机应用登记，保留配置与历史数据。可随时重新安装。':
+  action==='disable'?'停用相应入口与后台任务。已发起的支付仍可接收回调。':
+  action==='install'?'从本机随附组件安装，应用会保持停用。':'立即启用对应菜单、接口与后台任务。'
+ if((id==='sources'&&action==='disable')||action==='light')text+=' 来源分析的内存记录将被清空。'
+ const required=a&&enabled&&describe(d,a)
+ const dependent=a&&d.apps.filter(b=>d.status[b.id]==='enabled'&&b.requires?.includes(id)).map(b=>b.name).join('、')
+ open({title:subject,apply:'确认',danger:!enabled&&action!=='install',
+  body:html`${notice(text,enabled?'':'warn')}${required&&notice('同时启用依赖应用 '+required)}${dependent&&!enabled&&notice('请先停用 '+dependent,'warn')}`,
+  confirm:()=>save({revision:d.revision,action,id:id||''},subject+' · 已完成')})
+}
+function preferences(){
+ const d=$('#app-center')?.payload
+ if(!d)return
+ const choices=ui.appMenu().filter(m=>!['routes','apps','settings','staff'].includes(m.id))
+ open({title:'菜单偏好',apply:'保存菜单',body:html`
+   ${notice('只调整主管理员的侧边栏。隐藏后仍可从「全部功能」搜索打开，权限和后台任务不变。')}
+   <div class="fields">${choices.map(({id,label})=>check(label,'show_'+id,!d.hidden?.includes(id)))}</div>`,
+   confirm:f=>save({revision:d.revision,action:'menu',hidden:choices.filter(m=>!f.has('show_'+m.id)).map(m=>m.id)},'菜单已保存')})
+}
+export default {id:'apps',label:'应用中心',group:'系统运维',icon:'grid',view,mount,actions:{
+ 'apps-filter':id=>{
+   filter=id
+   for(const b of $$('[data-do=apps-filter]'))b.setAttribute('aria-pressed',String(b.dataset.id===id))
+   list()
+ },
+ 'apps-downloads':downloads,'apps-store':()=>ui.navigate('plugins'),'apps-menu':preferences,
+ ...Object.fromEntries(Object.keys(actionsText).map(action=>['apps-'+action,id=>confirmAction(action,id)]))
+}}
+

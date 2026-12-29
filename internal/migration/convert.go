@@ -231,7 +231,7 @@ func convert(st legacyState, id, address string, base spec.Catalog, nodesOnly bo
 		return zero, err
 	}
 	out.Nodes = append(out.Nodes, n)
-	if len(out.Nodes) > 1000 || len(out.Templates) > 2000 || len(out.Services) > 5000 || len(out.Mappings) > 5000 {
+	if len(out.Nodes) > 1000 || len(out.Templates) > 2000 || len(out.Services) > spec.MaxServices || len(out.Mappings) > 5000 {
 		return zero, errors.New("合并后超出 HopAxis 资源数量上限")
 	}
 	if _, err = planner.Build(out, spec.Plan{}); err != nil {

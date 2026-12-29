@@ -1,0 +1,322 @@
+package control
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+)
+
+// Optional components are linked into the same executable. Native code is
+// never accepted from an application manifest. The installed set controls
+// server endpoints, background workers and discovery by the UI.
+type appDefinition struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Requires    []string `json:"requires,omitempty"`
+	Pages       []string `json:"pages,omitempty"`
+}
+
+var appDefinitions = []appDefinition{
+	{"themes", "主题市场", "安装主题包并统一品牌与导航布局。", nil, []string{"themes"}},
+	{"sources", "来源分析", "按需统计来源、节点与线路。采集默认关闭，须另行授权。", nil, []string{"sources"}},
+	{"observe", "链路监控", "延迟、链路诊断、吞吐测试和定时探测。", nil, []string{"observe"}},
+	{"dns", "动态 DNS", "按授权记录同步地址和入口组。", nil, []string{"dns"}},
+	{"notifications", "通知与日报", "异常提醒、定时日报与投递记录。", nil, []string{"notifications"}},
+	{"statusboard", "状态看板", "管理在线率、故障记录和可选公开页面。", nil, []string{"statusboard"}},
+	{"commerce", "用户与套餐", "客户门户、套餐、续费、自助转发、按量计费和共享额度。", nil, []string{"commerce", "selfservice", "renewals", "metered", "account-limits"}},
+	{"payments", "在线支付", "充值收银台与渠道配置。停用后保留已创建订单的回调。", []string{"commerce"}, []string{"payments"}},
+	{"accounting", "经营概览", "资金流向、每日账目和用量排行。", []string{"commerce"}, []string{"accounting"}},
+	{"tickets", "工单支持", "客户支持、分类、指派与反馈。", []string{"commerce"}, nil},
+	{"bulletins", "客户公告", "可定时发布、指定账户和查看阅读反馈。", []string{"commerce"}, []string{"bulletins"}},
+	{"bots", "个人机器人", "门户绑定 Telegram、Discord 与本人查询。", []string{"commerce"}, nil},
+	{"assistant", "运维助手", "只读运维查询、授权模型分析和 MCP。", nil, []string{"assistant"}},
+}
+
+const appKey = "application-center/v1"
+
+type appConfig struct {
+	Revision int64             `json:"revision"`
+	Status   map[string]string `json:"status"`
+	Hidden   []string          `json:"hidden,omitempty"`
+}
+type appSnapshot struct {
+	appConfig
+	changed chan struct{}
+}
+type appRegistry struct {
+	gate  sync.RWMutex
+	value atomic.Pointer[appSnapshot]
+}
+
+func appDefaults(profile string) appConfig {
+	cfg := appConfig{Revision: 1, Status: map[string]string{}}
+	if profile != "light" {
+		for _, d := range appDefinitions {
+			cfg.Status[d.ID] = "enabled"
+		}
+	}
+	return cfg
+}
+func (a *appRegistry) load(db persist.DB) error {
+	var cfg appConfig
+	err := persist.Load(db, appKey, &cfg)
+	if errors.Is(err, sql.ErrNoRows) {
+		cfg = appDefaults("full")
+	} else if err != nil {
+		return err
+	}
+	if err = validateApps(cfg); err != nil {
+		return err
+	}
+	a.value.Store(&appSnapshot{cfg, make(chan struct{})})
+	return nil
+}
+func (s *Server) appEnabled(id string) bool {
+	snap := s.apps.value.Load()
+	return id == "" || snap == nil || snap.Status[id] == "enabled"
+}
+func validateApps(c appConfig) error {
+	if c.Revision < 1 || c.Status == nil {
+		return errors.New("应用中心配置损坏")
+	}
+	for _, d := range appDefinitions {
+		v := c.Status[d.ID]
+		if v != "enabled" && v != "disabled" && v != "" {
+			return fmt.Errorf("应用 %s 状态无效", d.ID)
+		}
+		if v != "enabled" {
+			continue
+		}
+		for _, dep := range d.Requires {
+			if c.Status[dep] != "enabled" {
+				return problem(409, "请先停用依赖应用「"+d.Name+"」")
+			}
+		}
+	}
+	return nil
+}
+func (c appConfig) off() []string {
+	var pages []string
+	for _, d := range appDefinitions {
+		if c.Status[d.ID] != "enabled" {
+			pages = append(pages, d.Pages...)
+		}
+	}
+	return pages
+}
+func (s *Server) disabledPages() []string {
+	if v := s.apps.value.Load(); v != nil {
+		return v.off()
+	}
+	return nil
+}
+func (s *Server) portalApps() map[string]bool {
+	result := map[string]bool{}
+	for _, id := range []string{"tickets", "payments", "bots", "bulletins"} {
+		result[id] = s.appEnabled(id)
+	}
+	return result
+}
+
+// Each worker is joined on deactivation before the next one is started.
+// Unrelated menu changes leave in-flight work and timer phases untouched.
+func (s *Server) runModule(ctx context.Context, m module) {
+	if m.App == "" {
+		m.Run(ctx, s)
+		return
+	}
+	var stop context.CancelFunc
+	var joined chan struct{}
+	shutdown := func() {
+		if stop != nil {
+			stop()
+			<-joined
+			stop = nil
+		}
+	}
+	defer shutdown()
+	for ctx.Err() == nil {
+		cfg := s.apps.value.Load()
+		if cfg.Status[m.App] != "enabled" {
+			shutdown()
+		} else if stop == nil {
+			child, cancel := context.WithCancel(ctx)
+			stop = cancel
+			joined = make(chan struct{})
+			go func(done chan struct{}) { defer close(done); m.Run(child, s) }(joined)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-cfg.changed:
+		}
+	}
+}
+
+type mountedApp struct {
+	id  string
+	mux *http.ServeMux
+}
+
+func (s *Server) mountApps(core *http.ServeMux) http.Handler {
+	var mounts []mountedApp
+	byID := map[string]*http.ServeMux{}
+	appMux := func(id string) *http.ServeMux {
+		if id == "" {
+			return core
+		}
+		if x := byID[id]; x != nil {
+			return x
+		}
+		x := http.NewServeMux()
+		byID[id] = x
+		mounts = append(mounts, mountedApp{id, x})
+		return x
+	}
+	s.observeRoutes(appMux("observe"))
+	for _, m := range modules {
+		if m.Routes != nil {
+			m.Routes(s, appMux(m.App))
+		}
+	}
+	s.appRoutes(core)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasPrefix(path, "/api/v2/node/") || path == "/api/v2/state" || strings.HasPrefix(path, "/assets/") {
+			core.ServeHTTP(w, r)
+			return
+		}
+		for _, a := range mounts {
+			_, pattern := a.mux.Handler(r)
+			if pattern == "" {
+				continue
+			}
+			// An already initiated gateway transaction must remain settleable.
+			pending := a.id == "payments" && (strings.HasPrefix(path, "/api/v2/pay/hook/") || strings.HasPrefix(path, "/api/v2/pay/orders/"))
+			s.apps.gate.RLock()
+			defer s.apps.gate.RUnlock()
+			if !pending && !s.appEnabled(a.id) && !(a.id == "commerce" && path == "/api/v2/portal/logout") {
+				write(w, nil, problem(404, "该应用未启用，请在应用中心启用后重试"))
+				return
+			}
+			a.mux.ServeHTTP(w, r)
+			return
+		}
+		if (path == "/portal" && !s.appEnabled("commerce")) || (path == "/pay" && !s.appEnabled("payments")) || (path == "/status" && !s.appEnabled("statusboard")) {
+			http.Error(w, "此页面尚未启用", http.StatusNotFound)
+			return
+		}
+		core.ServeHTTP(w, r)
+	})
+}
+
+type appCommand struct {
+	Action   string   `json:"action"`
+	ID       string   `json:"id"`
+	Revision int64    `json:"revision"`
+	Hidden   []string `json:"hidden"`
+}
+
+func appResponse(c appConfig) any {
+	return map[string]any{"revision": c.Revision, "status": c.Status, "hidden": c.Hidden, "apps": appDefinitions}
+}
+func (s *Server) appRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "GET /apps", func(r *http.Request) (any, error) { return appResponse(s.apps.value.Load().appConfig), nil })
+	s.adminRoute(mux, "POST /apps", func(r *http.Request) (any, error) {
+		var cmd appCommand
+		if e := decode(r, &cmd); e != nil {
+			return nil, e
+		}
+		return s.changeApps(cmd)
+	})
+}
+
+func (s *Server) changeApps(cmd appCommand) (any, error) {
+	s.apps.gate.Lock()
+	defer s.apps.gate.Unlock()
+	old := s.apps.value.Load()
+	if old.Revision != cmd.Revision {
+		return nil, problem(409, "应用设置已更新，请刷新后重新确认")
+	}
+	cfg := appConfig{old.Revision + 1, maps.Clone(old.Status), slices.Clone(old.Hidden)}
+	i := slices.IndexFunc(appDefinitions, func(d appDefinition) bool { return d.ID == cmd.ID })
+	switch cmd.Action {
+	case "menu":
+		if len(cmd.Hidden) > 96 {
+			return nil, problem(400, "过多隐藏项")
+		}
+		for j, page := range cmd.Hidden {
+			if page == "apps" || page == "routes" || page == "settings" || page == "staff" || len(page) > 40 || page == "" || strings.Trim(page, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || slices.Contains(cmd.Hidden[:j], page) {
+				return nil, problem(422, "该菜单项不可隐藏或已重复")
+			}
+		}
+		cfg.Hidden = slices.Clone(cmd.Hidden)
+	case "light", "full":
+		cfg.Status = appDefaults(cmd.Action).Status
+	case "install", "enable", "disable", "remove":
+		if i < 0 {
+			return nil, problem(404, "应用不在本机目录中")
+		}
+		switch cmd.Action {
+		case "install":
+			if cfg.Status[cmd.ID] != "" {
+				return nil, problem(409, "应用已安装")
+			}
+			cfg.Status[cmd.ID] = "disabled"
+		case "enable":
+			for _, dep := range appDefinitions[i].Requires {
+				cfg.Status[dep] = "enabled"
+			}
+			cfg.Status[cmd.ID] = "enabled"
+		case "disable":
+			if cfg.Status[cmd.ID] != "enabled" {
+				return nil, problem(409, "应用未启用")
+			}
+			cfg.Status[cmd.ID] = "disabled"
+		case "remove":
+			if cfg.Status[cmd.ID] == "enabled" {
+				return nil, problem(409, "请先停用应用")
+			}
+			delete(cfg.Status, cmd.ID)
+		}
+	default:
+		return nil, problem(400, "不支持的应用操作")
+	}
+	if err := validateApps(cfg); err != nil {
+		return nil, err
+	}
+	err := s.db.Update(func(tx *sql.Tx) error {
+		if old.Status["commerce"] == "enabled" && cfg.Status["commerce"] != "enabled" {
+			var n int
+			if err := tx.QueryRow("SELECT count(*) FROM commerce_accounts").Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				return problem(409, "已有客户账户，请保留用户与套餐应用。仅精简界面时请在菜单偏好中隐藏。")
+			}
+		}
+		if err := persist.Save(tx, appKey, cfg); err != nil {
+			return err
+		}
+		return audit(tx, "admin", "app_"+cmd.Action, cmd.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.apps.value.Store(&appSnapshot{cfg, make(chan struct{})})
+	if cfg.Status["sources"] != "enabled" {
+		s.sources.stop()
+	}
+	close(old.changed)
+	return appResponse(cfg), nil
+}

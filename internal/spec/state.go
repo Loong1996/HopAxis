@@ -2,18 +2,26 @@ package spec
 
 import "time"
 
+const (
+	MaxNodeCapabilities = 64
+	RestartFeature      = "restart-v1"
+)
+
 type State struct {
-	Version     string       `json:"version"`
-	Revision    int64        `json:"revision"`
-	Catalog     Catalog      `json:"catalog"`
-	Plan        Plan         `json:"plan"`
-	Nodes       []NodeStatus `json:"nodes"`
-	Jobs        []Job        `json:"jobs"`
-	Usage       []Usage      `json:"usage"`
-	History     []History    `json:"history"`
-	Fingerprint string       `json:"fingerprint"`
-	Controller  string       `json:"controller"`
-	Keys        []APIKey     `json:"keys"`
+	DisabledPages    []string     `json:"disabled_pages,omitempty"`
+	HiddenPages      []string     `json:"hidden_pages,omitempty"`
+	ExternalDatabase bool         `json:"external_database,omitempty"`
+	Version          string       `json:"version"`
+	Revision         int64        `json:"revision"`
+	Catalog          Catalog      `json:"catalog"`
+	Plan             Plan         `json:"plan"`
+	Nodes            []NodeStatus `json:"nodes"`
+	Jobs             []Job        `json:"jobs"`
+	Usage            []Usage      `json:"usage"`
+	History          []History    `json:"history"`
+	Fingerprint      string       `json:"fingerprint"`
+	Controller       string       `json:"controller"`
+	Keys             []APIKey     `json:"keys"`
 }
 type History struct {
 	Revision  int64     `json:"revision"`
@@ -28,19 +36,22 @@ type APIKey struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type NodeStatus struct {
-	Diverged   bool       `json:"diverged,omitempty"`
-	MeterError string     `json:"meter_error,omitempty"`
-	ID         string     `json:"id"`
-	Enrolled   bool       `json:"enrolled"`
-	Online     bool       `json:"online"`
-	LastSeen   *time.Time `json:"last_seen"`
-	Version    string     `json:"version"`
-	Drivers    []string   `json:"drivers"`
-	Revision   int64      `json:"revision"`
-	Error      string     `json:"error"`
-	Interfaces []string   `json:"interfaces"`
-	RXRate     uint64     `json:"rx_rate"`
-	TXRate     uint64     `json:"tx_rate"`
+	Exits      []ExitStatus `json:"exits,omitempty"`
+	Resources  *Resources   `json:"resources,omitempty"`
+	Limits     *LimitReport `json:"limits,omitempty"`
+	Diverged   bool         `json:"diverged,omitempty"`
+	MeterError string       `json:"meter_error,omitempty"`
+	ID         string       `json:"id"`
+	Enrolled   bool         `json:"enrolled"`
+	Online     bool         `json:"online"`
+	LastSeen   *time.Time   `json:"last_seen"`
+	Version    string       `json:"version"`
+	Drivers    []string     `json:"drivers"`
+	Revision   int64        `json:"revision"`
+	Error      string       `json:"error"`
+	Interfaces []string     `json:"interfaces"`
+	RXRate     uint64       `json:"rx_rate"`
+	TXRate     uint64       `json:"tx_rate"`
 }
 type Job struct {
 	ID        string    `json:"id"`

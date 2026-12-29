@@ -1,0 +1,37 @@
+.route-pages, .route-pages label, .route-jump {display:flex; align-items:center}
+.route-pages {
+  gap:16px; padding:7px 18px; border-bottom:var(--line); color:var(--hint);
+  background:var(--surface); font-size:13px; white-space:nowrap;
+}
+.route-pages small {margin-right:auto}
+.route-pages label {gap:9px; font-weight:450}
+.route-pages select, .route-jump input[type=number] {
+  min-height:32px; width:auto; padding:5px 8px; border-radius:9px; color:var(--ink);
+}
+.route-pages select {min-width:68px}
+.route-jump {gap:6px}
+.route-jump input[type=number] {width:4.3em; text-align:center; appearance:textfield}
+.route-jump input::-webkit-inner-spin-button,
+.route-jump input::-webkit-outer-spin-button {-webkit-appearance:none; margin:0}
+.route-jump .tool {height:34px; width:34px; color:var(--accent)}
+.route-jump .tool:disabled {color:var(--faint)}
+.route-jump .tool .icon {width:17px; height:17px}
+@media(min-width:801px) {
+  .route-pages + .table-scroll {max-height:max(420px,calc(100dvh - 284px))}
+  .route-pages + .workspace .service-list {max-height:max(410px,calc(100dvh - 262px))}
+}
+@media(max-width:800px) {
+  .route-area:has(.route-pages) {overflow:clip}
+  .route-pages {position:sticky; top:0; z-index:2; flex-wrap:wrap; padding:7px 12px; gap:4px 12px}
+  .route-pages:has(+ .show-detail) {display:none}
+  .route-jump .tool {height:40px; width:40px}
+  .route-pages select, .route-jump input[type=number] {font-size:16px; min-height:36px}
+}
+@media(max-width:620px) {
+  .route-jump {width:100%; justify-content:space-between; gap:1px}
+}
+@media(max-width:420px) {
+  .route-pages small {display:grid; font-size:12px}
+  .route-pages label {gap:6px; font-size:12px}
+  .route-pages .page-dot {display:none}
+}

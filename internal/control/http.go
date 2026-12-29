@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"filippo.io/age"
 	"fmt"
 	"io"
 	"log"
@@ -26,7 +27,10 @@ type attempt struct {
 	Count int
 	Until time.Time
 }
-type principal struct{ actor, scope string }
+type principal struct {
+	actor, scope string
+	staff        *staffProfile
+}
 
 const cookieName = "__Host-hopaxis"
 
@@ -63,15 +67,22 @@ func write(w http.ResponseWriter, data any, err error) {
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
+		OTP      string `json:"otp"`
 	}
 	if e := decode(r, &req); e != nil {
 		return e
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	staff := req.Username != "" && req.Username != "admin"
+	bucket := ip
+	if staff {
+		bucket = "staff-login/" + ip
+	}
 	s.mu.Lock()
 	now := time.Now()
-	limit := s.attempts[ip]
+	limit := s.attempts[bucket]
 	if now.After(limit.Until) {
 		limit = attempt{Until: now.Add(time.Minute)}
 	}
@@ -85,14 +96,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	limit.Count++
-	s.attempts[ip] = limit
+	s.attempts[bucket] = limit
 	s.mu.Unlock()
-	if bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil {
+	if staff {
+		err := s.staffLogin(w, ip, req.Username, req.Password, req.OTP)
+		if err == nil {
+			// A valid subaccount must not clear another user's failed attempts.
+			s.mu.Lock()
+			if a := s.attempts[bucket]; a.Until == limit.Until && a.Count > 0 {
+				a.Count--
+				s.attempts[bucket] = a
+			}
+			s.mu.Unlock()
+		}
+		return err
+	}
+	if len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil {
 		return problem(401, "管理密码错误")
+	}
+	if req.OTP != "" && !s.factorAttempt("admin:login") {
+		return problem(429, "验证次数过多，请稍后重试")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.attempts, ip)
+	now = time.Now()
 	for k, exp := range s.sessions {
 		if now.After(exp) {
 			delete(s.sessions, k)
@@ -101,10 +128,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if len(s.sessions) >= 512 {
 		return problem(429, "会话过多，请稍后重试")
 	}
+	if err := s.confirmAdminLogin(ip, req.OTP); err != nil {
+		return err
+	}
+	delete(s.attempts, ip)
 	token := identity.Random() + identity.Random()
 	s.sessions[identity.Hash(token)] = now.Add(12 * time.Hour)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
-	return audit(s.db, "admin", "login", ip)
+	return nil
 }
 func (s *Server) authenticate(r *http.Request) (principal, bool) {
 	if v := r.Header.Get("Authorization"); v != "" {
@@ -113,7 +144,7 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 			return principal{}, false
 		}
 		k, e := read[spec.APIKey](s.db, "SELECT body FROM api_keys WHERE digest=?", identity.Hash(t))
-		return principal{"key:" + k.ID, k.Scope}, e == nil
+		return principal{actor: "key:" + k.ID, scope: k.Scope}, e == nil && (k.Scope == "read" || k.Scope == "write")
 	}
 	c, err := r.Cookie(cookieName)
 	if err != nil {
@@ -121,14 +152,18 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return principal{"admin", "admin"}, time.Now().Before(s.sessions[identity.Hash(c.Value)])
+	if strings.HasPrefix(c.Value, "staff.") {
+		return s.staffPrincipal(c.Value)
+	}
+	return principal{actor: "admin", scope: "admin"}, time.Now().Before(s.sessions[identity.Hash(c.Value)])
 }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	apps := s.mountApps(mux)
 	mux.Handle("/", dashboard.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { write(w, nil, s.db.PingContext(r.Context())) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(404, "未知接口")) })
-	for _, path := range []string{"POST /login", "POST /logout", "GET /state", "GET /backup", "GET /audit", "GET /jobs/{id}", "GET /services/{id}/endpoints", "POST /plans", "POST /plans/{id}/apply", "POST /history/{id}/preview", "POST /jobs/{id}/cancel", "POST /nodes/{id}/enroll", "POST /nodes/{id}/revoke", "POST /keys", "DELETE /keys/{id}", "POST /node/enroll", "POST /node/exchange", "POST /node/renew"} {
+	for _, path := range []string{"POST /login", "POST /logout", "GET /state", "GET /backup", "POST /backup/encrypted", "GET /audit", "GET /jobs/{id}", "GET /services/{id}/endpoints", "POST /plans", "POST /plans/{id}/apply", "POST /history/{id}/preview", "POST /jobs/{id}/cancel", "POST /nodes/{id}/enroll", "POST /nodes/{id}/revoke", "POST /keys", "DELETE /keys/{id}", "POST /node/enroll", "POST /node/exchange", "POST /node/renew"} {
 		method, endpoint, _ := strings.Cut(path, " ")
 		mux.HandleFunc(method+" /api/v2"+endpoint, func(w http.ResponseWriter, r *http.Request) {
 			if method == "POST" && r.ContentLength != 0 {
@@ -153,7 +188,12 @@ func (s *Server) Handler() http.Handler {
 				write(w, nil, problem(401, "请重新登录"))
 				return
 			}
-			if p.scope != "admin" {
+			if p.staff != nil {
+				if err := s.checkStaff(p, path); err != nil {
+					write(w, nil, err)
+					return
+				}
+			} else if p.scope != "admin" {
 				switch endpoint {
 				case "/state", "/jobs/{id}", "/services/{id}/endpoints":
 				case "/plans", "/plans/{id}/apply", "/history/{id}/preview", "/jobs/{id}/cancel":
@@ -166,14 +206,14 @@ func (s *Server) Handler() http.Handler {
 					return
 				}
 			}
-			if (method == "POST" || method == "DELETE") && r.ContentLength != 0 && endpoint != "/plans" && endpoint != "/keys" {
+			if (method == "POST" || method == "DELETE") && r.ContentLength != 0 && endpoint != "/plans" && endpoint != "/keys" && endpoint != "/backup/encrypted" {
 				var empty *struct{}
 				if e := decode(r, &empty); e != nil || empty == nil {
 					write(w, nil, problem(400, "该请求只接受空对象"))
 					return
 				}
 			}
-			if endpoint == "/backup" {
+			if endpoint == "/backup" || endpoint == "/backup/encrypted" {
 				if e := s.backup(w, r); e != nil {
 					write(w, nil, e)
 				}
@@ -182,9 +222,17 @@ func (s *Server) Handler() http.Handler {
 			if endpoint == "/logout" {
 				c, _ := r.Cookie(cookieName)
 				s.mu.Lock()
-				delete(s.sessions, identity.Hash(c.Value))
+				if p.staff != nil {
+					delete(s.sessions, staffSessionKey(p.staff.Username, c.Value))
+				} else {
+					delete(s.sessions, identity.Hash(c.Value))
+				}
 				s.mu.Unlock()
 				http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Secure: true, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+				if p.staff != nil {
+					write(w, nil, audit(s.db, p.actor, "logout", p.staff.Username))
+					return
+				}
 				write(w, nil, nil)
 				return
 			}
@@ -194,7 +242,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	policy := http.NewCrossOriginProtection()
 	policy.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(403, "跨站请求已拒绝")) }))
-	handler := policy.Handler(mux)
+	handler := policy.Handler(s.withHandoff(apps))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -238,6 +286,9 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 	}
 	switch path {
 	case "/state":
+		if p.staff != nil {
+			return s.staffState(p.staff)
+		}
 		return s.state(controller, p.scope == "admin")
 	case "/plans":
 		var req struct {
@@ -250,7 +301,28 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 		if req.Revision == nil || req.Catalog == nil {
 			return nil, problem(400, "需要 revision 和完整 catalog")
 		}
-		return s.preview(p.actor, *req.Revision, *req.Catalog, nil)
+		// Older v2 SDKs do not send optional resource collections. Missing
+		// or null means retain at this revision. An explicit [] clears a list.
+		c := *req.Catalog
+		if *req.Revision > 0 && (c.EntryGroups == nil || c.ExitGroups == nil || c.Destinations == nil) {
+			cur, err := current(s.db)
+			if err != nil {
+				return nil, err
+			}
+			if cur.Revision != *req.Revision {
+				return nil, problem(409, "配置已有更新，请刷新后重新预览")
+			}
+			if c.EntryGroups == nil {
+				c.EntryGroups = cur.Catalog.EntryGroups
+			}
+			if c.ExitGroups == nil {
+				c.ExitGroups = cur.Catalog.ExitGroups
+			}
+			if c.Destinations == nil {
+				c.Destinations = cur.Catalog.Destinations
+			}
+		}
+		return s.preview(p.actor, *req.Revision, c, nil)
 	case "/plans/{id}/apply":
 		job, e := s.apply(p.actor, id)
 		return map[string]any{"job": job}, e
@@ -332,6 +404,26 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 
 // Online backup includes the CA. Never serve it as a static resource.
 func (s *Server) backup(w http.ResponseWriter, r *http.Request) error {
+	if s.db.External() {
+		return problem(409, "外部运行库请使用对应数据库的原生一致性备份工具")
+	}
+	var recipient *age.ScryptRecipient
+	if r.Method == "POST" {
+		var input struct {
+			Password string `json:"passphrase"`
+		}
+		if err := decode(r, &input); err != nil {
+			return err
+		}
+		if len(input.Password) < 16 || len(input.Password) > 1024 {
+			return problem(422, "请使用至少 16 字节的独立备份口令")
+		}
+		var err error
+		recipient, err = age.NewScryptRecipient(input.Password)
+		if err != nil {
+			return err
+		}
+	}
 	dir, e := os.MkdirTemp(s.options.DataDir, ".backup-")
 	if e != nil {
 		return e
@@ -349,7 +441,30 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) error {
 		return e
 	}
 	defer f.Close()
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="hopaxis-%s.db"`, time.Now().UTC().Format("20060102-150405")))
+	suffix := ""
+	if recipient != nil {
+		enc, err := os.OpenFile(name+".age", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		defer enc.Close()
+		wtr, err := age.Encrypt(enc, recipient)
+		if err != nil {
+			return err
+		}
+		if _, err = io.Copy(wtr, f); err != nil {
+			return err
+		}
+		if err = wtr.Close(); err != nil {
+			return err
+		}
+		if _, err = enc.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		f = enc
+		suffix = ".age"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="hopaxis-%s.db%s"`, time.Now().UTC().Format("20060102-150405"), suffix))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, "controller.db", time.Now(), f)
 	return nil

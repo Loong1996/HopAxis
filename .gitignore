@@ -15,6 +15,7 @@ sdk/typescript/node_modules/
 *.db-*
 *.pem
 admin-password
+dev-admin-password
 enrollment-token
 private/
 node_modules/

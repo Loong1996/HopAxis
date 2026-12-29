@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
@@ -30,13 +32,21 @@ type builder struct {
 // before scheduling work. Prior port preferences are not authorization.
 func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	var zero spec.Plan
+	c, err := ResolveCatalog(c)
+	if err != nil {
+		return zero, err
+	}
 	inv, err := inspect(c)
+	if err != nil {
+		return zero, err
+	}
+	holds, err := inv.holdRequests(previous.EntryHolds)
 	if err != nil {
 		return zero, err
 	}
 	b := builder{
 		inventory: inv, prior: make(map[string]spec.Listener), listeners: make(map[string]*spec.Listener),
-		routes: []spec.Route{}, next: make(map[string]string),
+		routes: []spec.Route{}, next: make(map[string]string), requests: holds,
 	}
 	for _, l := range previous.Listeners {
 		if _, exists := b.prior[l.ID]; exists {
@@ -57,7 +67,16 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 		// of fully expanded ACLs or listener references in a single request.
 		aclCount += len(t.Allow) * len(t.Paths)
 		for _, p := range t.Paths {
-			hopCount += len(p.Hops)
+			// Every relay variant, exit and target participates in loop
+			// checks. Account for the whole graph before expanding it.
+			edges := len(p.Hops)
+			if t.Policy != nil {
+				edges = (edges + 1) * len(t.Policy.Exits)
+			}
+			if s.Targets != nil {
+				edges *= len(s.Targets.Addresses)
+			}
+			hopCount += edges * relayPathCount(p)
 		}
 		if aclCount > 262144 || hopCount > 65536 {
 			return zero, fmt.Errorf("展开后的访问策略或中转数量超限，请减少来源或路径数量")
@@ -69,8 +88,20 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	if err := b.allocate(); err != nil {
 		return zero, err
 	}
+	if err := b.resolvePolicies(); err != nil {
+		return zero, err
+	}
 	plan := b.resolve()
-	if err := b.checkLoops(plan); err != nil {
+	plan.EntryHolds = previous.EntryHolds
+	if err := applyLimits(c, &plan); err != nil {
+		return zero, err
+	}
+	if err := applyTransport(c, &plan); err != nil {
+		return zero, err
+	}
+	graph := plan
+	graph.Routes = b.targetRoutes(branchRoutes(plan.Routes))
+	if err := b.checkLoops(graph); err != nil {
 		return zero, err
 	}
 	if err := b.compare(&plan, previous); err != nil {
@@ -90,6 +121,14 @@ func identity(parts ...string) string {
 func (b *builder) expand(s spec.Service, t spec.Template) error {
 	entry := request{proto: t.Protocol, description: "线路 " + s.ID, fixed: s.Port}
 	policy := identity(s.Owner, t.Driver, t.Protocol, strings.Join(t.Allow, ","), fmt.Sprint(t.TransitMeter))
+	if t.WireGuard != "" {
+		policy = identity(policy, "wireguard", t.WireGuard)
+	}
+	if t.Carrier != "" {
+		// Different wire formats must never share a listening port,
+		// credentials or an aggregate destination grant.
+		policy = identity(policy, "carrier", t.Carrier)
+	}
 	for _, p := range t.Paths {
 		dest := s.Target
 		if p.Mapping != "" {
@@ -105,7 +144,7 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 		n := b.nodes[p.Entry]
 		id := identity("entry", s.Owner, s.ID, n.ID)
 		l := &spec.Listener{
-			ID: id, Role: "entry", ServiceID: s.ID, NodeID: n.ID, Bind: n.Bind,
+			ExternalProfile: t.ExternalProfile, Targets: s.Targets, WireGuard: t.WireGuard, RestartToken: s.RestartToken, ID: id, Role: "entry", ServiceID: s.ID, NodeID: n.ID, Bind: n.Bind,
 			Driver: t.Driver, Protocol: t.Protocol, Allow: slices.Clone(t.Allow), Meter: t.Meter, Target: dest,
 			UpMbps: s.UpMbps, DownMbps: s.DownMbps, NodeUpMbps: n.UpMbps, NodeDownMbps: n.DownMbps,
 		}
@@ -115,6 +154,15 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 			entry.preferred = prior.Port
 		}
 		b.listeners[id] = l
+		if t.Driver == "gost" && (t.Policy != nil || len(p.Hops) > 0) {
+			route := b.expandRelay(t, p, l, policy)
+			if p.Mapping != "" {
+				route.Target = s.Target
+				route.Via = []string{dest}
+			}
+			b.routes = append(b.routes, route)
+			continue
+		}
 
 		// Walk backwards from the destination. Intermediate identities use
 		// the downstream logical ID before the allocator chooses any ports.
@@ -128,8 +176,8 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 		}
 		if downstream != "" {
 			b.next[id] = downstream
-			if t.Driver == "gost" {
-				l.Tunnel = &spec.Tunnel{Protocol: t.Protocol, RelayID: downstream}
+			if spec.FXPDriver(t.Driver) {
+				l.FXP = &spec.FXPLink{LinkID: downstream, Protocol: t.Protocol}
 			}
 		}
 		route := spec.Route{ServiceID: s.ID, Entry: p.Entry, Target: s.Target, ListenerIDs: ids, Via: []string{}}
@@ -156,14 +204,20 @@ func (b *builder) transit(t spec.Template, policy string, n, prev *node, dest, d
 	l := b.listeners[id]
 	if l == nil {
 		l = &spec.Listener{
-			ID: id, Role: "transit", NodeID: n.ID, Bind: n.Bind, Target: dest,
+			WireGuard: t.WireGuard, ID: id, Role: "transit", NodeID: n.ID, Bind: n.Bind, Target: dest,
 			Driver: t.Driver, Protocol: t.Protocol, Meter: t.TransitMeter,
 			NodeUpMbps: n.UpMbps, NodeDownMbps: n.DownMbps,
 		}
 		if t.Driver == "gost" {
 			l.Target = ""
 			l.Protocol = "tcp"
-			l.Tunnel = &spec.Tunnel{Protocol: t.Protocol, RelayID: id}
+			l.Tunnel = &spec.Tunnel{Protocol: t.Protocol, RelayID: id, Carrier: t.Carrier}
+		}
+		if spec.FXPDriver(t.Driver) {
+			l.FXP = &spec.FXPLink{LinkID: id, Protocol: t.Protocol}
+			if t.Driver == "fxp-v2udp" {
+				l.Protocol = "udp"
+			}
 		}
 		b.listeners[id] = l
 		if downstream != "" {
@@ -175,7 +229,7 @@ func (b *builder) transit(t spec.Template, policy string, n, prev *node, dest, d
 		})
 	}
 	l.Allow = append(l.Allow, netip.PrefixFrom(prev.source, prev.source.BitLen()).String())
-	if l.Tunnel != nil {
+	if l.Tunnel != nil && dest != "" {
 		l.Tunnel.Targets = append(l.Tunnel.Targets, dest)
 	}
 	return id
@@ -186,6 +240,15 @@ func (b *builder) endpoint(id string) string {
 	return b.nodes[l.NodeID].endpoint(l.Port)
 }
 
+func (b *builder) dialEndpoint(source, id string) string {
+	l := b.listeners[id]
+	n := b.nodes[l.NodeID]
+	if addr := n.ReachableFrom[source]; addr != "" {
+		return net.JoinHostPort(addr, strconv.Itoa(n.external(l.Port)))
+	}
+	return b.endpoint(id)
+}
+
 func (b *builder) resolve() spec.Plan {
 	out := spec.Plan{
 		Routes: b.routes, Listeners: make([]spec.Listener, 0, len(b.listeners)),
@@ -193,10 +256,12 @@ func (b *builder) resolve() spec.Plan {
 	}
 	for id, l := range b.listeners {
 		if next := b.next[id]; next != "" {
-			if l.Tunnel != nil {
-				l.Tunnel.Endpoint = b.endpoint(next)
+			if l.FXP != nil {
+				l.FXP.Endpoint = b.dialEndpoint(l.NodeID, next)
+			} else if l.Tunnel != nil {
+				l.Tunnel.Endpoint = b.dialEndpoint(l.NodeID, next)
 			} else {
-				l.Target = b.endpoint(next)
+				l.Target = b.dialEndpoint(l.NodeID, next)
 			}
 		}
 		if l.Role == "transit" {
@@ -222,11 +287,23 @@ func (b *builder) resolve() spec.Plan {
 		r := &out.Routes[i]
 		r.Port = b.listeners[r.ListenerIDs[0]].Port
 		r.Endpoint = b.endpoint(r.ListenerIDs[0])
-		via := make([]string, 0, len(r.ListenerIDs)-1+len(r.Via))
-		for _, id := range r.ListenerIDs[1:] {
-			via = append(via, b.endpoint(id))
+		if b.listeners[r.ListenerIDs[0]].Strategy == "reverse" {
+			r.Via = []string{r.Exits[0].Endpoint}
+			continue
 		}
-		r.Via = append(via, r.Via...)
+		for i := range r.RelayPaths {
+			branch := &r.RelayPaths[i]
+			branch.Via = b.routeVia(branch.ListenerIDs, r.Via)
+		}
+		r.Via = b.routeVia(r.ListenerIDs, r.Via)
 	}
 	return out
+}
+
+func (b *builder) routeVia(ids, suffix []string) []string {
+	via := make([]string, 0, len(ids)-1+len(suffix))
+	for i, id := range ids[1:] {
+		via = append(via, b.dialEndpoint(b.listeners[ids[i]].NodeID, id))
+	}
+	return append(via, suffix...)
 }

@@ -1,3 +1,4 @@
+import { limitStatus } from './limits.js'
 import {
   html, title, symbol, button, empty, tool, details, notice, tabs, stamp, status,
 } from './ui.js'
@@ -7,10 +8,11 @@ import {
 import { pathChain } from './routes.js'
 import { ask, open, copyField, close, notify } from './sheet.js'
 
-const resources = { nodes:'节点', templates:'线路模板', mappings:'商家映射' }
-const titles = { nodes:'接入节点', templates:'新建模板', mappings:'添加映射' }
-const glyphs = { nodes:'node', templates:'stack', mappings:'mapping' }
+const resources = { nodes:'节点', destinations:'落地资源', templates:'线路模板', mappings:'商家映射' }
+const titles = { nodes:'接入节点', destinations:'新建落地', templates:'新建模板', mappings:'添加映射' }
+const glyphs = { nodes:'node', destinations:'target', templates:'stack', mappings:'mapping' }
 const explain = {
+  destinations:'集中维护落地地址和端口，修改后可一次预览所有关联线路。',
   nodes: '在自管的入口或 IX 安装 Node。每台机器只需登记一次，同一台机器可以承担多种角色。',
   templates:'将多个入口和各自的固定路径保存为模板。下一次开通只需指定端口和落地。',
   mappings:'商家只提供接入地址和固定落地时，在这里登记映射。无需安装 Node。',
@@ -21,7 +23,7 @@ function templatePath(path) {
   return pathChain(list.length === 1 ? [...list,'直达落地'] : list)
 }
 function drivers(n) {
-  return n.drivers?.map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
+  return n.drivers?.filter(d=>!['limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','bbr-write-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
 }
 function nodeRow(item) {
   const info = node(item.id)
@@ -53,14 +55,20 @@ function mappingRow(item) {
     <div>${item.confirmed ? status('已核对','ok') : status('待核对','warn')}
       <small>${item.sources?.length ? item.sources.length + ' 个指定上游' : '允许所有上游'}</small></div>`
 }
-const rows = {nodes:nodeRow,templates:templateRow,mappings:mappingRow}
+function destinationRow(item) {
+  const used=catalog().services.filter(s=>s.destination_id===item.id)
+  return html`<div class="item-title">${symbol('target','violet')}<div><h3>${item.name}</h3><small>${item.target}</small></div></div>
+    <div>${used.length} 条线路引用</div><div>${used.filter(s=>!s.disabled).length} 条已启用</div>`
+}
+const rows = {nodes:nodeRow,destinations:destinationRow,templates:templateRow,mappings:mappingRow}
 export function resourcesPage() {
   const kind = ui.resource, items = catalog()[kind]
   const noNode = kind === 'templates' && !catalog().nodes.length
   const add = noNode ? button('new-nodes','接入节点','add','primary') :
     button('new-'+kind,titles[kind],'add','primary')
-  return html`${title('资源',null,items.length > 0 && add)}
-    <div class="glass block">
+  const headings = {nodes:'节点管理',destinations:'落地资源',templates:'线路模板',mappings:'商家映射'}
+  return html`${title(headings[kind],items.length ? explain[kind] : '',items.length > 0 && add)}
+    <div class="surface block resources">
       ${tabs('select-resource',resources,kind,'资源类型')}
       ${items.length ? html`<div class="inventory">${items.map(item =>
         html`<div class="inventory-row">
@@ -69,6 +77,7 @@ export function resourcesPage() {
           </button>
           <div class="actions">
             ${kind === 'nodes' && !node(item.id).enrolled && button('enroll','接入','link','small',item.id)}
+            ${kind === 'templates' && button('use-template','新建线路','add','small',item.id)}
             ${tool('edit-'+kind,'编辑'+resources[kind],'edit',item.id)}
             ${tool('delete-'+kind,'删除'+resources[kind],'trash',item.id,'red')}
           </div>
@@ -82,12 +91,14 @@ function nodeDetails(item) {
   const listeners = ui.state.plan.listeners.filter(l=>l.node_id === item.id)
   return html`
     <div class="between">${nodeStatus(info)}<small>上次上报　${lastSeen(info)}</small></div>
+    ${limitStatus('nodes',item)}
     ${info.error && notice(info.error,'bad')}
     ${info.meter_error && notice('计量异常，'+info.meter_error,'warn')}
     ${details([
       ['节点 ID',item.id],['Node 版本',info.version || '—'],['启用驱动',drivers(info)],
       ['对外地址',item.address],['监听 IP',item.bind],['出站源 IP',item.egress_ip || '取对外 IP'],
       ['端口池',item.pool || '仅手动指定'],['排除端口',item.excluded?.join('、') || '无'],
+      ...Object.entries(item.reachable_from||{}).map(([id,addr])=>['从 '+name('nodes',id),addr]),
       ['NAT 映射',item.nat?.map(m=>m.port + ' → ' + m.external).join('，') || '无'],
       ['统计网卡',item.interfaces?.join('、') || '全部非回环网卡'],['节点共享限速',limitText(item)],
     ])}
@@ -100,12 +111,12 @@ function nodeDetails(item) {
     </div>`
 }
 function templateDetails(item) {
-  const services = catalog().services.filter(s=>s.template_id===item.id)
   return html`<div class="paths-mini">${item.paths.map(templatePath)}</div>
     ${details([
+      ...(item.policy ? [['出口策略',item.policy.strategy],['出口节点',item.policy.exits.map(id=>name('nodes',id)).join('、')]]:[]),
       ['模板 ID',item.id],['转发内核',driverName(item.driver)],['协议',protocolName(item.protocol)],
       ['允许来源',item.allow?.join('、')],['流量统计',item.transit_meter ? '入口与中转' : item.meter ? '入口' : '仅网卡'],
-      ['关联线路',services.map(s=>s.name).join('、') || '暂无'],
+
     ])}`
 }
 function mappingDetails(item) {
@@ -117,11 +128,22 @@ function mappingDetails(item) {
 }
 export function inspect(kind,id) {
   const item = find(kind,id)
-  const fn = {nodes:nodeDetails,templates:templateDetails,mappings:mappingDetails}[kind]
-  open({title:item.name, body:fn(item), secondary:button('edit-'+kind,'编辑','edit','',id)})
+  const fn = {nodes:nodeDetails,destinations:d=>details([['落地地址',d.target],['资源 ID',d.id]]),templates:templateDetails,mappings:mappingDetails}[kind]
+  const used = new Set(catalog().templates.filter(t=>kind==='templates' ? t.id===id :
+    t.paths.some(p=>kind==='mappings' ? p.mapping===id : p.entry===id || p.hops?.includes(id) || t.policy?.exits?.includes(id))).map(t=>t.id))
+  const related = catalog().services.filter(s=>kind==='destinations' ? s.destination_id===id : used.has(s.template_id))
+  open({
+    title:item.name || resources[kind],
+    body:html`${fn(item)}
+      ${related.length>0 && html`<details class="fold"><summary>关联线路（${related.length}）</summary>
+        <div class="related">${related.map(s=>button('show-line',s.name||s.target,'routes','plain',s.id))}</div>
+      </details>`}`,
+    secondary:html`${button('edit-'+kind,'编辑','edit','',id)}
+      ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
+  })
 }
 
-const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'"
+export const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'"
 export async function enroll(id) {
   const data = await request('/nodes/'+id+'/enroll',{})
   const address = data.controller || ui.state.controller || location.origin
@@ -133,7 +155,7 @@ export async function enroll(id) {
     ' node --data /data' + args + ' --token-file /run/secrets/token'
   const native = 'hopaxis node --data /var/lib/hopaxis/node' + args + ' --token-file /etc/hopaxis/node.token'
   open({
-    title:'接入 ' + name('nodes',id),
+    title:name('nodes',id) + ' · 接入凭据已生成',
     body:html`
       ${notice('凭据仅显示一次，有效至 ' + stamp(data.expires_at) + '。重新生成将使此前未使用的凭据失效。','warn')}
       ${copyField('join-token','一次性登记令牌',data.token,true)}
@@ -151,6 +173,6 @@ export function revoke(id, refresh) {
       await request('/nodes/'+id+'/revoke',{})
       close()
       await refresh()
-      notify('节点身份已撤销')
+      notify('已撤销「'+name('nodes',id)+'」的身份')
     })
 }

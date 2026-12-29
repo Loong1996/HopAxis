@@ -3,17 +3,47 @@ package dashboard
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
 
-//go:embed index.html assets
+//go:embed *.html assets
 var bundle embed.FS
+
+// UIFingerprint binds the native client bundle to the exact console files.
+var UIFingerprint = func() string {
+	names := []string{"index.html"}
+	err := fs.WalkDir(bundle, "assets", func(p string, d fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if !d.IsDir() && slices.Contains([]string{".js", ".css", ".svg"}, path.Ext(p)) {
+			names = append(names, p)
+		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	slices.Sort(names)
+	digest := sha256.New()
+	for _, p := range names {
+		raw, e := bundle.ReadFile(p)
+		if e != nil {
+			panic(e)
+		}
+		fmt.Fprintf(digest, "%x  %s\n", sha256.Sum256(raw), p)
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
+}()
 
 // Handler serves only the console and its embedded assets. Never cache
 // assets because their filenames are stable across in-place upgrades.
@@ -33,8 +63,11 @@ func Handler() http.Handler {
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		switch {
+		case r.URL.Path == "/portal" || r.URL.Path == "/pay" || r.URL.Path == "/status":
+			name += ".html"
 		case r.URL.Path == "/":
 			name = "index.html"
+			header.Set("X-HopAxis-UI-SHA256", UIFingerprint)
 		case !strings.HasPrefix(r.URL.Path, "/assets/") || !fs.ValidPath(name):
 			http.NotFound(w, r)
 			return

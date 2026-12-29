@@ -1,0 +1,7 @@
+{
+  "id": "node-info",
+  "version": "1.0.0",
+  "name": "节点平台",
+  "description": "读取节点操作系统和处理器架构，便于核对部署环境。",
+  "actions": ["node.info"]
+}

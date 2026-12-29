@@ -1,0 +1,8 @@
+{
+  "admin/services/hopaxis": {
+    "title": "HopAxis",
+    "order": 69,
+    "action": { "type": "view", "path": "hopaxis" },
+    "depends": { "acl": ["luci-app-hopaxis"], "uci": { "hopaxis": true } }
+  }
+}

@@ -94,4 +94,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
-            hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh compose.yaml hopaxis-*.service SHA256SUMS
+            hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh compose.yaml hopaxis-*.service *.ipk SHA256SUMS

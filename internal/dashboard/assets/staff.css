@@ -1,0 +1,45 @@
+#staff-panel .staff-row {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  padding:20px 0;
+  border-top:var(--line);
+}
+#staff-panel .staff-identity { flex:1 1 260px; min-width:0; overflow-wrap:anywhere }
+#staff-panel .staff-identity p { margin:6px 0; color:var(--ink) }
+#staff-panel .staff-identity small { color:var(--hint) }
+#staff-panel .staff-actions { flex-wrap:wrap; gap:8px }
+#staff-panel .staff-actions [data-do="staff-toggle"] { color:var(--accent-ink) }
+#staff-rights { display:grid; gap:10px; padding:14px; background:var(--recess); border-radius:14px }
+#staff-rights .check { margin:0 }
+@media(max-width:640px) {
+  #staff-panel .staff-actions { width:100% }
+  #staff-panel .staff-actions button { min-height:42px; flex:1 1 auto }
+}
+#staff-panel .staff-operations {
+  display:grid;
+  gap:14px;
+  margin-top:24px;
+}
+#staff-panel .staff-operations .staff-row { padding:16px 0 }
+#staff-picker { display:grid; gap:12px; min-width:0 }
+#staff-picker p { margin:0 }
+#staff-picker .check { cursor:pointer; min-height:32px; display:flex; align-items:center; margin:0 }
+#staff-picker .staff-option {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:8px;
+  align-items:center;
+  padding:12px 0;
+  border-top:var(--line);
+  overflow-wrap:anywhere;
+}
+#staff-picker .staff-option .inline { gap:14px }
+#staff-picker .staff-option .inline .check { gap:6px }
+@media(max-width:640px) {
+  #staff-picker .staff-option { grid-template-columns:minmax(0,1fr) }
+  #staff-picker .staff-option .inline { gap:18px; padding-left:26px }
+  #staff-picker .check { min-height:40px }
+}

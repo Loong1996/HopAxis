@@ -2,6 +2,7 @@
 package control
 
 import (
+	"context"
 	"crypto/tls"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -30,6 +32,8 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, ac
 `
 
 type Options struct {
+	ReleaseDir                                               string
+	Profile                                                  string
 	DataDir, Version, Advertise, Password, CertFile, KeyFile string
 }
 type credentials struct {
@@ -48,15 +52,23 @@ type preview struct {
 	next    snapshot
 }
 type Server struct {
-	options     Options
-	db          *persist.Store
-	auth        credentials
-	fingerprint string
-	tls         *tls.Config
-	mu          sync.Mutex
-	plans       map[string]preview
-	sessions    map[string]time.Time
-	attempts    map[string]attempt
+	sources       sourceStats
+	apps          appRegistry
+	accountLimits *accountLimitRuntime
+	inflight      *deployment
+	heartbeat     *heartbeatIndex
+	handoff       handoffState
+	stop          context.CancelFunc
+	workers       sync.WaitGroup
+	options       Options
+	db            *persist.Store
+	auth          credentials
+	fingerprint   string
+	tls           *tls.Config
+	mu            sync.Mutex
+	plans         map[string]preview
+	sessions      map[string]time.Time
+	attempts      map[string]attempt
 }
 type fail struct {
 	code int
@@ -67,6 +79,12 @@ func (e *fail) Error() string            { return e.msg }
 func problem(code int, msg string) error { return &fail{code, msg} }
 
 func Open(o Options) (*Server, error) {
+	if o.ReleaseDir != "" && !filepath.IsAbs(o.ReleaseDir) {
+		return nil, errors.New("分发目录必须使用独立绝对路径")
+	}
+	if o.Profile != "" && o.Profile != "light" && o.Profile != "full" {
+		return nil, errors.New("首次安装模式仅限 light 或 full")
+	}
 	var host string
 	if o.Advertise != "" {
 		u, e := url.Parse(o.Advertise)
@@ -75,19 +93,44 @@ func Open(o Options) (*Server, error) {
 		}
 		host = u.Hostname()
 	}
-	db, e := persist.Open(o.DataDir, "controller", schema)
+	db, e := persist.Open(o.DataDir, "controller", schema+observeSchema+moduleSchema())
 	if e != nil {
 		return nil, e
+	}
+	if err := checkHandoff(o.DataDir); err != nil {
+		db.Close()
+		return nil, err
 	}
 	s := &Server{options: o, db: db, plans: map[string]preview{}, sessions: map[string]time.Time{}, attempts: map[string]attempt{}}
 	if e = s.init(host); e != nil {
 		db.Close()
 		return nil, e
 	}
+	if e = s.apps.load(db); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = recoverMeteredPorts(db); e != nil {
+		db.Close()
+		return nil, e
+	}
 	s.options.Password = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stop = cancel
+	for _, m := range modules {
+		if m.Run != nil {
+			s.workers.Go(func() { s.runModule(ctx, m) })
+		}
+	}
 	return s, nil
 }
-func (s *Server) Close() error           { return s.db.Close() }
+func (s *Server) Close() error {
+	if s.stop != nil {
+		s.stop()
+		s.workers.Wait()
+	}
+	return s.db.Close()
+}
 func (s *Server) TLSConfig() *tls.Config { return s.tls.Clone() }
 func (s *Server) Fingerprint() string    { return s.fingerprint }
 func (s *Server) init(host string) error {
@@ -108,6 +151,9 @@ func (s *Server) init(host string) error {
 		err = s.db.Update(func(tx *sql.Tx) error {
 			if e := persist.Save(tx, "auth", s.auth); e != nil {
 				return e
+			}
+			if err := persist.Save(tx, appKey, appDefaults(s.options.Profile)); err != nil {
+				return err
 			}
 			return commitVersion(tx, snapshot{}, spec.Job{Actor: "system"})
 		})
@@ -148,7 +194,7 @@ func read[T any](db persist.DB, q string, a ...any) (out T, err error) {
 	}
 	return
 }
-func list[T any](db *persist.Store, q string) ([]T, error) {
+func list[T any](db persist.DB, q string) ([]T, error) {
 	rows, e := db.Query(q)
 	if e != nil {
 		return nil, e
@@ -169,7 +215,11 @@ func list[T any](db *persist.Store, q string) ([]T, error) {
 	return out, rows.Err()
 }
 func current(db persist.DB) (snapshot, error) {
-	return read[snapshot](db, "SELECT body FROM versions ORDER BY revision DESC LIMIT 1")
+	cur, err := read[snapshot](db, "SELECT body FROM versions ORDER BY revision DESC LIMIT 1")
+	if err == nil {
+		err = attachMeteredHolds(db, &cur)
+	}
+	return cur, err
 }
 func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 	head := spec.History{Revision: next.Revision, CreatedAt: time.Now().UTC(), Actor: j.Actor, Changes: j.Changes}
@@ -186,7 +236,7 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 	}
 	// A deleted ID must never retain active credentials on recreation.
 	var removed []string
-	rows, err := tx.Query("SELECT id FROM nodes")
+	rows, err := tx.Query("SELECT id FROM nodes UNION SELECT id FROM assignments")
 	if err != nil {
 		return err
 	}
@@ -206,12 +256,27 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 	}
 	rows.Close()
 	for _, id := range removed {
+		if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'", id); err != nil {
+			return err
+		}
 		if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM kv WHERE k=? AND k LIKE 'assignment-head/%'", "assignment-head/"+id); err != nil {
 			return err
 		}
 		if _, err = tx.Exec("DELETE FROM assignments WHERE id=?", id); err != nil {
 			return err
 		}
+	}
+	if err := pruneDispatchQuotas(tx, next.Catalog); err != nil {
+		return err
+	}
+	if err := pruneBoard(tx, next.Catalog); err != nil {
+		return err
+	}
+	if err := commitTargetPolicy(tx, next.Catalog, j); err != nil {
+		return err
 	}
 	return audit(tx, j.Actor, "commit", fmt.Sprint(next.Revision))
 }
@@ -252,6 +317,9 @@ func (s *Server) state(controller string, admin bool) (spec.State, error) {
 	}
 	out := spec.State{Catalog: cur.Catalog, Plan: cur.Plan, Version: s.options.Version, Revision: cur.Revision}
 	if admin {
+		out.DisabledPages = s.disabledPages()
+		out.HiddenPages = s.apps.value.Load().Hidden
+		out.ExternalDatabase = s.db.External()
 		out.Fingerprint = s.fingerprint
 		out.Controller = controller
 		if out.Keys, e = list[spec.APIKey](s.db, "SELECT body FROM api_keys ORDER BY rowid DESC"); e != nil {
@@ -262,6 +330,10 @@ func (s *Server) state(controller string, admin bool) (spec.State, error) {
 		st, e := status(s.db, node.ID)
 		if e != nil {
 			return out, e
+		}
+		if !admin {
+			st.Resources = nil
+			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool { return d == spec.PluginFeature || d == spec.PluginBBRWrite })
 		}
 		out.Nodes = append(out.Nodes, st)
 	}

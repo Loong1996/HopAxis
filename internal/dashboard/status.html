@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>服务状态 · HopAxis</title>
+  <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/statusboard.css">
+  <link rel="stylesheet" href="/assets/i18n.css">
+  <script type="module" src="/assets/statusboard-public.js"></script>
+</head>
+<body>
+  <main class="sb-public">
+    <header>
+      <img src="/assets/logo.svg" width="40" height="40" alt="">
+      <div><small data-brand>HopAxis</small><h1 data-i18n>服务状态</h1></div>
+      <button type="button" class="btn small" data-language>语言</button>
+    </header>
+    <section class="surface" id="public-items" data-i18n><p data-i18n>正在加载状态…</p></section>
+    <div class="between"><p role="status" id="sb-connection" data-i18n></p><button class="btn" id="sb-refresh" type="button" data-i18n>刷新状态</button></div>
+    <p data-i18n>在线率按管理连接采样计算，不代表端到端业务可达率。未采样时段不计入。</p>
+  </main>
+</body>
+</html>

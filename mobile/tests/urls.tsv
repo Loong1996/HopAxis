@@ -1,0 +1,35 @@
+# input | canonical origin (- means reject)
+https://controller.example	https://controller.example
+HTTPS://PANEL.LAN:443/	https://panel.lan
+https://127.0.0.1:9810	https://127.0.0.1:9810
+https://localhost/	https://localhost
+https://a-1.test:65535/	https://a-1.test:65535
+https://10.0.2.2:1/	https://10.0.2.2:1
+http://example.org	-
+file:///tmp/hopaxis	-
+javascript:alert(1)	-
+https://panel.lan@evil	-
+https://panel.lan:pass@evil	-
+https://panel.lan?token=oops	-
+https://panel.lan/path	-
+https://panel.lan/#routes	-
+https://panel.lan:	-
+https://panel.lan:0443	-
+https://panel.lan:0	-
+https://panel.lan:65536	-
+https://panel.lan:99999999999999999999	-
+https://panel.lan.	-
+https://.hidden.lan	-
+https://foo..lan	-
+https://-abc.org	-
+https://panel%2elan	-
+https://pane l.lan	-
+https://panel.lan\@evil	-
+https://panel.lan//	-
+https://面板.example	-
+https://127.1	-
+https://0127.0.0.1	-
+https://127.0.0.256	-
+https://0x7f000001	-
+https://2130706433	-
+https://	-

@@ -3,10 +3,95 @@
 # write to PATH. Architecture and asset hashes are reviewed together.
 set -eu
 umask 022
-if [ "$#" -ne 2 ] || [ -z "$2" ]; then
-    echo "Usage: sh scripts/fetch-drivers.sh amd64|arm64|armv7 OUTPUT_DIRECTORY" >&2
+LC_ALL=C
+export LC_ALL
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+    echo 'Usage: sh fetch-drivers.sh amd64|arm64|armv7 OUTPUT_DIRECTORY [--offline ARCHIVE_DIRECTORY | --mirror-only]' >&2
     exit 2
+}
+offline=
+case "$#" in
+    2) ;;
+    3) [ "$3" = --mirror-only ] || usage
+       HOPAXIS_MIRROR_ONLY=1 ;;
+    4) [ "$3" = --offline ] && [ -d "$4" ] || usage
+       offline=$(CDPATH= cd -P -- "$4" && pwd -P) ;;
+    *) usage ;;
+esac
+[ -n "$2" ] || usage
+# Shared download policy. Keep these standalone release scripts in sync.
+version=${HOPAXIS_VERSION:-v2.0.0}
+mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
+if [ "$version" = dev ]; then
+    [ -n "$offline" ] || [ "$mirror_only" = 1 ] || fail 'Use --offline or a pinned mirror in mirror-only mode for a dev build.'
+else
+    case "$version" in *[!v0-9.]*) fail 'Invalid HOPAXIS_VERSION.' ;; esac
+    printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]+\.[0-9]+$' || fail 'Expected HOPAXIS_VERSION=v2.x.y.'
 fi
+mirrors=
+redirects=10
+if [ -z "$offline" ]; then
+    case "$mirror_only" in
+        0) ;;
+        1) redirects=0 ;;
+        *) fail 'Expected HOPAXIS_MIRROR_ONLY=0 or 1.' ;;
+    esac
+    if [ -n "${HOPAXIS_MIRRORS:-}" ]; then
+        mirrors=$(printf '%s\n' "$HOPAXIS_MIRRORS" | awk -F, -v strict="$mirror_only" '
+            NR != 1 {exit 1}
+            {
+                for (i=1; i<=NF; i++) {
+                    gsub(/^[ \t]+|[ \t]+$/, "", $i)
+                    if ($i !~ /^https:\/\/([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(\/[a-zA-Z0-9_.~\/-]*)?$/) exit 1
+                    host=tolower(substr($i, 9))
+                    sub(/[:\/].*$/, "", host)
+                    sub(/[.]+$/, "", host)
+                    if (strict && host ~ /(^|[.])(github[.]com|githubusercontent[.]com|ghcr[.]io)$/) exit 1
+                    sub(/\/+$/, "", $i)
+                    print $i
+                }
+            }') || fail 'Invalid HOPAXIS_MIRRORS. Use comma-separated HTTPS mirror roots.'
+    fi
+    [ "$mirror_only" = 0 ] || [ -n "$mirrors" ] || fail 'Set HOPAXIS_MIRRORS or use --offline.'
+fi
+
+hash() (
+    if command -v sha256sum >/dev/null 2>&1; then
+        line=$(sha256sum <"$1") || exit 1
+    else
+        line=$(shasum -a 256 <"$1") || exit 1
+    fi
+    printf '%s\n' "${line%% *}"
+)
+# $1 mirror path, $2 official URL, $3 expected digest, $4 output, $5 byte limit,
+# $6 optional alternate mirror path for cached upstream driver archives.
+# Only the official endpoint can supply a manifest without a pinned digest.
+download() (
+    set -f
+    urls=
+    if [ -n "$3" ]; then
+        for root in $mirrors; do
+            urls="$urls $root/$1"
+            if [ -n "${6:-}" ]; then urls="$urls $root/$6"; fi
+        done
+    fi
+    if [ "$mirror_only" = 0 ]; then urls="$urls $2"; fi
+    for url in $urls; do
+        rm -f "$4" || exit 1
+        if curl -q -fsSL --globoff --proto '=https' --proto-redir '=https' \
+            --max-redirs "$redirects" --retry 3 --retry-connrefused --connect-timeout 15 \
+            --max-time 300 --max-filesize "$5" -o "$4" "$url" && [ -s "$4" ]; then
+            if [ -z "$3" ] || [ "$(hash "$4")" = "$3" ]; then exit 0; fi
+            printf 'SHA-256 mismatch: %s\n' "$url" >&2
+        fi
+    done
+    rm -f "$4"
+    printf 'No verified download for %s\n' "$1" >&2
+    exit 1
+)
+# End shared download policy.
+
 case "$1" in
     amd64|x86_64)
         arch=amd64
@@ -48,27 +133,22 @@ staging=$(mktemp -d "$dest/.drivers.XXXXXXXX")
 trap 'rm -rf "$staging"' EXIT
 trap 'exit 1' HUP INT TERM
 
-download() {
+stage_driver() {
     file="$staging/$1.tar.gz"
-    curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 \
-        --connect-timeout 20 --max-time 180 --max-filesize 52428800 \
-        -o "$file" "$2"
-    if command -v sha256sum >/dev/null 2>&1; then
-        actual=$(sha256sum <"$file")
+    archive=${2##*/}
+    if [ -n "$offline" ]; then
+        cp "$offline/$archive" "$file"
+        [ "$(hash "$file")" = "$3" ] || fail "SHA-256 verification failed for $1"
     else
-        actual=$(shasum -a 256 <"$file")
-    fi
-    if [ "${actual%% *}" != "$3" ]; then
-        echo "SHA-256 verification failed for $1" >&2
-        exit 1
+        download "$version/$archive" "$2" "$3" "$file" 52428800 "${2#https://}"
     fi
     tar -xzOf "$file" "$1" >"$staging/$1"
     test -s "$staging/$1"
     chmod 0755 "$staging/$1"
 }
 
-download realm "https://github.com/zhboner/realm/releases/download/v2.9.6/realm-$realm_arch.tar.gz" "$realm_sha"
-download gost "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_$arch.tar.gz" "$gost_sha"
+stage_driver realm "https://github.com/zhboner/realm/releases/download/v2.9.6/realm-$realm_arch.tar.gz" "$realm_sha"
+stage_driver gost "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_$arch.tar.gz" "$gost_sha"
 tar -xzOf "$staging/gost.tar.gz" LICENSE >"$staging/LICENSE.gost"
 test -s "$staging/LICENSE.gost"
 # The Realm archive contains only its executable. Preserve the upstream

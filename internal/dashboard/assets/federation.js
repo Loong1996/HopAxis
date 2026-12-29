@@ -1,0 +1,80 @@
+import { html, input, button, notice, status } from './ui.js'
+import { open, close, copyField, notify } from './sheet.js'
+import { request } from './state.js'
+
+const labels={google:'Google',telegram:'Telegram'}
+const password=()=>input('当前登录密码','password','',html`type="password" autocomplete="current-password" required`)
+const code=(optional=false)=>input('动态码或恢复码','code','',html`autocomplete="one-time-code" autocapitalize="off" maxlength="80" ${optional?'':'required'}`)
+const api=(name,body)=>request('/portal/federation/'+name,body)
+let available=[]
+export function loginActions() {
+ return html`<details class="fold"><summary>已开启两步验证</summary>${code(true)}</details>
+  ${available.length>0&&html`<div class="inline">${available.map(id=>button('external',labels[id]+' 登录','link','',id))}</div>`}`
+}
+async function start(provider,link){
+ const result=await api('start',{provider,link})
+ const url=new URL(result.url)
+ if(url.protocol!=='https:'||!['accounts.google.com','oauth.telegram.org'].includes(url.host))throw new Error('授权地址无效')
+ location.assign(url.href)
+}
+async function security() {
+ const data=await api('status')
+ const ids=Object.keys(labels).filter(p=>data.bound.includes(p)||data.providers.includes(p))
+ open({title:'账户安全',body:html`
+   <div class="between"><h3>两步验证</h3>${status(data.totp?'已开启':'未开启',data.totp?'ok':'muted')}</div>
+   <p>开启后，每次使用密码或第三方账号登录都要提供动态码或一次性恢复码。</p>
+   ${button(data.totp?'otp-disable':'otp-setup',data.totp?'关闭两步验证':'设置验证器','lock',data.totp?'red':'primary')}
+   ${ids.length>0&&html`<h3>第三方账号</h3>${ids.map(p=>html`<div class="between">
+    <strong>${labels[p]}</strong>${data.bound.includes(p)?button('unbind','解除绑定','link','red',p):button('bind','绑定','link','',p)}</div>`)}
+   <small>绑定需要在本机确认当前密码。解除绑定会注销其他登录会话。</small>`}`})
+}
+function setup(){
+ open({title:'设置验证器',body:html`${password()}${notice('请先验证密码，再在验证器中手动添加 HopAxis 账户。')}`,apply:'下一步',confirm:async d=>{
+  const pass=d.get('password')
+  const {secret}=await api('setup',{password:pass})
+  open({title:'添加 HopAxis 到验证器',body:html`<p>选择基于时间的 6 位动态码，每 30 秒更新。密钥 5 分钟内有效，请勿转发。</p>
+   ${copyField('totp-secret','设置密钥',secret,true)}
+   ${input('验证器中的动态码','code','',html`inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required`)}`,
+   apply:'验证并开启',confirm:async values=>{
+    const {recovery}=await api('enable',{password:pass,code:values.get('code')})
+    open({title:'两步验证已开启',body:html`${notice('请立即安全保存以下 8 个恢复码。每个仅能使用一次，关闭后无法重新查看。其他会话已退出。','warn')}
+     ${copyField('recovery','一次性恢复码',recovery.join('\n'),true)}`})
+   }})
+ }})
+}
+async function remove(id){
+ const {totp}=await api('status')
+ const title=id?'解除 '+labels[id]+' 绑定':'关闭两步验证'
+ open({title,body:html`${password()}${totp&&code()}${notice('操作会注销当前账户的其他会话。','warn')}`,
+  apply:'确认'+title,danger:true,confirm:async d=>{
+    await api(id?'unlink':'disable',{...Object.fromEntries(d),provider:id||''})
+    close()
+    notify(id?'已解除绑定':'两步验证已关闭')
+  }})
+}
+export const securityActions={
+ security, external:id=>start(id,false), bind:id=>start(id,true), unbind:remove,
+ 'otp-setup':setup,'otp-disable':()=>remove(''),
+}
+export async function loadSecurity(){
+ const data=await api('status')
+ available=data.providers
+ return data
+}
+export function callback(data,refresh){
+ const hash=location.hash
+ if(hash!=='#auth-confirm'&&hash!=='#auth-failed')return
+ history.replaceState(null,'','/portal')
+ if(hash!=='#auth-confirm'||!data.pending)return notify('身份验证失败或已过期，请重新授权。',true)
+ const link=data.link
+ open({title:link?'确认绑定 '+labels[data.pending]:labels[data.pending]+' 登录',apply:link?'确认绑定':'继续登录',
+  body:html`${link&&password()}
+    ${link?data.totp&&code():html`<p>若已开启两步验证，请填写验证码。未开启时留空即可。</p>${code(true)}`}
+    ${notice('确认请求有效期为 2 分钟。验证失败后需重新授权。')}`,
+  confirm:async d=>{
+   await api('finish',{...Object.fromEntries(d),link})
+   close()
+   await refresh()
+   notify(link?'已绑定 '+labels[data.pending]:'登录成功')
+  }})
+}

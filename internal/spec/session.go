@@ -8,23 +8,40 @@ type Assignment struct {
 	Listeners  []Listener `json:"listeners"`
 }
 type Enrollment struct {
-	ID    string `json:"id"`
-	Token string `json:"token"`
-	CSR   []byte `json:"csr"`
+	Address string `json:"address,omitempty"`
+	Name    string `json:"name,omitempty"`
+	ID      string `json:"id"`
+	Token   string `json:"token"`
+	CSR     []byte `json:"csr"`
 }
 type Batch struct {
 	ID    string  `json:"id"`
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
-	Operation string     `json:"operation"`
-	Status    NodeStatus `json:"status"`
-	Applied   int64      `json:"applied"`
-	Rejected  int64      `json:"rejected"`
-	Batch     *Batch     `json:"batch,omitempty"`
+	Sources       *SourceReport       `json:"sources,omitempty"`
+	AccountLimits *AccountReport      `json:"account_limits,omitempty"`
+	Plugin        *PluginReceipt      `json:"plugin,omitempty"`
+	Maintenance   *MaintenanceReceipt `json:"maintenance,omitempty"`
+	Probe         *ProbeResult        `json:"probe,omitempty"`
+	Operation     string              `json:"operation"`
+	Status        NodeStatus          `json:"status"`
+	Applied       int64               `json:"applied"`
+	Rejected      int64               `json:"rejected"`
+	Batch         *Batch              `json:"batch,omitempty"`
 }
 type Reply struct {
-	Target     *Assignment `json:"target,omitempty"`
-	Interfaces []string    `json:"interfaces"`
-	Ack        string      `json:"ack,omitempty"`
+	Sources       *SourcePolicy  `json:"sources,omitempty"`
+	AccountLimits []AccountLimit `json:"account_limits,omitempty"`
+	BlockedRelays []string       `json:"blocked_relays,omitempty"`
+
+	Plugin         *PluginReply  `json:"plugin,omitempty"`
+	Maintenance    *Maintenance  `json:"maintenance,omitempty"`
+	MaintenanceAck string        `json:"maintenance_ack,omitempty"`
+	Features       []string      `json:"features,omitempty"`
+	Probe          *ProbeCommand `json:"probe,omitempty"`
+	ProbeAck       string        `json:"probe_ack,omitempty"`
+	Target         *Assignment   `json:"target,omitempty"`
+	Interfaces     []string      `json:"interfaces"`
+	Ack            string        `json:"ack,omitempty"`
 }

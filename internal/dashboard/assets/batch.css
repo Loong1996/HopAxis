@@ -1,0 +1,54 @@
+/* The editor follows the existing sheet keyboard/submit lifecycle. */
+.batch-stack {display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0}
+#batch .tabs {width:100%; gap:2px}
+#batch .tabs .btn {flex:1; min-width:0; margin:0; padding-block:8px}
+#batch .tabs .btn[aria-pressed=true] {color:var(--accent-ink)}
+.batch-selectors {display:grid; grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)); gap:8px; align-items:center}
+.batch-selectors .field>span {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap
+}
+.batch-selectors .search {width:100%}
+.batch-selectors .field select {min-height:39px; font-size:13px; padding:8px}
+.batch-inventory {border:var(--line); border-radius:18px; background:var(--field); overflow:clip}
+.batch-inventory .check {align-items:center; cursor:pointer}
+.batch-selection,.batch-pages,.batch-retry {display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:6px 14px}
+.batch-selection {background:var(--recess)}
+.batch-selection .btn:first-of-type {margin-left:auto}
+.batch-retry {justify-content:space-between; background:var(--recess); color:var(--hint); font-size:13px; border-radius:14px}
+.batch-pages {justify-content:center; gap:15px; border-top:var(--line); padding-block:4px}
+.batch-pages .btn {width:34px; min-height:32px}
+#batch-rows>p {text-align:center; padding:30px 12px}
+.batch-row {display:flex; align-items:center; padding:8px 14px; gap:13px; cursor:pointer}
+.batch-row+.batch-row,.batch-review>div+div {border-top:var(--line)}
+.batch-row:hover {background:var(--hover)}
+.batch-row:has(:checked) {background:var(--picked)}
+.batch-row>span:first-of-type {flex:1; min-width:0}
+.batch-row strong,.batch-review strong {display:block; font-size:14px}
+.batch-row small,.batch-review small {display:block; color:var(--hint); font-size:12px; font-weight:430}
+.batch-review {max-height:240px; overflow:auto; padding-inline:8px; border:var(--line); border-radius:15px}
+.batch-review>div {padding:8px 6px}
+#batch-count {color:var(--accent-ink); font-weight:520; font-variant-numeric:tabular-nums}
+#batch-event {font-size:13px; color:var(--accent-ink)}
+#batch textarea {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace; resize:vertical; font-size:14px; line-height:1.55}
+.batch-groups {display:flex; flex-wrap:wrap; gap:7px; max-height:160px; overflow:auto}
+.batch-groups label {cursor:pointer; padding:5px 10px; border-radius:12px; background:var(--recess); align-items:center; min-width:0}
+.batch-groups label:has(:checked) {background:var(--picked)}
+@media (max-width:600px) {
+  .batch-selectors {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .batch-selectors .search {grid-column:1/-1}
+  #batch textarea,.batch-selectors .field select {font-size:16px}
+  .batch-stack {gap:12px}
+  .batch-selection,.batch-row {padding-inline:11px; gap:8px}
+  #batch .fields {grid-template-columns:minmax(0,1fr)}
+  .batch-inventory input[type=checkbox] {width:20px; height:20px}
+  #batch-count {white-space:normal; font-size:12px}
+  .sheet-foot:has(#batch-count) {gap:5px; padding-inline:12px}
+  .sheet-foot:has(#batch-count) .btn {padding-inline:12px}
+  .sheet-foot:has(#batch-count) #batch-count {flex:1; min-width:0}
+  .sheet-foot:has(#batch-count) .grow {display:none}
+}
+@media(max-width:420px) {
+  .page-actions:has([data-do=batch]) {gap:7px}
+  .page-actions [data-do=batch],.title [data-do=batch] {padding-inline:11px; font-size:13px}
+  .page-actions [data-do=batch] svg {display:none}
+}

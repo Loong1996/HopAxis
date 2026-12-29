@@ -275,3 +275,43 @@ func TestBatchPagination(t *testing.T) {
 		t.Fatal("duplicate batch")
 	}
 }
+
+func TestMeterGapIsLocalToRetiredEpoch(t *testing.T) {
+	n := meterNode(t, t.TempDir())
+	n.applied.Listeners = []spec.Listener{{ID: "shared", Role: "entry", ServiceID: "new"}}
+	at := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+	samples := []spec.Counter{
+		{ID: "shared", Epoch: "before", Role: "entry", ServiceID: "old", RX: 42, TX: 9, Incomplete: true},
+		{ID: "shared", Epoch: "after", Role: "entry", ServiceID: "new", RX: 8, TX: 3},
+		{ID: "hop", Epoch: "transit", Role: "transit", RX: 13, TX: 11},
+	}
+	if err := n.recordSample(at, nil, nil, samples); err != nil {
+		t.Fatal(err)
+	}
+	b := meterBatch(t, n)
+	if b == nil || len(b.Usage) != 3 {
+		t.Fatal(b)
+	}
+	for _, u := range b.Usage {
+		switch u.ServiceID {
+		case "old":
+			if !u.Incomplete || u.RX != 42 || u.TX != 9 {
+				t.Fatal(u)
+			}
+		case "new":
+			if u.Incomplete || u.RX != 8 || u.TX != 3 {
+				t.Fatal(u)
+			}
+		case "":
+			if u.Incomplete || u.Role != "transit" || u.RX != 13 || u.TX != 11 {
+				t.Fatal(u)
+			}
+		default:
+			t.Fatal(u)
+		}
+	}
+	ackBatch(t, n)
+	if err := n.recordSample(at.Add(time.Second), nil, nil, samples); err != nil || meterBatch(t, n) != nil {
+		t.Fatal("repeated sample", err)
+	}
+}

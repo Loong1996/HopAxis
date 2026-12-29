@@ -1,0 +1,7 @@
+{
+  "id": "node-info",
+  "version": "1.1.0",
+  "name": "节点平台与 TCP 检查",
+  "description": "查看操作系统、处理器架构和 TCP 拥塞控制参数。",
+  "actions": ["node.info", "bbr.inspect"]
+}

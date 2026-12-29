@@ -15,23 +15,76 @@ import (
 // TLS material is added by the controller after preview. It must neither
 // force a change on every plan nor appear in preview/history messages.
 func withoutCredentials(l spec.Listener) spec.Listener {
+	if l.FXP != nil {
+		v := *l.FXP
+		v.Key = ""
+		l.FXP = &v
+	}
+	public := func(t spec.Tunnel) spec.Tunnel {
+		return spec.Tunnel{Protocol: t.Protocol, RelayID: t.RelayID, Endpoint: t.Endpoint, Targets: t.Targets, Carrier: t.Carrier}
+	}
 	if t := l.Tunnel; t != nil {
-		l.Tunnel = &spec.Tunnel{Protocol: t.Protocol, RelayID: t.RelayID, Endpoint: t.Endpoint, Targets: t.Targets}
+		clean := public(*t)
+		l.Tunnel = &clean
+	}
+	clean := func(tunnels []spec.Tunnel) []spec.Tunnel {
+		tunnels = slices.Clone(tunnels)
+		for i, t := range tunnels {
+			tunnels[i] = public(t)
+		}
+		return tunnels
+	}
+	l.Alternatives = clean(l.Alternatives)
+	l.RelayChain = clean(l.RelayChain)
+	l.RelayPaths = slices.Clone(l.RelayPaths)
+	for i, path := range l.RelayPaths {
+		l.RelayPaths[i] = spec.RelayPath{RelayChain: clean(path.RelayChain), Exits: clean(path.Exits)}
 	}
 	return l
 }
 
 func label(l spec.Listener) string {
+	if l.Strategy == "reverse-exit" {
+		return fmt.Sprintf("%s · 反向回连 %s → %s", l.NodeID, l.Tunnel.Endpoint, l.Target)
+	}
 	role := "中转"
 	if l.Role == "entry" {
 		role = "入口 " + l.ServiceID
 	}
 	next := l.Target
+	if l.FXP != nil && l.FXP.Endpoint != "" {
+		next = l.FXP.Endpoint + " → " + l.Target
+	}
 	if t := l.Tunnel; t != nil {
 		if t.Endpoint != "" {
 			next = t.Endpoint + " → " + l.Target
+			if len(l.Alternatives) > 0 {
+				endpoints := []string{t.Endpoint}
+				for _, alt := range l.Alternatives {
+					endpoints = append(endpoints, alt.Endpoint)
+				}
+				mode := strings.TrimPrefix(strings.TrimPrefix(l.Strategy, "chain-"), "backup-")
+				next = mode + " [" + strings.Join(endpoints, "、") + "] → " + l.Target
+			}
+			for i := len(l.RelayChain) - 1; i >= 0; i-- {
+				next = l.RelayChain[i].Endpoint + " → " + next
+			}
+			if len(l.RelayPaths) > 0 {
+				next += fmt.Sprintf("（另有 %d 条备用中转路径）", len(l.RelayPaths))
+			}
+			if l.Strategy == "reverse" {
+				next = "反向隧道 " + next
+			}
 		} else {
 			next = fmt.Sprintf("共享隧道（%d 个目标）", len(t.Targets))
+			if l.Strategy == "reverse-accept" {
+				next = "反向隧道承载口"
+			} else if l.RelayHop {
+				next = "固定中转 → " + strings.Join(t.Targets, "、")
+			}
+		}
+		if t.Carrier != "" {
+			next = "GOST " + t.Carrier + " · " + next
 		}
 	}
 	return fmt.Sprintf("%s · %s · %s/%s → %s", l.NodeID, role, net.JoinHostPort(l.Bind, strconv.Itoa(l.Port)), l.Protocol, next)
@@ -40,10 +93,28 @@ func label(l spec.Listener) string {
 func references(routes []spec.Route) map[string][]string {
 	refs := map[string][]string{}
 	for _, r := range routes {
-		for i, id := range r.ListenerIDs {
-			if i > 0 {
-				refs[id] = append(refs[id], r.ServiceID+"/"+r.Entry)
+		ref := r.ServiceID + "/" + r.Entry
+		// Shared prefixes, exits and repeated references on standby paths
+		// count once for the same public service and entry.
+		add := func(id string) {
+			list := refs[id]
+			if len(list) == 0 || list[len(list)-1] != ref {
+				refs[id] = append(list, ref)
 			}
+		}
+		path := func(ids []string, exits []spec.ExitBranch) {
+			for i, id := range ids {
+				if i > 0 {
+					add(id)
+				}
+			}
+			for _, exit := range exits {
+				add(exit.ListenerID)
+			}
+		}
+		path(r.ListenerIDs, r.Exits)
+		for _, branch := range r.RelayPaths {
+			path(branch.ListenerIDs, branch.Exits)
 		}
 	}
 	return refs
@@ -90,6 +161,37 @@ func (b *builder) compare(plan *spec.Plan, previous spec.Plan) error {
 
 func difference(old, l spec.Listener) string {
 	var fields []string
+	if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) {
+		fields = append(fields, "FXP 承载地址调整")
+	}
+	old = withoutCredentials(old)
+	if old.ExternalProfile != l.ExternalProfile {
+		fields = append(fields, "本机传输配置调整")
+	}
+	if old.WireGuard != l.WireGuard {
+		fields = append(fields, "WireGuard 配置调整")
+	}
+	if old.Tunnel != nil && l.Tunnel != nil && old.Tunnel.Carrier != l.Tunnel.Carrier {
+		fields = append(fields, "GOST 承载类型调整")
+	}
+	if old.Strategy != l.Strategy || !reflect.DeepEqual(old.Alternatives, l.Alternatives) {
+		fields = append(fields, "出口策略调整")
+	}
+	if old.RelayHop != l.RelayHop || !reflect.DeepEqual(old.RelayChain, l.RelayChain) {
+		fields = append(fields, "固定中转调整")
+	}
+	if !reflect.DeepEqual(old.RelayPaths, l.RelayPaths) {
+		fields = append(fields, "备用中转路径调整")
+	}
+	if !reflect.DeepEqual(old.Transport, l.Transport) {
+		fields = append(fields, "传输选项调整")
+	}
+	if old.RestartToken != l.RestartToken {
+		fields = append(fields, "重新启动入口")
+	}
+	if !reflect.DeepEqual(old.Limits, l.Limits) || !reflect.DeepEqual(old.NodeLimits, l.NodeLimits) {
+		fields = append(fields, "限额策略调整")
+	}
 	if old.Bind != l.Bind || old.Port != l.Port {
 		fields = append(fields, "原监听 "+net.JoinHostPort(old.Bind, strconv.Itoa(old.Port)))
 	}
@@ -105,6 +207,9 @@ func difference(old, l spec.Listener) string {
 	if !slices.Equal(old.Allow, l.Allow) {
 		fields = append(fields, "来源 "+strings.Join(l.Allow, "、"))
 	}
+	if !reflect.DeepEqual(old.Targets, l.Targets) {
+		fields = append(fields, "落地目标组或调度策略调整")
+	}
 	if old.Meter != l.Meter {
 		fields = append(fields, "计量设置调整")
 	}
@@ -114,7 +219,7 @@ func difference(old, l spec.Listener) string {
 	if old.NodeUpMbps != l.NodeUpMbps || old.NodeDownMbps != l.NodeDownMbps {
 		fields = append(fields, fmt.Sprintf("节点上/下行限速 %d/%d Mbps", l.NodeUpMbps, l.NodeDownMbps))
 	}
-	if !reflect.DeepEqual(withoutCredentials(old).Tunnel, l.Tunnel) {
+	if !reflect.DeepEqual(old.Tunnel, l.Tunnel) {
 		fields = append(fields, "隧道设置调整")
 	}
 	return strings.Join(fields, "，")
@@ -132,7 +237,7 @@ func sequence(plan *spec.Plan, previous spec.Plan, added, removed map[string]str
 	for _, node := range removed {
 		deps[node] = map[string]bool{}
 	}
-	for _, r := range plan.Routes {
+	for _, r := range branchRoutes(plan.Routes) {
 		up := ""
 		for _, id := range r.ListenerIDs {
 			if here := added[id]; here != "" {
@@ -143,7 +248,7 @@ func sequence(plan *spec.Plan, previous spec.Plan, added, removed map[string]str
 			}
 		}
 	}
-	for _, r := range previous.Routes {
+	for _, r := range branchRoutes(previous.Routes) {
 		up := ""
 		for _, id := range r.ListenerIDs {
 			if here := removed[id]; here != "" {

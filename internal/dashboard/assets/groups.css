@@ -1,0 +1,52 @@
+.group-list,.group-routing,.group-review,.group-paths,.group-carrier,.group-exits,.group-overrides,
+.group-ref,.group-member,.group-refs,#group-required,.group-hop,.group-candidates {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; overflow-wrap:anywhere;
+}
+.group-node,.group-line,.group-candidate,.group-primary {display:flex; gap:10px; align-items:center; min-width:0}
+.group-line,.group-ref,.group-member {border-top:var(--line); padding-top:12px}
+.group-line:last-of-type {border-bottom:var(--line); padding-bottom:12px}
+.group-info {
+  flex:1; display:grid; gap:12px; text-align:left; align-items:center; border-radius:12px;
+  padding:9px; grid-template-columns:minmax(0,2fr) minmax(120px,1.2fr) minmax(95px,1fr);
+}
+.group-info:hover,.group-node:hover {background:var(--hover)}
+.group-info small,.group-node small {display:block; margin-top:4px}
+.group-info strong {font-size:16px}
+.group-info>span:last-child {text-align:right}
+.group-info>span:last-child,.group-node {font-variant-numeric:tabular-nums}
+.group-node {padding:7px 2px; border-radius:9px; overflow-wrap:anywhere}
+.group-node>span:first-child {text-align:center; min-width:2em; color:var(--accent-ink)}
+.group-node>span:nth-child(2),.group-primary .field,.group-candidate select {flex:1; min-width:0}
+.group-member>.field {grid-template-columns:minmax(0,1fr) minmax(135px,45%); align-items:center}
+.group-exits,.group-review {background:var(--recess); padding:14px; border-radius:16px}
+.group-review,.group-ref,.group-exits,.group-member,.group-carrier {font-size:14px; gap:6px}
+.group-review>div+div {border-top:var(--line); padding-top:6px}
+.group-review b {font-weight:570}
+.group-review>.notice {margin:3px 0}
+.group-default,.group-manual-exits,.member-path {margin:0; min-width:0; padding:0; border:0}
+.fold>.group-manual-exits {margin-top:12px}
+.group-primary {align-items:end}
+.group-primary .group-depth {font-size:13px; color:var(--hint)}
+.group-hop {flex:1; gap:6px; justify-items:start}
+.group-primary,.group-candidates,.group-candidate {width:100%}
+.group-candidate {padding-left:14px; border-left:2px solid var(--thin)}
+.group-candidates:empty,#group-required:empty,#group-order:empty {display:none}
+.group-hop .tool,.path-row .path-options button {flex:none}
+.group-hop .tool {margin-bottom:2px}
+.group-routing .hop-row:before,#group-required .hop-row:before {top:6px; height:38px}
+@media(max-width:1080px) {
+  .group-line {flex-direction:column; align-items:stretch}
+  .group-line>.actions {justify-content:flex-end}
+}
+@media(max-width:580px) {
+  .group-info {padding:0; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); font-size:14px}
+  .group-info>span:first-child {grid-column:1/-1}
+  .group-info small {font-size:12px}
+  .group-primary,.group-candidate,.group-node {gap:5px}
+  .group-routing .hop-row,#group-required .hop-row {padding-left:22px}
+  .group-routing .hop-row:before,#group-required .hop-row:before {left:3px; width:11px}
+  .group-member>.field {grid-template-columns:minmax(0,1fr)}
+  .group-routing .path-options,#group-required .path-options {flex-wrap:wrap}
+  .group-routing .path-options select,#group-required .path-options select {flex-basis:150px}
+  .group-line .tool,.group-node .tool,.group-hop .tool {height:42px; width:42px}
+}

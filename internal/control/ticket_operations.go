@@ -1,0 +1,107 @@
+package control
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+)
+
+const ticketBodyLimit = 6 << 20
+
+var ticketTransfers = make(chan struct{}, 2)
+
+// Bound element counts during decoding, before allocating a potentially huge
+// slice from a request containing millions of empty objects.
+type ticketArray[T any] []T
+
+func (a *ticketArray[T]) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(raw, []byte("null")) {
+		*a = nil
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if tok, err := d.Token(); err != nil || tok != json.Delim('[') {
+		return errors.New("expected array")
+	}
+	*a = ticketArray[T]{}
+	for d.More() {
+		if len(*a) >= 20 {
+			return errors.New("too many ticket items")
+		}
+		var item T
+		if err := d.Decode(&item); err != nil {
+			return err
+		}
+		*a = append(*a, item)
+	}
+	return nil
+}
+
+type ticketTarget struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+}
+
+func ticketBulkClose(tx *sql.Tx, targets []ticketTarget, policy *ticketPolicy) (any, error) {
+	if len(targets) == 0 || len(targets) > 20 {
+		return nil, problem(422, "请选择 1–20 张工单")
+	}
+	seen := map[string]bool{}
+	for _, target := range targets {
+		if target.ID == "" || seen[target.ID] {
+			return nil, problem(422, "工单编号缺失或重复")
+		}
+		seen[target.ID] = true
+		if _, err := ticketChange(tx, "admin", ticketCommand{Action: "close", ID: target.ID, Version: target.Version}, policy); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]int{"closed": len(targets)}, nil
+}
+
+const ticketSnippetsKey = "ticket-snippets/v1"
+
+type ticketLibrary struct {
+	Items   []string
+	Version string
+}
+
+func ticketSnippets(tx *sql.Tx) (ticketLibrary, error) {
+	lib := ticketLibrary{Items: []string{"请补充故障发生时间、入口地址和错误提示。请勿发送密码或令牌。", "我们正在检查线路，核实后会在此工单回复。", "已完成处理，请重新连接并确认是否恢复。"}, Version: "initial"}
+	err := ticketLoad(tx, ticketSnippetsKey, &lib)
+	return lib, err
+}
+
+func ticketSaveSnippets(tx *sql.Tx, c ticketCommand) (any, error) {
+	lib, err := ticketSnippets(tx)
+	if err != nil {
+		return nil, err
+	}
+	if c.Version != lib.Version {
+		return nil, problem(409, "快捷回复已更新，请刷新后重试")
+	}
+	if c.Snippets == nil || len(c.Snippets) > 20 {
+		return nil, problem(422, "请提交最多 20 条快捷回复")
+	}
+	lib.Items = []string{}
+	seen := map[string]bool{}
+	for _, item := range c.Snippets {
+		item = strings.TrimSpace(item)
+		if !commerceText(item, 500) || seen[item] {
+			return nil, problem(422, "快捷回复不能重复，每条 1–500 字")
+		}
+		seen[item] = true
+		lib.Items = append(lib.Items, item)
+	}
+	lib.Version = identity.Random()
+	if err := persist.Save(tx, ticketSnippetsKey, lib); err != nil {
+		return nil, err
+	}
+	return map[string]string{"version": lib.Version}, audit(tx, "admin", "ticket_snippets", lib.Version)
+}

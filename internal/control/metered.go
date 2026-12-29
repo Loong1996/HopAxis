@@ -1,0 +1,343 @@
+package control
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"math/big"
+	"slices"
+	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+)
+
+const meteredKey = "metered-v1"
+const meteredUsage = "SELECT day,node,service,listener,rx,tx,incomplete FROM usage WHERE role='entry' AND day BETWEEN ? AND ? ORDER BY day"
+
+type meteredRate struct {
+	Price      int64 `json:"price"` // fen per GiB
+	Multiplier int64 `json:"multiplier_milli"`
+}
+
+type meteredGrant struct {
+	ID      string
+	Request string
+	Account string
+	Service string
+	Name    string
+	Start   string
+	End     string
+	Rate    meteredRate
+	Binding string
+	Entries map[string]string         // authorized node -> fresh listener
+	Ports   map[string]spec.EntryPort `json:",omitempty"`
+	Job     string
+	State   string
+	Stop    bool
+	Paused  bool
+	Due     int64
+}
+
+type meteredOrder struct {
+	Day      string `json:"day"`
+	RX       uint64 `json:"rx"`
+	TX       uint64 `json:"tx"`
+	Cost     int64  `json:"cost"`
+	Paid     int64  `json:"paid"`
+	Gap      bool   `json:"gap"`
+	Reported int    `json:"reported"`
+	Ref      string `json:"ref,omitempty"`
+}
+
+func meteredLoad(db persist.DB) ([]*meteredGrant, error) {
+	var list []*meteredGrant
+	err := persist.Load(db, meteredKey, &list)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return list, err
+}
+
+func meteredOrders(db persist.DB, id string) (map[string]meteredOrder, error) {
+	orders := map[string]meteredOrder{}
+	err := persist.Load(db, "metered-orders/"+id, &orders)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return orders, err
+}
+
+// Recompute the entire day's price before subtracting the settled amount.
+// Integer arithmetic keeps sampling frequency and machine word size irrelevant.
+func (r meteredRate) price(rx, tx uint64) (int64, bool) {
+	n := new(big.Int).SetUint64(rx)
+	n.Add(n, new(big.Int).SetUint64(tx))
+	n.Mul(n, big.NewInt(r.Price))
+	n.Mul(n, big.NewInt(r.Multiplier))
+	n.Quo(n, big.NewInt(1000<<30))
+	return n.Int64(), n.IsInt64() && n.Sign() >= 0 && n.Int64() <= commerceMaxCents
+}
+
+func meteredSamples(tx *sql.Tx, grants []*meteredGrant, since, today string) (map[string]map[string]meteredOrder, error) {
+	start := today
+	byListener := map[string]*meteredGrant{}
+	result := map[string]map[string]meteredOrder{}
+	for _, g := range grants {
+		if g.State == "failed" || g.State == "opening" {
+			continue
+		}
+		start = min(start, g.Start)
+		for _, listener := range g.Entries {
+			byListener[listener] = g
+		}
+		result[g.ID] = map[string]meteredOrder{}
+	}
+	if len(byListener) == 0 {
+		return result, nil
+	}
+	rows, err := tx.Query(meteredUsage, max(start, since), today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u spec.Usage
+		if err := rows.Scan(&u.Day, &u.NodeID, &u.ServiceID, &u.ListenerID, &u.RX, &u.TX, &u.Incomplete); err != nil {
+			return nil, err
+		}
+		g := byListener[u.ListenerID]
+		if g == nil || g.Service != u.ServiceID || g.Entries[u.NodeID] != u.ListenerID || u.Day < g.Start || g.End != "" && u.Day > g.End {
+			continue
+		}
+		o := result[g.ID][u.Day]
+		o.Day = u.Day
+		o.Reported++
+		if u.Incomplete || math.MaxUint64-o.RX < u.RX || math.MaxUint64-o.TX < u.TX {
+			o.Gap = true
+		} else {
+			o.RX += u.RX
+			o.TX += u.TX
+		}
+		result[g.ID][u.Day] = o
+	}
+	return result, rows.Err()
+}
+
+type meteredWallet struct {
+	balance int64
+	enabled bool
+}
+
+func meteredBalance(tx *sql.Tx, user string) (*meteredWallet, error) {
+	var w meteredWallet
+	var sponsor sql.NullString
+	if err := tx.QueryRow("SELECT enabled,sponsor FROM commerce_accounts WHERE id=?", user).Scan(&w.enabled, &sponsor); err != nil {
+		return nil, err
+	}
+	err := tx.QueryRow("SELECT cents FROM commerce_accounts WHERE id=?", user).Scan(&w.balance)
+	return &w, err
+}
+
+// A missing snapshot never clears debt or advances a baseline. A gap freezes
+// the last trusted totals, including any already incurred outstanding debt.
+func (g *meteredGrant) settle(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet) error {
+	orders, err := meteredOrders(tx, g.ID)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for day, s := range samples {
+		prev := orders[day]
+		cost, ok := g.Rate.price(s.RX, s.TX)
+		if !ok || s.Gap || prev.Gap || s.RX < prev.RX || s.TX < prev.TX || s.Reported < prev.Reported {
+			prev.Day, prev.Gap, prev.Reported = day, true, max(prev.Reported, s.Reported)
+		} else {
+			prev.Day, prev.RX, prev.TX, prev.Cost, prev.Reported = day, s.RX, s.TX, cost, s.Reported
+		}
+		if prev != orders[day] {
+			orders[day] = prev
+			changed = true
+		}
+	}
+	g.Due = 0
+	days := []string{}
+	for day, o := range orders {
+		if o.Cost > o.Paid {
+			days = append(days, day)
+		}
+	}
+	slices.Sort(days)
+	for _, day := range days {
+		o := orders[day]
+		delta := o.Cost - o.Paid
+		if delta > wallet.balance || g.Due > 0 {
+			g.Due += delta
+			continue
+		}
+		o.Ref = fmt.Sprintf("metered/%s/%s/%d", g.ID, day, o.Cost)
+		if err := commerceMove(tx, g.Account, o.Ref, "metered", "按流量 · "+g.Name+" · "+day, -delta); err != nil {
+			return err
+		}
+		wallet.balance -= delta
+		o.Paid = o.Cost
+		orders[day] = o
+		changed = true
+	}
+	if changed {
+		return persist.Save(tx, "metered-orders/"+g.ID, orders)
+	}
+	return nil
+}
+
+func (s *Server) meteredReconcile() error {
+	return s.meteredScan("")
+}
+
+func (s *Server) meteredScan(since string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db.Update(func(tx *sql.Tx) error {
+		grants, err := meteredLoad(tx)
+		if err != nil || len(grants) == 0 {
+			return err
+		}
+		today := time.Now().UTC().Format(time.DateOnly)
+		d, err := active(tx)
+		if err != nil {
+			return err
+		}
+		cur, err := current(tx)
+		if err != nil {
+			return err
+		}
+		dirty := false
+		for _, g := range grants {
+			if g.Job == "" || d.Job.ID == g.Job {
+				continue
+			}
+			j, err := read[spec.Job](tx, "SELECT body FROM jobs WHERE id=?", g.Job)
+			if err != nil {
+				return err
+			}
+			if g.State == "opening" && j.Status != "succeeded" {
+				g.State = "failed"
+			} else {
+				if j.Status == "succeeded" {
+					g.Paused = g.State == "stopping"
+				}
+				g.State = "active"
+			}
+			g.Job = ""
+			dirty = true
+		}
+		samples, err := meteredSamples(tx, grants, since, today)
+		if err != nil {
+			return err
+		}
+		// Settle every bill against the same wallet before choosing whether
+		// to restart a service. A later debit may consume the last cent.
+		wallets := map[string]*meteredWallet{}
+		services := map[string]spec.Service{}
+		for _, g := range grants {
+			if g.State == "failed" || g.State == "opening" {
+				continue
+			}
+			if g.End == "" {
+				svc, ok := meteredService(cur.Catalog, g.Service)
+				if !ok || meteredBinding(cur.Catalog, svc) != g.Binding || svc.Disabled != g.Paused {
+					dirty = dirty || g.State != "review"
+					g.State = "review"
+					continue
+				}
+				// An opening deployment may have been in flight on upgrade.
+				if len(g.Ports) == 0 && !svc.Disabled {
+					g.Ports = meteredEntryPorts(cur.Plan, g)
+					dirty = true
+				}
+				services[g.ID] = svc
+			} else if len(samples[g.ID]) == 0 && g.Due == 0 {
+				continue
+			}
+			if wallets[g.Account] == nil {
+				wallets[g.Account], err = meteredBalance(tx, g.Account)
+				if err != nil {
+					return err
+				}
+			}
+			due := g.Due
+			if err := g.settle(tx, samples[g.ID], wallets[g.Account]); err != nil {
+				return err
+			}
+			dirty = dirty || due != g.Due
+		}
+		busy := d.Job.ID != ""
+		for _, g := range grants {
+			svc, ok := services[g.ID]
+			if !ok || g.Job != "" {
+				continue
+			}
+			old := g.State
+			w := wallets[g.Account]
+			stop := g.Stop || g.Due > 0 || !w.enabled || w.balance == 0
+			switch {
+			case g.Stop && svc.Disabled:
+				g.End, g.State = today, "closed"
+			case stop == svc.Disabled:
+				g.State = "active"
+				if stop {
+					g.State = "paused"
+				}
+			default:
+				g.State = "wait_stop"
+				if !stop {
+					g.State = "wait_start"
+				}
+				if !busy {
+					svc.Disabled = stop
+					err := g.deploy(tx, cur, svc, false)
+					var conflict *meteredUnavailable
+					if err == nil {
+						busy = true
+					} else if !errors.As(err, &conflict) {
+						return err
+					}
+				}
+			}
+			dirty = dirty || old != g.State
+		}
+		if dirty {
+			return persist.Save(tx, meteredKey, grants)
+		}
+		return nil
+	})
+}
+
+func init() {
+	register(module{App: "commerce", Routes: (*Server).meteredRoutes, Run: func(ctx context.Context, s *Server) {
+		tick := time.NewTicker(30 * time.Second)
+		defer tick.Stop()
+		var fullScan time.Time
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-tick.C:
+				// Fast ticks read two UTC days. Revisit all older reports on
+				// startup, hourly and on demand, including terminated grants.
+				since := ""
+				if now.Before(fullScan) {
+					since = now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+				}
+				if err := s.meteredScan(since); err != nil {
+					log.Printf("按流量结算失败，将重试：%v", err)
+				} else if since == "" {
+					fullScan = now.Add(time.Hour)
+				}
+			}
+		}
+	}})
+}

@@ -28,6 +28,20 @@ func (c *config) prepareTunnel() error {
 		return errors.New("invalid tunnel payload protocol")
 	}
 	c.tls = &tls.Config{MinVersion: tls.VersionTLS13}
+	switch t.Carrier {
+	case "", "tls", "wss":
+	case "mux-tls", "mux-wss":
+		if t.Carrier == "mux-tls" {
+			c.tls.NextProtos = []string{relayMuxALPN}
+		}
+		if !c.exit() {
+			// Each prepared exit, prefix hop and alternate path has its own
+			// immutable identity. Never reuse an inherited exit session.
+			c.mux = &relayMux{}
+		}
+	default:
+		return errors.New("unknown GOST relay carrier")
+	}
 	if c.exit() {
 		if c.Target != "" || c.Protocol != "tcp" || len(t.Targets) == 0 {
 			return errors.New("relay exits require TCP and a non-empty destination list")
@@ -54,7 +68,7 @@ func (c *config) prepareTunnel() error {
 		c.tls.Certificates = []tls.Certificate{cert}
 		return nil
 	}
-	if t.Protocol != c.Protocol || t.ServerName == "" || t.Key != "" {
+	if t.Protocol != c.Protocol || t.ServerName == "" || t.Key != "" || t.Cert != "" {
 		return errors.New("invalid tunnel client settings")
 	}
 	// The business destination is dialed only at the exit. It can have
@@ -64,9 +78,19 @@ func (c *config) prepareTunnel() error {
 		return err
 	}
 	c.Target = net.JoinHostPort(host, strconv.Itoa(port))
-	t.Endpoint, err = c.target(t.Endpoint)
-	if err != nil {
-		return err
+	if len(c.RelayChain) == 0 {
+		t.Endpoint, err = c.target(t.Endpoint)
+		if err != nil {
+			return err
+		}
+	} else {
+		// Nested destinations are reached by the preceding Relay. That
+		// server enforces its own loop protection and exact target list.
+		host, port, err = parseTarget(t.Endpoint)
+		if err != nil {
+			return err
+		}
+		t.Endpoint = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	c.tls.ServerName = t.ServerName
 	c.tls.RootCAs = x509.NewCertPool()
@@ -76,13 +100,60 @@ func (c *config) prepareTunnel() error {
 	return nil
 }
 
-func (w *worker) dialRelay(ctx context.Context, d *net.Dialer, network, target string) (net.Conn, error) {
-	t := w.cfg.Tunnel
-	tc := &tls.Dialer{NetDialer: d, Config: w.cfg.tls}
-	conn, err := tc.DialContext(ctx, "tcp", t.Endpoint)
+func (c *config) dialRelay(ctx context.Context, d *net.Dialer, network, target string) (net.Conn, error) {
+	conn, err := c.relayStream(ctx, d, len(c.relayChain))
 	if err != nil {
 		return nil, err
 	}
+	conn, err = c.openRelay(ctx, conn, network, target)
+	if rejection, ok := err.(*relayRejection); ok {
+		rejection.exit = true
+	}
+	return conn, err
+}
+
+// Build a carrier only through its exact prefix. A pooled session therefore
+// never changes the path, even for another exit with the same dial address.
+// Every CONNECT, including a nested one, has its own authorization check.
+func (c *config) relayStream(ctx context.Context, d *net.Dialer, depth int) (net.Conn, error) {
+	next := c
+	if depth < len(c.relayChain) {
+		next = c.relayChain[depth]
+	}
+	connect := func() (net.Conn, error) {
+		var raw net.Conn
+		var err error
+		switch {
+		case depth > 0:
+			raw, err = c.relayStream(ctx, d, depth-1)
+			if err == nil {
+				raw, err = c.relayChain[depth-1].openRelay(ctx, raw, "tcp", next.Tunnel.Endpoint)
+			}
+		case c.wire != nil:
+			raw, err = c.wire.DialContext(ctx, "tcp", next.Tunnel.Endpoint)
+		default:
+			raw, err = d.DialContext(ctx, "tcp", next.Tunnel.Endpoint)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return next.clientCarrier(ctx, raw)
+	}
+	if next.mux != nil {
+		return next.mux.open(ctx, connect)
+	}
+	return connect()
+}
+
+type relayRejection struct {
+	status byte
+	exit   bool
+}
+
+func (e *relayRejection) Error() string { return fmt.Sprintf("GOST relay status %d", e.status) }
+
+func (c *config) openRelay(ctx context.Context, conn net.Conn, network, target string) (net.Conn, error) {
+	t := c.Tunnel
 	ok := false
 	defer func() {
 		if !ok {
@@ -114,7 +185,7 @@ func (w *worker) dialRelay(ctx context.Context, d *net.Dialer, network, target s
 		return nil, err
 	}
 	if resp.Status != relay.StatusOK {
-		return nil, fmt.Errorf("GOST relay status %d", resp.Status)
+		return nil, &relayRejection{status: resp.Status}
 	}
 	_ = conn.SetDeadline(time.Time{})
 	ok = true
@@ -204,11 +275,21 @@ func (m wireMeter) Write(b []byte) (int, error) {
 func (w *worker) serveRelay(raw net.Conn) {
 	f := w.flow
 	if w.cfg.Meter {
-		raw = wireMeter{raw, f}
+		raw = wireMeter{raw, flow{up: lane{count: f.up.count}, down: lane{count: f.down.count}}}
 		f.up.count, f.down.count = nil, nil
 	}
-	client := tls.Server(raw, w.cfg.tls)
+	client, err := w.cfg.serverCarrier(w.ctx, raw)
+	if err != nil {
+		return
+	}
 	defer client.Close()
+	if w.cfg.multiplexed() {
+		w.serveRelayMux(client, f)
+		return
+	}
+	w.serveRequest(client, f)
+}
+func (w *worker) serveRequest(client net.Conn, f flow) {
 	_ = client.SetDeadline(time.Now().Add(dialTimeout))
 	var req relay.Request
 	if _, err := req.ReadFrom(io.LimitReader(client, 2048)); err != nil {
@@ -292,7 +373,9 @@ func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {
 				continue
 			}
 			_ = dst.SetDeadline(time.Now().Add(udpIdle))
-			if _, err := dst.Write(b[:n]); err != nil {
+			written, err := dst.Write(b[:n])
+			l.add(written)
+			if err != nil {
 				return
 			}
 		}

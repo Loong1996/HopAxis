@@ -105,7 +105,7 @@ export function trafficPage() {
   const warn = warnings()
   const offline = ui.state.nodes.filter(n=>!n.online && (!ui.nodeFilter || ui.nodeFilter===n.id))
   return html`${title('流量统计','按 UTC 自然日统计，容量使用二进制单位。',tabs('period',periods,ui.period,'统计周期'))}
-    <section class="glass block traffic">
+    <section class="surface block traffic">
       <div class="between">
         ${tabs('scope',scopes,scope,'统计范围')}
         <div class="filters">
@@ -113,6 +113,7 @@ export function trafficPage() {
           ${scope==='entry' && control('serviceFilter','全部线路',catalog().services,ui.serviceFilter)}
         </div>
       </div>
+      ${scope!=='host' && catalog().templates.some(t=>['nftables','iptables'].includes(t.driver)&&t.meter) && notice('内核 NAT 转发按 IP 层字节统计，包含协议头和重传。其他内核入口按有效载荷统计，混合总量仅供运维参考。')}
       ${warn.length > 0 && notice('以下线路已达到月用量预警值，转发仍在继续。' + warn.map(s=>s.name).join('、'),'warn')}
       ${offline.length > 0 && notice(offline.length + ' 个节点未连接。仅展示已上报的数据，未上报的时段不按零计算。','warn')}
       ${totals.count ? html`

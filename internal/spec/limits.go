@@ -1,0 +1,174 @@
+package spec
+
+import (
+	"errors"
+	"regexp"
+	"time"
+)
+
+const NICLimitFeature = "nic-limit-v1"
+
+// DynamicLimit normally measures application writes per direction. Selecting
+// one interface opts into a shared, bidirectional forwarding budget driven by
+// that interface's counters, independently of the traffic chart selection.
+type DynamicLimit struct {
+	TriggerMbps    int    `json:"trigger_mbps"`
+	LimitMbps      int    `json:"limit_mbps"`
+	ReleaseMbps    int    `json:"release_mbps"`
+	TriggerSeconds int    `json:"trigger_seconds"`
+	ReleaseSeconds int    `json:"release_seconds"`
+	Interface      string `json:"interface,omitempty"`
+	Direction      string `json:"direction,omitempty"` // tx (default), rx, max
+	BurstMS        int    `json:"burst_ms,omitempty"`
+	StepMbps       int    `json:"step_mbps,omitempty"`
+}
+
+type NodeLimits struct {
+	Dynamic        *DynamicLimit `json:"dynamic,omitempty"`
+	MaxIPs         int           `json:"max_ips,omitempty"`
+	MaxConnections int           `json:"max_connections,omitempty"`
+}
+
+func (n *NodeLimits) UsesNIC() bool {
+	return n != nil && n.Dynamic != nil && n.Dynamic.Interface != ""
+}
+
+// Clone keeps a planned or running policy independent of later catalog edits.
+func (n *NodeLimits) Clone() *NodeLimits {
+	if n == nil {
+		return nil
+	}
+	out := *n
+	if n.Dynamic != nil {
+		d := *n.Dynamic
+		out.Dynamic = &d
+	}
+	return &out
+}
+
+var limitInterface = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$`)
+
+// ServiceLimits are evaluated separately at each client's entry Node.
+// The multiplier is in thousandths. Zero is the default (1:1).
+type ServiceLimits struct {
+	MaxIPs          int    `json:"max_ips,omitempty"`
+	MaxConnections  int    `json:"max_connections,omitempty"`
+	ExpiresAt       string `json:"expires_at,omitempty"`
+	QuotaBytes      uint64 `json:"quota_bytes,omitempty"`
+	Direction       string `json:"direction,omitempty"` // total, upload, download, max
+	Reset           string `json:"reset,omitempty"`     // never, daily, weekly, monthly (UTC)
+	ResetDay        int    `json:"reset_day,omitempty"` // day of month, clamped to short months
+	MultiplierMilli int    `json:"multiplier_milli,omitempty"`
+}
+
+type LimitReport struct {
+	NIC             *NICLimitReport `json:"nic,omitempty"`
+	UploadLimited   bool            `json:"upload_limited"`
+	DownloadLimited bool            `json:"download_limited"`
+	Connections     int             `json:"connections"`
+	IPs             int             `json:"ips"`
+	Entries         []LimitUsage    `json:"entries,omitempty"`
+	Error           string          `json:"error,omitempty"`
+}
+
+type NICLimitReport struct {
+	Interface  string `json:"interface"`
+	Direction  string `json:"direction"`
+	RXRate     uint64 `json:"rx_rate"` // bytes per second
+	TXRate     uint64 `json:"tx_rate"`
+	CapMbps    int    `json:"cap_mbps"`
+	BurstBytes int    `json:"burst_bytes"`
+	State      string `json:"state"` // sampling, normal, reducing, limited, recovering, degraded
+	Error      string `json:"error,omitempty"`
+}
+
+type LimitUsage struct {
+	ServiceID   string `json:"service_id"`
+	Connections int    `json:"connections"`
+	IPs         int    `json:"ips"`
+	UsedBytes   uint64 `json:"used_bytes"`
+	Paused      string `json:"paused,omitempty"` // expired, quota, storage
+	NextReset   string `json:"next_reset,omitempty"`
+}
+
+func validateSessionCaps(ips, conns int) error {
+	if ips < 0 || ips > 36864 || conns < 0 || conns > 36864 {
+		return errors.New("来源 IP 和连接数须在 0–36864 之间")
+	}
+	return nil
+}
+func (n *NodeLimits) Validate() error {
+	if n == nil {
+		return nil
+	}
+	if err := validateSessionCaps(n.MaxIPs, n.MaxConnections); err != nil {
+		return err
+	}
+	if d := n.Dynamic; d != nil {
+		if d.TriggerMbps > 1000000 || d.TriggerMbps <= d.LimitMbps || d.LimitMbps <= d.ReleaseMbps || d.ReleaseMbps < 0 {
+			return errors.New("动态带宽须满足 0 ≤ 解除值 < 临时限速 < 触发值 ≤ 1000000 Mbit/s")
+		}
+		if d.TriggerSeconds < 1 || d.TriggerSeconds > 86400 || d.ReleaseSeconds < 1 || d.ReleaseSeconds > 86400 {
+			return errors.New("动态限速观察时间须在 1–86400 秒之间")
+		}
+		if n.UsesNIC() {
+			if !limitInterface.MatchString(d.Interface) || d.Interface == "lo" {
+				return errors.New("请选择一张有效的非回环网卡")
+			}
+			switch d.Direction {
+			case "", "tx", "rx", "max":
+			default:
+				return errors.New("网卡方向须为 tx、rx 或 max")
+			}
+			if d.BurstMS < 0 || d.BurstMS > 100 {
+				return errors.New("网卡限速的突发时间须为 1–100 毫秒，0 表示默认值")
+			}
+			if d.StepMbps < 0 || d.StepMbps > d.TriggerMbps-d.LimitMbps {
+				return errors.New("每步调节量不得超过触发值与临时上限之差，0 表示自动")
+			}
+		} else if d.Direction != "" || d.BurstMS != 0 || d.StepMbps != 0 {
+			return errors.New("设置采样方向、突发时间或调节量前，请先选择反馈网卡")
+		}
+	}
+	return nil
+}
+
+func (s *ServiceLimits) Validate() error {
+	if s == nil {
+		return nil
+	}
+	if err := validateSessionCaps(s.MaxIPs, s.MaxConnections); err != nil {
+		return err
+	}
+	if s.ExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, s.ExpiresAt); err != nil {
+			return errors.New("有效期需要包含时区的 RFC3339 时间")
+		}
+	}
+	if s.QuotaBytes == 0 {
+		if s.Direction != "" || s.Reset != "" || s.ResetDay != 0 || s.MultiplierMilli != 0 {
+			return errors.New("设置统计方向、重置周期或倍率前请先指定额度")
+		}
+		return nil
+	}
+	if s.QuotaBytes > (1<<53)-1 {
+		return errors.New("额度超过控制台可精确表示的字节数")
+	}
+	if s.MultiplierMilli < 0 || s.MultiplierMilli > 1000000 {
+		return errors.New("倍率应在 0.001–1000 之间，0 表示默认值 1")
+	}
+	switch s.Direction {
+	case "", "total", "upload", "download", "max":
+	default:
+		return errors.New("未知的额度统计方向")
+	}
+	switch s.Reset {
+	case "", "never", "daily", "weekly", "monthly":
+	default:
+		return errors.New("未知的额度重置周期")
+	}
+	if s.ResetDay < 0 || s.ResetDay > 31 || s.ResetDay != 0 && s.Reset != "monthly" {
+		return errors.New("仅按月重置支持指定 1–31 日")
+	}
+	return nil
+}

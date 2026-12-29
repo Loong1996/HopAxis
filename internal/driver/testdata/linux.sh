@@ -35,9 +35,9 @@ if [ "$arch" = armv7 ]; then export GOARCH=arm GOARM=7; fi
 go test -c -o "$tmp/tests/driver.test" ./internal/driver
 docker build -t "$image" - <<'EOF'
 FROM alpine:3.24
-RUN apk add --no-cache nftables
+RUN apk add --no-cache socat nginx nginx-mod-stream iptables nftables
 EOF
-docker run --rm --network=none -v "$tmp/tests:/tests:ro" -e HOPAXIS_TEST_BIN=/tests "$image" /tests/driver.test -test.v -test.timeout=60s
+docker run --rm --network=none -v "$tmp/tests:/tests:ro" -e HOPAXIS_TEST_BIN=/tests -e HOPAXIS_TEST_ADAPTERS=yes "$image" /tests/driver.test -test.v -test.timeout=60s
 
 docker network create --internal "$name" >/dev/null
 for role in nat echo client other; do
@@ -51,10 +51,13 @@ router=$(address nat)
 source=$(address client)
 target=$(address echo)
 run_role() {
-    docker exec -e NAT_ADDR="$router" -e NAT_CLIENT="$source" -e NAT_ECHO="$target" \
+    docker exec -e NAT_DRIVER="$engine" -e NAT_ADDR="$router" -e NAT_CLIENT="$source" -e NAT_ECHO="$target" \
         -e NAT_ROLE="$2" "$name-$1" /tests/driver.test -test.v -test.run '^TestIsolatedNAT$' -test.timeout=50s
 }
+engine=nftables
 run_role echo echo >"$tmp/echo.log" 2>&1 &
+for engine in nftables iptables; do
+docker exec "$name-nat" rm -f /tmp/nat-ready /tmp/nat-stop
 run_role nat nat &
 router_pid=$!
 for _ in $(seq 20); do
@@ -68,3 +71,4 @@ run_role other deny
 docker exec "$name-nat" touch /tmp/nat-stop
 wait "$router_pid"
 run_role client deny
+done

@@ -38,11 +38,18 @@ func bucket(mbps int) *rate.Limiter {
 }
 
 type lane struct {
+	account        *accountGate
 	listener, node *rate.Limiter
 	count          *atomic.Uint64
+	dynamic        *adaptive
+	guard          *guard
+	down           bool
 }
 
 func (l lane) wait(ctx context.Context, n int) error {
+	if err := l.account.wait(ctx, n); err != nil {
+		return err
+	}
 	// Wait on the narrow rule first so one limited listener doesn't
 	// reserve the entire host's future capacity while waiting on itself.
 	if l.listener != nil {
@@ -50,27 +57,50 @@ func (l lane) wait(ctx context.Context, n int) error {
 			return err
 		}
 	}
+	if limit := l.dynamic.cap(); limit != nil {
+		if err := limit.WaitN(ctx, n); err != nil {
+			return err
+		}
+	}
 	if l.node != nil {
-		return l.node.WaitN(ctx, n)
+		if err := l.node.WaitN(ctx, n); err != nil {
+			return err
+		}
+	}
+	if l.dynamic != nil && l.dynamic.nic != nil {
+		return l.dynamic.nic.wait(ctx, n)
 	}
 	return nil
 }
 
 func (l lane) packet(n int) bool {
 	now := time.Now()
-	return (l.listener == nil || l.listener.AllowN(now, n)) && (l.node == nil || l.node.AllowN(now, n))
+	if !l.account.packet(now, n) {
+		return false
+	}
+	limit := l.dynamic.cap()
+	return (l.listener == nil || l.listener.AllowN(now, n)) &&
+		(limit == nil || limit.AllowN(now, n)) &&
+		(l.node == nil || l.node.AllowN(now, n)) &&
+		(l.dynamic == nil || l.dynamic.nic == nil || l.dynamic.nic.limiter.AllowN(now, n))
 }
 
 func (l lane) add(n int) {
+	if l.dynamic != nil && l.dynamic.nic == nil {
+		l.dynamic.bytes.Add(uint64(n))
+	}
 	if l.count != nil {
 		l.count.Add(uint64(n))
 	}
 }
 
-type flow struct{ up, down lane }
+type flow struct {
+	up, down lane
+	clients  *admissions
+}
 
 func newFlow(node ceilings, up, down int, c *counter) flow {
-	f := flow{up: lane{listener: bucket(up), node: node.up}, down: lane{listener: bucket(down), node: node.down}}
+	f := flow{up: lane{listener: bucket(up), node: node.up}, down: lane{listener: bucket(down), node: node.down, down: true}}
 	if c != nil {
 		f.up.count = &c.rx
 		f.down.count = &c.tx
@@ -90,7 +120,21 @@ func (w streamWriter) Write(b []byte) (int, error) {
 	if err := w.lane.wait(w.ctx, len(b)); err != nil {
 		return 0, err
 	}
-	n, err := w.dst.Write(b)
+	if w.lane.account.paused() {
+		return 0, errAccountPaused
+	}
+	allowed := len(b)
+	var epoch int64
+	if g := w.lane.guard; g != nil {
+		allowed, epoch = g.grant(time.Now(), w.lane.down, false, len(b))
+		if allowed == 0 && len(b) > 0 {
+			return 0, errors.New("entry paused")
+		}
+	}
+	n, err := w.dst.Write(b[:allowed])
+	if n < allowed {
+		w.lane.guard.refund(epoch, w.lane.down, allowed-n)
+	}
 	w.lane.add(n)
 	return n, err
 }
@@ -98,11 +142,16 @@ func (w streamWriter) Write(b []byte) (int, error) {
 var streamBuffers = sync.Pool{New: func() any { return new([streamChunk]byte) }}
 
 func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
-	if l.node == nil && l.listener == nil && l.count == nil {
+	if l.account == nil && l.dynamic == nil && (l.guard == nil || l.guard.book == nil) && l.node == nil && l.listener == nil && l.count == nil {
 		_, err := io.Copy(dst, src)
 		return err
 	}
 	size := streamChunk
+	if l.dynamic != nil && l.dynamic.nic != nil {
+		// A live connection must still fit the bucket after a rate cut.
+		c := l.dynamic.nic
+		size = min(size, c.burst(c.cfg.LimitMbps))
+	}
 	for _, limit := range []*rate.Limiter{l.listener, l.node} {
 		if limit != nil {
 			size = min(size, int(limit.Limit()/64))

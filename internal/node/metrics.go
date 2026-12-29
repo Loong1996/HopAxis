@@ -29,6 +29,7 @@ type point struct {
 	Role, Service, ID string
 	Day               string
 	Unavailable       bool
+	Incomplete        bool `json:",omitempty"`
 }
 type meter struct {
 	previous map[string]point
@@ -79,6 +80,10 @@ func (n *Node) sample() error {
 
 // A missing interface must not stop accounting for healthy listeners.
 func (n *Node) sampleAt(now time.Time, raw map[string]point, networkErr error) error {
+	return n.recordSample(now, raw, networkErr, n.driver.Stats())
+}
+
+func (n *Node) recordSample(now time.Time, raw map[string]point, networkErr error, counters []spec.Counter) error {
 	m := &n.meter
 	day := now.Format(time.DateOnly)
 	next := map[string]point{}
@@ -112,10 +117,12 @@ func (n *Node) sampleAt(now time.Time, raw map[string]point, networkErr error) e
 	for _, l := range n.applied.Listeners {
 		index[l.ID] = l
 	}
-	for _, c := range n.driver.Stats() {
+	for _, c := range counters {
 		key := c.ID + "/" + c.Epoch
 		prev, known := m.previous[key]
-		if !known {
+		if !known && c.Role != "" {
+			prev = point{ID: c.ID, Role: c.Role, Service: c.ServiceID}
+		} else if !known {
 			l, ok := index[c.ID]
 			if !ok {
 				continue
@@ -123,6 +130,7 @@ func (n *Node) sampleAt(now time.Time, raw map[string]point, networkErr error) e
 			prev = point{ID: c.ID, Role: l.Role, Service: l.ServiceID}
 		}
 		prev.RX, prev.TX = c.RX, c.TX
+		prev.Incomplete = c.Incomplete
 		prev.Day = day
 		next[key] = prev
 	}
@@ -145,7 +153,7 @@ func (n *Node) sampleAt(now time.Time, raw map[string]point, networkErr error) e
 				rx += in
 				tx += out
 			}
-			gap := broken || last.Unavailable || (last.Day != "" && last.Day != day && (m.when.IsZero() || now.Sub(m.when) > 15*time.Second))
+			gap := p.Incomplete || broken || last.Unavailable || (last.Day != "" && last.Day != day && (m.when.IsZero() || now.Sub(m.when) > 15*time.Second))
 			_, e := t.Exec(`INSERT INTO pending VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,role,service,listener)
     DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,incomplete=max(incomplete,excluded.incomplete)`, day, p.Role, p.Service, p.ID, in, out, gap)
 			if e != nil {

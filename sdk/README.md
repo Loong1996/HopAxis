@@ -53,11 +53,32 @@ const { endpoints } = await api.endpoints('hk-01')
 
 写操作与状态查询在三种语言中均为 `state`、`preview`、`apply`、`job` 和 `cancel`。回退预览为 `rollbackPreview`，Python 为 `rollback_preview`。TypeScript 方法返回 Promise，HTTP 异常 `APIError.status` 包含状态码。JavaScript 对大于安全整数的字节数可能舍入，精确对账可使用 Python。
 
-## 集成测试
+## 公开类型
 
-在项目根目录执行。测试依赖上述三种运行时和 OpenSSL，用临时 TLS 证书和独立数据目录运行本地控制器与 Node，测试读写权限、预览、幂等重试、作业和订阅。不会调用已部署的服务器。
+[OpenAPI 3.1](openapi.yaml) 描述 Bearer 密钥可调用的接口。Python 使用标准库 `TypedDict`，TypeScript 导出同名类型并兼容 `NodeSpec`，PHP 在 `Client` 中提供 PHPStan 数组类型。三种客户端都保留原来的 JSON 字段名。请保留完整目录里的 `entry_groups`、`exit_groups` 和 `destinations`。本版控制器保留被省略或为 `null` 的这三组资源，清空时显式传 `[]`。更老的控制器可能清空缺失的集合，升级期间请直接修改完整目录副本。多条线路可合并到一次预览，见[批量调整示例](../docs/api.md#批量调整线路)。
+
+`EntryGroup` 与 `ExitGroup` 分别指定有序的入口、出口成员。`GroupPath` 供没有单独路径的入口使用。PHP 可用空数组表示直连的 `group_path`，客户端会将它编码为 JSON 对象。`hop_candidates` 按层设置备用中转。`Carrier` 表示受管 GOST 隧道间的承载方式。模板与目录的关系见[组与默认路径示例](../docs/api.md#入口组出口组与默认路径)。
+
+`DynamicLimit.interface` 可选择反馈网卡，`NICLimitReport` 对应状态 `nodes[].limits.nic`。该读数独立于流量图所选网卡，缺失时不能当作零。
+
+`Service.targets` 与入口的 `Listener.targets` 使用 `TargetPool`，首项与 `target` 一致。多级路径的 `Listener.relay_chain` 按顺序列出固定中转。`Listener.relay_paths` 中的 `RelayPath` 与 `Route.relay_paths` 中的 `RelayBranch` 按顺序对应。`FXPLink` 仅提供链路 ID、业务协议和可选的出口地址。三端都会从计划里移除意外出现的 FXP 密钥和隧道凭据。详见[计划和节点能力](../docs/api.md#核对计划和节点能力)。
+
+维护 SDK 时先修改契约，再用 `python3 -B sdk/tests/models.py` 更新三个单文件客户端内的类型声明。该命令只改生成区段。以下检查不改源文件，在仓库根目录运行，需要 Python 临时环境。运行客户端无需安装这些测试包。
 
 ```sh
-go build -o bin/hopaxis ./cmd/hopaxis
-python3 -B sdk/tests/integration.py bin/hopaxis
+work=$(mktemp -d)
+python3 -m venv "$work/env"
+"$work/env/bin/python" -m pip install PyYAML openapi-spec-validator jsonschema
+"$work/env/bin/python" -B sdk/tests/schema.py
 ```
+
+## 集成测试
+
+在项目根目录执行。测试依赖上述三种运行时和 OpenSSL，用临时 TLS 证书和独立数据目录运行本地控制器与 Node，验证权限、敏感字段隔离、目录往返、作业和订阅。临时控制器显式使用 `--profile full`。目标组、入口与出口组、八级中转、备用路径、四种 GOST 承载、网卡限速配置、多入口反向隧道、WireGuard 多出口与 FXP 通过预览验证，无需启动外置驱动。测试不会调用已部署的服务器。
+
+```sh
+go build -o "$work/hopaxis" ./cmd/hopaxis
+"$work/env/bin/python" -B sdk/tests/integration.py "$work/hopaxis" --schema
+```
+
+上述命令沿用前一步的临时目录。去掉 `--schema` 可使用系统 Python 在未安装契约测试包时单独运行集成测试。

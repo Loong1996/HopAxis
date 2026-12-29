@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+ <defs>
+  <linearGradient id="base" x1="0.12" y1="0" x2="0.78" y2="1">
+   <stop stop-color="#6ee1ff"/><stop offset=".44" stop-color="#1984ff"/><stop offset=".83" stop-color="#1259e0"/><stop offset="1" stop-color="#1842bd"/>
+  </linearGradient>
+  <linearGradient id="shine" x1=".2" y1="0" x2=".5" y2="1">
+   <stop stop-color="#ffffff" stop-opacity=".68"/><stop offset=".6" stop-color="#cdeeff" stop-opacity=".1"/><stop offset="1" stop-color="#1f76ed" stop-opacity=".13"/>
+  </linearGradient>
+  <linearGradient id="axis" x1=".05" y1=".8" x2="1" y2="0">
+   <stop stop-color="#baf4ff"/><stop offset="1" stop-color="#fff"/>
+  </linearGradient>
+ </defs>
+ <rect x="1" y="1" width="78" height="78" rx="21" fill="url(#base)" stroke="url(#shine)" stroke-width="2"/>
+ <path fill="url(#shine)" d="M3 25Q3 3 24 3H58Q73 3 76 16C65 7 51 16 42 30S10 50 3 49Z" opacity=".55"/>
+ <g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="#a7faff" stroke-opacity=".74" d="M19 21h3c17 0 17 38 36 38h3"/>
+  <path stroke="url(#axis)" d="M18 59h4c17 0 17-38 36-38h4"/>
+  <path stroke="#fff" d="m53 13 9 8-9 8M27 51l-9 8 9 8"/>
+ </g>
+</svg>

@@ -1,43 +1,81 @@
-@media(max-width:1150px) {
-  :root {--side:278px; --pad:22px}
-  nav button {padding:9px 14px}
-  .service-index {padding:12px}
-  .service-item {padding:13px 12px}
-  .station {padding:9px; gap:7px}
-  .topology {gap:42px; padding-inline:17px}
-  .lane {min-width:136px; flex-basis:136px}
+@media(max-height:760px) and (min-width:1001px) {
+  .nav-group {margin-top:11px}
+  .nav-group button {min-height:39px}
+  .nav-group:first-child {margin-top:0}
+  .side-panel .brand {padding-top:6px}
 }
-@media(max-width:1000px) {
-  :root {--side:245px; --pad:19px}
-  .topbar {gap:12px}
-  .brand {font-size:22px; gap:5px}
-  .brand img {width:36px; height:36px}
-  .console {padding-top:19px}
-  nav button {padding:9px 12px; gap:5px}
-  .tools .tool {width:34px; height:34px}
-  .title {margin:27px 2px 18px}
-  .tabs button {padding:7px 13px}
-  .topology {gap:34px; padding-inline:12px}
-  .lane {min-width:116px; flex-basis:116px}
-  .station {flex-direction:column; text-align:center; justify-content:center; gap:5px}
+@media(max-width:1250px) {
+  :root {--side:235px; --pad:20px}
+  .service-index .service-item {padding:12px 10px}
+  .station {padding:9px; gap:7px}
+  .topology {gap:32px; padding-inline:17px}
+  .lane {min-width:115px; flex-basis:115px}
+  .side-panel {padding-inline:10px}
+  .service-summary strong {font-size:17px}
+  .inventory-body {gap:12px}
+  .item-title {gap:8px}
+  .directions strong {font-size:16px}
+}
+@media(min-width:1001px) and (max-width:1150px), (max-width:950px) {
+  .lane {min-width:106px; flex-basis:106px}
+  .topology {gap:26px; padding-inline:12px}
+  .station {flex-direction:column; text-align:center; justify-content:center; gap:5px; min-height:90px}
   .station-text {max-width:100%}
   .station .symbol {width:29px; height:29px; border-radius:10px}
   .station .icon {width:18px; height:18px}
   .station-text small {font-size:11px; justify-content:center}
-  .inventory-body {gap:12px}
-  .inventory-row {gap:4px}
-  .item-title {gap:8px}
-  .service-summary strong {font-size:18px}
-  .directions strong {font-size:16px}
+  .service-head {gap:5px}
+  .service-summary small {font-size:12px}
+  .service-summary strong {font-size:16px}
+  .tools .tool {width:32px}
+  .inventory-row {gap:6px}
+  .filters select {max-width:140px}
 }
-@media(max-width:870px) {
-  nav button {font-size:13px; padding-inline:10px}
+@media(max-width:1000px) {
+  :root {--pad:21px; --bottom:calc(90px + env(safe-area-inset-bottom))}
+  html {scroll-padding-bottom:var(--bottom)}
+  .console {width:min(94%,934px); display:block; padding:16px 0 var(--bottom)}
+  .side-panel {display:none}
+  .content {padding:0}
+  .compact-header {display:flex; justify-content:space-between; align-items:center; gap:12px}
+  .brand {font-size:22px; gap:8px; padding:0}
+  .brand img {width:36px; height:36px}
+  .title {margin:22px 2px 16px}
+  .tab-bar {
+    position:fixed; display:flex; gap:2px; width:min(560px,94%); left:50%; transform:translateX(-50%);
+    bottom:calc(12px + env(safe-area-inset-bottom)); z-index:10; padding:5px;
+    border-radius:35px; background:color-mix(in srgb,var(--surface) 76%,transparent);
+    box-shadow:var(--shadow), 0 5px 20px -7px #112c5245, inset 0 1px 0 var(--shine);
+  }
+  .tab-bar button {display:flex; flex:1; min-height:48px; font-size:14px; align-items:center; justify-content:center; gap:7px; position:relative; border-radius:30px; font-weight:560}
+  .tab-bar button[aria-current=page] {color:var(--accent); background:var(--picked); font-weight:650}
+  .tab-bar .live-job {position:absolute; top:7px; right:13px}
+  .job-result,#unavailable {margin:16px 0 12px}
+  .tabs button {padding:7px 13px}
+  footer .status {display:inline-flex}
+  #toast {bottom:var(--bottom)}
+  .tools .tool {width:38px; height:38px}
+  .settings {gap:15px}
 }
 @media(max-width:800px) {
-  .console {max-width:660px}
-  .topbar {grid-template-columns:1fr auto; row-gap:16px}
-  nav {grid-row:2; grid-column:1/-1; width:100%}
-  nav button {flex:1; font-size:14px}
+  .console {max-width:735px}
+  .workspace.show-detail .inspector {padding-top:12px}
+  .route-area:has(.show-detail) .route-toolbar {display:none}
+  .view-switch {display:none}
+  .route-toolbar {padding:14px}
+  .route-toolbar .tabs button {padding-inline:11px}
+  .route-toolbar {gap:10px}
+  .route-toolbar .search {width:100%}
+  .job-result {gap:9px; padding:12px}
+  .outcome-actions {gap:2px}
+  .service-item {padding:16px}
+  .service-item[aria-current=true] {background:transparent; color:var(--ink)}
+  .service-list {padding:4px}
+  .list-section h3 {background:var(--recess); padding:9px 13px; border-radius:11px}
+  .list-section {padding-block:3px}
+  .list-section .service-item+.service-item {border-top:var(--line)}
+  .list-section .service-item {border-radius:0}
+  .welcome {min-height:465px}
   .workspace {display:block; min-height:0}
   .workspace:not(.show-detail) .inspector,.workspace.show-detail .service-index {display:none}
   .mobile-only {display:flex; margin-bottom:12px}
@@ -57,23 +95,33 @@
 }
 @media(max-width:600px) {
   :root {--pad:16px; --radius:22px; --gap:14px}
-  .console {padding:max(13px,env(safe-area-inset-top)) 0 max(17px,env(safe-area-inset-bottom))}
+  .console {padding-top:max(14px,env(safe-area-inset-top))}
   .brand {gap:7px}
-  .topbar {row-gap:12px}
-  nav button {flex-direction:column; padding:7px 5px 6px; font-size:12px; gap:2px; border-radius:21px}
-  nav .icon {width:19px; height:19px}
+  .tab-bar button {flex-direction:column; padding:6px 2px 5px; font-size:11px; gap:2px; border-radius:27px; min-height:52px}
+  .tab-bar .icon {width:21px; height:21px}
+  .route-toolbar {flex-direction:column; align-items:stretch; padding-bottom:12px}
+  .route-toolbar .tabs button {padding-inline:4px; min-height:35px}
+  .job-result {position:static; display:grid; grid-template-columns:auto 1fr auto; gap:5px 9px; border-radius:18px; padding:10px 12px}
+  .outcome-icon {width:27px; height:27px}
+  .outcome-text {grid-column:2/-1}
+  .outcome-actions {grid-column:2/-1; justify-content:space-between}
+  .outcome-actions .btn.small {padding:4px 0; min-height:30px}
+  .outcome-text small {font-size:12px}
+  .outcome-actions .tool {width:32px; height:32px}
+  .outcome-icon .icon {width:16px; height:16px}
+  .service-summary {display:grid; grid-template-columns:1fr 1fr; gap:15px 0}
+  .service-summary>div:nth-child(odd) {border-left:none}
+  .rate-limit em {font-size:11px}
+  .tools .tool {width:39px; height:39px}
   .title {margin:24px 2px 16px; flex-wrap:wrap; gap:11px}
   h1 {font-size:25px}
   h2 {font-size:19px}
   h3 {font-size:15px}
   .title p {font-size:13px}
   .btn.primary {padding:10px 15px}
-  .progress {flex-wrap:wrap; padding:11px 15px; gap:4px; font-size:13px}
-  .progress .icon {width:16px}
-  .progress span {flex:1}
   footer {align-items:start; flex-wrap:wrap; padding:15px 3px; font-size:11px}
   footer>div {align-items:start; flex-direction:column; gap:4px}
-  .tabs {max-width:100%; width:100%; padding:3px}
+  .tabs:not(.view-switch) {max-width:100%; width:100%; padding:3px}
   .tabs button {font-size:13px; line-height:1.5; flex:1; padding:8px 5px}
   .mobile-only {margin-top:-6px}
   .service-heading {max-width:100%}
@@ -88,7 +136,7 @@
   .chain {gap:4px; font-size:12px}
   .chain .icon {width:12px}
   .map-scroll {margin-inline:-6px; border-radius:15px}
-  .topology {gap:25px; padding:14px 8px}
+  .topology {min-height:205px; gap:25px; padding:14px 8px}
   .lane {flex-basis:78px; min-width:78px}
   .lane>span {font-size:11px; margin-bottom:10px}
   .station,.station.target {padding:9px 4px; font-size:12px; min-height:84px; border-radius:13px}
@@ -151,15 +199,19 @@
   .service-summary strong {font-size:14px}
   .service-summary small {font-size:11px}
   .usage-row {font-size:11px}
-  .progress .btn {padding-inline:1px}
   .topology {gap:22px; padding-inline:5px}
   .lane {flex-basis:68px; min-width:68px}
   .title .btn.primary {padding-inline:13px; font-size:13px}
   .brand {font-size:20px}
 }
+@media(prefers-contrast:more) {
+  :root {--hint:var(--ink); --rule:color-mix(in srgb,var(--ink) 48%,transparent)}
+  .side-panel,.tab-bar,.tools,.job-result,.login.glass {background:var(--surface)}
+  .btn,.tabs,.job-result,.tab-bar,.side-panel {border-color:var(--hint)}
+}
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {transition:none!important; animation:none!important; scroll-behavior:auto!important}
 }
 @media(prefers-reduced-transparency:reduce) {
-  .glass,dialog {background:var(--sheet); -webkit-backdrop-filter:none; backdrop-filter:none}
+  .side-panel,.tools,.job-result,.tab-bar,.login.glass,.glass,dialog {background:var(--surface); -webkit-backdrop-filter:none; backdrop-filter:none}
 }

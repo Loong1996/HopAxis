@@ -16,10 +16,17 @@ func ChangePassword(dir, password string) error {
 	if len(password) < 12 || len(password) > 72 {
 		return errors.New("管理员密码必须为 12 至 72 字节")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "controller.db")); err != nil {
+	var ddl string
+	if persist.ExternalController(dir) {
+		marker, err := os.Lstat(filepath.Join(dir, "controller.db.external"))
+		if err != nil || !marker.Mode().IsRegular() {
+			return errors.New("修改外部主库密码须使用已绑定的原控制器数据目录和相同的主库环境变量")
+		}
+		ddl = schema + observeSchema + moduleSchema()
+	} else if _, err := os.Stat(filepath.Join(dir, "controller.db")); err != nil {
 		return err
 	}
-	db, e := persist.Open(dir, "controller", "")
+	db, e := persist.Open(dir, "controller", ddl)
 	if e != nil {
 		return e
 	}

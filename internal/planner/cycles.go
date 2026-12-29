@@ -30,10 +30,14 @@ func (b *builder) checkLoops(plan spec.Plan) error {
 			} else {
 				target = b.localAlias(last.NodeID, target)
 			}
-			for _, id := range r.ListenerIDs {
+			for idx, id := range r.ListenerIDs {
 				l := b.listeners[id]
 				alias := b.endpoint(id)
 				edges[alias] = append(edges[alias], target)
+				if idx > 0 && r.Via[idx-1] != alias {
+					actual := r.Via[idx-1]
+					edges[actual] = append(edges[actual], target)
+				}
 				ip, _ := netip.ParseAddr(l.Bind)
 				if !ip.IsUnspecified() && !ip.IsLoopback() {
 					addr := net.JoinHostPort(l.Bind, strconv.Itoa(l.Port))
@@ -66,7 +70,14 @@ func (b *builder) checkLoops(plan spec.Plan) error {
 			if p := b.listeners[r.ListenerIDs[0]].Protocol; p != "both" && p != proto {
 				continue
 			}
-			if walk(r.Endpoint) {
+			loop := walk(r.Endpoint)
+			for _, hop := range r.Via {
+				if walk(hop) {
+					loop = true
+					break
+				}
+			}
+			if loop {
 				return fmt.Errorf("线路 %s 的入口 %s 存在 %s 转发循环，请检查落地和中转映射", r.ServiceID, r.Entry, proto)
 			}
 		}

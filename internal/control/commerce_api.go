@@ -1,0 +1,398 @@
+package control
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type commerceCommand struct {
+	commerceSelection
+	SubscriptionVersion string           `json:"subscription_version"`
+	Action              string           `json:"action"`
+	Account             string           `json:"account"`
+	Revision            *int64           `json:"revision"`
+	ID                  string           `json:"id"`
+	Key                 string           `json:"key"`
+	Enabled             bool             `json:"enabled"`
+	Password            string           `json:"password"`
+	Current             string           `json:"current"`
+	Settings            commerceSettings `json:"settings"`
+	Plan                commercePlan     `json:"plan"`
+	Code                commerceCode     `json:"code"`
+	Amount              int64            `json:"amount"`
+	Text                string           `json:"text"`
+	Subject             string           `json:"subject"`
+	Coupon              string           `json:"coupon"`
+}
+
+func (s *Server) commerceReconcile() error {
+	return s.db.Update(func(tx *sql.Tx) error {
+		if err := expireDeployment(tx); err != nil {
+			return err
+		}
+		return commerceSettleTx(tx)
+	})
+}
+func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
+	admin := actor == "admin"
+	var cmd commerceCommand
+	var hash, original []byte
+	if r.Method == "POST" {
+		if e := decode(r, &cmd); e != nil {
+			return nil, e
+		}
+		if cmd.Action != "purchase" && cmd.commerceSelection != (commerceSelection{}) {
+			return nil, problem(422, "只有手动购买可选择周期和数量")
+		}
+		if cmd.Action == "password" {
+			if !admin {
+				if cmd.Account != "" && cmd.Account != actor {
+					return nil, problem(401, "登录状态已变更")
+				}
+				if e := s.db.QueryRow("SELECT password FROM commerce_accounts WHERE id=?", actor).Scan(&original); e != nil {
+					return nil, e
+				}
+				if bcrypt.CompareHashAndPassword(original, []byte(cmd.Current)) != nil {
+					return nil, problem(403, "原密码错误")
+				}
+			}
+			var e error
+			hash, e = commercePass(cmd.Password)
+			if e != nil {
+				return nil, e
+			}
+		}
+	}
+	var result any
+	// A commercial deployment must observe exactly the same single-writer
+	// invariant as manual changes. Authenticate again inside the transaction.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.db.Update(func(tx *sql.Tx) error {
+		if !admin {
+			uid, e := commercePrincipal(tx, r)
+			if e != nil || actor != uid {
+				return problem(401, "登录状态已变更")
+			}
+			// 标签页共享登录 Cookie。交易必须携带打开确认框时的账户，
+			// 只用它校验用户意图，实际操作对象始终来自事务内的会话。
+			switch cmd.Action {
+			case "purchase", "withdraw", "redeem":
+				if cmd.Account == "" {
+					return problem(400, "请提交确认交易时的账户 ID")
+				}
+			}
+			if cmd.Account != "" && cmd.Account != uid {
+				return problem(401, "登录状态已变更")
+			}
+			cmd.Account = uid
+		}
+		if !s.appEnabled("tickets") && (cmd.Action == "create" || cmd.Action == "reply" || cmd.Action == "close" || r.URL.Path == "/api/v2/portal/ticket" || r.URL.Path == "/api/v2/commerce/ticket" || cmd.Action == "settings" && cmd.Settings.Tickets) {
+			return problem(409, "请先在应用中心启用工单支持")
+		}
+		if e := commerceSettleTx(tx); e != nil {
+			return e
+		}
+		var e error
+		if r.Method == "GET" {
+			if r.URL.Path == "/api/v2/portal/ticket" || r.URL.Path == "/api/v2/commerce/ticket" {
+				c, err := commerceConfig(tx)
+				if err != nil {
+					return err
+				}
+				if !c.Tickets && !admin {
+					return problem(403, "工单未启用")
+				}
+				var owner string
+				id := r.URL.Query().Get("id")
+				if err = tx.QueryRow("SELECT account FROM commerce_tickets WHERE id=?", id).Scan(&owner); err != nil {
+					return err
+				}
+				if !admin && actor != owner {
+					return problem(404, "未找到工单")
+				}
+				result, e = commerceRows(tx, "SELECT actor,body,at FROM commerce_replies WHERE ticket=? ORDER BY seq", id)
+			} else {
+				var view map[string]any
+				view, e = commerceVisibleState(tx, actor, s.appEnabled("tickets"))
+				if e != nil {
+					return e
+				}
+				view["apps"] = s.portalApps()
+				if !admin && s.appEnabled("bulletins") {
+					if e = bulletinPortal(tx, actor, view); e != nil {
+						return e
+					}
+				}
+				result = view
+			}
+			return e
+		}
+		switch cmd.Action {
+		case "password":
+			if !admin {
+				var stored []byte
+				if e = tx.QueryRow("SELECT password FROM commerce_accounts WHERE id=?", actor).Scan(&stored); e != nil || !identity.Matches(string(stored), string(original)) {
+					return problem(409, "账户已变更，请刷新")
+				}
+			}
+			var row sql.Result
+			row, e = tx.Exec("UPDATE commerce_accounts SET password=? WHERE id=?", hash, cmd.Account)
+			if e == nil {
+				if n, _ := row.RowsAffected(); n == 0 {
+					return problem(404, "账号不存在")
+				}
+			}
+			if e == nil {
+				_, e = tx.Exec("DELETE FROM commerce_sessions WHERE account=?", cmd.Account)
+			}
+		case "reply", "create", "close":
+			result, e = commerceTickets(tx, actor, cmd.ID, cmd.Subject, cmd.Text, cmd.Action)
+		case "purchase":
+			if admin {
+				return problem(400, "管理员请使用赠送操作")
+			}
+			result, e = commercePurchaseTx(tx, actor, commercePurchase{commerceSelection: cmd.commerceSelection, Plan: cmd.ID, Coupon: cmd.Coupon, Key: cmd.Key, Version: cmd.SubscriptionVersion}, "purchase")
+		case "redeem":
+			if admin {
+				return problem(400, "请在用户中心操作")
+			}
+			e = commerceRedeem(tx, actor, cmd.Coupon)
+		case "withdraw":
+			if admin {
+				return problem(400, "请在用户中心操作")
+			}
+			e = commerceWithdraw(tx, actor, cmd.Key, cmd.Amount)
+		default:
+			if !admin {
+				return problem(403, "管理员权限不足")
+			}
+			// 上架必须核对管理员查看模板和落地时的目录版本。下架始终可用。
+			if cmd.Action == "offer" || (cmd.Action == "listing" && cmd.Enabled) {
+				if cmd.Revision == nil {
+					return problem(400, "上架套餐需要提交目录版本 revision")
+				}
+				cur, err := current(tx)
+				if err != nil {
+					return err
+				}
+				if cur.Revision != *cmd.Revision {
+					return problem(409, "资源目录已更新，请刷新后重新核对模板和落地")
+				}
+			}
+			switch cmd.Action {
+			case "settings":
+				if cmd.Settings.AffiliateBPS < 0 || cmd.Settings.AffiliateBPS > 10000 {
+					return problem(422, "邀请奖励比例无效")
+				}
+				e = persist.Save(tx, "commerce-config", cmd.Settings)
+			case "adjust":
+				if !commerceKey.MatchString(cmd.Key) || cmd.Amount == 0 || !commerceText(cmd.Text, 160) {
+					return problem(422, "请填写金额、请求标识和调账原因")
+				}
+				e = commerceMove(tx, cmd.Account, "adjust/"+cmd.Key, "adjust", cmd.Text, cmd.Amount)
+			case "account":
+				_, e = tx.Exec("UPDATE commerce_accounts SET enabled=? WHERE id=?", cmd.Enabled, cmd.Account)
+				if !cmd.Enabled && e == nil {
+					_, e = tx.Exec("DELETE FROM commerce_sessions WHERE account=?", cmd.Account)
+				}
+			case "offer":
+				result, e = commerceOffer(tx, cmd.Plan)
+			case "listing":
+				_, e = tx.Exec("UPDATE commerce_plans SET enabled=? WHERE id=?", cmd.Enabled, cmd.ID)
+			case "grant":
+				if cmd.Enabled {
+					_, e = tx.Exec("INSERT OR IGNORE INTO commerce_grants VALUES(?,?)", cmd.Account, cmd.ID)
+				} else {
+					_, e = tx.Exec("DELETE FROM commerce_grants WHERE account=? AND plan=?", cmd.Account, cmd.ID)
+				}
+			case "gift", "stop":
+				result, e = commercePurchaseTx(tx, cmd.Account, commercePurchase{Plan: cmd.ID, Key: cmd.Key, Version: cmd.SubscriptionVersion}, cmd.Action)
+			case "issue":
+				result, e = commerceMakeCode(tx, cmd.Code)
+			case "invalidate":
+				_, e = tx.Exec("UPDATE commerce_codes SET expires=0 WHERE id=?", cmd.ID)
+			case "settle":
+				e = commerceSettleWithdrawal(tx, cmd.ID, cmd.Enabled)
+			default:
+				return problem(400, "不支持的操作")
+			}
+		}
+		if e != nil {
+			return e
+		}
+		return audit(tx, actor, "commerce_"+cmd.Action, cmd.Account+"/"+cmd.ID)
+	})
+	return result, err
+}
+
+// All projection columns are explicitly selected. Request values are only
+// passed as parameters and cannot change the actor scope or projection.
+func commerceRows(tx *sql.Tx, q string, a ...any) ([]map[string]any, error) {
+	rows, e := tx.Query(q, a...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	cols, e := rows.Columns()
+	if e != nil {
+		return nil, e
+	}
+	result := []map[string]any{}
+	vals, pointers := make([]any, len(cols)), make([]any, len(cols))
+	for i := range vals {
+		pointers[i] = &vals[i]
+	}
+	for rows.Next() {
+		if e = rows.Scan(pointers...); e != nil {
+			return nil, e
+		}
+		row := map[string]any{}
+		for i, k := range cols {
+			row[k] = vals[i]
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+func commerceState(tx *sql.Tx, actor string) (map[string]any, error) {
+	return commerceVisibleState(tx, actor, true)
+}
+func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[string]any, error) {
+	admin := actor == "admin"
+	who := actor
+	if admin {
+		who = ""
+	}
+	cur, e := current(tx)
+	if e != nil {
+		return nil, e
+	}
+	settings, e := commerceConfig(tx)
+	if e != nil {
+		return nil, e
+	}
+	if !ticketsEnabled {
+		settings.Tickets = false
+	}
+	result := map[string]any{"settings": settings, "ticket_tools": ticketsEnabled, "history_enabled": true}
+	// Keep internal resources out of the user's catalog even when a plan is public.
+	plans, e := commerceRows(tx, `SELECT id,enabled,body FROM commerce_plans WHERE ?='' OR
+  enabled=1 AND (id IN (SELECT plan FROM commerce_grants WHERE account=?) OR json_extract(CAST(body AS TEXT),'$.public')=1)
+  OR id IN (SELECT plan FROM commerce_subscriptions WHERE account=?) ORDER BY rowid DESC`, who, who, who)
+	if e != nil {
+		return nil, e
+	}
+	for _, row := range plans {
+		var pl commercePlan
+		if e = json.Unmarshal(row["body"].([]byte), &pl); e != nil {
+			return nil, e
+		}
+		currentHash, err := commerceBinding(cur.Catalog, pl)
+		row["valid"] = err == nil && identity.Matches(pl.Binding, currentHash)
+		pl.Binding = ""
+		if !admin {
+			pl.Destination = ""
+			pl.Template = ""
+		}
+		row["body"] = pl
+	}
+	result["plans"] = plans
+	if admin {
+		result["accounts"], e = commerceRows(tx, "SELECT id,email,enabled,invite,sponsor,cents,created FROM commerce_accounts ORDER BY rowid DESC")
+		if e != nil {
+			return nil, e
+		}
+		result["codes"], e = commerceRows(tx, "SELECT id,kind,amount,remaining,expires,created FROM commerce_codes ORDER BY created DESC LIMIT 200")
+		if e != nil {
+			return nil, e
+		}
+		result["grants"], e = commerceRows(tx, "SELECT account,plan FROM commerce_grants")
+	} else {
+		result["accounts"], e = commerceRows(tx, `SELECT id,email,cents,invite,
+   (SELECT count(*) FROM commerce_accounts WHERE sponsor=?) AS invitations,
+   (SELECT IFNULL(SUM(delta),0) FROM commerce_ledger WHERE account=? AND kind IN ('commission','withdraw','release')) AS available_commission
+    FROM commerce_accounts WHERE id=?`, actor, actor, actor)
+		if e == nil {
+			result["grants"], e = commerceRows(tx, "SELECT account,plan FROM commerce_grants WHERE account=?", actor)
+		}
+	}
+	if e != nil {
+		return nil, e
+	}
+	for k, q := range map[string]string{
+		"orders":      `SELECT id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k='commerce-term/' || id WHERE ?='' OR account=? ORDER BY commerce_orders.rowid DESC LIMIT 200`,
+		"ledger":      `SELECT seq,account,kind,delta,balance,note,at FROM commerce_ledger WHERE ?='' OR account=? ORDER BY seq DESC LIMIT 200`,
+		"withdrawals": `SELECT id,account,amount,state,created,updated FROM commerce_withdrawals WHERE ?='' OR account=? ORDER BY rowid DESC LIMIT 200`,
+	} {
+		result[k], e = commerceRows(tx, q, who, who)
+		if e != nil {
+			return nil, e
+		}
+	}
+	for _, row := range result["orders"].([]map[string]any) {
+		if b, ok := row["v"].([]byte); ok && len(b) > 0 {
+			var term commerceTerm
+			if e = json.Unmarshal(b, &term); e != nil {
+				return nil, e
+			}
+			row["term"] = term
+		}
+		delete(row, "v")
+	}
+	if ticketsEnabled && (admin || settings.Tickets) {
+		result["tickets"], e = commerceRows(tx, `SELECT id,account,subject,state,updated FROM commerce_tickets WHERE ?='' OR account=? ORDER BY updated DESC LIMIT 100`, who, who)
+		if e != nil {
+			return nil, e
+		}
+	}
+	subs, e := commerceRows(tx, `SELECT account,plan,service,expires,v FROM commerce_subscriptions LEFT JOIN kv ON k='commerce-stamp/' || service WHERE ?='' OR account=? ORDER BY expires DESC`, who, who)
+	if e != nil {
+		return nil, e
+	}
+	type published struct {
+		Owner  string
+		Active bool
+	}
+	assignments := map[string]published{}
+	endpoints := map[string][]string{}
+	for _, s := range cur.Catalog.Services {
+		assignments[s.ID] = published{s.Owner, !s.Disabled}
+	}
+	for _, r := range cur.Plan.Routes {
+		endpoints[r.ServiceID] = append(endpoints[r.ServiceID], r.Endpoint)
+	}
+	now := time.Now().Unix()
+	for _, sub := range subs {
+		sid := sub["service"].(string)
+		stamp, _ := sub["v"].([]byte)
+		sub["version"] = subscriptionVersion(sid, sub["expires"].(int64), stamp)
+		delete(sub, "v")
+		svc := assignments[sid]
+		if !admin {
+			delete(sub, "service")
+		}
+		if svc.Active && svc.Owner == "portal-"+sub["account"].(string) && sub["expires"].(int64) > now {
+			sub["endpoints"] = endpoints[sid]
+			var up, down uint64
+			if e = tx.QueryRow(`SELECT IFNULL(SUM(rx),0),IFNULL(SUM(tx),0) FROM usage WHERE role='entry' AND service=? AND day>=date('now','start of month')`, sid).Scan(&up, &down); e != nil {
+				return nil, e
+			}
+			sub["upload"] = up
+			sub["download"] = down
+		}
+	}
+	result["subscriptions"] = subs
+	if !admin {
+		if e = customerNoticePortal(tx, actor, cur, result); e != nil {
+			return nil, e
+		}
+	}
+	return result, nil
+}

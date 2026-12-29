@@ -7,16 +7,18 @@ let toastTimer
 let submit
 let priorFocus
 
-export function notify(text) {
+export function notify(text,failed = false) {
   clearTimeout(toastTimer)
   const target = $('#toast')
-  target.textContent = text
+  target.setAttribute('role',failed?'alert':'status')
+  target.innerHTML = html`${icon(failed?'alert':'done')}<span>${text}</span>${failed && tool('hide-toast','关闭提示','close')}`
+  target.classList.toggle('problem',failed)
   target.classList.add('visible')
-  toastTimer = setTimeout(() => target.classList.remove('visible'), 2400)
+  if (!failed) toastTimer = setTimeout(() => target.classList.remove('visible'), 2600)
 }
 export function report(error) {
   const box = sheet.open ? $('#sheet-error') : $('#login-error')
-  if (!box) return notify(error.message)
+  if (!box) return notify(error.message,true)
   box.hidden = false
   box.textContent = error.message
   box.scrollIntoView({ block: 'nearest' })
@@ -85,6 +87,7 @@ export function open({ title, body, apply, confirm, secondary, danger = false, w
     })
   } else stack.length = 0
   ui.editing = true
+  $('#toast').classList.remove('visible')
   submit = confirm
   const backLabel = stack.length ? '返回修改' : confirm ? '取消' : '关闭'
   sheet.className = wide ? 'wide' : ''

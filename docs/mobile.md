@@ -1,0 +1,59 @@
+# HopAxis 移动客户端
+
+Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS 18.4 及以上使用 WKWebView。请更新系统 WebView，确保支持面板所用的现代 JavaScript、CSS 和对话框。首次打开时没有预设服务器。
+
+本轮增加命名收藏、切换控制器时的会话隔离和离线重试。Android 提供独立开发签名的测试包，两端均可开启设备验证锁。分别参阅 [Android 客户端](android.md)与 [iOS 客户端](ios.md)。
+
+## 连接与切换
+
+1. 在手机可访问的网络内填写可信控制器的 HTTPS 根地址，如 `https://panel.example.com:9810`。支持 ASCII 域名、标准十进制 IPv4、可选端口 1 到 65535 和末尾单个斜线。路径前缀、IPv6 字面地址、用户名密码、查询参数和片段均不接受。手机上的 `127.0.0.1` 指手机自身。
+2. 点「连接并保存地址」。核对顶部主机名，点主机名可看完整地址。证书链及名称必须通过设备系统验证。初始私有证书通常不符合要求，可在受控网络内为面板部署系统信任的证书，保留同源根路径、响应头和 Cookie。请勿为调试关闭 TLS 校验或直接向公网开放管理端口。
+3. 用原有管理面板登录。原生层只在应用偏好中保存地址，不读取密码、API 密钥或会话令牌。控制台、资源、登录与 `/api/v2/` 共用一个 HTTPS 源，仍使用控制器的 Secure、HttpOnly Cookie。
+4. 「刷新」重新加载面板。「切换」退出当前视图并保留已收藏的控制器，可选择其他地址或移除收藏。为使服务器端会话立即失效，切换前先在面板退出登录。切换或冷启动时需重新登录。iOS 每次连接使用独立的临时网站数据存储。Android 在打开面板前清除 WebView Cookie，避免同一主机不同端口之间沿用登录状态。
+5. 「提醒」可设置一次 15 或 60 分钟后的本地线路复查，也可取消。后一次替代前一次。首次设置时按系统要求申请通知权限，拒绝后依然可以管理面板。通知仅显示固定复查文案。Android 使用非精确闹钟，可能受省电策略延迟，重启后需重设。应用不在后台轮询，不注册推送服务。如需实时故障通知，请配置控制器的「通知与日报」。
+
+## 容器边界
+
+参考 [Capacitor 配置说明](https://capacitorjs.com/docs/config) 的原生工程组织，使用系统组件直接实现，无需 Node、Capacitor 运行时或插件。面板由控制器提供，任何能控制所填地址内容的一方都能看到用户在页面中提交的数据，请只填写自行核实的地址。
+
+- 主文档限配置的 HTTPS 根页面及其页内导航，禁止弹窗打开其他页面。iOS 通过 [WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate) 与 [内容规则](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 限制导航和资源，使用系统 ATS 默认策略。18.4 起可通过公开委托明确拒绝文件选择。
+- Android 禁用明文、混合内容、文件与 content 访问、第三方 Cookie、WebView 调试和服务工作线程的网络加载。证书错误直接取消。未注册[原生 JS 桥](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges)。[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient) 不能观察所有子资源重定向，必须保留原面板的同源 CSP，切勿代理到跨域资源。文件下载、备份导出请用受信任的桌面浏览器完成。
+
+## 在仓库根目录构建
+
+Android 使用 Python 3.9+、curl、JDK 21，在 macOS 或 Linux x86_64 执行。构建脚本从 AOSP 和 Google Maven 下载 API 35 公开编译桩、AAPT2 8.9.1-12782657 和 R8/D8 8.9.35，逐件校验固定 SHA-256。默认使用临时目录，设置 `HOPAXIS_ANDROID_CACHE` 可复用已验证工具。无第三方运行时依赖。
+
+```sh
+mobile/test.sh android
+python3 mobile/android/build.py
+python3 mobile/tests/package.py android
+```
+
+iOS 需已配置的 Xcode、iOS 18.4 或更高版本 SDK 及相应模拟器组件。可直接打开 `mobile/ios/HopAxis.xcodeproj`。以下设置只作用于当前终端。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+mobile/test.sh ios
+mobile/ios/build.sh
+python3 mobile/tests/package.py ios
+mobile/ios/build.sh simulator
+```
+
+两个原生测试共用 `mobile/tests/urls.tsv`，均可离线运行。打包测试核对平台、入口、权限、清单和归档结构。下列可选测试需 OpenSSL 和已安装的对应模拟器运行时，按本机版本调整设备及运行时标识。仅用新建的临时模拟器，脚本会安装应用并用回环地址覆盖这一次启动的地址。测试检查自签证书握手被拒绝，不添加任何信任证书。
+
+```sh
+(
+  set -eu
+  device=$(xcrun simctl create HopAxisTest com.apple.CoreSimulator.SimDeviceType.iPhone-16 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+  trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device"' EXIT
+  xcrun simctl bootstatus "$device" -b
+  python3 mobile/tests/untrusted.py "$device" bin/mobile/rejected.png
+)
+```
+
+## 产物与发布
+
+- `bin/mobile/HopAxis-debug.apk` 使用开发测试签名。本地试用包的签名密钥不予保留，后续版本可能需要卸载后重装。请勿将其作为正式升级包。
+- `bin/mobile/HopAxis-unsigned.apk` 和 `bin/mobile/HopAxis-unsigned.ipa` **均未签名，不能直接安装到真机**。Android 发布流程应由持有发布密钥的维护者使用 Android Build Tools 的 zipalign 和 apksigner 对齐、签名、验签。iOS 请在 Xcode 中选择开发团队、已注册的应用标识和描述文件，重新 Archive 并按分发方式导出。模拟器使用 `bin/mobile/HopAxis.app`。
+- 构建命令可重复执行。对比 APK 哈希时应固定 JDK 版本，JDK 21 与 22 的编译结果有差异。IPA 的时间戳和 SDK 元数据随构建环境变化。两端默认应用标识 `io.hopaxis.mobile`、版本 1.0、构建号 1，发布前按实际注册信息及版本调整。不要提交私钥或描述文件。
+- [CI 模板](../mobile/ci.yml) 可复制到 `.github/workflows/mobile.yml`。仅测试并归档未签名产物。控制器和前端无需额外接线。正式发布前请在测试设备用受信任的隔离控制器复测登录、切换不同端口后重新登录、通知允许和拒绝、提醒取消、网络中断及后台恢复。

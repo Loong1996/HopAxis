@@ -1,0 +1,347 @@
+-- Registered SQLite statements. Indented lines override only the preceding statement.
+-- All parameters are positional. PostgreSQL numbering is applied at startup.
+
+-- assistant_query.go
+SELECT COUNT(*), COUNT(*) FILTER(WHERE state='succeeded'), COUNT(*) FILTER(WHERE state='failed'), COUNT(*) FILTER(WHERE state='pending'), COUNT(*) FILTER(WHERE state='rolling_back') FROM (SELECT json_extract(CAST(body AS TEXT),'$.status') AS state FROM jobs ORDER BY revision DESC LIMIT 50)
+  mysql SELECT COUNT(*),COUNT(CASE WHEN state='succeeded' THEN 1 END),COUNT(CASE WHEN state='failed' THEN 1 END),COUNT(CASE WHEN state='pending' THEN 1 END),COUNT(CASE WHEN state='rolling_back' THEN 1 END) FROM (SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4),'$.status')) COLLATE utf8mb4_0900_bin AS state FROM jobs ORDER BY revision DESC LIMIT 50) recent
+  postgres SELECT COUNT(*),COUNT(CASE WHEN state='succeeded' THEN 1 END),COUNT(CASE WHEN state='failed' THEN 1 END),COUNT(CASE WHEN state='pending' THEN 1 END),COUNT(CASE WHEN state='rolling_back' THEN 1 END) FROM (SELECT convert_from(body,'UTF8')::json->>'status' AS state FROM jobs ORDER BY revision DESC LIMIT 50) recent
+SELECT COUNT(*),COALESCE(SUM(rx),0),COALESCE(SUM(tx),0),COALESCE(MAX(incomplete),0) FROM usage WHERE role='entry' AND day BETWEEN ? AND ?
+  mysql SELECT COUNT(*),COALESCE(SUM(rx),0),COALESCE(SUM(tx),0),COALESCE(MAX(incomplete),0) FROM `usage` WHERE role='entry' AND day BETWEEN ? AND ?
+SELECT revision FROM versions ORDER BY revision DESC LIMIT 1
+
+-- commerce_reports.go
+SELECT id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k='commerce-term/' || id WHERE ?='' OR account=? ORDER BY commerce_orders.rowid DESC LIMIT 200
+  mysql SELECT id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k=CONCAT('commerce-term/',id) WHERE ?='' OR account=? ORDER BY commerce_orders.rowid DESC LIMIT 200
+SELECT commerce_orders.rowid AS marker,id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k='commerce-term/' || id WHERE (?='' OR account=?) AND commerce_orders.rowid<? ORDER BY commerce_orders.rowid DESC LIMIT 51
+  mysql SELECT commerce_orders.rowid AS marker,id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k=CONCAT('commerce-term/',id) WHERE (?='' OR account=?) AND commerce_orders.rowid<? ORDER BY commerce_orders.rowid DESC LIMIT 51
+SELECT rowid AS marker,id,account,plan,kind,charged,expires,created,state FROM commerce_orders WHERE (?='' OR account=?) AND rowid<? ORDER BY rowid DESC LIMIT 51
+SELECT seq AS marker,account,kind,delta,balance,note,at FROM commerce_ledger WHERE (?='' OR account=?) AND seq<? ORDER BY seq DESC LIMIT 51
+SELECT at/86400 AS stamp,kind,COUNT(*),SUM(delta) FROM commerce_ledger WHERE at>=? AND at<? GROUP BY at/86400,kind ORDER BY stamp,kind
+  mysql SELECT at DIV 86400 AS stamp,kind,COUNT(*),SUM(delta) FROM commerce_ledger WHERE at>=? AND at<? GROUP BY at DIV 86400,kind ORDER BY stamp,kind
+SELECT service,SUM(rx),SUM(tx),MAX(incomplete) FROM usage WHERE role='entry' AND day BETWEEN ? AND ? GROUP BY service ORDER BY SUM(rx)+SUM(tx) DESC,service LIMIT 10
+  mysql SELECT service,SUM(rx),SUM(tx),MAX(incomplete) FROM `usage` WHERE role='entry' AND day BETWEEN ? AND ? GROUP BY service ORDER BY SUM(rx)+SUM(tx) DESC,service LIMIT 10
+
+-- application regression fixtures
+SELECT remaining FROM commerce_codes
+SELECT count(*) FROM commerce_orders
+SELECT count(*) FROM commerce_ledger WHERE kind='order'
+SELECT count(*) FROM commerce_subscriptions
+SELECT count(*) FROM commerce_code_uses
+SELECT count(*) FROM commerce_ledger WHERE kind='refund' AND delta=720
+
+-- applications
+SELECT count(*) FROM commerce_accounts
+SELECT account,service FROM commerce_subscriptions UNION SELECT account,service FROM commerce_orders WHERE state='pending'
+
+-- commerce.go
+INSERT INTO commerce_accounts(id,email,password,enabled,invite,sponsor,created) VALUES(?,?,?,1,?,?,?)
+INSERT INTO commerce_ledger(ref,account,kind,delta,balance,note,at) VALUES(?,?,?,?,?,?,?)
+SELECT account,delta,kind,note FROM commerce_ledger WHERE ref=?
+SELECT cents FROM commerce_accounts WHERE id=?
+SELECT count(*) FROM commerce_accounts WHERE email=?
+SELECT id FROM commerce_accounts WHERE invite=? AND enabled=1
+UPDATE commerce_accounts SET cents=cents+? WHERE id=?
+
+-- commerce_api.go
+DELETE FROM commerce_grants WHERE account=? AND plan=?
+DELETE FROM commerce_sessions WHERE account=?
+INSERT OR IGNORE INTO commerce_grants VALUES(?,?)
+  mysql INSERT INTO commerce_grants VALUES(?,?)
+  postgres INSERT INTO commerce_grants VALUES(?,?) ON CONFLICT DO NOTHING
+SELECT IFNULL(SUM(rx),0),IFNULL(SUM(tx),0) FROM usage WHERE role='entry' AND service=? AND day>=date('now','start of month')
+  mysql SELECT IFNULL(SUM(rx),0),IFNULL(SUM(tx),0) FROM `usage` WHERE role='entry' AND service=? AND day>=DATE_FORMAT(UTC_DATE(),'%Y-%m-01')
+  postgres SELECT COALESCE(SUM(rx),0),COALESCE(SUM(tx),0) FROM usage WHERE role='entry' AND service=? AND day>=to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-01')
+SELECT account FROM commerce_tickets WHERE id=?
+SELECT account,plan FROM commerce_grants
+SELECT account,plan FROM commerce_grants WHERE account=?
+SELECT account,plan,service,expires FROM commerce_subscriptions WHERE ?='' OR account=? ORDER BY expires DESC
+SELECT account,plan,service,expires,v FROM commerce_subscriptions LEFT JOIN kv ON k='commerce-stamp/' || service WHERE ?='' OR account=? ORDER BY expires DESC
+  mysql SELECT account,plan,service,expires,v FROM commerce_subscriptions LEFT JOIN kv ON k=CONCAT('commerce-stamp/',service) WHERE ?='' OR account=? ORDER BY expires DESC
+SELECT service,expires,v FROM commerce_subscriptions LEFT JOIN kv ON k='commerce-stamp/' || service WHERE account=? AND plan=?
+  mysql SELECT service,expires,v FROM commerce_subscriptions LEFT JOIN kv ON k=CONCAT('commerce-stamp/',service) WHERE account=? AND plan=?
+SELECT actor,body,at FROM commerce_replies WHERE ticket=? ORDER BY seq
+SELECT id,account,amount,state,created,updated FROM commerce_withdrawals WHERE ?='' OR account=? ORDER BY rowid DESC LIMIT 200
+SELECT id,account,plan,kind,charged,expires,created,state FROM commerce_orders WHERE ?='' OR account=? ORDER BY rowid DESC LIMIT 200
+SELECT id,account,subject,state,updated FROM commerce_tickets WHERE ?='' OR account=? ORDER BY updated DESC LIMIT 100
+SELECT id,email,cents,invite, (SELECT count(*) FROM commerce_accounts WHERE sponsor=?) AS invitations, (SELECT IFNULL(SUM(delta),0) FROM commerce_ledger WHERE account=? AND kind IN ('commission','withdraw','release')) AS available_commission FROM commerce_accounts WHERE id=?
+  postgres SELECT id,email,cents,invite, (SELECT count(*) FROM commerce_accounts WHERE sponsor=?) AS invitations, (SELECT COALESCE(SUM(delta),0) FROM commerce_ledger WHERE account=? AND kind IN ('commission','withdraw','release')) AS available_commission FROM commerce_accounts WHERE id=?
+SELECT id,email,enabled,invite,sponsor,cents,created FROM commerce_accounts ORDER BY rowid DESC
+SELECT id,enabled,body FROM commerce_plans WHERE ?='' OR enabled=1 AND (id IN (SELECT plan FROM commerce_grants WHERE account=?) OR json_extract(CAST(body AS TEXT),'$.public')=1) OR id IN (SELECT plan FROM commerce_subscriptions WHERE account=?) ORDER BY rowid DESC
+  mysql SELECT id,enabled,body FROM commerce_plans WHERE ?='' OR enabled=1 AND (id IN (SELECT plan FROM commerce_grants WHERE account=?) OR JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4),'$.public')) COLLATE utf8mb4_0900_bin='true') OR id IN (SELECT plan FROM commerce_subscriptions WHERE account=?) ORDER BY rowid DESC
+  postgres SELECT id,enabled,body FROM commerce_plans WHERE ?='' OR enabled=1 AND (id IN (SELECT plan FROM commerce_grants WHERE account=?) OR convert_from(body,'UTF8')::json->>'public'='true') OR id IN (SELECT plan FROM commerce_subscriptions WHERE account=?) ORDER BY rowid DESC
+SELECT id,kind,amount,remaining,expires,created FROM commerce_codes ORDER BY created DESC LIMIT 200
+SELECT password FROM commerce_accounts WHERE id=?
+SELECT seq,account,kind,delta,balance,note,at FROM commerce_ledger WHERE ?='' OR account=? ORDER BY seq DESC LIMIT 200
+UPDATE commerce_accounts SET enabled=? WHERE id=?
+UPDATE commerce_accounts SET password=? WHERE id=?
+UPDATE commerce_codes SET expires=0 WHERE id=?
+UPDATE commerce_plans SET enabled=? WHERE id=?
+
+-- commerce_http.go
+DELETE FROM commerce_sessions WHERE account=? AND rowid NOT IN (SELECT rowid FROM commerce_sessions WHERE account=? ORDER BY rowid DESC LIMIT 7)
+  mysql DELETE FROM commerce_sessions WHERE account=? AND rowid NOT IN (SELECT rowid FROM (SELECT rowid FROM commerce_sessions WHERE account=? ORDER BY rowid DESC LIMIT 7) recent)
+DELETE FROM commerce_sessions WHERE digest=?
+DELETE FROM commerce_sessions WHERE expires<=?
+INSERT INTO commerce_sessions VALUES(?,?,?)
+  mysql INSERT INTO commerce_sessions(digest,account,expires) VALUES(?,?,?)
+  postgres INSERT INTO commerce_sessions(digest,account,expires) VALUES(?,?,?)
+SELECT a.id FROM commerce_sessions s JOIN commerce_accounts a ON a.id=s.account WHERE s.digest=? AND s.expires>? AND a.enabled=1
+SELECT account FROM external_links WHERE provider=? AND subject=?
+SELECT id,password,enabled FROM commerce_accounts WHERE email=?
+SELECT password FROM commerce_accounts WHERE id=? AND enabled=1
+
+-- commerce_orders.go
+DELETE FROM commerce_code_uses WHERE ref=?
+INSERT INTO commerce_orders(id,account,plan,service,kind,charged,expires,created,state,commission,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO commerce_plans VALUES(?,1,?)
+  mysql INSERT INTO commerce_plans(id,enabled,body) VALUES(?,1,?)
+  postgres INSERT INTO commerce_plans(id,enabled,body) VALUES(?,1,?)
+INSERT INTO commerce_subscriptions VALUES(?,?,?,?) ON CONFLICT(account,plan) DO UPDATE SET service=excluded.service,expires=excluded.expires
+  mysql INSERT INTO commerce_subscriptions VALUES(?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE account=IF(commerce_subscriptions.account=incoming.account AND commerce_subscriptions.plan=incoming.plan,commerce_subscriptions.account,NULL),service=incoming.service,expires=incoming.expires
+INSERT INTO jobs(id,body) VALUES(?,?)
+  postgres INSERT INTO jobs(id,body) VALUES(?,?) RETURNING revision
+SELECT body FROM commerce_plans WHERE id=?
+SELECT body FROM jobs WHERE id=?
+SELECT count(*) FROM commerce_grants WHERE account=? AND plan=?
+SELECT count(*) FROM commerce_subscriptions WHERE plan=? AND expires>?
+SELECT digest,id,account,plan,service,kind,charged,expires,created,state,commission FROM commerce_orders WHERE id=?
+SELECT enabled FROM commerce_plans WHERE id=?
+SELECT enabled,sponsor FROM commerce_accounts WHERE id=?
+SELECT id,account,plan,service,kind,charged,expires,created,state,commission FROM commerce_orders WHERE state='pending' ORDER BY rowid LIMIT 128
+SELECT service,expires FROM commerce_subscriptions WHERE account=? AND plan=?
+SELECT sponsor FROM commerce_accounts WHERE id=?
+UPDATE commerce_codes SET remaining=remaining+1 WHERE id IN (SELECT coupon FROM commerce_code_uses WHERE ref=?)
+UPDATE commerce_orders SET state=? WHERE id=? AND state='pending'
+
+-- commerce_rewards.go
+INSERT INTO commerce_codes VALUES(?,?,?,?,?,?,?)
+INSERT INTO commerce_replies(ticket,actor,body,at) VALUES(?,?,?,?)
+INSERT INTO commerce_tickets VALUES(?, ?, ?, 'open', ?)
+INSERT INTO commerce_withdrawals VALUES(?,?,?,'pending',?,?)
+  mysql INSERT INTO commerce_withdrawals(id,account,amount,state,created,updated) VALUES(?,?,?,'pending',?,?)
+  postgres INSERT INTO commerce_withdrawals(id,account,amount,state,created,updated) VALUES(?,?,?,'pending',?,?)
+INSERT OR IGNORE INTO commerce_code_uses(coupon,account,ref) VALUES(?,?,?)
+  mysql INSERT INTO commerce_code_uses(coupon,account,ref) VALUES(?,?,?)
+  postgres INSERT INTO commerce_code_uses(coupon,account,ref) VALUES(?,?,?) ON CONFLICT DO NOTHING
+SELECT COUNT(*) FROM commerce_tickets WHERE account=? AND updated>?
+SELECT IFNULL(SUM(delta),0) FROM commerce_ledger WHERE account=? AND kind IN ('commission','withdraw','release')
+  postgres SELECT COALESCE(SUM(delta),0) FROM commerce_ledger WHERE account=? AND kind IN ('commission','withdraw','release')
+SELECT account,amount,state FROM commerce_withdrawals WHERE id=?
+SELECT account,state FROM commerce_tickets WHERE id=?
+SELECT amount FROM commerce_withdrawals WHERE id=?
+SELECT count(*) FROM commerce_ledger WHERE ref=?
+SELECT count(*) FROM commerce_replies WHERE ticket=?
+SELECT id,amount FROM commerce_codes WHERE digest=? AND kind=? AND remaining>0 AND expires>?
+UPDATE commerce_codes SET remaining=remaining-1 WHERE id=?
+UPDATE commerce_tickets SET state='closed',updated=? WHERE id=?
+UPDATE commerce_tickets SET state=?,updated=? WHERE id=?
+UPDATE commerce_withdrawals SET state=?,updated=? WHERE id=?
+
+-- controller checks
+SELECT body FROM assignments WHERE id='a'
+INSERT INTO commerce_grants VALUES(?,?)
+INSERT INTO kv VALUES('commerce-config',?)
+SELECT count(*) FROM commerce_ledger WHERE account=? AND kind='payment'
+SELECT invite FROM commerce_accounts WHERE id=?
+UPDATE commerce_accounts SET enabled=0 WHERE id=?
+
+-- ddns.go
+DELETE FROM ddns WHERE id=?
+INSERT INTO ddns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,name=excluded.name
+  mysql INSERT INTO ddns(id,name,body) VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE id=IF(ddns.id=incoming.id,ddns.id,NULL),body=incoming.body,name=incoming.name
+  postgres INSERT INTO ddns(id,name,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,name=excluded.name
+SELECT body FROM ddns
+SELECT body FROM ddns ORDER BY rowid
+SELECT body FROM ddns WHERE id=?
+
+-- federation.go
+INSERT INTO external_links(provider,subject,account) VALUES(?,?,?) ON CONFLICT DO NOTHING
+  mysql INSERT INTO external_links(provider,subject,account) VALUES(?,?,?)
+SELECT EXISTS(SELECT 1 FROM external_links WHERE provider=? AND account=?)
+SELECT EXISTS(SELECT 1 FROM portal_totp WHERE account=?)
+
+-- federation_factors.go
+DELETE FROM commerce_sessions WHERE account=? AND digest<>?
+DELETE FROM external_links WHERE account=? AND provider=?
+DELETE FROM portal_totp WHERE account=?
+INSERT INTO portal_totp(account,secret,recovery,last_step) VALUES(?,?,?,?) ON CONFLICT DO NOTHING
+  mysql INSERT INTO portal_totp(account,secret,recovery,last_step) VALUES(?,?,?,?)
+SELECT count(*) FROM portal_totp WHERE account=?
+SELECT secret,recovery,last_step FROM portal_totp WHERE account=?
+UPDATE portal_totp SET last_step=? WHERE account=? AND last_step<?
+UPDATE portal_totp SET recovery=? WHERE account=? AND recovery=?
+
+-- http.go
+DELETE FROM api_keys WHERE id=?
+INSERT INTO api_keys VALUES(?,?,?)
+  mysql INSERT INTO api_keys(id,digest,body) VALUES(?,?,?)
+  postgres INSERT INTO api_keys(id,digest,body) VALUES(?,?,?)
+SELECT at,actor,action,object FROM events ORDER BY seq DESC LIMIT 200
+SELECT body FROM api_keys WHERE digest=?
+
+-- jobs.go
+DELETE FROM kv WHERE k='deployment'
+DELETE FROM kv WHERE k='deployment-progress'
+SELECT id FROM nodes UNION SELECT id FROM assignments
+INSERT INTO assignments VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+  mysql INSERT INTO assignments VALUES(?,?) AS incoming ON DUPLICATE KEY UPDATE body=incoming.body
+SELECT body FROM versions WHERE revision=?
+SELECT count(*) FROM nodes WHERE id=?
+UPDATE jobs SET body=? WHERE id=?
+
+-- maintenance.go
+INSERT INTO maintenance(id,node,action,version,created,expires,status,request) VALUES(?,?,?,?,?,?,'pending',?)
+SELECT id,node,action,version,created,expires,status,result FROM maintenance ORDER BY rowid DESC LIMIT 100
+SELECT request FROM maintenance WHERE node=? AND status='pending' AND expires>?
+UPDATE maintenance SET request=NULL,status='expired' WHERE status='pending' AND expires<=?
+UPDATE maintenance SET request=NULL,status=?,result=? WHERE id=? AND node=? AND status='pending'
+
+-- nodes.go
+INSERT INTO nodes(id,token,expires) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires
+  mysql INSERT INTO nodes(id,token,expires) VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE token=incoming.token,expires=incoming.expires
+INSERT INTO usage VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(day,node,role,service,listener) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,incomplete=max(incomplete,excluded.incomplete)
+  mysql INSERT INTO `usage`(day,node,role,service,listener,rx,tx,incomplete) VALUES(?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE rx=`usage`.rx+incoming.rx,tx=`usage`.tx+incoming.tx,incomplete=greatest(`usage`.incomplete,incoming.incomplete)
+  postgres INSERT INTO usage(day,node,role,service,listener,rx,tx,incomplete) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(day,node,role,service,listener) DO UPDATE SET rx=usage.rx+excluded.rx,tx=usage.tx+excluded.tx,incomplete=GREATEST(usage.incomplete,excluded.incomplete)
+INSERT OR IGNORE INTO batches VALUES(?,?,?,?)
+  mysql INSERT INTO batches VALUES(?,?,?,?)
+  postgres INSERT INTO batches VALUES(?,?,?,?) ON CONFLICT DO NOTHING
+SELECT body FROM assignments WHERE id=?
+SELECT cert FROM nodes WHERE id=?
+SELECT digest FROM batches WHERE node=? AND id=?
+SELECT token,expires,cert FROM nodes WHERE id=?
+UPDATE nodes SET cert=? WHERE id=?
+UPDATE nodes SET status=?, token='', expires=0 WHERE id=?
+
+-- notifications.go
+DELETE FROM kv WHERE k='notification-state'
+DELETE FROM notice_log WHERE id<=(SELECT MAX(id)-1000 FROM notice_log)
+  mysql DELETE FROM notice_log WHERE id<=(SELECT cutoff FROM (SELECT MAX(id)-1000 AS cutoff FROM notice_log) old_rows)
+INSERT INTO notice_log(at,message,result) VALUES(?,?,?)
+SELECT at,message,result FROM notice_log ORDER BY id DESC LIMIT 100
+
+-- observe.go
+DELETE FROM observe_samples WHERE node=? AND minute<=?
+DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY created DESC LIMIT -1 OFFSET 299)
+  mysql DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM (SELECT rowid FROM observe_tasks ORDER BY created DESC LIMIT 18446744073709551615 OFFSET 299) old_rows)
+  postgres DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY created DESC OFFSET 299)
+INSERT INTO observe_tasks VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body
+  mysql INSERT INTO observe_tasks(id,created,active,body) VALUES(?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE active=incoming.active,body=incoming.body
+  postgres INSERT INTO observe_tasks(id,created,active,body) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body
+INSERT OR IGNORE INTO observe_samples VALUES(?,?,?)
+  mysql INSERT INTO observe_samples VALUES(?,?,?)
+  postgres INSERT INTO observe_samples VALUES(?,?,?) ON CONFLICT DO NOTHING
+SELECT MAX(revision) FROM versions
+SELECT body FROM observe_samples WHERE node=? AND minute>? ORDER BY minute
+SELECT body FROM observe_tasks ORDER BY created DESC LIMIT 30
+SELECT body FROM observe_tasks WHERE active=1 LIMIT 1
+SELECT count(*) FROM observe_tasks WHERE created>?
+
+-- observe_latency.go
+DELETE FROM observe_latency WHERE created<? OR rowid IN (SELECT rowid FROM observe_latency ORDER BY rowid DESC LIMIT -1 OFFSET 12000)
+  mysql DELETE FROM observe_latency WHERE created<? OR rowid IN (SELECT rowid FROM (SELECT rowid FROM observe_latency ORDER BY rowid DESC LIMIT 18446744073709551615 OFFSET 12000) old_rows)
+  postgres DELETE FROM observe_latency WHERE created<? OR rowid IN (SELECT rowid FROM observe_latency ORDER BY rowid DESC OFFSET 12000)
+DELETE FROM observe_schedule WHERE service=? AND entry=? AND kind=?
+DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY rowid DESC LIMIT -1 OFFSET 299)
+  mysql DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM (SELECT rowid FROM observe_tasks ORDER BY rowid DESC LIMIT 18446744073709551615 OFFSET 299) old_rows)
+  postgres DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY rowid DESC OFFSET 299)
+INSERT INTO observe_schedule VALUES(?,?,?,?,?,?,'') ON CONFLICT(service,entry,kind) DO UPDATE SET signature=excluded.signature,minutes=excluded.minutes,next=excluded.next,reason=''
+  mysql INSERT INTO observe_schedule(service,entry,kind,signature,minutes,next,reason) VALUES(?,?,?,?,?,?,'') AS incoming ON DUPLICATE KEY UPDATE signature=incoming.signature,minutes=incoming.minutes,next=incoming.next,reason=''
+  postgres INSERT INTO observe_schedule(service,entry,kind,signature,minutes,next,reason) VALUES(?,?,?,?,?,?,'') ON CONFLICT(service,entry,kind) DO UPDATE SET signature=excluded.signature,minutes=excluded.minutes,next=excluded.next,reason=''
+INSERT OR IGNORE INTO observe_latency VALUES(?,?,?,?,?,?,?)
+  mysql INSERT INTO observe_latency(id,service,entry,kind,signature,created,body) VALUES(?,?,?,?,?,?,?)
+  postgres INSERT INTO observe_latency(id,service,entry,kind,signature,created,body) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+SELECT body FROM observe_latency WHERE service=? AND entry=? AND kind=? AND signature=? AND created>=? ORDER BY created DESC LIMIT ?
+SELECT count(*) FROM observe_schedule WHERE NOT(service=? AND entry=? AND kind=?)
+SELECT minutes,reason FROM observe_schedule WHERE service=? AND entry=? AND kind=? AND signature=?
+SELECT service,entry,kind FROM observe_schedule LIMIT 20
+SELECT service,entry,kind,signature,minutes FROM observe_schedule WHERE next<=? ORDER BY next,rowid LIMIT 1
+UPDATE observe_schedule SET next=?,reason=? WHERE service=? AND entry=? AND kind=?
+
+-- payments.go
+INSERT INTO pay_orders(id,account,request,provider,merchant,live,cents,state,created) VALUES(?,?,?,?,?,?,?,'creating',?)
+SELECT count(*) FROM pay_orders WHERE account=? AND created>?
+SELECT count(*) FROM pay_orders WHERE provider=? AND transaction_id=?
+SELECT id,cents,reference,merchant,state FROM pay_orders WHERE id=? AND account=? AND provider='paypal'
+SELECT id,provider,cents FROM pay_orders WHERE account=? AND request=?
+SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders ORDER BY created DESC, rowid DESC LIMIT 100
+SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders WHERE account=? ORDER BY created DESC, rowid DESC LIMIT 100
+SELECT merchant,account,provider,reference,state,cents,live,coalesce(transaction_id,'') FROM pay_orders WHERE id=?
+SELECT qr,merchant FROM pay_orders WHERE id=? AND account=? AND provider='wechat' AND created>? AND state='pending'
+UPDATE pay_orders SET state='error' WHERE id=? AND state='creating'
+UPDATE pay_orders SET state='pending',checkout=?,qr=?,reference=? WHERE id=? AND state='creating'
+UPDATE pay_orders SET state=?,settled=?,transaction_id=?,checkout='',qr='' WHERE id=?
+
+-- plugins.go
+DELETE FROM plugin_installed WHERE id=?
+DELETE FROM plugin_plans WHERE plugin=? AND node=?
+DELETE FROM plugin_sources WHERE id=?
+INSERT INTO plugin_installed(id,body,enabled) VALUES(?,?,?)
+INSERT INTO plugin_sources(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+  mysql INSERT INTO plugin_sources(id,body) VALUES(?,?) AS incoming ON DUPLICATE KEY UPDATE body=incoming.body
+SELECT body FROM plugin_sources WHERE id=?
+SELECT body,enabled FROM plugin_installed WHERE id=?
+SELECT count(*) FROM plugin_sources
+UPDATE plugin_installed SET enabled=? WHERE id=?
+UPDATE plugin_jobs SET status='cancelled' WHERE plugin=? AND status='pending' AND (?='' OR node=?)
+
+-- plugins_jobs.go
+INSERT INTO plugin_jobs(id,node,plugin,digest,status,created,expires,command) VALUES(?,?,?,?,'pending',?,?,?) ON CONFLICT DO NOTHING
+  mysql INSERT INTO plugin_jobs(id,node,plugin,digest,status,created,expires,command) VALUES(?,?,?,?,'pending',?,?,?)
+INSERT INTO plugin_plans(plugin,node,body) VALUES(?,?,?) ON CONFLICT(plugin,node) DO UPDATE SET body=excluded.body
+  mysql INSERT INTO plugin_plans(plugin,node,body) VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE body=incoming.body
+SELECT plugin,digest,command FROM plugin_jobs WHERE node=? AND status='pending'
+UPDATE plugin_jobs SET status='expired' WHERE status='pending' AND expires<=?
+UPDATE plugin_jobs SET status=?,receipt=? WHERE id=? AND node=? AND status='pending'
+
+-- plugins_store.go
+SELECT at,actor,action,object FROM events WHERE action GLOB 'plugin_*' ORDER BY seq DESC LIMIT 100
+  mysql SELECT at,actor,action,object FROM events WHERE LEFT(action,7)='plugin_' ORDER BY seq DESC LIMIT 100
+  postgres SELECT at,actor,action,object FROM events WHERE LEFT(action,7)='plugin_' ORDER BY seq DESC LIMIT 100
+SELECT body FROM plugin_plans ORDER BY plugin,node
+SELECT body FROM plugin_sources ORDER BY id
+SELECT plugin,digest,created,status,command,receipt FROM plugin_jobs ORDER BY rowid DESC LIMIT 100
+
+-- store.go
+DELETE FROM assignments WHERE id=?
+DELETE FROM kv WHERE k=? AND k LIKE 'assignment-head/%'
+DELETE FROM nodes WHERE id=?
+INSERT INTO events(at,actor,action,object) VALUES(?,?,?,?)
+INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v
+  mysql INSERT INTO kv(k,v) VALUES(?,?) AS incoming ON DUPLICATE KEY UPDATE v=incoming.v
+INSERT INTO versions VALUES(?,?,?)
+SELECT body FROM api_keys ORDER BY rowid DESC
+SELECT body FROM jobs ORDER BY revision DESC LIMIT 50
+SELECT body FROM versions ORDER BY revision DESC LIMIT 1
+SELECT cert,status FROM nodes WHERE id=?
+SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=date('now','-34 days') ORDER BY day DESC
+  mysql SELECT day,node,role,service,listener,rx,tx,incomplete FROM `usage` WHERE day>=DATE_FORMAT(UTC_DATE()-INTERVAL 34 DAY,'%Y-%m-%d') ORDER BY day DESC
+  postgres SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage WHERE day>=to_char((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-INTERVAL '34 days','YYYY-MM-DD') ORDER BY day DESC
+SELECT id FROM nodes
+SELECT summary FROM versions ORDER BY revision DESC LIMIT 50
+SELECT v FROM kv WHERE k=?
+UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'
+SELECT service,expires FROM commerce_subscriptions UNION ALL SELECT service,1 FROM commerce_orders WHERE state='pending'
+SELECT (SELECT COALESCE(SUM(charged),0) FROM commerce_orders WHERE account=? AND state='pending') + (SELECT COALESCE(SUM(amount),0) FROM commerce_withdrawals WHERE account=? AND state='pending')
+SELECT count(*) FROM commerce_orders WHERE state='pending' AND account=? AND plan=?
+SAVEPOINT commerce_item
+ROLLBACK TO SAVEPOINT commerce_item
+RELEASE SAVEPOINT commerce_item
+DELETE FROM kv WHERE k=? AND k LIKE 'commerce-retry/%'
+SELECT id FROM commerce_orders WHERE state='pending' AND id>? ORDER BY id LIMIT 32
+SELECT k FROM kv WHERE k LIKE 'commerce-retry/commission/%' AND k>? ORDER BY k LIMIT 32
+SELECT DISTINCT service FROM commerce_orders WHERE kind='stop' AND state='completed'
+SELECT day,node,service,listener,rx,tx,incomplete FROM usage WHERE role='entry' AND day BETWEEN ? AND ? ORDER BY day
+  mysql SELECT day,node,service,listener,rx,tx,incomplete FROM `usage` WHERE role='entry' AND day BETWEEN ? AND ? ORDER BY day
+SELECT day,node,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?
+  mysql SELECT day,node,rx,tx,incomplete FROM `usage` WHERE role='host' AND service='' AND day BETWEEN ? AND ?
+SELECT expires FROM commerce_subscriptions WHERE account=?
+SELECT count(*) FROM commerce_orders WHERE kind='renew'
+SELECT count(*) FROM commerce_orders WHERE kind='renew' AND state='pending'
+SELECT count(*) FROM commerce_ledger WHERE kind='refund' AND delta=90
+SELECT count(*) FROM commerce_ledger WHERE kind='refund'
+SELECT count(*) FROM commerce_ledger WHERE kind='order' AND account=?
+
+-- extension 11
+SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k='ticket/v1/' || t.id WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Category'),'general')=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Priority'),'normal')=?) AND (?='' OR COALESCE(json_extract(CAST(v AS TEXT),'$.Assignee'),'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN json_extract(CAST(v AS TEXT),'$.SeenAdmin') ELSE json_extract(CAST(v AS TEXT),'$.SeenUser') END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?
+  mysql SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k=CONCAT('ticket/v1/',t.id) WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Category')) COLLATE utf8mb4_0900_bin,'general')=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Priority')) COLLATE utf8mb4_0900_bin,'normal')=?) AND (?='' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.Assignee')) COLLATE utf8mb4_0900_bin,'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.SeenAdmin')) AS UNSIGNED) ELSE CAST(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(v USING utf8mb4),'$.SeenUser')) AS UNSIGNED) END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?
+  postgres SELECT t.id,t.account,t.subject,t.state,t.updated,a.email FROM commerce_tickets t JOIN commerce_accounts a ON a.id=t.account LEFT JOIN kv ON k='ticket/v1/' || t.id WHERE (?='' OR t.account=?) AND (?='' OR lower(t.subject) LIKE lower(?) ESCAPE '!' OR lower(t.id) LIKE lower(?) ESCAPE '!' OR lower(a.email) LIKE lower(?) ESCAPE '!') AND (?='' OR t.state=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Category'),'general')=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Priority'),'normal')=?) AND (?='' OR COALESCE((convert_from(v,'UTF8')::json->>'Assignee'),'')=?) AND (?=0 OR (t.state<>? AND (SELECT count(*) FROM commerce_replies WHERE ticket=t.id)>COALESCE(CASE WHEN ?=1 THEN (convert_from(v,'UTF8')::json->>'SeenAdmin')::integer ELSE (convert_from(v,'UTF8')::json->>'SeenUser')::integer END,0))) ORDER BY t.updated DESC,t.id DESC LIMIT ? OFFSET ?

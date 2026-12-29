@@ -1,0 +1,192 @@
+import { html, input, select, check, size, details, notice, stamp } from './ui.js'
+import { ui, name, node as nodeStatus, rate } from './state.js'
+
+const directions = {total:'上传与下载合计',upload:'仅上传',download:'仅下载',max:'较大方向'}
+const cycles = {never:'不重置',daily:'每天',weekly:'每周一',monthly:'每月'}
+const count = html`type="number" min="0" max="36864" step="1" inputmode="numeric" placeholder="不限"`
+const bandwidth = html`type="number" min="0" max="1000000" step="1" inputmode="numeric"`
+const seconds = html`type="number" min="1" max="86400" step="1" inputmode="numeric"`
+const nicDirections = {tx:'发送 (TX)',rx:'接收 (RX)',max:'较大方向'}
+const nicStates = {sampling:'正在采样',normal:'常态上限',reducing:'逐步降速',limited:'临时限速',recovering:'逐步恢复',degraded:'采样异常，保护限速'}
+const nicName = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$/u
+function nicFields(item,d) {
+  const status = nodeStatus(item.id)
+  const names = new Set((status.interfaces || []).filter(n=>n !== 'lo' && nicName.test(n)))
+  const missing = d.interface && !names.has(d.interface)
+  // Keep an existing selection when offline or after an interface disappears.
+  if (d.interface) names.add(d.interface)
+  const options = [['','转发载荷（各方向独立）'],...[...names].map(n=>[n,n])]
+  return html`<details class="fold" ${d.interface?'open':''}>
+    <summary>网卡反馈与突发抑制</summary>
+    <p>请选择实际出口网卡。网卡流量包含其他进程，限速只作用于本节点的受管转发。</p>
+    <div class="fields">
+      ${select('采样来源','limit_interface',options,d.interface||'')}
+      ${select('采样方向','direction',Object.entries(nicDirections),d.direction||'tx')}
+      ${input('突发时间（毫秒）','burst_ms',d.burst_ms||'',html`type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="5"`)}
+      ${input('每步调节量 (Mbit/s)','step_mbps',d.step_mbps||'',html`type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="自动分四步"`)}
+    </div>
+    <small>选中网卡后，双向转发从启动起共享触发值作为上限。触发后每秒降一步，解除后逐步恢复。采样异常时直接使用临时上限。</small>
+    <small>突发容量至少为 1500 字节，超过可用容量的 UDP 包会整包丢弃。</small>
+    ${!status.drivers?.includes('nic-limit-v1') ? html`<small>请先接入支持网卡反馈的 Linux Node。</small>` :
+      (missing || !names.size) && html`<small>未检测到可用的反馈网卡，请核对节点上报。</small>`}
+  </details>`
+}
+function localTime(text) {
+  if (!text) return ''
+  const dt = new Date(text)
+  if (!Number.isFinite(+dt)) return ''
+  return new Date(+dt - dt.getTimezoneOffset()*60000).toISOString().slice(0,19)
+}
+
+export function limitFields(item,kind) {
+  const rule = item.limits || {}
+  const d = rule.dynamic || {}
+  const node = kind === 'nodes'
+  return html`<details class="fold">
+    <summary>${node?'动态限速与连接限制':'额度、有效期与连接限制'}</summary>
+    <p>${node?'本机所有入口共享连接和 IP 名额。':'每个入口单独执行。'}TCP 和 UDP 会话共用名额，留空或填 0 不限制。</p>
+    <div class="fields">
+      ${input('同时在线 IP 数','limit_ips',rule.max_ips||'',count)}
+      ${input('最大连接数','limit_connections',rule.max_connections||'',count)}
+    </div>
+    ${node ? html`
+      ${check('启用动态限速','limit_dynamic',!!rule.dynamic,'默认按转发载荷分别统计上传和下载，也可选用网卡反馈。固定限速仍生效。')}
+      <div class="fields">
+        ${input('触发值 (Mbit/s)','trigger_mbps',d.trigger_mbps??800,bandwidth)}
+        ${input('触发窗口（秒）','trigger_seconds',d.trigger_seconds??60,seconds)}
+        ${input('临时上限 (Mbit/s)','limit_mbps',d.limit_mbps??600,bandwidth)}
+        ${input('解除值 (Mbit/s)','release_mbps',d.release_mbps??400,bandwidth)}
+        ${input('解除窗口（秒）','release_seconds',d.release_seconds??180,seconds)}
+      </div>
+      <small>窗口平均速率达到触发值时限速，降至解除值后恢复。请为协议开销和其他进程预留余量。</small>
+      ${nicFields(item,d)}
+    ` : html`
+      ${input('到期时间（浏览器本地时区）','limit_expiry',localTime(rule.expires_at),html`type="datetime-local" step="1"`,'留空表示永久有效。到期后暂停本条线路的入口，保留监听端口。')}
+      <div class="fields">
+        ${input('每个入口的额度 (GiB)','limit_quota',rule.quota_bytes?rule.quota_bytes/2**30:'',html`type="number" min="0" step="any" inputmode="decimal" placeholder="不限"`)}
+        ${input('计量倍率','limit_weight',(rule.multiplier_milli||1000)/1000,html`type="number" min="0.001" max="1000" step="0.001" inputmode="decimal"`)}
+        ${select('额度计量方向','limit_direction',Object.entries(directions),rule.direction||'total')}
+        ${select('重置周期 (UTC)','limit_cycle',Object.entries(cycles),rule.reset||'never')}
+        ${input('每月重置日','limit_day',rule.reset_day||1,html`type="number" min="1" max="31" step="1" inputmode="numeric"`,'只在按月重置时生效。')}
+      </div>
+      <small>填入额度后才按倍率、方向和周期计量。达到额度时暂停该入口直至额度恢复，不影响同一 IX 上的其他线路。用量预警单独设置。</small>
+    `}
+  </details>`
+}
+export function readLimits(data,kind) {
+  const values = {}
+  function positive(name,def = 0) {
+    const raw = data.get(name)
+    const n = raw === '' || raw == null ? def : Number(raw)
+    if (!Number.isSafeInteger(n) || n<0) throw new Error('连接数、限速值及观察时间必须是非负整数。')
+    return n
+  }
+  const ips = positive('limit_ips'), conns = positive('limit_connections')
+  if (ips) values.max_ips = ips
+  if (conns) values.max_connections = conns
+  if (kind === 'nodes' && data.has('limit_dynamic')) {
+    const d = {}
+    for (const k of ['trigger_mbps','limit_mbps','release_mbps','trigger_seconds','release_seconds']) d[k] = positive(k)
+    if (!(d.trigger_mbps<=1000000 && d.trigger_mbps>d.limit_mbps && d.limit_mbps>d.release_mbps)) throw new Error('动态限速要求触发值高于临时上限，临时上限高于解除值，触发值不得超过 1000000 Mbit/s。')
+    if (!d.trigger_seconds || !d.release_seconds || Math.max(d.trigger_seconds,d.release_seconds)>86400) throw new Error('触发和解除窗口须在 1–86400 秒之间。')
+    const source = data.get('limit_interface')
+    if (source) {
+      if (source==='lo' || !nicName.test(source)) throw new Error('请选择一张有效的非回环网卡。')
+      d.interface = source
+      d.direction = data.get('direction') || 'tx'
+      if (!Object.hasOwn(nicDirections,d.direction)) throw new Error('请选择有效的采样方向。')
+      const burst = positive('burst_ms'), step = positive('step_mbps')
+      if (burst>100) throw new Error('突发时间不得超过 100 毫秒。')
+      if (step>d.trigger_mbps-d.limit_mbps) throw new Error('每步调节量不得超过触发值与临时上限之差。')
+      if (burst) d.burst_ms = burst
+      if (step) d.step_mbps = step
+    }
+    values.dynamic = d
+  }
+  if (kind === 'services') {
+    const expires = data.get('limit_expiry')
+    if (expires) values.expires_at = new Date(expires).toISOString()
+    const gib = Number(data.get('limit_quota')||0)
+    if (gib) {
+      const quota = Math.round(gib*2**30)
+      if (!Number.isSafeInteger(quota) || quota<1) throw new Error('请输入有效的流量额度。')
+      values.quota_bytes = quota
+      values.multiplier_milli = Math.round(Number(data.get('limit_weight')||1)*1000)
+      values.direction = data.get('limit_direction')||'total'
+      values.reset = data.get('limit_cycle')||'never'
+      if (values.reset === 'monthly') values.reset_day = positive('limit_day',1)
+    }
+  }
+  return Object.keys(values).length ? values : undefined
+}
+
+const pauses = {quota:'额度已耗尽',expired:'已到期',storage:'额度存储异常'}
+const reportsByState = new WeakMap()
+function reports(item) {
+  let records = reportsByState.get(ui.state)
+  if (!records) {
+    records = new Map()
+    for (const node of ui.state.nodes) for (const entry of node.limits?.entries || []) {
+      if (!records.has(entry.service_id)) records.set(entry.service_id,[])
+      records.get(entry.service_id).push({node,entry})
+    }
+    reportsByState.set(ui.state,records)
+  }
+  return records.get(item.id) || []
+}
+export function pauseSummary(item) {
+  if (!item.limits) return ''
+  const rows=reports(item).filter(({node,entry})=>node.online && entry.paused)
+  if (!rows.length) return ''
+  return rows.length>1 ? rows.length+' 个入口受限' : pauses[rows[0].entry.paused]||'入口暂停'
+}
+function nicStatus(d,status) {
+  const report = status?.limits?.nic
+  const current = status?.online && report?.interface===d.interface && report.direction===(d.direction||'tx')
+  const rows = [
+    ['反馈网卡',html`${d.interface} · <span data-i18n>${nicDirections[d.direction||'tx']}</span>`],
+    ['动态限速',d.trigger_mbps+' → '+d.limit_mbps+' Mbit/s'],
+    ['触发窗口','≥ '+d.trigger_mbps+' Mbit/s · '+d.trigger_seconds+' s'],
+    ['解除窗口','≤ '+d.release_mbps+' Mbit/s · '+d.release_seconds+' s'],
+    ['每步调节量',(d.step_mbps||Math.ceil((d.trigger_mbps-d.limit_mbps)/4))+' Mbit/s'],
+    ['突发时间',(d.burst_ms||5)+' ms'],
+    ['限速状态',html`<span data-i18n>${current && nicStates[report.state] || '待上报'}</span>`],
+  ]
+  if (current) {
+    rows.push(['当前共享上限',report.cap_mbps+' Mbit/s'],['突发容量',size(report.burst_bytes)])
+    if (report.state!=='sampling' && !report.error) rows.push(['最近采样','TX '+rate(report.tx_rate)+' · RX '+rate(report.rx_rate)])
+    if (report.error) rows.push(['采样异常',notice(html`<span data-i18n>${report.error}</span>`,'bad')])
+  }
+  return rows
+}
+export function limitStatus(kind,item) {
+  const l=item.limits
+  if (!l) return ''
+  const entries=[]
+  if (l.max_ips) entries.push(['同时在线 IP 数上限',l.max_ips])
+  if (l.max_connections) entries.push(['连接数上限',l.max_connections])
+  if (kind==='nodes') {
+    const status=ui.state.nodes.find(n=>n.id===item.id)
+    const report=status?.limits
+    if (l.dynamic?.interface) {
+      entries.push(...nicStatus(l.dynamic,status))
+    } else if (l.dynamic) {
+      const d=l.dynamic
+      entries.push(['动态限速','平均 '+d.trigger_seconds+' 秒达 '+d.trigger_mbps+' Mbit/s 后限制到 '+d.limit_mbps+' Mbit/s，'+d.release_seconds+' 秒内平均不超过 '+d.release_mbps+' Mbit/s 后恢复'])
+      const active=[report?.upload_limited?'上传':'',report?.download_limited?'下载':''].filter(Boolean)
+      entries.push(['限速状态',!status?.online||!report?'待上报':active.length?active.join('、')+'已触发':'未触发'])
+    }
+    if (report && (l.max_ips||l.max_connections)) entries.push(['最近上报',report.connections+' 个连接，'+report.ips+' 个 IP'])
+    return html`${details(entries)}${report?.error&&notice(report.error,'bad')}`
+  }
+  if (l.expires_at) entries.push(['到期时间',stamp(l.expires_at)])
+  if (l.quota_bytes) entries.push(['各入口额度',size(l.quota_bytes)+' · '+directions[l.direction||'total']+' × '+(l.multiplier_milli||1000)/1000+' · '+cycles[l.reset||'never']+(l.reset==='monthly'?(l.reset_day||1)+' 日':'')])
+  const rows=reports(item)
+  for (const {node,entry} of rows) {
+    const text = [!node.online?'最近上报':'',pauses[entry.paused],l.quota_bytes?'已计 '+size(entry.used_bytes):'',
+      l.max_connections||l.max_ips ? entry.connections+' 个连接，'+entry.ips+' 个 IP':'',
+      entry.next_reset?'下次重置 '+stamp(entry.next_reset):''].filter(Boolean)
+    entries.push([name('nodes',node.id),text.join(' · ')||'正常'])
+  }
+  return html`<details class="fold"><summary>额度、到期与连接状态</summary>${details(entries)}</details>`
+}

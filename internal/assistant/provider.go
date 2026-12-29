@@ -1,0 +1,137 @@
+package assistant
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Credentials never enter SQLite, browser settings or the operational report.
+// The deployment operator fixes the only possible destination. The controller
+// administrator explicitly opts in to this exact endpoint and model.
+type Provider struct {
+	endpoint string
+	model    string
+	key      string
+}
+
+var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$`)
+
+func FromEnvironment() Provider {
+	p := Provider{
+		endpoint: os.Getenv("HOPAXIS_AI_ENDPOINT"),
+		model:    os.Getenv("HOPAXIS_AI_MODEL"),
+		key:      os.Getenv("HOPAXIS_AI_API_KEY"),
+	}
+	u, err := url.Parse(p.endpoint)
+	if err != nil || len(p.endpoint) > 2048 || u.User != nil || u.Hostname() == "" || strings.ContainsAny(p.endpoint, "?#") || !strings.HasSuffix(u.Path, "/chat/completions") || !modelName.MatchString(p.model) {
+		return Provider{}
+	}
+	if u.Scheme != "https" {
+		addr, err := netip.ParseAddr(u.Hostname())
+		if u.Scheme != "http" || err != nil || !addr.IsLoopback() {
+			return Provider{}
+		}
+	}
+	if len(p.key) > 4096 || strings.IndexFunc(p.key, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+		return Provider{}
+	}
+	// Neither deployment credential may appear in a host, path or model ID.
+	// Disable inference too if an operator accidentally reuses the MCP token.
+	mcp := os.Getenv("HOPAXIS_MCP_TOKEN")
+	for _, secret := range []string{p.key, mcp} {
+		if secret != "" && (strings.Contains(p.model, secret) || strings.Contains(u.Host, secret) || strings.Contains(u.Path, secret)) {
+			return Provider{}
+		}
+	}
+	if mcp != "" && mcp == p.key {
+		return Provider{}
+	}
+	return p
+}
+
+func (p Provider) Binding() string {
+	if p.endpoint == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(p.endpoint + "\n" + p.model))
+	return hex.EncodeToString(sum[:])
+}
+
+func (p Provider) Host() string {
+	if p.endpoint == "" {
+		return ""
+	}
+	u, _ := url.Parse(p.endpoint)
+	return u.Host
+}
+
+var unavailable = errors.New("模型服务不可用")
+
+func (p Provider) Analyze(ctx context.Context, report Report) (string, error) {
+	if p.endpoint == "" || report.Health != nil || report.Quota != nil {
+		return "", unavailable
+	}
+	facts, err := json.Marshal(report)
+	if err != nil {
+		return "", unavailable
+	}
+	payload, err := json.Marshal(map[string]any{
+		"model": p.model, "max_tokens": 512, "stream": false,
+		"messages": []map[string]string{
+			{"role": "system", "content": "你是 HopAxis 只读运维助手。仅根据传入的统计摘要，用简体中文给出最值得关注的现象及控制台内的检查建议。缺少证据时说明限制。禁止索取凭据、编写命令、链接或声称执行过操作。"},
+			{"role": "user", "content": string(facts)},
+		},
+	})
+	if err != nil {
+		return "", unavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", unavailable
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p.key != "" {
+		req.Header.Set("Authorization", "Bearer "+p.key)
+	}
+	// No environment proxy, redirect, cookie jar or automatic retry.
+	client := &http.Client{Timeout: 18 * time.Second, Transport: &http.Transport{
+		DisableKeepAlives: true, MaxResponseHeaderBytes: 16384, DisableCompression: true,
+	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", unavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", unavailable
+	}
+	const limit = 64 << 10
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err != nil || len(b) > limit || json.Unmarshal(b, &result) != nil || len(result.Choices) == 0 {
+		return "", unavailable
+	}
+	answer := strings.TrimSpace(result.Choices[0].Message.Content)
+	if answer == "" || len(answer) > 8192 || (p.key != "" && strings.Contains(answer, p.key)) {
+		return "", unavailable
+	}
+	return answer, nil
+}

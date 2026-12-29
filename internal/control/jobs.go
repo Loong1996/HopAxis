@@ -19,9 +19,28 @@ import (
 // A pending job pins both versions. Its cursor and the next Node assignment
 // are committed together, including during reverse-order compensation.
 type deployment struct {
+	indexed  bool
 	Job      spec.Job
 	Next     snapshot
 	Previous snapshot
+	Deadline time.Time
+}
+
+const deadlineReason = "套餐开通超时，正在撤销下发，节点确认后解除预扣"
+
+func (d *deployment) expired(now time.Time) bool {
+	return d.Job.Status == "pending" && !d.Deadline.IsZero() && !now.Before(d.Deadline)
+}
+
+// The same single-writer transaction serializes expiry and Node ACKs.
+// Previously delivered assignments may already have taken effect.
+func expireDeployment(tx *sql.Tx) error {
+	d, err := active(tx)
+	if err != nil || !d.expired(time.Now()) {
+		return err
+	}
+	d.rollback(deadlineReason)
+	return d.advance(tx)
 }
 
 func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int64) (spec.Preview, error) {
@@ -43,8 +62,12 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 	if base != cur.Revision {
 		return out, problem(409, "配置已有更新，请刷新后重新预览")
 	}
-	if len(c.Nodes) > 1000 || len(c.Services) > 5000 || len(c.Templates) > 2000 || len(c.Mappings) > 5000 {
+	if len(c.Nodes) > 1000 || len(c.Services) > spec.MaxServices || len(c.Templates) > 2000 || len(c.Mappings) > 5000 {
 		return out, problem(400, "本次变更超出资源数量限制")
+	}
+	c, e = planner.ResolveCatalog(c)
+	if e != nil {
+		return out, problem(422, e.Error())
 	}
 	if err := authorizeRemoval(s.db, actor, cur.Catalog, c); err != nil {
 		return out, err
@@ -72,6 +95,21 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 // Removing a registered Node implicitly revokes its certificate. Check twice
 // since a pending enrollment may complete between preview and application.
 func authorizeRemoval(db persist.DB, actor string, old, next spec.Catalog) error {
+	if err := guardSelfService(db, actor, old, next); err != nil {
+		return err
+	}
+	if err := guardMetered(db, old, next); err != nil {
+		return err
+	}
+	if err := guardDNSRemoval(db, old, next); err != nil {
+		return err
+	}
+	if err := guardTargetPolicy(db, old, next); err != nil {
+		return err
+	}
+	if err := guardSubscriptions(db, old, next); err != nil {
+		return err
+	}
 	if actor == "admin" {
 		return nil
 	}
@@ -112,8 +150,8 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 	}
 	var ids []string
 	for _, id := range order {
-		next := listeners(after, id)
-		if reflect.DeepEqual(listeners(before, id), next) {
+		next, previous := listeners(after, id), listeners(before, id)
+		if reflect.DeepEqual(previous, next) {
 			continue
 		}
 		n, e := status(tx, id)
@@ -126,7 +164,57 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 		if !n.Online {
 			return nil, problem(409, fmt.Sprintf("节点 %s 尚未登记或已离线，请先单独保存节点并完成接入", id))
 		}
+		// Old Nodes ignore restart_token. Require it only for existing
+		// listeners whose token changes, including a rollback to an empty token.
+		prior := map[string]string{}
+		if !slices.Contains(n.Drivers, spec.RestartFeature) {
+			for _, l := range previous {
+				prior[l.ID] = l.RestartToken
+			}
+		}
 		for _, l := range next {
+			if token, ok := prior[l.ID]; ok && token != l.RestartToken {
+				return nil, problem(409, "节点 "+id+" 需升级后才能重启线路")
+			}
+			if (l.NodeLimits != nil || l.Limits != nil) && !slices.Contains(n.Drivers, "limits-v1") {
+				return nil, problem(409, "节点 "+id+" 需要更新才能应用限额策略")
+			}
+			if l.NodeLimits.UsesNIC() && (!slices.Contains(n.Drivers, spec.NICLimitFeature) || !slices.Contains(n.Interfaces, l.NodeLimits.Dynamic.Interface)) {
+				return nil, problem(409, "节点 "+id+" 需要网卡限速能力及已上报的指定网卡")
+			}
+			if l.Transport != nil && (!slices.Contains(n.Drivers, "transport-v1") || (l.Transport.FastOpen && !slices.Contains(n.Drivers, "fastopen"))) {
+				return nil, problem(409, "节点 "+id+" 缺少所选传输能力")
+			}
+			if l.Strategy != "" && !slices.Contains(n.Drivers, "exit-policy-v1") {
+				return nil, problem(409, "节点 "+id+" 需更新以支持多出口或反向连接")
+			}
+			if l.WireGuard != "" && !slices.Contains(n.Drivers, "wireguard-v1") {
+				return nil, problem(409, "节点 "+id+" 未启用 WireGuard")
+			}
+			if l.WireGuard != "" && (l.Strategy != "" || l.RelayHop || (l.Role == "transit" && len(l.Allow) > 1)) && !slices.Contains(n.Drivers, "wireguard-mesh-v1") {
+				return nil, problem(409, "节点 "+id+" 需升级后才能使用 WireGuard 多节点路径")
+			}
+			if l.Targets != nil && !slices.Contains(n.Drivers, "targets-v1") {
+				return nil, problem(409, "节点 "+id+" 缺少多目标转发能力")
+			}
+			if l.Tunnel != nil && l.Tunnel.Carrier != "" && l.Tunnel.Carrier != "tls" && !slices.Contains(n.Drivers, "gost-carrier-v1") {
+				return nil, problem(409, "节点 "+id+" 需升级后才能使用所选 GOST 承载方式")
+			}
+			if l.Driver == "fxp-v2udp" && l.FXP != nil && l.FXP.Protocol != "udp" && !slices.Contains(n.Drivers, "fxp-v2-stream-v1") {
+				return nil, problem(409, "节点 "+id+" 的 FXP 运行时不支持 V2 TCP 承载")
+			}
+			if l.RequiresChainV2() && !slices.Contains(n.Drivers, "gost-chain-v2") {
+				return nil, problem(409, "节点 "+id+" 需升级后才能使用固定多级、备用中转或组合多落地")
+			}
+			if len(l.RelayChain) > 0 && !slices.Contains(n.Drivers, "gost-chain-v1") {
+				return nil, problem(409, "节点 "+id+" 缺少多级隧道能力")
+			}
+			if l.Driver == "iptables" && l.Meter && !slices.Contains(n.Drivers, "ipt-meter-v1") {
+				return nil, problem(409, "节点 "+id+" 不支持 iptables 计量，请检查版本与内核权限")
+			}
+			if l.Driver == "nftables" && l.Meter && !slices.Contains(n.Drivers, "nft-meter-v1") {
+				return nil, problem(409, "节点 "+id+" 不支持 nftables 计量，请检查版本与内核权限")
+			}
 			driver := l.Driver
 			if l.Tunnel != nil {
 				driver = "gost-relay"
@@ -141,12 +229,7 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 }
 
 func active(db persist.DB) (deployment, error) {
-	var d deployment
-	e := persist.Load(db, "deployment", &d)
-	if errors.Is(e, sql.ErrNoRows) {
-		return deployment{}, nil
-	}
-	return d, e
+	return loadDeployment(db, nil)
 }
 func (s *Server) apply(actor, id string) (spec.Job, error) {
 	s.mu.Lock()
@@ -186,31 +269,38 @@ func (s *Server) apply(actor, id string) (spec.Job, error) {
 		if e != nil {
 			return e
 		}
-		j := spec.Job{ID: id, Status: "pending", Nodes: ids, Changes: p.next.Plan.Changes, Actor: actor, CreatedAt: time.Now().UTC()}
-		row, e := tx.Exec("INSERT INTO jobs(id,body) VALUES(?,?)", id, "{}")
-		if e != nil {
-			return e
-		}
-		j.Revision, e = row.LastInsertId()
-		if e != nil {
-			return e
-		}
-		p.next.Revision = j.Revision
-		d = deployment{j, p.next, cur}
-		if e = audit(tx, actor, "apply", id); e != nil {
-			return e
-		}
-		if e = d.advance(tx); e != nil {
-			return e
-		}
-		result = d.Job
-		return nil
+		result, e = startDeployment(tx, actor, id, cur, p.next, ids)
+		return e
 	})
 	if err == nil {
 		delete(s.plans, id)
 	}
 	return result, err
 }
+
+// Caller owns the writer transaction and has checked the principal, base
+// revision, active deployment, protected resources and required nodes.
+func startDeployment(tx *sql.Tx, actor, id string, cur, next snapshot, ids []string) (spec.Job, error) {
+	j := spec.Job{ID: id, Status: "pending", Nodes: ids, Changes: next.Plan.Changes, Actor: actor, CreatedAt: time.Now().UTC()}
+	row, err := tx.Exec("INSERT INTO jobs(id,body) VALUES(?,?)", id, "{}")
+	if err != nil {
+		return spec.Job{}, err
+	}
+	j.Revision, err = row.LastInsertId()
+	if err != nil {
+		return spec.Job{}, err
+	}
+	next.Revision = j.Revision
+	d := deployment{Job: j, Next: next, Previous: cur}
+	if err = audit(tx, actor, "apply", id); err != nil {
+		return spec.Job{}, err
+	}
+	if err = d.advance(tx); err != nil {
+		return spec.Job{}, err
+	}
+	return d.Job, nil
+}
+
 func (s *Server) cancel(actor, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,6 +342,11 @@ func (d *deployment) advance(tx *sql.Tx) error {
 				return e
 			}
 		}
+		if d.indexed {
+			if _, e := tx.Exec("DELETE FROM kv WHERE k='deployment-progress'"); e != nil {
+				return e
+			}
+		}
 		if _, e := tx.Exec("DELETE FROM kv WHERE k='deployment'"); e != nil {
 			return e
 		}
@@ -273,11 +368,14 @@ func (d *deployment) advance(tx *sql.Tx) error {
 		if _, e = tx.Exec("INSERT INTO assignments VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", id, b); e != nil {
 			return e
 		}
-		if e = persist.Save(tx, "deployment", d); e != nil {
+		if e = persist.Save(tx, "assignment-head/"+id, summarizeAssignment(a)); e != nil {
+			return e
+		}
+		if e = d.persistProgress(tx); e != nil {
 			return e
 		}
 	}
-	b, e := json.Marshal(j)
+	b, e := json.Marshal(jobSummary(*j))
 	if e != nil {
 		return e
 	}
@@ -296,39 +394,85 @@ type relaySecret struct {
 func hydrate(tx *sql.Tx, a *spec.Assignment) error {
 	for i := range a.Listeners {
 		l := &a.Listeners[i]
-		if l.Tunnel == nil {
-			continue
-		}
-		t := *l.Tunnel
-		l.Tunnel = &t
-		key := t.RelayID
-		if key == "" {
-			return errors.New("找不到隧道出口")
-		}
-		t.ServerName = "relay.hopaxis.internal"
-		var secret relaySecret
-		err := persist.Load(tx, "relay/"+key, &secret)
-		if errors.Is(err, sql.ErrNoRows) {
-			ca, e := identity.Authority("HopAxis Relay")
-			if e != nil {
-				return e
+		if l.FXP != nil {
+			v := *l.FXP
+			if v.LinkID == "" || !spec.FXPDriver(l.Driver) {
+				return errors.New("FXP 承载未授权")
 			}
-			cert, e := ca.Server(t.ServerName, t.ServerName)
-			if e != nil {
-				return e
+			key := "fxp-link/" + v.LinkID
+			err := persist.Load(tx, key, &v.Key)
+			if errors.Is(err, sql.ErrNoRows) {
+				v.Key = identity.Hash(identity.Random() + identity.Random() + identity.Random())
+				err = persist.Save(tx, key, v.Key)
 			}
-			secret = relaySecret{ca.Cert, cert, identity.Random(), identity.Random()}
-			err = persist.Save(tx, "relay/"+key, secret)
+			if err != nil {
+				return err
+			}
+			l.FXP = &v
 		}
-		if err != nil {
-			return err
+		if l.Tunnel != nil {
+			t := *l.Tunnel
+			l.Tunnel = &t
+			if err := hydrateTunnel(tx, l.Tunnel); err != nil {
+				return err
+			}
 		}
-		t.Username, t.Password = secret.Username, secret.Password
-		if t.Endpoint == "" {
-			t.Cert, t.Key = secret.Server.Cert, secret.Server.Key
-		} else {
-			t.CA = secret.CA
+		l.RelayPaths = slices.Clone(l.RelayPaths)
+		for j := range l.RelayPaths {
+			branch := &l.RelayPaths[j]
+			branch.RelayChain = slices.Clone(branch.RelayChain)
+			branch.Exits = slices.Clone(branch.Exits)
+			for _, segments := range [][]spec.Tunnel{branch.RelayChain, branch.Exits} {
+				for k := range segments {
+					if err := hydrateTunnel(tx, &segments[k]); err != nil {
+						return err
+					}
+				}
+			}
 		}
+		l.RelayChain = slices.Clone(l.RelayChain)
+		for j := range l.RelayChain {
+			if err := hydrateTunnel(tx, &l.RelayChain[j]); err != nil {
+				return err
+			}
+		}
+		l.Alternatives = slices.Clone(l.Alternatives)
+		for j := range l.Alternatives {
+			if err := hydrateTunnel(tx, &l.Alternatives[j]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func hydrateTunnel(tx *sql.Tx, t *spec.Tunnel) error {
+	key := t.RelayID
+	if key == "" {
+		return errors.New("找不到隧道出口")
+	}
+	t.ServerName = "relay.hopaxis.internal"
+	var secret relaySecret
+	err := persist.Load(tx, "relay/"+key, &secret)
+	if errors.Is(err, sql.ErrNoRows) {
+		ca, e := identity.Authority("HopAxis Relay")
+		if e != nil {
+			return e
+		}
+		cert, e := ca.Server(t.ServerName, t.ServerName)
+		if e != nil {
+			return e
+		}
+		secret = relaySecret{ca.Cert, cert, identity.Random(), identity.Random()}
+		err = persist.Save(tx, "relay/"+key, secret)
+	}
+	if err != nil {
+		return err
+	}
+	t.Username, t.Password = secret.Username, secret.Password
+	if t.Endpoint == "" {
+		t.Cert, t.Key = secret.Server.Cert, secret.Server.Key
+	} else {
+		t.CA = secret.CA
 	}
 	return nil
 }

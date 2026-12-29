@@ -7,8 +7,16 @@
 | `native` | `native` | 内置 TCP、UDP、多跳，支持 IPv4、IPv6 和目标域名 |
 | `realm` | `realm` | Linux 外置 Realm 2.9.6，固定下一跳 |
 | `gost` 直连 | `gost` | Linux 外置 GOST 3.3.3，固定下一跳 |
-| `gost` 经一个自管 IX | 两端均有 `gost-relay` | 内置 GOST Relay + TLS 1.3，共用出口 TCP 端口，同时承载 TCP 和 UDP 业务 |
-| `nftables` | `nftables` | 显式启用的 Linux IPv4 DNAT 加回程地址转换 |
+| `gost` 经自管 IX | 各节点均有 `gost-relay`，多级及组合策略另见[入口能力](api.md#核对计划和节点能力) | 内置 GOST Relay + TLS 1.3，共用出口 TCP 端口，同时承载 TCP 和 UDP 业务 |
+| `nftables` | `nftables`，可选 `nft-meter-v1` | 显式启用的 Linux IPv4 DNAT 加回程地址转换，支持 IP 层计量 |
+| `nginx` | `nginx` | Linux Nginx Stream，TCP 与 UDP |
+| `socat` | `socat` | Linux 外置 socat，限 TCP |
+| `iptables` | `iptables`，可选 `ipt-meter-v1` | Linux IPv4 NAT，支持[双向计量](iptables-meter.md)，不支持限速或配额 |
+| `fxp-v1`、`fxp-v3` | 对应的 FXP 驱动名 | [已授权的外部 FXP 程序](fxp.md)，Linux 单跳，V3 用 TLS 承载 TCP |
+| `fxp-v2udp` | `fxp-v2udp` | 外置 FXP 的 UDP 纠错模式，TCP 与双协议要求两端 `fxp-v2-stream-v1`，见 [FXP](fxp.md) |
+| `external` | `external` | [本机固定传输服务](managed-transport.md)，按本机清单精确授权目标、协议和回环端口 |
+
+多落地支持内置直连和 GOST 正向自管隧道（含固定多跳、备用中转和多出口），按[调度策略](targets.md)为每条新会话选择目标。参阅[额外驱动及 TCP 传输](transports.md)、[多出口和反向隧道](policies.md)以及 [WireGuard 出站](wireguard.md)。
 
 控制器检查节点能力，Node 再核对配置与实际绑定结果。TCP 和 UDP 双协议监听必须全部成功。缺少内核、占用端口或无法建立来源限制时，Node 会拒绝本批变更并尝试恢复原监听。无关监听继续运行，已有来源和目标集合只扩大时可保留共享中转连接。收窄授权、换目标、调整限速或计量会重建受影响的监听，可能中断原连接。健康检查与业务可达性分开，成功绑定不代表目标在线。
 
@@ -28,6 +36,8 @@ export HOPAXIS_GOST="$PWD/drivers/gost"
 
 ## 共享出口
 
+正向 GOST 支持[固定多跳、显式中转候选和多出口](policies.md)。按需选择 [WSS、复用 TLS 或复用 WSS](gost-carriers.md)，各端需要相同的承载能力。下文描述默认模式。
+
 GOST 共享隧道使用[官方 Relay 协议库](https://github.com/go-gost/relay/tree/v0.7.0)和 [Relay over TLS](https://gost.run/tutorials/protocols/relay/)。每个 TCP 连接或 UDP 来源会话建立一条 TLS 流。不同业务复用出口监听端口。入口验证隧道 CA 和服务器名称，出口验证来源、凭据、协议与准确的目标主机和端口。仅允许受权的连接请求，拒绝远端监听、任意目标与本地设备访问。凭据和出口私钥随授权配置下发，应保护控制器和节点的数据目录、备份。UDP 经过 TCP 封装，丢包链路的时延特性会变化。
 
 ## 限速和计量
@@ -41,7 +51,7 @@ GOST 共享隧道使用[官方 Relay 协议库](https://github.com/go-gost/relay
 
 只有在受控的独立 Linux 网络环境中才建议使用。需要 `nft`、`NET_ADMIN` 和管理员已启用的 IPv4 转发，并由管理员放行对应的转发链。Node 启动时加 `--enable-nft` 或设置 `HOPAXIS_ENABLE_NFT=1`。本驱动不修改系统转发开关，不清空其他表。Docker 使用独立网络命名空间时，`bind` 必须是容器实际拥有的地址。
 
-只支持本机明确的非回环 IPv4、固定远端 IPv4、IPv4 来源和外部进入的连接。拒绝端口计量及节点或入口限速。Node 保留对应的 TCP/UDP 端口，使用私有表进行来源过滤、[DNAT 和 masquerade](https://netfilter.org/projects/nftables/manpage.html)。不要与其他 NAT 规则争用同一地址和端口。既有连接可能沿用连接跟踪记录直到超时。正常退出会移除私有表，异常退出后应使用原数据目录重新启动并核对规则。
+只支持本机明确的非回环 IPv4、固定远端 IPv4、IPv4 来源和外部进入的连接。支持可选的[双向 IP 层计量](nat-meter.md)，拒绝节点或入口限速、会话限制和配额。Node 保留对应的 TCP/UDP 端口，使用私有表进行来源过滤、[DNAT 和 masquerade](https://netfilter.org/projects/nftables/manpage.html)。不要与其他 NAT 规则争用同一地址和端口。既有连接可能沿用连接跟踪记录直到超时。正常退出会移除私有表，异常退出后应使用原数据目录重新启动并核对规则。
 
 ## 回归与许可
 

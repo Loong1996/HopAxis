@@ -172,8 +172,25 @@ func TestNFTSupportedSubset(t *testing.T) {
 	c.Nodes[0].DownMbps = 100
 	reject(t, c, "限速")
 	c.Nodes[0].DownMbps = 0
-	c.Templates[0].TransitMeter = true
+	c.Templates[0].Meter, c.Templates[0].TransitMeter = true, true
+	c.Services[0].WarnBytes = 50000
+	if !get(t, must(t, c), "A", 10001).Meter {
+		t.Fatal("nftables entry meter missing")
+	}
+	c.Services[0].Limits = &spec.ServiceLimits{QuotaBytes: 100000}
+	reject(t, c, "额度")
+	c.Services[0].Limits = nil
+	c.Nodes[0].Limits = &spec.NodeLimits{MaxIPs: 2}
+	reject(t, c, "会话限制")
+	c.Nodes[0].Limits = nil
+	c.Templates[0].Driver = "iptables"
+	if !get(t, must(t, c), "A", 10001).Meter {
+		t.Fatal("iptables entry meter missing")
+	}
+	c.Templates[0].Meter = false
 	reject(t, c, "计量")
+	c.Services[0].WarnBytes = 0
+	c.Templates[0].Driver = "nftables"
 	c.Templates[0].TransitMeter = false
 	c.Templates[0].Allow = []string{"::/0"}
 	reject(t, c, "IPv4")
@@ -206,9 +223,9 @@ func TestInvalidCatalogIsAtomic(t *testing.T) {
 		{"重复", func(c *spec.Catalog) { c.Templates[0].Paths[1].Entry = "A" }},
 		{"不存在", func(c *spec.Catalog) { c.Templates[0].Paths[1].Hops = []string{"absent"} }},
 		{"循环", func(c *spec.Catalog) { c.Templates[0].Paths[1].Hops = []string{"x", "B"} }},
-		{"一层", func(c *spec.Catalog) {
+		{"8 层", func(c *spec.Catalog) {
 			c.Templates[0].Driver = "gost"
-			c.Templates[0].Paths[0].Hops = []string{"x", "y"}
+			c.Templates[0].Paths[0].Hops = make([]string, 9)
 		}},
 		{"不存在", func(c *spec.Catalog) { c.Services[0].TemplateID = "absent" }},
 		{"归属", func(c *spec.Catalog) { c.Services[0].Owner = "bad\nowner" }},
@@ -271,5 +288,21 @@ func BenchmarkThreeIngresses(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		must(b, c, prior)
+	}
+}
+
+func TestNFTTransitMeterOnSharedHop(t *testing.T) {
+	c := south()
+	c.Templates[0].Driver = "nftables"
+	c.Templates[0].TransitMeter = true
+	c.Services[0].Target = "198.51.100.10:443"
+	c.Nodes[0].Address = "192.0.2.10"
+	for i := range c.Nodes {
+		c.Nodes[i].Bind = c.Nodes[i].Address
+	}
+	p := must(t, c)
+	x := get(t, p, "x", 23007)
+	if len(p.Listeners) != 5 || !x.Meter || x.Role != "transit" || x.ServiceID != "" || get(t, p, "A", 10001).Meter {
+		t.Fatal("shared transit metering attributed to entry", p)
 	}
 }

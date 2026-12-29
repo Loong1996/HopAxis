@@ -12,18 +12,25 @@ import (
 	"strings"
 
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
 
 // Each config is owned by the driver. No mutable data is shared with the
 // request, the planner, or a subsequent revision.
 type config struct {
+	wire *wgtunnel.Network
 	spec.Listener
-	address netip.AddrPort
-	allow   []netip.Prefix
-	hosts   map[netip.Addr]bool
-	tls     *tls.Config
-	targets map[string]bool
-	binary  string
+	additional   []*config
+	relayChain   []*config
+	relayBackups []*config // ordered, complete chains for this same exit
+	trusted      []netip.Prefix
+	address      netip.AddrPort
+	allow        []netip.Prefix
+	hosts        map[netip.Addr]bool
+	tls          *tls.Config
+	mux          *relayMux
+	targets      map[string]bool
+	binary       string
 }
 
 func (c *config) accepts(addr netip.Addr) bool {
@@ -39,14 +46,17 @@ func (c *config) accepts(addr netip.Addr) bool {
 	return false
 }
 
-// Growing a shared listener's source list or an exit's target set must not
-// evict existing users. Shrinking either requires retiring old sessions.
+// Growing the set of authorized peers or targets must not evict existing
+// users. Shrinking either requires retiring old sessions.
 func (c *config) canKeep(next *config) bool {
+	if c.Driver == "external" && !reflect.DeepEqual(c.targets, next.targets) {
+		return false
+	}
 	a, b := c.Listener, next.Listener
 	if reflect.DeepEqual(a, b) {
 		return true
 	}
-	if c.Driver == "nftables" {
+	if c.Driver == "nftables" || c.Driver == "iptables" {
 		return false
 	}
 	allowed := make(map[string]bool, len(b.Allow))
@@ -59,6 +69,19 @@ func (c *config) canKeep(next *config) bool {
 		}
 	}
 	a.Allow = b.Allow
+	if b.Targets != nil {
+		previous := []string{a.Target}
+		if a.Targets != nil {
+			previous = a.Targets.Addresses
+		}
+		for _, target := range previous {
+			if !slices.Contains(b.Targets.Addresses, target) {
+				return false
+			}
+		}
+		// New sessions read the current target pool from worker.policy.
+		a.Target, a.Targets = b.Target, b.Targets
+	}
 	if c.exit() && next.exit() {
 		for target := range c.targets {
 			if !next.targets[target] {
@@ -77,6 +100,9 @@ func (c *config) tcp() bool  { return c.Protocol != "udp" || c.exit() }
 func (c *config) udp() bool  { return c.Protocol != "tcp" && !c.exit() }
 
 func (c *config) conflicts(other *config) bool {
+	if c.Port == 0 || other.Port == 0 {
+		return false
+	}
 	a, b := c.address.Addr(), other.address.Addr()
 	return c.Port == other.Port && (c.tcp() && other.tcp() || c.udp() && other.udp()) &&
 		a.BitLen() == b.BitLen() && (a == b || a.IsUnspecified() || b.IsUnspecified())
@@ -152,6 +178,9 @@ func isLocal(ip netip.Addr) bool {
 
 func (m *Manager) prepare(s spec.Listener) (*config, error) {
 	c := &config{Listener: s}
+	if e := prepareLimits(c); e != nil {
+		return nil, e
+	}
 	for _, v := range []int{c.UpMbps, c.DownMbps, c.NodeUpMbps, c.NodeDownMbps} {
 		if v < 0 || v > maxMbps {
 			return nil, errors.New("bandwidth must be between 0 and 1000000 Mbit/s")
@@ -160,7 +189,10 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 	if c.ID == "" || len(c.ID) > 256 || strings.ContainsAny(c.ID, "\x00\n\r\t") {
 		return nil, errors.New("invalid listener ID")
 	}
-	if c.Port < 1 || c.Port > 65535 || c.Protocol != "tcp" && c.Protocol != "udp" && c.Protocol != "both" {
+	if e := c.validateStrategy(); e != nil {
+		return nil, e
+	}
+	if (c.Port < 1 && c.Strategy != "reverse-exit") || c.Port > 65535 || c.Protocol != "tcp" && c.Protocol != "udp" && c.Protocol != "both" {
 		return nil, errors.New("invalid protocol or listener port")
 	}
 	ip, err := netip.ParseAddr(c.Bind)
@@ -168,6 +200,9 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 		return nil, errors.New("bind must be a local IPv4 or IPv6 literal")
 	}
 	c.address = netip.AddrPortFrom(ip, uint16(c.Port))
+	if err := prepareTransport(c); err != nil {
+		return nil, err
+	}
 	c.Allow = slices.Clone(c.Allow)
 	c.hosts = make(map[netip.Addr]bool)
 	for _, s := range c.Allow {
@@ -182,10 +217,10 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 		if p.Addr().Is4In6() || p.Masked() != p {
 			return nil, errors.New("noncanonical source prefix")
 		}
-		if c.Driver == "nftables" && !p.Addr().Is4() {
-			return nil, errors.New("nftables requires IPv4 sources")
+		if (c.Driver == "nftables" || c.Driver == "iptables") && !p.Addr().Is4() {
+			return nil, errors.New("kernel NAT requires IPv4 sources")
 		}
-		if ip.BitLen() == p.Addr().BitLen() {
+		if c.Transport != nil && c.Transport.ProxyReceive || ip.BitLen() == p.Addr().BitLen() {
 			if p.Bits() == ip.BitLen() {
 				c.hosts[p.Addr()] = true
 			} else {
@@ -193,10 +228,19 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 			}
 		}
 	}
-	if len(c.allow) == 0 && len(c.hosts) == 0 {
+	if len(c.allow) == 0 && len(c.hosts) == 0 && c.Strategy != "reverse-exit" {
 		return nil, errors.New("no allowed sources for bind address family")
 	}
-	if c.Tunnel != nil {
+	if c.Driver != "external" && c.ExternalProfile != "" {
+		return nil, errors.New("unexpected external profile")
+	}
+	if err := m.prepareWG(c); err != nil {
+		return nil, err
+	}
+	switch {
+	case c.FXP != nil || spec.FXPDriver(c.Driver):
+		return m.prepareFXP(c)
+	case c.Tunnel != nil:
 		if c.Driver != "gost" {
 			return nil, errors.New("relay tunnel requires the gost driver")
 		}
@@ -206,22 +250,50 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 		if err := c.prepareTunnel(); err != nil {
 			return nil, err
 		}
-		return c, nil
+		if e := c.prepareAlternatives(); e != nil {
+			return nil, e
+		}
+	default:
+		if c.Target, err = c.target(c.Target); err != nil {
+			return nil, err
+		}
 	}
-	c.Target, err = c.target(c.Target)
-	if err != nil {
+	if err := c.prepareTargets(); err != nil {
 		return nil, err
+	}
+	if c.Tunnel != nil {
+		return c, nil
 	}
 	switch c.Driver {
 	case "native":
-	case "realm", "gost":
+	case "external":
+		if err := m.prepareExternal(c); err != nil {
+			return nil, err
+		}
+	case "realm", "gost", "nginx", "socat":
+		if c.Driver == "socat" && c.Protocol != "tcp" {
+			return nil, errors.New("socat requires TCP")
+		}
 		c.binary = m.binaries[c.Driver]
 		if c.binary == "" {
 			return nil, fmt.Errorf("%s unavailable or unsupported version", c.Driver)
 		}
+	case "iptables":
+		if m.ipt == nil {
+			return nil, errors.New("iptables NAT is disabled")
+		}
+		if c.Meter && !m.ipt.meterSupported {
+			return nil, errors.New("iptables metering requires ipt-meter-v1")
+		}
+		if err := validateNAT(c); err != nil {
+			return nil, err
+		}
 	case "nftables":
 		if m.nft == nil {
 			return nil, errors.New("nftables NAT is disabled")
+		}
+		if c.Meter && !m.nft.meterSupported {
+			return nil, errors.New("nftables metering requires nft-meter-v1")
 		}
 		if err := validateNAT(c); err != nil {
 			return nil, err

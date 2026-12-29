@@ -1,13 +1,15 @@
+import { pauseSummary } from './limits.js'
 import { html, stamp, status, size, icon } from './ui.js'
 
 export const ui = {
   page: 'routes', current: '', resource: 'nodes', traffic: 'host',
   period: 'month', activity: 'nodes', search: '', nodeFilter: '', serviceFilter: '',
   state: null, busy: false, editing: false, theme: 'system', updated: 0,
+  routeFilter:'all', routeView:'map', sort:'name', descending:false, routePager:null,
 }
 
-export const labels = { nodes: '节点', mappings: '商家映射', templates: '线路模板', services: '线路' }
-export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', nftables: 'nftables' }
+export const labels = { nodes: '节点', destinations:'落地资源', mappings: '商家映射', templates: '线路模板', services: '线路' }
+export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', 'fxp-v1':'FXP V1','fxp-v2udp':'FXP V2 · UDP FEC','fxp-v3':'FXP V3 · TLS', nftables: 'nftables', iptables:'iptables', nginx:'Nginx Stream', socat:'socat', external:'本机传输服务' }
 export const protocols = { both: 'TCP + UDP', tcp: 'TCP', udp: 'UDP' }
 export const activeJob = () => ui.state.jobs.find(j => ['pending', 'rolling_back'].includes(j.status))
 export const catalog = () => ui.state.catalog
@@ -42,17 +44,50 @@ export function jobStatus(job) {
   const values = { pending: ['下发中','warn'], rolling_back: ['回退中','warn'], failed: ['失败','bad'], succeeded: ['已完成','ok'] }
   return status(...(values[job.status] ?? [job.status, 'muted']))
 }
-export function routeStatus(service) {
-  if (service.disabled) return status('已停用','muted')
-  const template = find('templates', service.template_id)
-  if (!template?.paths?.length) return status('缺少路径', 'bad')
-  const ids = template.paths.flatMap(path => [path.entry, ...path.hops || []])
-  if (ids.some(id => node(id).error)) return status('有异常', 'bad')
-  if (ids.some(id => !node(id).enrolled)) return status('待接入', 'muted')
-  if (ids.some(id => !node(id).online)) return status('节点离线','warn')
-  if (ids.some(id => activeJob()?.nodes?.includes(id))) return status('变更中', 'warn')
-  return status('已启用', 'ok')
+export const strategyNames = {round_robin:'轮询',latency:'低延迟优先',failover:'故障备用',reverse:'出口主动回连'}
+export const pathNodes = template => (template?.paths || []).flatMap(p=>[p.entry, ...p.hops || []])
+const exitsByEntry = new WeakMap()
+export function exitReport(service, entry, route) {
+  if (!entry.exits?.length) return
+  let reports = exitsByEntry.get(entry.exits)
+  if (!reports) {
+    reports = new Map()
+    for (const report of entry.exits) {
+      if (!reports.has(report.service_id)) reports.set(report.service_id,[])
+      reports.get(report.service_id).push(report)
+    }
+    exitsByEntry.set(entry.exits,reports)
+  }
+  const listener = route?.listener_ids?.[0]
+  return reports.get(service.id)?.find(x=>!listener || x.listener_id===listener)
 }
+
+export function routeHealth(service, template = find('templates',service.template_id), getNode = node, routes, changing = activeJob()?.nodes) {
+  if (service.disabled) return ['已停用','muted','disabled']
+  if (!template?.paths?.length) return ['缺少路径','bad','attention']
+  const ids = pathNodes(template)
+  const exits = template.policy?.exits || []
+  if (ids.some(id => getNode(id).error)) return ['有异常','bad','attention']
+  if (ids.some(id => !getNode(id).enrolled)) return ['待接入','muted','attention']
+  if (ids.some(id => !getNode(id).online)) return ['节点离线','warn','attention']
+  if (exits.length) {
+    // Management reachability is independent from any particular user session.
+    const issues = exits.map(getNode).filter(n=>!n.online || !n.enrolled || n.error)
+    const offline = issues.filter(n=>!n.online || !n.enrolled)
+    if (offline.length===exits.length) return ['出口离线','bad','attention']
+    if (issues.length===exits.length) return ['出口异常','bad','attention']
+    if (issues.length) return [offline.length===issues.length?'部分出口离线':'部分出口异常','warn','attention']
+  }
+  if (changing && [...ids,...exits].some(id=>changing.includes(id))) return ['变更中','warn','changing']
+  const pause = pauseSummary(service)
+  if (pause) return [pause,'warn','attention']
+  if (template.policy?.strategy==='reverse') {
+    const report = exitReport(service,getNode(ids[0]),(routes || currentRoutes(service.id))[0])
+    if (!report?.connected) return [report?'等待回连':'等待上报','warn','attention']
+  }
+  return ['已启用','ok','enabled']
+}
+export function routeStatus(service) { return status(...routeHealth(service)) }
 
 export const isoDay = date => new Date(date).toISOString().slice(0,10)
 export function usageSum(values) {
@@ -71,8 +106,7 @@ export function limitText(item) {
     return label + (value ? ' ' + value + ' Mbit/s' : '不限')
   }).join('，')
 }
-export function serviceUsage(item) {
-  const value = monthlyEntry(item.id)
+export function serviceUsage(item, value = monthlyEntry(item.id)) {
   if (!value.count) return '—'
   return html`<span class="${item.warn_bytes && value.total >= item.warn_bytes ? 'warn' : ''}">${value.missing ? '≥ ' : ''}${size(value.total)}</span>`
 }

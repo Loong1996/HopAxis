@@ -1,0 +1,70 @@
+# HopAxis 开发版功能与验证范围
+
+本文对应当前源码。正式版 v2.0.0 不包含本轮全部功能。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。不要让两个控制器同时管理同一套数据。
+
+## 多入口、多 IX、统一落地
+
+假设广州与深圳都监听 `10001`，共用 `hk.example.com:443`。广州走 IX 甲，端口范围为 `21000–21099`。深圳走 IX 乙，端口范围为 `31000–31099`。
+
+1. 在「节点管理」保存业务地址和各自的端口池。某个入口只能通过内网访问 IX 时，只为该入口覆盖下一跳地址。无 VPS 的 IX 在「商家映射」登记运营商已开通的端点。
+2. 在「线路模板」给广州、深圳分别指定实际可达的 IX 和允许来源。在「落地资源」保存一次香港地址与端口。
+3. 新建线路时选择模板、入口端口 `10001` 和香港落地。预览中两台入口使用相同端口，两个 IX 各自在自己的池内分配。确认后到「变更作业」查看各节点的执行结果。
+
+**默认保持固定 IX。** 自动分配端口不会更换中转。需要动态选择出口时再开启多出口策略。既有连接不会随策略迁移。详见[控制台](console.md)、[线路与端口池](routing.md)及[无公网 IX](ix.md)。
+
+## 功能清单
+
+新版 CLI 全新控制器默认[轻量模式](apps.md)。下表涵盖核心与按需启用的应用。国内机器可选择[多源下载](china-install.md)、[自建镜像](distribution.md)或[完全离线部署](try-dev.md)。
+
+| 适用场景 | 当前实现与范围 |
+| --- | --- |
+| [入口与出口组](groups.md)、[单成员扩容](member-rollout.md) | 跨模板复用，默认路径和单成员路径可分别配置。离线或端口冲突的候选单独重试。常规变更保留整体补偿回退。 |
+| [批量管理](batch.md)与[大目录](large-lists.md) | 搜索、筛选、分组、复制、切换落地、重启、启停、导入导出。ny 支持多目标和 TCP PROXY 配置匹配，导入保持停用。每批最多 5,000 条，目录最多 12,000 条，另有请求体大小上限。受管线路由相应业务模块操作。 |
+| [多落地](targets.md) | 一条线路配置 2–11 个目标，支持主备、轮询、随机和来源 IP 哈希。支持内置直连和经过自管出口的正向 GOST，含多跳和多出口。仅建连失败时重试其他目标。 |
+| [多出口和反向连接](policies.md) | GOST 正向可为每个入口配置 0–8 级固定中转和 2–8 个候选出口，支持主备、轮询、低延迟。反向连接支持多个入口和一个能主动回连的出口。反向模式只用固定落地。正向支持固定多级中转和显式备用组合，详见 [GOST 承载](gost-carriers.md)。 |
+| [转发驱动](drivers.md)与[传输](transports.md) | 内置、Realm、GOST、Nginx Stream、socat、nftables、iptables。按驱动选用 PROXY v1/v2、目标 TLS/WSS、Fast Open 或[用户态 WireGuard](wireguard.md)。[FXP](fxp.md) 需另装外置程序。 |
+| [固定限速](shaping.md)与[动态限速](limits.md) | 节点和线路上限叠加，分别限制上传与下载。可按持续负载降速和恢复，支持指定网卡反馈、突发控制及分级调整。UDP 超额丢包，不能保证运营商不会触发 QoS。 |
+| [来源分析](source-stats.md)与[禁止转发目标](target-policy.md) | 来源 IP 默认不采集，授权后在内存中限时汇总。全局禁止项精确匹配目标与端口，已运行线路须单独预览并确认停用。 |
+| [计量与配额](limits.md) | 网卡、业务入口、中转分别累计。入口支持额度、周期、倍率、有效期、连接数与来源限制。[nftables](nat-meter.md) 与 [iptables](iptables-meter.md) 按 IP 字节计量，内核 NAT 不执行限速和配额。 |
+| [调度额度](dispatch-quota.md)与[动态 DNS](automation.md#动态-dns) | 按已上报网卡用量将节点移出动态出口和多节点 DDNS，换期后重新判断。默认关闭。固定 IX、已有连接和未绑定线路的单节点记录保持原样。[双栈多值](dns-groups.md)支持 Cloudflare 和记录集 Webhook。 |
+| [诊断与测速](observe.md)、[状态看板](status.md) | 主机趋势、Ping、TCPing、延迟历史、成功率、双向测速和匿名看板。Traceroute 与 MTR 仅用于授权的相邻自管节点，需 Linux 本机许可和限时确认。 |
+| [节点维护](automation.md)和[服务管理](manage.md) | 批量接入、管理代理、升级和回退。[控制器交接](handoff.md)保留身份。默认 SQLite，可选 [MySQL 或 PostgreSQL 主库](databases.md)，均为单写。外部主库须用原生工具备份。 |
+| [管理员权限](staff.md)与[两步验证](admin-factor.md) | 超级管理员分配只读模块、审计和有效期。线路运维员按指定线路和动作启停或重启，最多授权 128 条，影响共享中转的操作会被拒绝。 |
+| [客户登录](federation.md)与[自助转发](selfservice.md) | 门户独立会话，可绑定 Google、Telegram。按账户授权模板、落地别名、端口范围和规则数量。停用授权后需显式暂停或回收已有规则。 |
+| [账户共享额度](account-limits.md)与[客户公告](bulletins.md) | 按账户汇总计量入口和动态限速，按上报批次生效。离线节点沿用上次策略，可能存在超额。可定时全员或定向发布公告。 |
+| [套餐](commerce.md)、[续费与加量](renewals.md) | 余额、券码、邀请、提现、订阅、赠送、工单。双方开启后，到期前 6 小时内可自动续费。[多周期与多份购买](plan-periods.md)、多档流量包与每日签到。加量绑定当期有效期。购买、赠送和停用校验确认时的订阅版本。 |
+| [经营概览](commerce.md#经营概览与历史账目)与[工单](tickets.md) | 按日查看充值、扣款、退款和用量排行。订单与流水按账户翻页核对。工单可关联订阅、指派、筛选、加内部备注和关闭评价。支持多附件、批量关闭、重开、快捷回复、文字评价和服务端分页。 |
+| [按流量收费](metered.md)与[支付](payments.md) | 授权独立线路，按 UTC 日累计差额结算，缺报暂停计费，支持欠费停服和充值恢复。收银台支持 Stripe、PayPal、支付宝、微信、易支付和托管 USDT。提现由运营方付款。 |
+| [通知与日报](notifications.md)和[客户站内消息](customer-notices.md) | 邮件、HTTPS Webhook、Telegram、Discord 独立重试。客户可开启站内提醒，在门户刷新时查看最近 100 条和未读数。 |
+| [Telegram](telegram.md)和[Discord](discord.md) | 私聊绑定与本人查询。Telegram 可单独授权二次确认后启停自助线路。Discord 支持用量、套餐和工单查询。管理员命令另行授权。 |
+| [插件商店](plugins.md)与[运维助手](assistant.md) | 离线清单、最多 16 个签名来源、只读面板、受控 BBR 检查和恢复。助手支持周期追问、差值、告警分类、只读 MCP，外部模型须单独授权。 |
+| [界面](languages.md)与[移动端](mobile.md) | 常用界面中英文、明暗主题、本地品牌和 16 套本机主题方案，支持 JSON 导入导出。Android 和 iOS 使用同源 HTTPS 面板，支持命名收藏、切换会话隔离、离线重试。两端可选设备锁。[主题市场](themes.md)支持全局品牌和导航布局。[OpenWrt](openwrt.md) 提供 Node 和 LuCI 包。 |
+| [API 与 SDK](api.md) | OpenAPI 3.1、Python、PHP、TypeScript。密钥可访问 7 个公开接口，读写范围覆盖整个控制器。管理、门户和支付另行鉴权。 |
+
+## 从 ForwardX 迁移前
+
+- 双方的 Agent、数据库、证书、用户凭据和 API 不能直接替换。先用独立测试端口验证，再分批切换。ny 导入仅迁移可映射的规则，需重新确认授权和模板。
+- [FXP 独立程序](fxp.md) 的 V1、V3 已验证 TCP、UDP 和双协议，V2 UDP 在两端通过运行时匹配后可承载 TCP 与双协议。实测官方 2.2.126 Linux ARM64。程序需自行合法取得并校验，开发包不附带。出口需自行限制出站范围，仅授权互信节点。
+- 支持标准 WireGuard。HopAxis 未内置 ForwardxWG 或 Mimic，也不代管这些服务。已有的独立固定端口服务可以按[外部服务接入说明](managed-transport.md)登记。本机白名单核对目标与协议，外部程序的真实身份和最终去向仍由管理员核实。
+- 客户自助只能使用授权的模板和目标。工单指派不会额外授予管理员权限，附件按照类型和大小校验。签到赠量仅在订阅到期前不再重置额度时生效。主题使用本机 JSON 配置，插件限声明式清单和已授权动作。
+- 测试使用回环、临时数据库、模拟外部服务和隔离容器。真实支付到账、第三方消息投递、云 DNS、跨公网质量、商家 IX、内核差异、手机和路由器实机需在授权环境核对。Android 开发签名包仅供测试，iOS 包尚未签名。未做应用商店发布。
+
+## 验收与性能记录
+
+- [分组端到端](group-paths-test.md)、[故障与长稳测试](soak.md)、[Linux 容器隔离](linux-isolated.md)以及[镜像安装检查](mirror-checks.md)均提供可重复执行的脚本。
+- [多落地与调度额度联调](target-verification.md)使用临时控制器和三个独立 Node，核对 TCP、UDP、出口退出与恢复，以及固定 IX 保持原路径。
+- [千节点万线路测试](scale.md)使用进程内模拟节点和临时 SQLite。[转发基准](bench-forward.md)比较六种回环路径，结果只反映测试机和测试负载。
+- [SDK 验收](../sdk/README.md)核对类型、接口和权限。浏览器验收需要 Python Playwright、Chromium、WebKit 与 Node.js。数据库与镜像测试需要 Docker。不要向开发测试提供生产凭据。
+
+```sh
+make verify
+make -j3 VERSION=dev linux build
+python3 -B scripts/smoke.py bin/hopaxis
+python3 -B scripts/test_cli.py
+python3 -B scripts/test_handoff.py bin/hopaxis
+sh scripts/test_console.sh bin/hopaxis
+sh scripts/test_database_runtime.sh
+sh scripts/test_database.sh
+docker build --build-arg VERSION=dev -t hopaxis:dev .
+python3 -B scripts/test_docker.py --image hopaxis:dev
+```

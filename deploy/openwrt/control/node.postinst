@@ -1,0 +1,15 @@
+#!/bin/sh
+# default_postinst would enable and start this service unconditionally.
+[ "$IPKG_NO_SCRIPT" = 1 ] && exit 0
+root="$IPKG_INSTROOT"
+. "$root/lib/functions.sh" || exit 1
+add_group_and_user hopaxis-node
+[ -z "$root" ] || exit 0
+id hopaxis >/dev/null 2>&1 || exit 1
+umask 077
+[ ! -L /etc/hopaxis ] && [ ! -L /etc/hopaxis/node ] || exit 1
+mkdir -p /etc/hopaxis/node || exit 1
+chown root:hopaxis /etc/hopaxis && chmod 0750 /etc/hopaxis || exit 1
+chown hopaxis:hopaxis /etc/hopaxis/node && chmod 0700 /etc/hopaxis/node || exit 1
+# Preserve autostart state on upgrade. Restart manually after verification.
+exit 0

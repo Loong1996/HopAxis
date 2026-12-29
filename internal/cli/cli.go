@@ -15,9 +15,13 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/control"
+	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/migration"
 	"github.com/Loong1996/HopAxis/v2/internal/node"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/persist/backends"
+	"github.com/Loong1996/HopAxis/v2/internal/updater"
 )
 
 func env(key, def string) string {
@@ -33,13 +37,18 @@ func Run(ctx context.Context, version string, args []string) error {
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet("hopaxis "+cmd, flag.ContinueOnError)
 	switch cmd {
+	case "mirror":
+		return distribution.Run(ctx, args, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 		return nil
 	case "help", "--help", "-h":
 		fmt.Println(`HopAxis · 多入口与多跳转发管理
+  hopaxis mirror       校验、签名并分发国内镜像
   hopaxis controller   启动 HTTPS 管理面板和控制器
   hopaxis node         连接控制器并执行本机转发
+  hopaxis handoff      在线迁移与受控交接
+  hopaxis database     外部数据库加密快照与迁移
   hopaxis admin        读取状态、预览、提交目录或备份
   hopaxis token        从标准输入保存 Node 的首次登记令牌
   hopaxis passwd       离线更新管理员密码，标准输入读取新密码
@@ -51,13 +60,15 @@ func Run(ctx context.Context, version string, args []string) error {
 		return nil
 	case "controller":
 		var o control.Options
+		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
+		fs.StringVar(&o.Profile, "profile", env("PROFILE", "light"), "全新控制器的初始模式 light 或 full，已有数据库保持已保存的应用设置")
 		o.Version = version
 		fs.StringVar(&o.DataDir, "data", env("DATA", "data/controller"), "控制器持久目录")
 		fs.StringVar(&o.Advertise, "advertise", env("ADVERTISE", ""), "对外管理地址 https://域名:端口，默认使用当前访问地址")
 		fs.StringVar(&o.CertFile, "tls-cert", env("TLS_CERT", ""), "自有 PEM 证书链")
 		fs.StringVar(&o.KeyFile, "tls-key", env("TLS_KEY", ""), "自有 PEM 私钥")
 		addr := fs.String("listen", env("LISTEN", "127.0.0.1:9810"), "管理 HTTPS 监听")
-		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动的管理员密码文件，未指定时自动生成")
+		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动管理员密码文件，仅 SQLite 会自动生成")
 		if err := parse(fs, args); err != nil {
 			return err
 		}
@@ -65,13 +76,15 @@ func Run(ctx context.Context, version string, args []string) error {
 		if err := os.MkdirAll(o.DataDir, 0700); err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(o.DataDir, "controller.db")); errors.Is(err, os.ErrNotExist) || *pwd != "" || env("ADMIN_PASSWORD", "") != "" {
+		external := persist.ExternalController(o.DataDir)
+		_, statErr := os.Stat(filepath.Join(o.DataDir, "controller.db"))
+		if (!external && errors.Is(statErr, os.ErrNotExist)) || *pwd != "" || env("ADMIN_PASSWORD", "") != "" {
 			pass, e := initialPassword(o.DataDir, *pwd)
 			if e != nil {
 				return e
 			}
 			o.Password = pass
-		} else if err == nil {
+		} else if !external && statErr == nil {
 			if secret, e := readSecret(filepath.Join(o.DataDir, "admin-password")); e == nil {
 				o.Password = secret
 			}
@@ -100,30 +113,54 @@ func Run(ctx context.Context, version string, args []string) error {
 	case "node":
 		var o node.Options
 		o.Version = version
+		fs.BoolVar(&o.Updates, "allow-updates", env("ALLOW_UPDATES", "") == "1", "显式允许控制器请求已发布的 HopAxis 升级")
+		fs.StringVar(&o.PackageDir, "package-dir", env("PACKAGE_DIR", ""), "仅使用本机受信发布目录中的离线程序与校验清单")
+		fs.StringVar(&o.ProxyFile, "proxy-file", env("PROXY_FILE", ""), "初次接入的管理代理地址文件")
 		fs.StringVar(&o.ID, "id", env("NODE_ID", ""), "控制器中登记的节点 ID")
 		fs.StringVar(&o.Controller, "controller", env("CONTROLLER", ""), "管理地址 https://主机:端口")
 		fs.StringVar(&o.Fingerprint, "fingerprint", env("FINGERPRINT", ""), "经可信通道核对的控制器公钥指纹")
+		fs.StringVar(&o.Announce, "announce-address", env("ANNOUNCE_ADDRESS", ""), "使用批量发现密钥时向控制器登记的业务地址")
+		fs.StringVar(&o.DisplayName, "name", env("NODE_NAME", ""), "发现模式的显示名称")
 		fs.StringVar(&o.TokenFile, "token-file", env("TOKEN_FILE", ""), "一次性登记文件，仅首次接入读取")
 		fs.StringVar(&o.Driver.DataDir, "data", env("DATA", "data/node"), "本机独立持久目录")
 		fs.StringVar(&o.Driver.RealmPath, "realm", env("REALM", ""), "Realm 程序路径")
 		fs.StringVar(&o.Driver.GOSTPath, "gost", env("GOST", ""), "GOST 程序路径")
+		fs.BoolVar(&o.Driver.EnableIPTables, "enable-iptables", env("ENABLE_IPTABLES", "") == "1", "显式允许 Linux iptables 转发")
 		fs.BoolVar(&o.Driver.EnableNFT, "enable-nft", env("ENABLE_NFT", "") == "1", "显式启用 Linux nftables 转发，需网络管理权限")
 		if e := parse(fs, args); e != nil {
 			return e
 		}
 		o.Controller = strings.TrimSuffix(o.Controller, "/")
+		if o.Updates && !updater.Managed() {
+			return updater.Supervise(ctx, o.Driver.DataDir, append([]string{"node"}, args...))
+		}
 		return node.Run(ctx, o)
 	case "token", "passwd":
 		return secret(cmd, fs, args)
 	case "restore":
+		secretFile := fs.String("passphrase-file", "", "age 备份解密口令文件")
 		from := fs.String("from", "", "可信的 HopAxis 控制器备份路径")
 		dst := fs.String("data", env("DATA", "data/controller"), "新的空数据目录")
 		if e := parse(fs, args); e != nil {
 			return e
 		}
+		if persist.ExternalController(*dst) {
+			return errors.New("restore 仅用于 SQLite 空目录，外部主库请用 MySQL 或 PostgreSQL 原生工具恢复")
+		}
+		if *secretFile != "" {
+			key, e := readSecret(*secretFile)
+			if e != nil || key == "" {
+				return errors.New("请检查解密口令文件")
+			}
+			return control.RestoreProtected(*from, *dst, key)
+		}
 		return control.Restore(*from, *dst)
 	case "migrate":
 		return migration.Run(args, os.Stdout, os.Stderr)
+	case "handoff":
+		return handoff(ctx, fs, args)
+	case "database":
+		return backends.Run(ctx, args, os.Stdout, os.Stderr, control.RestoreProtected)
 	case "admin":
 		return admin(ctx, fs, args)
 	default:

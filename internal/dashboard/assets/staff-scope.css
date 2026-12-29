@@ -1,0 +1,12 @@
+/* 只读监控保留节点、线路、历史指标选择，隐藏需要写权限的操作。
+   这些控件会在异步刷新和切换指标时反复生成。 */
+.staff-mode :is([data-do="observe-run"], [data-do="observe-schedule"]),
+.staff-mode #observe-latency label:has([data-observe="period"]),
+.staff-mode #observe-inputs > .between,
+.staff-mode #observe-inputs > .observe-leg,
+.staff-mode:not(.staff-observe) :is([data-do="page"][data-id="activity"], [data-do="activity"][data-id="nodes"]),
+.staff-mode:not(.staff-routes) :is([data-do="view-nodes"], [data-do="view-templates"], [data-do="inspect-nodes"], [data-do="page"][data-id="routes"]),
+.staff-mode:not(.staff-usage) [data-do="service-usage"],
+.staff-mode:not(.staff-jobs) :is([data-do="view-jobs"], [data-do="activity"][data-id="jobs"], [data-do="activity"][data-id="history"]) {
+  display: none;
+}

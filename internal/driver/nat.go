@@ -21,9 +21,12 @@ import (
 // NAT is explicitly opt-in. The Node owns one high-entropy table name kept
 // with its private state. No shared chains, sysctls or global flushes.
 type natTable struct {
-	binary, name string
-	snapshot     [32]byte
-	rules        string
+	binary, name   string
+	snapshot       [32]byte
+	rules          string
+	meterSupported bool
+	meters         natMeters
+	sampleErr      error
 }
 
 func validateNAT(c *config) error {
@@ -32,8 +35,8 @@ func validateNAT(c *config) error {
 	if !bind.Is4() || !bind.IsGlobalUnicast() || !isLocal(bind) || err != nil || !dst.Addr().Is4() || !dst.Addr().IsGlobalUnicast() || isLocal(dst.Addr()) {
 		return errors.New("NAT requires a specific local IPv4 and a remote fixed unicast IPv4")
 	}
-	if c.Meter || c.NodeDownMbps != 0 || c.NodeUpMbps != 0 || c.DownMbps != 0 || c.UpMbps != 0 {
-		return errors.New("NAT does not support byte metering or traffic shaping")
+	if c.NodeLimits != nil || c.Limits != nil || c.NodeDownMbps != 0 || c.NodeUpMbps != 0 || c.DownMbps != 0 || c.UpMbps != 0 {
+		return errors.New("NAT does not support quotas or traffic shaping")
 	}
 	return nil
 }
@@ -91,6 +94,7 @@ func openNAT(dir string) (*natTable, error) {
 	if err := n.close(); err != nil {
 		return nil, err
 	}
+	n.meterSupported = n.probeMeter()
 	return n, nil
 }
 
@@ -107,7 +111,8 @@ func (n *natTable) run(ctx context.Context, input string, args ...string) ([]byt
 	return b, nil
 }
 
-func (n *natTable) program(set map[string]*config) string {
+func (n *natTable) program(set map[string]*config, counters map[string]*counter) (string, natMeters) {
+	meters := natMeters{}
 	var b strings.Builder
 	for _, id := range slices.Sorted(maps.Keys(set)) {
 		c := set[id]
@@ -119,6 +124,10 @@ func (n *natTable) program(set map[string]*config) string {
 			fmt.Fprintf(&b, "add chain ip %s guard { type filter hook prerouting priority -150; policy accept; }\n", n.name)
 			fmt.Fprintf(&b, "add chain ip %s pre { type nat hook prerouting priority dstnat; policy accept; }\n", n.name)
 			fmt.Fprintf(&b, "add chain ip %s post { type nat hook postrouting priority srcnat; policy accept; }\n", n.name)
+		}
+		var rx, tx string
+		if c.Meter {
+			rx, tx = n.declareMeters(&b, meters, counters[id])
 		}
 		dest, _ := netip.ParseAddrPort(c.Target)
 		for _, proto := range []string{"tcp", "udp"} {
@@ -135,17 +144,32 @@ func (n *natTable) program(set map[string]*config) string {
 			fmt.Fprintf(&b, "add rule ip %s guard %s drop\n", n.name, match)
 			fmt.Fprintf(&b, "add rule ip %s pre %s dnat to %s\n", n.name, match, dest)
 			fmt.Fprintf(&b, "add rule ip %s post ct status dnat ct original ip daddr %s ct original proto-dst %d ip daddr %s %s dport %d masquerade\n", n.name, c.address.Addr(), c.Port, dest.Addr(), proto, dest.Port())
+			if c.Meter {
+				// NAT hooks only see connection setup. In FORWARD both
+				// directions expose the backend and the original tuple.
+				key := fmt.Sprintf("add rule ip %s hxbytes ct status dnat ct original ip daddr %s ct original proto-dst %d", n.name, c.address.Addr(), c.Port)
+				fmt.Fprintf(&b, "%s ct direction original ip daddr %s %s dport %d counter name %s return\n", key, dest.Addr(), proto, dest.Port(), rx)
+				fmt.Fprintf(&b, "%s ct direction reply ip saddr %s %s sport %d counter name %s return\n", key, dest.Addr(), proto, dest.Port(), tx)
+			}
 		}
 	}
-	return b.String()
+	return b.String(), meters
 }
 
 func (n *natTable) inspect() ([32]byte, error) {
-	data, err := n.run(context.Background(), "", "-n", "list", "table", "ip", n.name)
+	args := []string{"-n", "list", "table", "ip", n.name}
+	if len(n.meters) > 0 {
+		args = append([]string{"-s"}, args...)
+	}
+	data, err := n.run(context.Background(), "", args...)
 	return sha256.Sum256(data), err
 }
 
 func (n *natTable) health() error {
+	return errors.Join(n.sampleErr, n.rulesHealth())
+}
+
+func (n *natTable) rulesHealth() error {
 	if n.rules == "" {
 		return nil
 	}
@@ -162,27 +186,14 @@ func (n *natTable) health() error {
 	return nil
 }
 
-func (n *natTable) install(program string) error {
-	// Add/delete is supported by nft releases predating the destroy verb.
-	script := fmt.Sprintf("add table ip %s\ndelete table ip %s\n", n.name, n.name) + program
-	if _, err := n.run(context.Background(), script, "-f", "-"); err != nil {
-		return err
-	}
-	if program != "" {
-		sum, err := n.inspect()
-		if err != nil {
-			return err
+func (n *natTable) replace(ctx context.Context, set map[string]*config, counters map[string]*counter) error {
+	desired, next := n.program(set, counters)
+	healthy := n.rulesHealth() == nil
+	if healthy && desired == n.rules {
+		if n.sampleErr != nil {
+			n.sampleErr = n.sample(n.meters)
 		}
-		n.snapshot = sum
-	}
-	n.rules = program
-	return nil
-}
-
-func (n *natTable) replace(ctx context.Context, set map[string]*config) error {
-	desired := n.program(set)
-	if desired == n.rules && n.health() == nil {
-		return nil
+		return n.sampleErr
 	}
 	if desired != "" {
 		if err := forwardingEnabled(); err != nil {
@@ -192,11 +203,36 @@ func (n *natTable) replace(ctx context.Context, set map[string]*config) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	prior := n.rules
-	if err := n.install(desired); err != nil {
-		return errors.Join(err, n.install(prior))
+	prior, old := n.rules, n.meters
+	if !healthy && len(old) > 0 {
+		// A missing or externally modified table may have lost traffic.
+		old.markGap()
+		_ = n.sample(old)
+	}
+	if healthy && len(old) > 0 {
+		// Refuse a change if the previous generation cannot be settled.
+		n.sampleErr = n.sample(old)
+		if n.sampleErr != nil {
+			return n.sampleErr
+		}
+	}
+	if err := n.install(desired, next, healthy && len(old) > 0); err != nil {
+		if n.rules == prior && n.rulesHealth() == nil {
+			return err
+		}
+		old.markGap()
+		return errors.Join(err, n.install(prior, old, false))
 	}
 	return nil
 }
 
-func (n *natTable) close() error { return n.install("") }
+func (n *natTable) close() error {
+	// Always remove owned rules on shutdown, including after read failures.
+	if len(n.meters) > 0 && n.rulesHealth() == nil {
+		if err := n.install("", nil, true); err != nil {
+			return errors.Join(err, n.install("", nil, false))
+		}
+		return nil
+	}
+	return n.install("", nil, false)
+}
