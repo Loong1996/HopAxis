@@ -15,7 +15,7 @@ func pre24Rollback(db persist.DB) error {
 		return problem(409, accessRollbackWarning)
 	}
 	if slices.ContainsFunc(cur.Catalog.Services, func(s spec.Service) bool { return s.Targets.Timed() || s.ListenFamily != "" || s.TargetFamily != "" }) || slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool {
-		return t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
+		return spec.ManagedNAT(t.Driver) || t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
 	}) {
 		return problem(409, "请先迁移旧节点不支持的转发设置并核对回执")
 	}

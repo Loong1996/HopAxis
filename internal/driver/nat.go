@@ -114,9 +114,10 @@ func (n *natTable) run(ctx context.Context, input string, args ...string) ([]byt
 func (n *natTable) program(set map[string]*config, counters map[string]*counter) (string, natMeters) {
 	meters := natMeters{}
 	var b strings.Builder
+	hasManaged := false
 	for _, id := range slices.Sorted(maps.Keys(set)) {
 		c := set[id]
-		if c.Driver != "nftables" {
+		if c.Driver != "nftables" && c.Driver != "nftables-managed" {
 			continue
 		}
 		if b.Len() == 0 {
@@ -124,6 +125,15 @@ func (n *natTable) program(set map[string]*config, counters map[string]*counter)
 			fmt.Fprintf(&b, "add chain ip %s guard { type filter hook prerouting priority -150; policy accept; }\n", n.name)
 			fmt.Fprintf(&b, "add chain ip %s pre { type nat hook prerouting priority dstnat; policy accept; }\n", n.name)
 			fmt.Fprintf(&b, "add chain ip %s post { type nat hook postrouting priority srcnat; policy accept; }\n", n.name)
+		}
+		if c.managedNAT() {
+			if !hasManaged {
+				fmt.Fprintf(&b, "add chain ip %s admission { type filter hook input priority -149; policy accept; }\n", n.name)
+				fmt.Fprintf(&b, "add chain ip %s direct { type filter hook forward priority -149; policy accept; }\n", n.name)
+				hasManaged = true
+			}
+			c.managedNFTRules(&b, n.name)
+			continue
 		}
 		var rx, tx string
 		if c.Meter {

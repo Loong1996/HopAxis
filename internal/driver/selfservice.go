@@ -159,7 +159,7 @@ func (m *Manager) prepareSelfDestination(c *config) error {
 		}
 		// A sidecar that resolves its own DNS would create a second,
 		// unchecked lookup. These drivers may receive literals only.
-		if c.Driver != "native" && !(c.Driver == "gost" && c.Tunnel != nil) || c.Driver == "native" && c.WireGuard != "" {
+		if c.Driver != "native" && !spec.ManagedNAT(c.Driver) && !(c.Driver == "gost" && c.Tunnel != nil) || c.Driver == "native" && c.WireGuard != "" {
 			return spec.ErrSelfTarget
 		}
 	}

@@ -93,7 +93,7 @@ func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
 			return errors.New("含商家映射的模板只能授权匹配的固定落地")
 		}
 		managed := t.Driver == "gost" && (len(path.Hops) > 0 || t.Policy != nil)
-		if domains && t.Driver != "native" && !managed {
+		if domains && t.Driver != "native" && !spec.ManagedNAT(t.Driver) && !managed {
 			return errors.New("域名和落地访问规则组只适用于内置转发或受管 GOST 出口")
 		}
 		if multi && !(t.Driver == "native" && len(path.Hops) == 0 && t.WireGuard == "" || managed && (t.Policy == nil || t.Policy.Strategy != "reverse")) {

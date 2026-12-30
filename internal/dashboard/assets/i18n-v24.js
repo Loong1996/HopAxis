@@ -1,5 +1,11 @@
 // Literal interface text only. Customer-provided values stay in their original language.
 export const v24English={
+  'nftables · 计费转发':'nftables · Metered forwarding',
+  'iptables · 计费转发':'iptables · Metered forwarding',
+  'Netfilter 计费转发':'Metered Netfilter forwarding',
+  '限制峰值无法保证避免运营商 QoS。纯内核 NAT 不支持此选项，可选择计费转发。':'Limiting peak rates cannot guarantee freedom from carrier QoS. Select metered forwarding to enforce these limits with Netfilter.',
+  '需本机启用 nftables 并指定 IPv4 入口。内核将客户端连接交给 Node 执行限速与配额，按有效数据计量。':'Enable nftables locally and bind an IPv4 address. The Node enforces rates and quotas on redirected sessions using payload bytes.',
+  '需本机启用 iptables 并指定 IPv4 入口。内核将客户端连接交给 Node 执行限速与配额，按有效数据计量。':'Enable iptables locally and bind an IPv4 address. The Node enforces rates and quotas on redirected sessions using payload bytes.',
   '全站转发方式':'Global forwarding settings',
   '设置转发方式':'Manage forwarding methods',
   '全站停用转发方式':'Disable forwarding methods site-wide',

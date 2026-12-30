@@ -9,7 +9,7 @@ export const ui = {
 }
 
 export const labels = { nodes: '节点', destinations:'落地资源', mappings: '商家映射', templates: '线路模板', services: '线路' }
-export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', 'fxp-v1':'FXP V1','fxp-v2udp':'FXP V2 · UDP FEC','fxp-v3':'FXP V3', nftables: 'nftables', iptables:'iptables', nginx:'Nginx Stream', socat:'socat', external:'本机传输服务' }
+export const drivers = { native: '内置转发', realm: 'Realm', gost: 'GOST', 'fxp-v1':'FXP V1','fxp-v2udp':'FXP V2 · UDP FEC','fxp-v3':'FXP V3', nftables: 'nftables', iptables:'iptables', 'nftables-managed':'nftables · 计费转发', 'iptables-managed':'iptables · 计费转发', nginx:'Nginx Stream', socat:'socat', external:'本机传输服务' }
 export const protocols = { both: 'TCP + UDP', tcp: 'TCP', udp: 'UDP' }
 export const activeJob = () => ui.state.jobs.find(j => ['pending', 'rolling_back'].includes(j.status))
 export const catalog = () => ui.state.catalog

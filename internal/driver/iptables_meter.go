@@ -20,7 +20,7 @@ type iptMeter struct {
 func (t *iptTable) newMeter(set map[string]*config, counters map[string]*counter) iptMeter {
 	var m iptMeter
 	for id, c := range set {
-		if !c.Meter {
+		if !c.Meter || c.managedNAT() {
 			continue
 		}
 		if m.chain == "" {

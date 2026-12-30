@@ -49,6 +49,8 @@ type worker struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
+	publicTCP    *net.TCPListener
+	publicUDP    *net.UDPConn
 	tcp          *net.TCPListener
 	udp          *net.UDPConn
 	child        *child
@@ -101,6 +103,12 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 			return nil, err
 		}
 		w.sessions = map[netip.AddrPort]*udpSession{}
+	}
+	if c.managedNAT() {
+		if err := w.bindNetfilterGate(ctx); err != nil {
+			w.close()
+			return nil, err
+		}
 	}
 	if c.routedChild() {
 		err = w.prepareBranches(ctx)
@@ -166,6 +174,12 @@ func (w *worker) close() {
 	w.cfg.closeRelaySessions()
 	if w.private != nil {
 		w.private.Close()
+	}
+	if w.publicTCP != nil {
+		_ = w.publicTCP.Close()
+	}
+	if w.publicUDP != nil {
+		_ = w.publicUDP.Close()
 	}
 	if w.tcp != nil {
 		_ = w.tcp.Close()

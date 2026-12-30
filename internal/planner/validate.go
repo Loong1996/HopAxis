@@ -293,6 +293,16 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	}
 	switch t.Driver {
 	case "external", "native", "realm", "gost", "nginx", "socat", "fxp-v1", "fxp-v2udp", "fxp-v3":
+	case "nftables-managed", "iptables-managed":
+		if t.WireGuard != "" || t.Policy != nil || t.Carrier != "" || t.StreamProfile != "" {
+			return t, fmt.Errorf("计费转发使用独立的本机 IPv4 入口，不能叠加隧道")
+		}
+		for _, p := range t.Paths {
+			if len(p.Hops) != 0 || p.Mapping != "" {
+				return t, fmt.Errorf("计费转发需要直连路径")
+			}
+		}
+		fallthrough
 	case "nftables", "iptables":
 		for _, s := range t.Allow {
 			if strings.Contains(s, ":") {
@@ -388,7 +398,7 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 		if kernelNAT(t.Driver) && (n.UpMbps > 0 || n.DownMbps > 0) {
 			return fmt.Errorf("节点 %s 已开启限速，无法使用 %s", id, t.Driver)
 		}
-		if kernelNAT(t.Driver) && (n.Bind == "0.0.0.0" || strings.Contains(n.Bind, ":")) {
+		if (kernelNAT(t.Driver) || spec.ManagedNAT(t.Driver)) && (n.Bind == "0.0.0.0" || strings.Contains(n.Bind, ":")) {
 			return fmt.Errorf("节点 %s 使用 %s 时须绑定具体的 IPv4 地址", id, t.Driver)
 		}
 		if prev != nil {

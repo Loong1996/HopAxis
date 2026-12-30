@@ -30,7 +30,7 @@ function limits(item, onNode) {
       ${input('上传 (Mbit/s)','up_mbps',item.up_mbps || '',limitAttrs)}
       ${input('下载 (Mbit/s)','down_mbps',item.down_mbps || '',limitAttrs)}
     </div>
-    <small>限制峰值无法保证避免运营商 QoS。nftables 和 iptables 不支持此选项。</small>
+    <small>限制峰值无法保证避免运营商 QoS。纯内核 NAT 不支持此选项，可选择计费转发。</small>
   </details>`
 }
 function nodeFields(item) {
@@ -376,6 +376,8 @@ export function updateEditor(form) {
     gost:wg?'支持 TCP 和 UDP 业务。请为每个入口指定一个固定出口或使用正向多出口策略。':
       '直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',
     socat:'需安装 socat。使用 UDP 时节点须确认已编译数据报支持。', nginx:'需安装含 Stream 模块的 Nginx。',
+    'nftables-managed':'需本机启用 nftables 并指定 IPv4 入口。内核将客户端连接交给 Node 执行限速与配额，按有效数据计量。',
+    'iptables-managed':'需本机启用 iptables 并指定 IPv4 入口。内核将客户端连接交给 Node 执行限速与配额，按有效数据计量。',
     iptables:'需开启内核转发与相应授权，仅支持 IPv4 固定目标。支持 IP 层计量，不支持限速或配额。',
     nftables:'要求明确的 IPv4 监听地址、固定 IPv4 目标和 IPv4 来源，支持 IP 层计量，需要新版节点；不支持限速或配额。',
   })[driver]

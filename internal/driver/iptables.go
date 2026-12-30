@@ -123,6 +123,9 @@ func (t *iptTable) program(table, existing string, update iptUpdate) string {
 	chains := []chain{{"PREROUTING", "P"}, {"POSTROUTING", "Q"}}
 	if table == "mangle" {
 		chains = []chain{{"PREROUTING", "G"}}
+		if strings.Contains(existing, "-N "+t.prefix+"I\n") || hasNetfilterGate(set) {
+			chains = append(chains, chain{"INPUT", "I"}, chain{"FORWARD", "F"})
+		}
 	}
 	for _, ch := range chains {
 		name := t.prefix + ch.suffix
@@ -144,6 +147,10 @@ func (t *iptTable) program(table, existing string, update iptUpdate) string {
 	}
 	for _, key := range slices.Sorted(maps.Keys(set)) {
 		c := set[key]
+		if c.managedNAT() {
+			c.managedIPTRules(&body, t.prefix, table, update.block)
+			continue
+		}
 		target, _ := netip.ParseAddrPort(c.Target)
 		for _, p := range []string{"tcp", "udp"} {
 			if c.Protocol != "both" && c.Protocol != p {
@@ -274,12 +281,12 @@ func (t *iptTable) replace(ctx context.Context, set map[string]*config, counters
 	}
 	next := map[string]*config{}
 	for key, c := range set {
-		if c.Driver == "iptables" {
+		if c.Driver == "iptables" || c.Driver == "iptables-managed" {
 			next[key] = c
 		}
 	}
 	healthy := t.rulesHealth() == nil
-	if healthy && maps.EqualFunc(next, t.active, func(a, b *config) bool { return a.canKeep(b) }) {
+	if healthy && maps.EqualFunc(next, t.active, func(a, b *config) bool { return a.servicePorts == b.servicePorts && a.canKeep(b) }) {
 		if t.sampleErr != nil {
 			t.sampleErr = t.sample(t.meter)
 		}

@@ -17,7 +17,7 @@ export function accessBroad(item,c=catalog()){
 export function accessFields(item) {
   const selected=item.access_group
   const all=!selected&&(item.allow?.includes('0.0.0.0/0')&&
-    (item.allow?.includes('::/0')&&item.allow.length===2||['iptables','nftables'].includes(item.driver)&&item.allow.length===1))
+    (item.allow?.includes('::/0')&&item.allow.length===2||['iptables','nftables','iptables-managed','nftables-managed'].includes(item.driver)&&item.allow.length===1))
   return html`<section class="ac-picker">
     <div class="between"><strong data-i18n>入口访问策略</strong>${button('ac-inline',t('新建规则组'),'add','plain small')}</div>
     <label class="field">
@@ -62,7 +62,7 @@ export function readAccess(form,data,draft){
   if(choice.startsWith('group:')){
     return bind(accessGroups(draft).concat(form.accessDraft||[]).find(g=>'group:'+g.id===choice))
   }
-  if(choice==='all')return {access_group:undefined,allow:['iptables','nftables'].includes(data.get('driver'))?['0.0.0.0/0']:['0.0.0.0/0','::/0']}
+  if(choice==='all')return {access_group:undefined,allow:['iptables','nftables','iptables-managed','nftables-managed'].includes(data.get('driver'))?['0.0.0.0/0']:['0.0.0.0/0','::/0']}
   const allow=list(String(data.get('allow')||''))
   if(!allow.length)throw new Error(t('请填写允许的来源或选择规则组。'))
   if(allow.some(v=>!v.includes(':')&&!v.includes('/')&&/[a-z]/i.test(v))){

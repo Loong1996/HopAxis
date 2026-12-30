@@ -10,6 +10,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -100,6 +101,9 @@ func KernelNames() []string {
 }
 
 func ListenerKernel(l Listener) string {
+	if ManagedNAT(l.Driver) {
+		return strings.TrimSuffix(l.Driver, "-managed")
+	}
 	if l.Driver == "gost" && l.Tunnel != nil {
 		return "gost-relay"
 	}

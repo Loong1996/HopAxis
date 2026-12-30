@@ -31,10 +31,16 @@ func (p *TargetPool) CheckProbes(protocol, driver string, managed bool) error {
 	return nil
 }
 
+// ManagedNAT uses a Netfilter redirect to an admission and accounting
+// listener. Keeping the engine names distinct makes old nodes fail closed.
+func ManagedNAT(driver string) bool {
+	return driver == "nftables-managed" || driver == "iptables-managed"
+}
+
 const SocatUDPFeature = "socat-udp-v1"
 
 // Requires24 is consulted before restoring any v2.3 assignment reader.
 // An older Node must never acknowledge a policy it cannot enforce.
 func (l Listener) Requires24() bool {
-	return l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
+	return ManagedNAT(l.Driver) || l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
 }

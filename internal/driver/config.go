@@ -19,6 +19,9 @@ import (
 // Each config is owned by the driver. No mutable data is shared with the
 // request, the planner, or a subsequent revision.
 type config struct {
+	// Ephemeral internal ports are only chosen after the original tuple
+	// has been reserved. They never appear in assignments or reports.
+	servicePorts [2]int
 	access       *access.Runtime
 	targetAccess *access.Runtime
 	selfPeers    *managementPeers
@@ -207,7 +210,7 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 		c.access = groups
 	}
 	if p := s.SelfTargets; p != nil && (p.AccessGroup != "" || p.AccessRevision != "") {
-		if !groups.Valid(p.AccessGroup, p.AccessRevision) || !(s.Driver == "native" && s.WireGuard == "" || s.Driver == "gost" && s.Tunnel != nil) {
+		if !groups.Valid(p.AccessGroup, p.AccessRevision) || !((s.Driver == "native" || spec.ManagedNAT(s.Driver)) && s.WireGuard == "" || s.Driver == "gost" && s.Tunnel != nil) {
 			return nil, errors.New("落地访问规则组未授权或此驱动不支持逐次核验")
 		}
 		c.targetAccess = groups
@@ -257,7 +260,7 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 		if p.Addr().Is4In6() || p.Masked() != p {
 			return nil, errors.New("noncanonical source prefix")
 		}
-		if (c.Driver == "nftables" || c.Driver == "iptables") && !p.Addr().Is4() {
+		if (c.Driver == "nftables" || c.Driver == "iptables" || spec.ManagedNAT(c.Driver)) && !p.Addr().Is4() {
 			return nil, errors.New("kernel NAT requires IPv4 sources")
 		}
 		if c.Transport != nil && c.Transport.ProxyReceive || ip.BitLen() == p.Addr().BitLen() {
@@ -319,6 +322,14 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 		c.binary = m.binaries[c.Driver]
 		if c.binary == "" {
 			return nil, fmt.Errorf("%s unavailable or unsupported version", c.Driver)
+		}
+	case "nftables-managed", "iptables-managed":
+		if c.Driver == "nftables-managed" && m.nft == nil || c.Driver == "iptables-managed" && m.ipt == nil {
+			return nil, errors.New("managed NAT needs local netfilter authorization")
+		}
+		addr := c.address.Addr()
+		if c.Role != "entry" || !addr.Is4() || !addr.IsGlobalUnicast() || !isLocal(addr) || c.WireGuard != "" || c.Tunnel != nil || c.Stream != nil || c.FXP != nil || c.Strategy != "" {
+			return nil, errors.New("managed NAT requires a specific local IPv4 entry")
 		}
 	case "iptables":
 		if m.ipt == nil {

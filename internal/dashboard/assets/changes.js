@@ -48,6 +48,9 @@ function compactPreview(plan, ctx, requirements=[]) {
   const unavailable = new Set(plan.listeners.filter(l=>changed.has(l.node_id) && node(l.node_id).online &&
     (!node(l.node_id).drivers?.includes(l.tunnel ? 'gost-relay' : l.driver) ||
       l.access_group && !node(l.node_id).drivers?.includes('access-groups-v1') ||
+      (l.drain_service||l.targets?.keep_sessions||l.targets?.probe_seconds) && !node(l.node_id).drivers?.includes('target-probe-v1') ||
+      (l.listen_family||l.target_family) && !node(l.node_id).drivers?.includes('address-family-v1') ||
+      l.driver==='socat'&&l.protocol!=='tcp'&&!node(l.node_id).drivers?.includes('socat-udp-v1') ||
       l.driver==='nftables' && l.meter && !node(l.node_id).drivers?.includes('nft-meter-v1') ||
       l.driver==='iptables' && l.meter && !node(l.node_id).drivers?.includes('ipt-meter-v1') ||
       l.targets && !node(l.node_id).drivers?.includes('targets-v1') ||

@@ -159,13 +159,13 @@ func (m *Manager) Capabilities() []string {
 		}
 	}
 	if m.nft != nil {
-		result = append(result, "nftables")
+		result = append(result, "nftables", "nftables-managed")
 		if m.nft.meterSupported {
 			result = append(result, "nft-meter-v1")
 		}
 	}
 	if m.ipt != nil {
-		result = append(result, "iptables")
+		result = append(result, "iptables", "iptables-managed")
 		if m.ipt.meterSupported {
 			result = append(result, "ipt-meter-v1")
 		}
@@ -343,6 +343,9 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 	occupied := map[int][]*worker{}
 	for id, w := range m.running {
 		if c := next[id]; c != nil && w.policy.Load().canKeep(c) && w.health() == nil {
+			if c.managedNAT() && c != w.cfg {
+				c.servicePorts = w.cfg.servicePorts
+			}
 			kept[id] = w
 		} else {
 			removed[id] = w

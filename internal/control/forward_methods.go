@@ -23,7 +23,7 @@ var forwardMethods = []forwardMethod{
 	{"driver/fxp-v1", "FXP V1"}, {"driver/fxp-v2udp", "FXP V2 UDP"}, {"driver/fxp-v3", "FXP V3"},
 	{"mode/direct", "普通直连"}, {"mode/mapping", "商家映射"}, {"mode/forward", "正向隧道"}, {"mode/reverse", "反向连接"},
 	{"mode/chain", "多级中转"}, {"mode/exits", "多出口"}, {"mode/private", "WireGuard 专网"}, {"mode/stream", "Nginx Stream 隧道"},
-	{"protocol/tcp", "TCP"}, {"protocol/udp", "UDP"},
+	{"mode/managed-nat", "Netfilter 计费转发"}, {"protocol/tcp", "TCP"}, {"protocol/udp", "UDP"},
 }
 
 func normalizeMethods(keys []string) ([]string, error) {
@@ -39,12 +39,15 @@ func normalizeMethods(keys []string) ([]string, error) {
 
 func methodMatch(t spec.Template, key string) bool {
 	if driver, ok := strings.CutPrefix(key, "driver/"); ok {
-		return driver == t.Driver
+		return driver == t.Driver || spec.ManagedNAT(t.Driver) && driver+"-managed" == t.Driver
 	}
 	if proto, ok := strings.CutPrefix(key, "protocol/"); ok {
 		return proto == t.Protocol || t.Protocol == "both"
 	}
 	reversed := t.Policy != nil && t.Policy.Strategy == "reverse"
+	if key == "mode/managed-nat" {
+		return spec.ManagedNAT(t.Driver)
+	}
 	if key == "mode/private" {
 		return t.WireGuard != ""
 	}
