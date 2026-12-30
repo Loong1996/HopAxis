@@ -30,7 +30,7 @@ hopaxis mirror serve --root /srv/hopaxis/public --listen 127.0.0.1:19811
 
 ## 复用现有控制器的 HTTPS 端口
 
-在控制器本机显式配置 `--release-dir /srv/hopaxis/public` 或 `HOPAXIS_RELEASE_DIR` 后重启。此目录只能包含通过 `mirror prepare` 的公开文件，必须是绝对路径，容器中应只读挂载。选项默认关闭。打开「系统运维 → 应用中心 → 国内下载」可切换 Node、控制器或 Docker，获得当前域名下带脚本与清单摘要校验的命令。原版 v2.0.0 脚本不支持镜像隔离，面板不会为其生成安装命令，请使用 v2.4.0 同版制品。
+在控制器本机显式配置 `--release-dir /srv/hopaxis/public` 或 `HOPAXIS_RELEASE_DIR` 后重启。此目录只能包含通过 `mirror prepare` 的公开文件，必须是绝对路径，容器中应只读挂载。选项默认关闭。打开「应用中心 → 国内下载」可切换 Node、控制器或 Docker，获得当前域名下带脚本与清单摘要校验的命令。原版 v2.0.0 脚本不支持镜像隔离，面板不会为其生成安装命令，请使用 v2.4.0 同版制品。
 
 下载路径为 `/releases/<版本>/<文件>`，面向可访问该端口的所有人，不需要管理员 Cookie。控制器限制并发下载，不显示目录列表。目标机需先独立核验和信任控制器的 HTTPS 证书。大规模分发建议把同一目录交给独立静态站点，避免下载占用节点管理带宽。
 

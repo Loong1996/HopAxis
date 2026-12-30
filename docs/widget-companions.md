@@ -2,7 +2,7 @@
 
 ## 打开入口
 
-在「运行与维护 → 插件商店 → 随附应用」中分别添加并安装 [Crisp 客服](../internal/plugins/catalog/crisp.json) 和 [Live2D 看板](../internal/plugins/catalog/live2d.json)。主管理员打开「操作与信任」，确认来源、版本与摘要后，分别授权 `widget.crisp` 或 `widget.live2d`。安装和授权都不会自动展示入口。
+在「应用中心 → 功能插件 → 随附插件」中分别添加并安装 [Crisp 客服](../internal/plugins/catalog/crisp.json) 和 [Live2D 看板](../internal/plugins/catalog/live2d.json)。主管理员打开「操作与信任」，确认来源、版本与摘要后，分别授权 `widget.crisp` 或 `widget.live2d`。安装和授权都不会自动展示入口。
 
 1. 打开「配置组件」。设置工作区或看板来源，选择左下或右下、颜色和手机显示方式。预览只在本机画出入口和展示范围，不访问供应商，不验证工作区是否真实存在。
 2. 选择用户中心或公开首页，勾选「显示入口」。用户中心要求本人登录，公开首页须先发布。管理、代看、付款和登录页面不展示。看板默认仅桌面显示，省流量或减少动态效果时隐藏。

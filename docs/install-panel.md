@@ -80,7 +80,7 @@ curl -fsSL https://repo.example.org/releases/dev/install-panel-docker.sh | bash 
 
 ### 从同一批材料接入 Node
 
-提供 `--node-cache` 后，在「系统运维 → 节点安装包 → 分发设置」保存版本 `dev`、上述批次摘要和节点可达的 HTTPS 地址。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
+提供 `--node-cache` 后，在「节点运维 → 节点安装包 → 分发设置」保存版本 `dev`、上述批次摘要和节点可达的 HTTPS 地址。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
 
 复测默认参数使用含本版指纹的主分支安装脚本、v2.4.0 正式镜像和受控 HTTPS 站点。须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
 

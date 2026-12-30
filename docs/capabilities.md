@@ -54,8 +54,8 @@
 | [按流量收费](metered.md)与[支付](payments.md) | 授权独立线路，按 UTC 日累计差额结算，缺报暂停计费，支持欠费停服和充值恢复。收银台支持 Stripe、PayPal、支付宝、微信、易支付和七种网络的 USDT。提现由运营方付款。 |
 | [通知与日报](notifications.md)和[客户站内消息](customer-notices.md) | 邮件、HTTPS Webhook、Telegram、Discord 独立重试。客户可开启站内提醒，在门户刷新时查看最近 100 条和未读数。 |
 | [Telegram](telegram.md)和[Discord](discord.md) | 私聊绑定与本人查询。Telegram 可单独授权二次确认后启停自助线路。Discord 支持用量、套餐和工单查询。管理员命令另行授权。 |
-| [插件商店](plugins.md)与[运维助手](assistant.md) | 离线清单、最多 16 个签名来源、侧栏页面、表单记录及受控 BBR 检查和恢复。助手支持周期追问、指标对比和告警分类。普通线路变更须由管理员预览并确认，MCP 保持只读。 |
-| [界面](languages.md)与[移动端](mobile.md) | 常用界面中英文、明暗主题、本地品牌和 16 套本机主题方案，支持 JSON 导入导出。Android 和 iOS 使用同源 HTTPS 面板，支持命名收藏、切换会话隔离、离线重试。两端可选设备锁。[主题市场](themes.md)支持全局品牌和导航布局。[OpenWrt](openwrt.md) 提供 Node 和 LuCI 包。 |
+| [功能插件](plugins.md)与[运维助手](assistant.md) | 离线清单、最多 16 个签名来源、侧栏页面、表单记录及受控 BBR 检查和恢复。助手支持周期追问、指标对比和告警分类。普通线路变更须由管理员预览并确认，MCP 保持只读。 |
+| [界面](languages.md)与[移动端](mobile.md) | 常用界面中英文、明暗主题、本地品牌和 16 套本机主题方案，支持 JSON 导入导出。Android 和 iOS 使用同源 HTTPS 面板，支持命名收藏、切换会话隔离、离线重试。两端可选设备锁。[主题外观](themes.md)支持全局品牌和导航布局。[OpenWrt](openwrt.md) 提供 Node 和 LuCI 包。 |
 | [API 与 SDK](api.md) | OpenAPI 3.1、Python、PHP、TypeScript。密钥可访问 7 个公开接口，读写范围覆盖整个控制器。管理、门户和支付另行鉴权。 |
 
 ## 从 ForwardX 迁移前

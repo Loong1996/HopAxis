@@ -44,7 +44,7 @@ go run -mod=readonly ./internal/bulletinsign sign developer.seed < message.json 
 
 先配置[个人机器人](telegram.md)独立的 `HOPAXIS_TELEGRAM_USER_WEBHOOK_SECRET_FILE`。个人令牌使用 `HOPAXIS_TELEGRAM_BOT_TOKEN_FILE` 指向权限 0600 的普通文件。`HOPAXIS_PORTAL_URL` 填可信 HTTPS 源，不能含凭据、查询或业务路径。原有管理查询机器人使用另一组凭据和回调，接收切换仅作用于个人机器人。凭据变更后重启并重新核对接收方式。
 
-在「系统运维 → 私聊与助手权限 → Telegram 个人机器人接收」选择以下操作。提交须验证管理密码、已启用的动态码及范围确认。
+在「通知与集成 → 私聊与助手权限 → Telegram 个人机器人接收」选择以下操作。提交须验证管理密码、已启用的动态码及范围确认。
 
 | 操作 | 影响 |
 | --- | --- |
