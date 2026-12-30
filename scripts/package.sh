@@ -58,6 +58,10 @@ python3 -B scripts/openwrt.py --version "$opkg" --out "$work/packages" \
 cp "$work/packages/"*.ipk "$out/"
 # Archive the exact same verified catalog used by the administration UI.
 sh scripts/build_market_offline.sh "$out"
+# Publish each pinned helper separately as well as in a matching offline bundle.
+if [ "${HOPAXIS_PACKAGE_LITE:-0}" = 1 ]; then
+  python3 -B scripts/package_lite.py --version "$version" --out "$out"
+fi
 # The independent companion has its own license, executable and buildable source.
 # Normal source and offline builds never fetch upstream code implicitly.
 wg_asset=hopaxis-forwardxwg-linux.tar.gz
