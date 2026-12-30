@@ -17,7 +17,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9810   Required for remote access
   --profile light|full   Initial applications, default light
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       A different release requires --sha256
+  --version v2.x.y       Default v2.3.0. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -207,7 +207,7 @@ panel_main() {
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
     bind=127.0.0.1 port=9810 advertise= profile=light cache=0 allow_docker=0 check=0 offline=
     project=hopaxis-panel
-    version=${HOPAXIS_VERSION:-v2.2.0}
+    version=${HOPAXIS_VERSION:-v2.3.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -237,8 +237,6 @@ panel_main() {
     [[ $language == en-US || $language == zh-CN ]] || fail '选择 --language zh-CN 或 en-US。' 'Use --language zh-CN or en-US.'
     [[ $version == dev || $version =~ ^v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]] || fail '无效版本' 'Invalid release version.'
     if [[ -z $pin && $version == v2.2.0 ]]; then pin=2dbae5106962dc7d7e854239e0b5e4a6e9ba31803e61f6c841be926f59539d39; fi
-    pin=${pin,,}
-    [[ $pin =~ ^[a-f0-9]{64}$ ]] || fail '请指定可信的 SHA256SUMS 文件摘要 --sha256。' 'Specify a trusted SHA256SUMS digest with --sha256.'
     valid_ip "$bind" || fail '监听地址需为 IPv4 或带方括号的 IPv6。' 'Expected IPv4 or bracketed IPv6.'
     [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port<=65535)) || fail '端口范围 1–65535。' 'Port must be 1–65535.'
     [[ $profile == light || $profile == full ]] || fail '可选模式 light、full。' 'Use light or full.'
@@ -270,6 +268,21 @@ panel_main() {
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     for tool in curl stat flock sha256sum tar awk install; do command -v "$tool" >/dev/null || fail "缺少 $tool" "Missing $tool"; done
     check_dir "$dir"
+    # SHA256SUMS includes this script. The tag cannot embed its own
+    # manifest digest. The release is pinned in the source repository
+    # after publication. Offline and mirror installs never request it.
+    if [[ -z $pin && $version == v2.3.0 && $action == install && $check == 0 &&
+          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
+        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
+            --max-filesize 128 --retry 2 \
+            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
+            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
+    fi
+    # Preflight has no downloads. Status uses the saved installation record.
+    pin=${pin,,}
+    if [[ $pin || ( $action == install && $check == 0 ) ]]; then
+        [[ $pin =~ ^[a-f0-9]{64}$ ]] || fail '请指定可信的 SHA256SUMS 文件摘要 --sha256。' 'Specify a trusted SHA256SUMS digest with --sha256.'
+    fi
     docker_tools
     socket=/var/run/docker.sock
     if ((EUID!=0)) && [[ -S /run/user/$EUID/docker.sock ]]; then socket=/run/user/$EUID/docker.sock; fi

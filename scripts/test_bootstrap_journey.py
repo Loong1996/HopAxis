@@ -26,7 +26,7 @@ WORK = REPO / "bin/bootstrap-scripts"
 ORIGIN = "https://127.0.0.1:19443"
 MANAGER = host.PUBLIC[1]  # IPv6, independent of the IPv4 download origin.
 PROXY = "socks5h://127.0.0.1:18080"
-VERSION = "v2.2.0"
+VERSION = "v2.3.0"
 IMAGE = "ghcr.io/loong1996/hopaxis:" + VERSION[1:]
 
 # Use the project packages for the parts that determine whether a command or

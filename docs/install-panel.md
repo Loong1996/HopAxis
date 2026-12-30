@@ -1,29 +1,19 @@
 # 一条命令安装 Docker 管理面板
 
-本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验已发布的 v2.2.0 容器，绑定本机 127.0.0.1:9810。新功能开发期间请用同批次开发镜像验证新功能。
-
-## 国内或断网环境试用本轮集成版
-
-选择和目标 Linux Docker 守护进程一致的 `HopAxis-panel-linux-amd64.run`、`HopAxis-panel-linux-arm64.run` 或 `HopAxis-panel-linux-armv7.run`。拷到预装 Docker 和 Compose 的空白测试机，用独立可信的 SHA-256 核实整个文件，再直接运行。以 x86_64 为例，以下命令会启用完整应用，新实例的管理端和客户前台分别位于 `/` 和 `/portal`。
-
-```bash
-bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full
-```
-
-单文件包含引导脚本、同批次开发清单和该架构的 Docker 镜像。它只从本地取包，不依赖外网。用 `verify` 复核内嵌载荷，`status` 查看本脚本安装的容器。单文件是带二进制尾部的本地安装包，不能通过管道执行。保留 `hopaxis:dev` 同名镜像和已有项目保护。旧开发版已占用标签时应使用新的隔离测试机。不要删除原有卷。
+本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验v2.3.0 正式容器，绑定本机 127.0.0.1:9810。
 
 ## 使用正式镜像
 
-在当前源码目录发给目标服务器，在本机终端把示例里的 SSH 地址替换为已授权的 Linux 机器。
-
-```bash
-ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-panel-docker.sh
-```
-
-目标机上已有脚本时，直接执行 `bash scripts/install-panel-docker.sh install --language zh-CN`。已有受信 HTTPS 文件站时，可直接放置此脚本并替换下方第一段 URL。公开仓库合入本文件后，命令为
+在 Linux 新机上执行以下命令，或复制本页下方的离线命令。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
+```
+
+在可信源码目录也可通过 SSH 将本地脚本交给授权主机。请替换下面的主机名。目标机已有脚本时可运行 `bash install-panel-docker.sh install --language zh-CN`。
+
+```bash
+ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-panel-docker.sh
 ```
 
 管道会执行源站提供的代码。固定审阅过的提交可用完整提交号替换 `main`。需独立核查脚本时，先下载到私有目录，核对摘要后再运行。已有 v2.2.0 标签中没有本次新增脚本，勿将该标签用于脚本 URL。镜像清单及文件会另行验证。存量部署请读[升级与回退](compatibility.md)。
@@ -40,14 +30,25 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 下例中的两个地址均为示意地址。镜像站提供脚本及对应版本目录，含 `SHA256SUMS` 与 `hopaxis-docker-linux-<arch>.tar.gz`。可重复使用 `--mirror`。镜像只接受直达 HTTPS，指定镜像默认不会请求 GitHub，显式配置 `HOPAXIS_MIRROR_ONLY=0` 才允许补充官方源。私有 CA 由引导命令和安装脚本分别设置，不能关闭 TLS 校验。
 
 ```bash
-curl -fsSL https://repo.example.org/install-panel-docker.sh | bash -s -- install --language zh-CN --mirror https://repo.example.org/releases --node-cache
-bash install-panel-docker.sh install --offline /srv/hopaxis/v2.2.0 --node-cache
-bash install-panel-docker.sh install --offline /srv/hopaxis/dev --version dev --sha256 "$TRUSTED_SUMS_SHA256" --profile full
+curl -fsSL https://repo.example.org/releases/v2.3.0/install-panel-docker.sh | bash -s -- install --language zh-CN --version v2.3.0 --sha256 "$TRUSTED_SUMS_SHA256" --mirror https://repo.example.org/releases --node-cache
+bash install-panel-docker.sh install --offline /srv/hopaxis/v2.3.0 --version v2.3.0 --sha256 "$TRUSTED_SUMS_SHA256" --node-cache
 ```
 
-版本号和清单摘要同时固定，内置 v2.2.0 摘要为 `2dbae5106962dc7d7e854239e0b5e4a6e9ba31803e61f6c841be926f59539d39`。使用其他批次必须从独立可信渠道提供该版本 `SHA256SUMS` 文件本身的摘要。开发包只允许镜像和离线方式。脚本按 Docker 守护进程架构选镜像，不依赖 Docker Hub 或 GHCR。
+使用镜像或离线包前，把从独立可信渠道核对的 `SHA256SUMS` 文件本身的 SHA-256 保存为 `TRUSTED_SUMS_SHA256`。镜像站准备 `v2.3.0/` 目录，使用同一批次的脚本、原始清单和对应架构的 Docker 镜像。版本标签中的脚本也包含在清单里，因此标签脚本在官方在线安装时从代码仓库读取本版独立指纹，主分支脚本在正式版验证后直接内置指纹。镜像和离线模式不会为此连接 GitHub。保留显式选择 v2.2.0 时的原指纹。
 
-### 把本轮集成包放在自己的 HTTPS 下载站
+从[正式发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0)获取 `install-panel-docker.sh`、`SHA256SUMS` 和 `hopaxis-docker-linux-<arch>.tar.gz`，放在同一目录即可离线安装。脚本按 Docker 守护进程架构选择镜像，不依赖 Docker Hub 或 GHCR。部署缓存请阅读[节点安装包](node-packages.md)。
+
+## 开发版单文件试用
+
+以下仅适用于自行生成的开发包，正式版使用上面的安装脚本及镜像。选择和目标 Linux Docker 守护进程一致的 `HopAxis-panel-linux-amd64.run`、`HopAxis-panel-linux-arm64.run` 或 `HopAxis-panel-linux-armv7.run`。拷到预装 Docker 和 Compose 的空白测试机，用独立可信的 SHA-256 核实整个文件，再直接运行。以 x86_64 为例，以下命令会启用完整应用，新实例的管理端和客户前台分别位于 `/` 和 `/portal`。
+
+```bash
+bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full
+```
+
+单文件包含引导脚本、同批次开发清单和该架构的 Docker 镜像。它只从本地取包，不依赖外网。用 `verify` 复核内嵌载荷，`status` 查看本脚本安装的容器。单文件是带二进制尾部的本地安装包，不能通过管道执行。保留 `hopaxis:dev` 同名镜像和已有项目保护。旧开发版已占用标签时应使用新的隔离测试机。不要删除原有卷。
+
+### 把开发包放在自己的 HTTPS 下载站
 
 收到完整目录后，使用事先核对的 `packages/SHA256SUMS` 摘要作为 `TRUSTED_SUMS_SHA256`。在受信的分发机上选一个新的专用目录，使用本批程序的 [mirror prepare](distribution.md)。核对目录中所有文件的公开范围，包括源码、移动开发包和 SDK。若只分发面板，可只复制本批清单、脚本和需要的 Docker 镜像到静态站点的 `dev/` 目录，不修改原清单。
 
@@ -65,10 +66,10 @@ curl -fsSL https://repo.example.org/releases/dev/install-panel-docker.sh | bash 
 
 提供 `--node-cache` 后，在「系统运维 → 节点安装包 → 分发设置」保存版本 `dev`、上述批次摘要和节点可达的 HTTPS 地址。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
 
-默认安装命令在 Debian 12 ARM64 上通过受控 HTTPS 站点验证，使用 v2.2.0 正式镜像原始字节，未访问 GitHub 脚本地址。复测须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
+复测默认参数使用含本版指纹的主分支安装脚本、v2.3.0 正式镜像和受控 HTTPS 站点。须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
 
 ```bash
-python3 -B scripts/lab_linux/panel_install.py --defaults --packages "$PUBLISHED_ASSETS" --sha256 2dbae5106962dc7d7e854239e0b5e4a6e9ba31803e61f6c841be926f59539d39
+python3 -B scripts/lab_linux/panel_install.py --defaults --packages "$PUBLISHED_ASSETS" --sha256 "$TRUSTED_SUMS_SHA256"
 ```
 
 ### 从开发目录重建单文件

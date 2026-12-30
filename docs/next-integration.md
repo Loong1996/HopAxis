@@ -1,8 +1,10 @@
-# HopAxis 本地集成版 · 验收与回退
+# HopAxis v2.3.0 发布前集成验证与回退
 
 [逐项检查 68 个编号](next-progress.md) · [Docker 一键安装](install-panel.md) · [离线试用](try-dev.md) · [管理网卡数据](next-traffic-data.md) · [客户自助转发](next-selfservice.md) · [接口和 SDK](api.md)
 
-本轮从 HopAxis v2.2.0（`aba2308`）增量开发。应用与管理端、Node、门户使用同一套协议和业务数据。交付程序取自 `e055d5e`，后续本地提交补充了验收脚本、实测读数和文档。版本标识为 `dev`。未推送、未创建标签、未改动原发行版。未操作生产系统、真实商户或客户。
+本文保留发布前快照的实测结果与本地交付目录。正式安装使用 [v2.3.0 发布说明](releases/v2.3.0.md)及[面板安装指南](install-panel.md)。
+
+本轮从 HopAxis v2.2.0（`aba2308`）增量开发。应用与管理端、Node、门户使用同一套协议和业务数据。交付程序取自 `e055d5e`，后续本地提交补充了验收脚本、实测读数和文档。当时的版本标识为 `dev`。未操作生产系统、真实商户或客户。
 
 | 范围 | 编号数 | 已按表中场景通过隔离验证 | 仍有专项环境待验 |
 |---|---:|---:|---:|
@@ -18,7 +20,7 @@
 
 ## 先在独立环境试用
 
-**Linux**　旧版将原生文件安装、容器导入、Compose 部署、节点接入分开。新增 [install-panel-docker.sh](../scripts/install-panel-docker.sh)，一次完成架构识别、清单与镜像检查、创建专用目录与卷、启动控制器、校验 HTTPS 及保存首次凭据。正式默认参数 `install --language zh-CN` 固定核验已发布的 v2.2.0。新脚本须合入公开仓库后才能从该仓库直接获取。
+**Linux**　旧版将原生文件安装、容器导入、Compose 部署、节点接入分开。新增 [install-panel-docker.sh](../scripts/install-panel-docker.sh)，一次完成架构识别、清单与镜像检查、创建专用目录与卷、启动控制器、校验 HTTPS 及保存首次凭据。这轮脚本使用 v2.2.0 正式镜像做基线测试。v2.3.0 的一键命令默认选择新版本。
 
 试用本轮增量时请选 `installers/` 下与 Linux Docker 守护进程架构一致的单文件，先从可信渠道核对其完整摘要。已有 Docker Engine 和 Compose 的 x86_64 空白测试机在文件所在目录执行
 

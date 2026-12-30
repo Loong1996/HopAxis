@@ -2,11 +2,11 @@
 
 用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.2.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
+[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-> **HopAxis v2.2.0** · [发布说明](docs/releases/v2.2.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。从 v2.1.0 或更早版本升级时先备份，保留原数据目录、身份与卷。首次迁移需在主机上操作，先升级控制器，再分批升级 Node。
+> **HopAxis v2.3.0** · [发布说明](docs/releases/v2.3.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
 
-**本地集成开发版**　[一键安装面板](#一键安装-docker-面板) · [总报告](docs/next-integration.md) · [逐项验收与限制](docs/next-progress.md) · [通信实测](docs/next-traffic.md) · [用户自选落地](docs/next-selfservice.md) · [转发与额度](docs/next-network.md) · [主机运维](docs/next-operations.md) · [排障与测速](docs/next-diagnostics.md) · [交易和工单](docs/next-commerce.md) · [机器人与助手](docs/next-guides.md) · [插件](docs/next-plugins.md) · [增量合并](docs/next-merge.md) · [移动端图标](docs/next-mobile-icons.md)。正式版 v2.2.0 不含本轮增量。
+**v2.3.0 新功能**　[一键安装面板](#一键安装-docker-面板) · [总报告](docs/next-integration.md) · [逐项验收与限制](docs/next-progress.md) · [通信实测](docs/next-traffic.md) · [用户自选落地](docs/next-selfservice.md) · [转发与额度](docs/next-network.md) · [主机运维](docs/next-operations.md) · [排障与测速](docs/next-diagnostics.md) · [交易和工单](docs/next-commerce.md) · [机器人与助手](docs/next-guides.md) · [插件](docs/next-plugins.md) · [增量合并](docs/next-merge.md) · [移动端图标](docs/next-mobile-icons.md)。
 
 **新机接入**　先在[节点安装包](docs/node-packages.md)核验一次版本和下载源。新增节点时复制[一键安装命令](docs/onboarding.md)，或通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[查看实测和限制](docs/node-installation-validation.md)。
 
@@ -55,23 +55,15 @@ Controller 只负责管理。需要在管理机上转发时，另外运行一个
 
 ## 一键安装 Docker 面板
 
-**试用本轮开发版**　在 Linux 测试机上先核实[单文件离线包](docs/install-panel.md)摘要并准备 Docker 和 Compose，x86_64 执行下列命令。ARM64 和 ARMv7 替换文件名中的架构。面板只监听本机 9810，管理机转发仍单独运行 Node。
-
-```bash
-bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full
-```
-
-**使用已发布镜像**　在源码目录执行，替换为已授权的目标 Linux 主机。默认使用已核验的 v2.2.0 正式镜像，仅监听本机，完成后打印访问方式和初始密码文件位置。
-
-```bash
-ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-panel-docker.sh
-```
-
-以下在线命令在当前脚本合入公开主分支后可用。可将 `main` 换为已审阅的完整提交号。详见[国内镜像、离线安装和远程接入](docs/install-panel.md)。
+在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。默认安装 v2.3.0 控制器，只监听本机 9810，并打印 HTTPS 地址与首次密码文件位置。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
 ```
+
+- 新库需要完整功能时追加 `--profile full`，需要准备节点安装包时追加 `--node-cache`。管理机参与转发时单独接入 Node。
+- 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server`，核对证书后访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
+- 管道会执行下载的脚本。可先审阅源码或核验发布页的脚本与清单，再执行。已有部署使用[更新中心](docs/update-center.md)。[国内镜像、离线包和远程安装](docs/install-panel.md)另有完整示例。
 
 ## 从当前源码试用开发版
 
@@ -97,7 +89,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 
 ```sh
 umask 077
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.2.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.3.0
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/load-image.sh" -o load-image.sh
 sh load-image.sh

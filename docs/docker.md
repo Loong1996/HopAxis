@@ -4,7 +4,7 @@
 
 新机可以直接[一键安装 Docker 管理面板](install-panel.md)，按当前源码、受信镜像或离线方式启动。
 
-## 当前开发包的节点分发
+## 节点分发
 
 在有 Docker Engine 的新 Linux 主机上，从[安装向导](onboarding.md)选择 Compose 或独立 Docker。镜像由受信清单验证，导入后只按本地镜像 ID 启动。新装无需提前向目标机复制安装脚本或应用容器的令牌文件。
 
@@ -19,11 +19,11 @@ docker compose -f compose.yaml -f docs/examples/compose.packages.yaml up -d --pu
 
 ## 受管更新
 
-下方 v2.2.0 示例适用手工部署。迁到包含[更新中心](update-center.md)的版本后，可在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
+下方 v2.3.0 示例适用于手工部署。使用[更新中心](update-center.md)时，在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
 
 ## 选择可选组件
 
-v2.2.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
+v2.3.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
 
 ```yaml
 services:
@@ -50,12 +50,12 @@ services:
 ```bash
 mkdir -p ~/hopaxis
 cd ~/hopaxis
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.2.0/compose.yaml -o compose.yaml
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.2.0/load-image.sh -o load-image.sh
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.3.0/compose.yaml -o compose.yaml
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.3.0/load-image.sh -o load-image.sh
 sh load-image.sh
 ```
 
-控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.2.0`。如果访问镜像仓库受限，在联网环境从 [v2.2.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.2.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
+控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.3.0`。如果访问镜像仓库受限，在联网环境从 [v2.3.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
 
 ```bash
 arch=amd64

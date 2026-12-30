@@ -2,13 +2,13 @@
 
 [总报告与复测](next-integration.md) · [通信实测](next-traffic.md) · [安装步骤](install-panel.md) · [v2.2.0 既有能力](capabilities.md)
 
-起点为 v2.2.0（`aba2308`）。本轮 5 项管理通信、10 项用户自助、53 项转发与运维等差异分别核对。所有环境和测试客户均为隔离样本。代码仅在本地提交，保留原有正式版。
+起点为 v2.2.0（`aba2308`）。本轮 5 项管理通信、10 项用户自助、53 项转发与运维等差异分别核对。所有环境和测试客户均为隔离样本。本文记录 v2.3.0 发布前的本地验收，正式安装入口见[本版发布说明](releases/v2.3.0.md)。
 
 差异项按核心动作分类。首次增加可独立使用的业务能力算「新增」，扩展已有入口、范围或约束算「补齐」。例如，原有账户统计已能汇总流量，本次新增的是单条规则跨节点严格核销。A–D 共新增 29 项、补齐 24 项。
 
 「隔离通过」表示本栏所列业务和边界测试已完成。「待专项环境」表示已有适配和本地证据，另有实机、硬件、外部商户、实际投递或特定驱动组合未验，具体范围见最后一列。两种标记均不代表已部署生产。本机证据路径相对于 `bin/next-release/`，隔离报告收录可分发的证据副本，使用手册附有其余专用环境的重测命令。
 
-一键安装另列，不占 68 个编号。[脚本](../scripts/install-panel-docker.sh)在隔离 Debian 12 ARM64 实际执行 HTTPS 管道安装、受控 apt 仓库安装 Docker、镜像回退和全离线单文件安装，验证重启、登录、原卷、初始文件权限、错误架构及篡改拒绝。见 `verified-build/official/install.json`、`verified-build/online/install.json`、`verified-build/offline/verified.json`。公开主分支命令需等脚本发布。
+一键安装另列，不占 68 个编号。[脚本](../scripts/install-panel-docker.sh)在隔离 Debian 12 ARM64 实际执行 HTTPS 管道安装、受控 apt 仓库安装 Docker、镜像回退和全离线单文件安装，验证重启、登录、原卷、初始文件权限、错误架构及篡改拒绝。见 `verified-build/official/install.json`、`verified-build/online/install.json`、`verified-build/offline/verified.json`。正式版一键命令使用同一安装流程。
 
 ## T　管理通信与可靠计量（5 项）
 

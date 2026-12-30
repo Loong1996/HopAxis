@@ -4,11 +4,11 @@
 
 ## 构建匹配设备的包
 
-可直接从 [v2.2.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.2.0) 下载 IPK 和校验清单。自行构建时在同版源码仓库根目录执行以下命令，需要 Go 和 Python 3。选择目标设备实际接受的架构名，ARMv7 还须确认 CPU 支持 VFPv3。不要强制忽略架构校验。
+可直接从 [v2.3.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0) 下载 IPK 和校验清单。自行构建时在同版源码仓库根目录执行以下命令，需要 Go 和 Python 3。选择目标设备实际接受的架构名，ARMv7 还须确认 CPU 支持 VFPv3。不要强制忽略架构校验。
 
 ```sh
-make -j3 VERSION=v2.2.0 linux
-python3 -B scripts/openwrt.py --version '2.2.0-1' \
+make -j3 VERSION=v2.3.0 linux
+python3 -B scripts/openwrt.py --version '2.3.0-1' \
   --arch amd64=x86_64 --arch arm64=aarch64_generic \
   --arch armv7=arm_cortex-a9_vfpv3-d16
 python3 -B scripts/openwrt_test.py
@@ -24,8 +24,8 @@ python3 -B scripts/openwrt_test.py
 
 ```sh
 cd /tmp
-opkg install './hopaxis-node_2.2.0-1_aarch64_generic.ipk'
-opkg install './luci-app-hopaxis_2.2.0-1_all.ipk'
+opkg install './hopaxis-node_2.3.0-1_aarch64_generic.ipk'
+opkg install './luci-app-hopaxis_2.3.0-1_all.ipk'
 /etc/init.d/rpcd reload
 ```
 

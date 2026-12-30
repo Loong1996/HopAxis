@@ -90,7 +90,8 @@ def compose():
             "HOPAXIS_TOKEN_FILE: /data/enrollment-token")
     release = re.search(r"hopaxis:(\d+\.\d+\.\d+)\}", shared)
     check(release, "Compose 缺少固定镜像版本")
-    for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/fetch-drivers.sh", "scripts/join-node.sh"):
+    for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/fetch-drivers.sh", "scripts/join-node.sh",
+                 "scripts/install-panel-docker.sh"):
         require(read(file), file, "HOPAXIS_VERSION:-v" + release.group(1) + "}")
     print("通过  Compose 权限、发布地址、独立数据卷和安装版本")
 

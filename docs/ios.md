@@ -51,12 +51,12 @@ iOS 18.4 起由 WebKit 的原生委托拒绝文件选择。15.4 至 18.3 没有�
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 mobile/test.sh ios
 python3 mobile/tests/ios_distribution.py
-mobile/ios/build.sh device --version v2.2.0 --build 42
+mobile/ios/build.sh device --version v2.3.0 --build 42
 python3 mobile/tests/package.py ios
-python3 mobile/tests/ios_release.py --version v2.2.0 --build 42
+python3 mobile/tests/ios_release.py --version v2.3.0 --build 42
 ```
 
-兼容不传参数的 `mobile/ios/build.sh`，工程默认版本为 2.2.0，构建号为 1。正式包应显式传入本次标签和正整数构建号。设备包和模拟器均接受 `--version v2.x.y` 或 `--version 2.x.y`，落入包内时去掉前导 `v`。脚本会核对实际版本与构建号。版本提示比较应用版本号，不比较同版本的构建号。
+兼容不传参数的 `mobile/ios/build.sh`，工程默认版本为 2.3.0，构建号为 1。正式包应显式传入本次标签和正整数构建号。设备包和模拟器均接受 `--version v2.x.y` 或 `--version 2.x.y`，落入包内时去掉前导 `v`。脚本会核对实际版本与构建号。版本提示比较应用版本号，不比较同版本的构建号。
 
 标签 CI 可用下列命令。只在正式标签任务中使用 `GITHUB_REF_NAME`，分支名不能当版本。设置 `HOPAXIS_IOS_OUT` 可隔离输出目录。通用的 `package.py` 和 `ios_release.py` 均会读取该目录。
 
@@ -100,7 +100,7 @@ iOS 17.4 和 27.2 的应用级对照测试均通过。17.4 的单独 `untrusted.
 
 ```sh
 python3 mobile/ios/distribute.py --method release-testing \
-  --team EXAMPLE123 --bundle io.hopaxis.test --version v2.2.0 --build 42 \
+  --team EXAMPLE123 --bundle io.hopaxis.test --version v2.3.0 --build 42 \
   --profile 11111111-2222-3333-4444-555555555555 \
   --certificate 0123456789012345678901234567890123456789
 ```
