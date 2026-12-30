@@ -74,7 +74,8 @@ def compose():
     check(not re.search(r"^\s*(?:read_only|cap_drop|security_opt):", services, re.M),
           "Compose 服务覆盖了共享权限")
     expected = {"HOPAXIS_PROFILE", "HOPAXIS_ADVERTISE", "HOPAXIS_CONTROLLER",
-                "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_TOKEN_FILE"}
+                "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_TOKEN_FILE",
+                "HOPAXIS_BBR_HOST", "HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST"}
     check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected,
           "Compose 运行环境有变化，请复核附加功能与凭据来源")
     controller, sep, node = services.partition("\n  node:\n")
@@ -87,7 +88,10 @@ def compose():
     require(controller, "controller", '${HOPAXIS_PROFILE:-light}',
             'command: ["controller", "--listen", ":9810"]')
     require(node, "node", "profiles: [node]", "network_mode: host",
-            "HOPAXIS_TOKEN_FILE: /data/enrollment-token")
+            "HOPAXIS_TOKEN_FILE: /data/enrollment-token", 'HOPAXIS_BBR_HOST: "1"',
+            'HOPAXIS_ALLOW_BBR: "${HOPAXIS_ALLOW_BBR-1}"',
+            'HOPAXIS_ALLOW_BBR_PERSIST: "${HOPAXIS_ALLOW_BBR_PERSIST-1}"')
+    check("BBR" not in controller, "控制器不能继承节点的 BBR 授权")
     release = re.search(r"hopaxis:(\d+\.\d+\.\d+)\}", shared)
     check(release, "Compose 缺少固定镜像版本")
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/fetch-drivers.sh", "scripts/join-node.sh",
@@ -98,7 +102,7 @@ def compose():
 
 def installation():
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/hopaxis-manage.sh",
-                 "scripts/join-node.sh", "scripts/setup-updates.sh"):
+                 "scripts/join-node.sh", "scripts/setup-bbr.sh", "scripts/setup-updates.sh"):
         require(read(file).splitlines(), file, "umask 077")
     require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9810",
             "umask 077", "read_only: true", "cap_drop: [ALL]", "no-new-privileges:true",
@@ -113,7 +117,10 @@ def installation():
                 "NoNewPrivileges=yes", "CapabilityBoundingSet=", "ProtectSystem=strict",
                 f"StateDirectory=hopaxis/{role}")
         require(unit, role, f"ExecStart=/usr/local/bin/hopaxis {role} --data /var/lib/hopaxis/{role}")
-        check(not re.search(r"^Environment=HOPAXIS_(?!REALM=|GOST=)|^AmbientCapabilities=", unit, re.M),
+        expected_env = [] if role == "controller" else [
+            "HOPAXIS_REALM=/usr/local/lib/hopaxis/realm", "HOPAXIS_GOST=/usr/local/lib/hopaxis/gost",
+            "HOPAXIS_ALLOW_BBR=1", "HOPAXIS_ALLOW_BBR_PERSIST=1"]
+        check(re.findall(r"^Environment=(.*)$", unit, re.M) == expected_env and "AmbientCapabilities=" not in unit,
               f"{role} 服务默认环境或授权发生变化")
         if role == "node":
             require(unit, role, "LoadCredential=enrollment-token:/etc/hopaxis/enrollment-token",

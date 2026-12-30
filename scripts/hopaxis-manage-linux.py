@@ -205,7 +205,8 @@ def ensure_data(role, user):
 def service_env(role):
     env = ENV.copy()
     if role == "node":
-        env.update(HOPAXIS_REALM=str(LIB / "realm"), HOPAXIS_GOST=str(LIB / "gost"))
+        env.update(HOPAXIS_REALM=str(LIB / "realm"), HOPAXIS_GOST=str(LIB / "gost"),
+                   HOPAXIS_ALLOW_BBR="1", HOPAXIS_ALLOW_BBR_PERSIST="1")
     files = [CONFIG / (role + ".env")]
     if role == "node":
         for name in ("fxp.env", "forwardxwg.env"):
@@ -239,10 +240,56 @@ def pid_status(pidfile, user, role):
     fields = (proc / "stat").read_text().split()
     if fields[2] == "Z" or fields[21] != start:
         return None
+    expected = ([b"bbr-host", b"--mode", b"native", b"--from-config"] if role == "bbr-host" else
+                [role.encode(), b"--data", os.fsencode(STATE / role)])
+    cmd = (proc / "cmdline").read_bytes().split(b"\0")
     require(proc.stat().st_uid == user.pw_uid and (proc / "exe").samefile(PROGRAM)
-            and (proc / "cmdline").read_bytes().split(b"\0")[1:4] ==
-            [role.encode(), b"--data", os.fsencode(STATE / role)], "已有进程与服务身份不符。")
+            and cmd[1:1+len(expected)] == expected, "已有进程与服务身份不符。")
     return int(pid)
+
+
+def stop_child(pid, pidfile, user, role):
+    if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+        fd = os.pidfd_open(pid)
+        require(pid_status(pidfile, user, role) == pid, "服务进程已变更。")
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        os.close(fd)
+    else:
+        require(pid_status(pidfile, user, role) == pid, "服务进程已变更。")
+        os.kill(pid, signal.SIGTERM)
+    for _ in range(450):
+        if not pid_status(pidfile, user, role):
+            break
+        time.sleep(0.1)
+    else:
+        raise SystemExit("服务仍在停止，未强行终止。")
+    pidfile.unlink()
+
+
+def start_child(name, args, env, pidfile, user, role):
+    log = LOG / (name + ".log")
+    with os.fdopen(os.open(log, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "ab") as out:
+        require(ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) == 0, "无法启用 no_new_privs。")
+        child = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                 start_new_session=True, cwd="/", user=user.pw_uid, group=user.pw_gid, extra_groups=[])
+        write(pidfile, f"{child.pid} " + (PROC / str(child.pid) / "stat").read_text().split()[21])
+        time.sleep(0.3)
+        require(child.poll() is None and pid_status(pidfile, user, role), "服务启动失败，请查看本机日志。")
+
+
+def bbr_service(start):
+    # Only the signed, fixed BBR protocol runs as root. No Node environment,
+    # enrollment token, data directory or proxy is passed to the helper.
+    role = "bbr-host"
+    pidfile = RUN / "hopaxis-bbr.pid"
+    root = pwd.getpwuid(0)
+    pid = pid_status(pidfile, root, role)
+    if pid and not start:
+        stop_child(pid, pidfile, root, role)
+    if not pid and start:
+        managed(PROGRAM)
+        args = [PROGRAM, role, "--mode", "native", "--from-config"]
+        start_child("hopaxis-bbr", args, ENV, pidfile, root, role)
 
 
 def init_service(role, action):
@@ -257,22 +304,10 @@ def init_service(role, action):
             raise SystemExit(3)
         return
     require(action in ("start", "stop", "restart"), "不支持此服务操作。")
+    if role == "node" and action != "start" and exists(RUN / "hopaxis-bbr.pid"):
+        bbr_service(False)
     if pid and action != "start":
-        if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
-            fd = os.pidfd_open(pid)
-            require(pid_status(pidfile, user, role) == pid, "服务进程已变更。")
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
-            os.close(fd)
-        else:
-            require(pid_status(pidfile, user, role) == pid, "服务进程已变更。")
-            os.kill(pid, signal.SIGTERM)
-        for _ in range(450):
-            if not pid_status(pidfile, user, role):
-                break
-            time.sleep(0.1)
-        else:
-            raise SystemExit("服务仍在停止，未强行终止。")
-        pidfile.unlink()
+        stop_child(pid, pidfile, user, role)
         pid = None
     if action == "stop" or pid:
         return
@@ -299,14 +334,17 @@ def init_service(role, action):
                 args += ["--token-file", dst]
             else:
                 env["HOPAXIS_PROXY_FILE"] = str(dst)
-    log = LOG / (name + ".log")
-    with os.fdopen(os.open(log, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "ab") as out:
-        require(ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) == 0, "无法启用 no_new_privs。")
-        child = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                 start_new_session=True, cwd="/", user=user.pw_uid, group=user.pw_gid, extra_groups=[])
-        write(pidfile, f"{child.pid} " + (PROC / str(child.pid) / "stat").read_text().split()[21])
-        time.sleep(0.3)
-        require(child.poll() is None and pid_status(pidfile, user, role), "服务启动失败，请查看本机日志。")
+    if role == "node" and env.get("HOPAXIS_FINGERPRINT") and env.get("HOPAXIS_ALLOW_BBR", "1") == "1":
+        try:
+            bbr_service(True)
+        except (OSError, SystemExit) as error:
+            print("BBR 辅助服务未就绪，请查看本机日志。", error, file=sys.stderr)
+    try:
+        start_child(name, args, env, pidfile, user, role)
+    except (OSError, SystemExit):
+        if role == "node" and exists(RUN / "hopaxis-bbr.pid"):
+            bbr_service(False)
+        raise
 
 
 def no_mounts(data):
@@ -351,7 +389,7 @@ def journal_files(mode):
         return []
     safe_dir(JOURNAL, True)
     require(read(JOURNAL / "request").splitlines()[0] == mode, "其他部署方式的 Node 记录，拒绝清理。")
-    allowed = {"request", "manifest", "proxy", "marker", "ready", "online"}
+    allowed = {"request", "manifest", "proxy", "marker", "ready", "online", "bbr"}
     if mode == "docker":
         allowed |= {"cid", "image", "compose.sha256", "removed"}
     files = sorted(JOURNAL.iterdir())
@@ -369,6 +407,7 @@ def native(role, action):
     service = SYSTEM / unit if systemd else alt
     ctl = ["systemctl", "--system", "--no-pager", "--no-ask-password"]
     drop = SYSTEM / (unit + ".d")
+    bbr = SYSTEM / "hopaxis-bbr.service"
 
     def check():
         record = managed(service)
@@ -378,6 +417,11 @@ def native(role, action):
                 return run(*ctl, "show", "--property=" + key, "--value", unit)
             require(prop("FragmentPath") == str(service) and prop("ActiveState") in ("inactive", "failed"),
                     "请先停止服务并核对来源。")
+            if role == "node" and exists(bbr):
+                extras += [bbr, managed(bbr)]
+                for key, valid in (("FragmentPath", {str(bbr)}), ("DropInPaths", {""}), ("ActiveState", {"inactive", "failed"})):
+                    require(run(*ctl, "show", "--property=" + key, "--value", bbr.name) in valid,
+                            "请停止并核对 BBR 辅助服务和覆盖目录。")
             if exists(drop):
                 safe_dir(drop)
                 for path in sorted(drop.iterdir()):
@@ -395,7 +439,7 @@ def native(role, action):
             require(not exists(SYSTEM / unit) and not pid_status(RUN / (name + ".pid"), account(role), role),
                     "请先停止原生服务。")
         if action == "uninstall":
-            return service, record, None, [], None
+            return service, record, None, [bbr] if bbr in extras else [], None
         data = role_data(role, systemd)
         require(not exists(data / "update.json") and
                 not exists(data / "controller-updates/private/journal.json"),
@@ -470,6 +514,8 @@ def native(role, action):
             for folder in (drop, JOURNAL, RUN / name):
                 if folder.is_dir() and any(p.parent == folder for p in extras):
                     folder.rmdir()
+        if action == "uninstall" and bbr in extras:
+            bbr.unlink()
         service.unlink()
         if action == "purge":
             record.unlink()
@@ -511,6 +557,12 @@ class DockerInstall:
         else:
             safe_dir(CONFIG, True)
             self.files = journal_files("docker")
+            self.bbr_env = []
+            if exists(JOURNAL / "bbr"):
+                grants = read(JOURNAL / "bbr")
+                require(re.fullmatch("[01]:[01]", grants), "BBR 安装记录无效。")
+                self.bbr_env = ["HOPAXIS_BBR_HOST=1", "HOPAXIS_ALLOW_BBR=" + grants[0],
+                                "HOPAXIS_ALLOW_BBR_PERSIST=" + grants[2]]
             self.journal = JOURNAL / "request"
             self.removed = JOURNAL / "removed"
             req = read(self.journal).splitlines()
@@ -602,6 +654,9 @@ class DockerInstall:
             for key, value in (("project", self.project), ("project.working_dir", str(self.folder)),
                                ("project.config_files", str(self.yaml)), ("service", self.role), ("oneoff", "False")):
                 require(labels.get("com.docker.compose." + key) == value, f"Compose 标签不符 {key}")
+        if self.role == "node":
+            flags = [v for v in config.get("Env", []) if v.startswith(("HOPAXIS_BBR_HOST=", "HOPAXIS_ALLOW_BBR"))]
+            require(sorted(flags) == sorted(self.bbr_env), "容器 BBR 授权与安装记录不符。")
         if self.role == "controller" or not self.compose:
             require(labels.get("io.hopaxis.install") == self.marker, "容器归属标记不符。")
         expected = {dest: ("volume", name, True) for dest, name in self.volumes.items()}
@@ -640,12 +695,28 @@ class DockerInstall:
                     "--mount", "type=volume,dst=/data,src=" + self.volumes["/data"]]
             for dst, src in self.binds.items():
                 args += ["--mount", f"type=bind,src={src},dst={dst},readonly"]
+            for setting in self.bbr_env:
+                args.extend(["--env", setting])
             self.docker(*args, "--label", "io.hopaxis.install=" + self.marker, self.image, *self.cmd)
         cid, _, _ = self.check(new=True)
         if self.role == "node":
             write(JOURNAL / "cid", cid)
         self.removed.unlink()
         print("原镜像、容器和数据挂载已重建并核对。请显式启动，再检查 HTTPS 或节点心跳。")
+
+    def bbr_service(self, operation):
+        if self.role != "node" or "HOPAXIS_ALLOW_BBR=1" not in self.bbr_env:
+            return
+        script, binding = LIB / "setup-bbr.sh", CONFIG / "bbr-docker.env"
+        if not exists(binding) and not exists(script):
+            return  # No helper on unsupported init systems, or already removed.
+        managed(script)
+        managed(binding)
+        req = read(self.journal).splitlines()
+        config = read(binding).splitlines()
+        require("HOPAXIS_NODE_ID=" + req[4] in config and "HOPAXIS_FINGERPRINT=" + req[6].lower() in config,
+                "BBR 宿主机绑定已改变，请先人工核对。")
+        run("sh", str(script), operation)
 
     def operate(self, action):
         plan = self.check(stopped=action != "identify")
@@ -686,6 +757,8 @@ class DockerInstall:
             if self.compose:
                 self.docker("compose", "--project-directory", self.folder, "-p", self.project, "-f", self.yaml,
                             "config", "--quiet")
+        if action in ("uninstall", "purge"):
+            self.bbr_service("remove" if action == "purge" else "pause")
         if cid:
             require(self.check() == plan, "停止状态或绑定已改变。")
             self.docker("container", "rm", cid)
@@ -693,6 +766,7 @@ class DockerInstall:
         require(self.check() == ("", "removed", volumes), "容器移除后卷绑定发生变化。")
         if action == "reinstall":
             self.recreate()
+            self.bbr_service("resume")
         elif action == "purge":
             self.remove_empty_network()
             for name, stamp in zip(self.volumes.values(), volumes):

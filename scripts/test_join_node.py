@@ -375,6 +375,15 @@ class TestJoinNode(unittest.TestCase):
             self.invoke([*args, *flag], ok=False, **self.mirror)
         self.assertNotIn("--retry-token", self.invoke(args, [CHOOSE]))
 
+    def test_bbr_grants_can_be_disabled(self):
+        args = ["native", *PUBLIC, *self.offline]
+        self.invoke(args, [CHOOSE, SECRET], HOPAXIS_ALLOW_BBR="0", HOPAXIS_ALLOW_BBR_PERSIST="")
+        env = (self.cfg / "node.env").read_text().splitlines()
+        self.assertIn("HOPAXIS_ALLOW_BBR=0", env)
+        self.assertIn("HOPAXIS_ALLOW_BBR_PERSIST=0", env)
+        self.invoke(args, [CHOOSE])
+        self.assertEqual((self.cfg / "node.env").read_text().splitlines(), env)
+
     def test_grant_validation_before_any_install(self):
         args = ["native", *PUBLIC, *self.offline]
         for raw in ("", "all", "install,reboot", "install,remove,", ",upgrade", "remove,remove",
@@ -466,7 +475,9 @@ class TestJoinNode(unittest.TestCase):
         config = (self.cfg / "node.env").read_text().splitlines()
         self.assertIn("HOPAXIS_ANNOUNCE_ADDRESS=2001:db8::aa", config)
         self.assertIn("HOPAXIS_NODE_NAME=" + json.dumps(label, ensure_ascii=False), config)
-        self.assertEqual(len(config), 5)
+        self.assertIn("HOPAXIS_ALLOW_BBR=1", config)
+        self.assertIn("HOPAXIS_ALLOW_BBR_PERSIST=1", config)
+        self.assertEqual(len(config), 7)
 
     def test_interrupted_registration_and_reissue(self):
         args = ["native", *PUBLIC, *self.offline]

@@ -7,6 +7,7 @@ arch=$(docker image inspect --format '{{.Architecture}}' "$image")
 test -s "bin/hopaxis-linux-$arch"
 docker run --rm --network none --entrypoint /bin/sh -i \
     -v "$PWD/install.sh:/install.sh:ro" \
+    -v "$PWD/scripts/setup-bbr.sh:/release/setup-bbr.sh:ro" \
     -v "$PWD/deploy/systemd:/units:ro" \
     -v "$PWD/bin/hopaxis-linux-$arch:/release/hopaxis-linux-$arch:ro" \
     -e "arch=$arch" "$image" -eu <<'CHECK'
@@ -14,7 +15,7 @@ cd /release
 failif() { if "$@"; then echo 'Unexpected successful installation' >&2; exit 1; fi; }
 install_release() { sh /install.sh --offline /release "$@"; }
 cp /units/*.service .
-sha256sum hopaxis-* > SHA256SUMS
+sha256sum hopaxis-* setup-bbr.sh > SHA256SUMS
 mkdir -p /var/lib/realmctl /usr/local/bin
 echo legacy >/var/lib/realmctl/keep
 echo changed >>hopaxis-node.service
@@ -32,9 +33,9 @@ sha256sum ./drivers/"$arch"/* >>SHA256SUMS
 install_release both --drivers
 test -x /usr/local/lib/hopaxis/realm
 test -x /usr/local/lib/hopaxis/gost
-systemd-analyze verify /etc/systemd/system/hopaxis-controller.service /etc/systemd/system/hopaxis-node.service
+systemd-analyze verify /etc/systemd/system/hopaxis-bbr.service /etc/systemd/system/hopaxis-controller.service /etc/systemd/system/hopaxis-node.service
 echo '# new revision' >>hopaxis-node.service
-sha256sum hopaxis-* > SHA256SUMS
+sha256sum hopaxis-* setup-bbr.sh > SHA256SUMS
 failif install_release node
 /usr/local/bin/hopaxis controller --listen 127.0.0.1:0 --data /tmp/demo &
 pid=$!

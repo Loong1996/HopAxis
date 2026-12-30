@@ -1,6 +1,7 @@
 [Unit]
 Description=HopAxis Node
-After=network.target
+Wants=hopaxis-bbr.service
+After=network.target hopaxis-bbr.service
 
 [Service]
 Type=exec
@@ -10,6 +11,8 @@ StateDirectoryMode=0700
 UMask=0077
 Environment=HOPAXIS_REALM=/usr/local/lib/hopaxis/realm
 Environment=HOPAXIS_GOST=/usr/local/lib/hopaxis/gost
+Environment=HOPAXIS_ALLOW_BBR=1
+Environment=HOPAXIS_ALLOW_BBR_PERSIST=1
 EnvironmentFile=/etc/hopaxis/node.env
 LoadCredential=enrollment-token:/etc/hopaxis/enrollment-token
 ExecStart=/usr/local/bin/hopaxis node --data /var/lib/hopaxis/node --token-file %d/enrollment-token

@@ -505,3 +505,48 @@ func TestMirrorFailures(t *testing.T) {
 		t.Fatal("cancel ignored")
 	}
 }
+
+func TestNodeBBRHostAssets(t *testing.T) {
+	a := testAssets()
+	a["setup-bbr.sh"] = []byte("#!/bin/sh\n# fixed helper installer\n")
+	raw := sums(a)
+	s, err := ParseManifest("dev", hash(raw), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err = root.Mkdir("dev", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range a {
+		if err := root.WriteFile("dev/"+name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inv Inventory
+	docker := Selection{Architectures: []string{"arm64"}, Docker: true}
+	release := inv.Inspect(root, s)
+	files, err := release.Required(docker)
+	if err != nil || !slices.Contains(files, "hopaxis-linux-arm64") || !slices.Contains(files, "setup-bbr.sh") ||
+		!slices.Contains(release.Docker, "arm64") {
+		t.Fatal(files, err)
+	}
+	if err = root.Remove("dev/hopaxis-linux-arm64"); err != nil {
+		t.Fatal(err)
+	}
+	release = inv.Inspect(root, s)
+	if _, err := release.Required(docker); err == nil || slices.Contains(release.Docker, "arm64") {
+		t.Fatal("incomplete Docker package advertised")
+	}
+	if err = root.WriteFile("dev/setup-bbr.sh", []byte("tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	release = inv.Inspect(root, s)
+	if _, err := release.Required(Selection{Architectures: []string{"amd64"}, Native: true}); err == nil || len(release.Native)+len(release.Docker) != 0 {
+		t.Fatal("damaged installer treated as a legacy manifest")
+	}
+}

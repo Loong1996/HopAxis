@@ -41,6 +41,9 @@ case "$mode" in
 esac
 id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0 automated=0 announce= name=
 kernel_actions= allow_relays=0 init=auto tools= manage=0 panel_first=0
+allow_bbr=0 persist_bbr=0 bbr_env=0
+if [ "${HOPAXIS_ALLOW_BBR-1}" = 1 ]; then allow_bbr=1; fi
+if [ "${HOPAXIS_ALLOW_BBR_PERSIST-1}" = 1 ]; then persist_bbr=1; fi
 normalize_actions() {
     case "$1" in ''|,*|*,|*,,*|*[!a-z,]*) return 1 ;; esac
     result=
@@ -157,7 +160,7 @@ if [ "$panel_first" = 1 ]; then
     HOPAXIS_PANEL_ORIGIN=$controller HOPAXIS_MIRROR_ONLY=1
     export HOPAXIS_MIRRORS HOPAXIS_PANEL_ORIGIN
 fi
-if [ "$mode" = docker ]; then [ "$init" = auto ] && [ -z "$tools" ] || fail '容器不安装宿主工具和服务。'; fi
+if [ "$mode" = docker ]; then [ "$init" = auto ] && [ -z "$tools" ] || fail 'Docker 模式自动选择 BBR 宿主机服务，不能指定原生工具或服务管理器。'; fi
 if [ "$mode" = retry ]; then [ "$manage" = 0 ] && [ -z "$tools" ] || fail 'retry 不安装工具。'; fi
 case ",$tools," in *,realm,*|*,gost,*) drivers=1 ;; esac
 if [ "$automated" = 1 ]; then
@@ -544,6 +547,7 @@ confirm() {
 }
 confirm_fingerprint() {
     printf '接入 %s · %s · Linux %s · %s · %s\n控制器公钥指纹 %s\n' "$mode" "$version" "$arch" "$id" "$controller" "$fingerprint" >&2
+    printf 'BBR 宿主机授权 %s · 启动配置 %s。实际写入仍需在面板确认。\n' "$allow_bbr" "$persist_bbr" >&2
     if [ -n "$kernel_actions" ]; then printf '本机内核授权 %s · 清单 %s\n' "$kernel_actions" "$HOPAXIS_SUMS_SHA256" >&2; fi
     if [ "$allow_relays" = 1 ]; then printf '%s\n' '本次授权本机成为管理中继。' >&2; fi
     if [ "$automated" = 1 ]; then
@@ -608,6 +612,13 @@ install_release() {
     export HOPAXIS_SUMS_FILE HOPAXIS_SUMS_SHA256
     if [ "$mode" = docker ]; then
         script=load-image.sh
+        if [ -n "$(checksum setup-bbr.sh)" ]; then
+            bbr_env=1
+            if [ "$allow_bbr" = 1 ]; then
+                checked setup-bbr.sh 262144
+                checked "hopaxis-linux-$arch" 134217728
+            fi
+        fi
         set --
     else
         script=install.sh
@@ -787,6 +798,8 @@ begin_install() {
     cp "$work/proxy" "$pending_dir/proxy"
     printf '%s\n' "${work##*.}" >"$pending_dir/marker"
     if [ "$mode" = docker ]; then printf '%s\n' "$image" >"$pending_dir/image"; fi
+    if [ "$mode" = native ]; then bbr_env=1; fi
+    if [ "$bbr_env" = 1 ]; then printf '%s:%s\n' "$allow_bbr" "$persist_bbr" >"$pending_dir/bbr"; fi
     mv "$pending_dir" "$journal"
     pending_dir=
 }
@@ -797,6 +810,16 @@ resume_install() {
     if [ -n "${HOPAXIS_SUMS_SHA256:-}" ]; then
         [ "$(cat "$journal/manifest")" = "$(printf '%s' "$HOPAXIS_SUMS_SHA256" | tr A-F a-f)" ] ||
             fail '已有安装与本次发布摘要不同。请核实版本后使用升级入口。'
+    fi
+    if [ -e "$journal/bbr" ] || [ -L "$journal/bbr" ]; then
+        regular "$journal/bbr"
+        case "$(cat "$journal/bbr")" in
+            0:0|0:1|1:0|1:1) ;;
+            *) fail 'BBR 安装授权记录有误。' ;;
+        esac
+        bbr_env=1
+        allow_bbr=$(cut -c1 "$journal/bbr")
+        persist_bbr=$(cut -c3 "$journal/bbr")
     fi
     resume=1
     printf '%s\n' '识别到本脚本的原机安装，核对身份和实际运行状态。'
@@ -827,7 +850,15 @@ check_volume() {
 }
 check_defaults() {
     defaults=$(docker "$1" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$2")
-    printf '%s\n' "$defaults" | awk '/^HOPAXIS_DATA=\/data$/ {n++;next} /^HOPAXIS_/ {exit 1} END{if(n!=1) exit 1}' ||
+    with_bbr=0
+    if [ "$1" = container ]; then with_bbr=$bbr_env; fi
+    printf '%s\n' "$defaults" | awk -v b="$with_bbr" -v write="$allow_bbr" -v persist="$persist_bbr" '
+        /^HOPAXIS_DATA=\/data$/ {n++;next}
+        $0=="HOPAXIS_BBR_HOST=1" {h++;next}
+        $0=="HOPAXIS_ALLOW_BBR=" write {w++;next}
+        $0=="HOPAXIS_ALLOW_BBR_PERSIST=" persist {p++;next}
+        /^HOPAXIS_/ {exit 1}
+        END{if(n!=1 || h+0!=b || w+0!=b || p+0!=b) exit 1}' ||
         fail '镜像或容器的数据目录或权限选项不符。'
 }
 check_image() {
@@ -891,6 +922,11 @@ render_compose() (
   "volumes": {"data": {"external": true, "name": "$volume"}}
 }
 EOF
+    if [ "$bbr_env" = 1 ]; then
+        sed '/^      "restart":/i\
+      "environment": {"HOPAXIS_BBR_HOST": "1", "HOPAXIS_ALLOW_BBR": "'"$allow_bbr"'", "HOPAXIS_ALLOW_BBR_PERSIST": "'"$persist_bbr"'"},' "$file" >"$work/with-bbr"
+        mv "$work/with-bbr" "$file"
+    fi
     extra=
     if [ -n "$announce" ]; then
         # JSON-escape quotes and backslashes. Compose treats $$ as a literal $.
@@ -955,11 +991,16 @@ start_docker() {
             dc create --no-recreate --no-build --pull never node
             cid=$(dc ps --all -q node)
         else
+            if [ "$bbr_env" = 1 ]; then
+                set -- --env HOPAXIS_BBR_HOST=1 --env "HOPAXIS_ALLOW_BBR=$allow_bbr" --env "HOPAXIS_ALLOW_BBR_PERSIST=$persist_bbr" "$image" "$@"
+            else
+                set -- "$image" "$@"
+            fi
             cid=$(docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host \
                 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,dst=/data,src=$volume" \
                 --mount "type=bind,src=$token,dst=/run/secrets/token,readonly" \
                 --mount "type=bind,src=$secrets/proxy,dst=/run/secrets/proxy,readonly" \
-                --label "io.hopaxis.install=$marker" "$image" "$@")
+                --label "io.hopaxis.install=$marker" "$@")
         fi
     fi
     hex "$cid" || fail '请核实只有一个与本机配置匹配的 Node 容器。'
@@ -1011,6 +1052,9 @@ start_native() {
         [ "$init" != systemd ] || { [ -d "$drop" ] && [ ! -L "$drop" ]; } || fail 'systemd 覆盖目录缺失或不是普通目录。'
         printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
             "$id" "$controller" "$fingerprint" >"$work/node.env"
+        if [ "$bbr_env" = 1 ]; then
+            printf 'HOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$allow_bbr" "$persist_bbr" >>"$work/node.env"
+        fi
         if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
         if [ -n "$name" ]; then
             escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g')
@@ -1187,6 +1231,15 @@ if [ "$resume" = 0 ]; then
     check_grants
     printf '%s\n' system >"$work/proxy"
     if [ "$proxy" = 1 ]; then read_proxy; fi
+    if [ "$mode" = docker ] && [ -f "$work/setup-bbr.sh" ]; then
+        if [ -d /run/systemd/system ] || command -v rc-update >/dev/null || command -v update-rc.d >/dev/null; then
+            HOPAXIS_ALLOW_BBR_PERSIST=$persist_bbr sh "$work/setup-bbr.sh" install --id "$id" \
+                --fingerprint "$fingerprint" --program "$work/hopaxis-linux-$arch" \
+                --sha256 "$(checksum "hopaxis-linux-$arch")" </dev/null
+        else
+            printf '%s\n' '未检测到支持的服务管理器，请在宿主机配置 hopaxis bbr-host 后再使用 BBR。' >&2
+        fi
+    fi
     if [ "$mode" = native ] || [ "$mode" = docker ]; then begin_install; fi
 elif [ "$mode" = docker ]; then
     regular "$journal/image"

@@ -48,13 +48,13 @@ def package(work):
                  "scripts/build_market_offline.sh", "scripts/package_forwardxwg.py", "scripts/build_geodata.py", "scripts/build_province_map.py",
                  "go.mod", "go.sum", "scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
                  "scripts/package_live2d.py", "scripts/live2d_bridge.js", "scripts/package.sh", "scripts/fetch-drivers.sh", "scripts/hopaxis-manage.sh", "scripts/hopaxis-manage-linux.py",
-                 "scripts/join-node.sh", "scripts/setup-updates.sh", "scripts/install-panel-docker.sh",
+                 "scripts/join-node.sh", "scripts/setup-bbr.sh", "scripts/setup-updates.sh", "scripts/install-panel-docker.sh",
                  "deploy/systemd/hopaxis-node.service", "deploy/systemd/hopaxis-controller.service",
                  "docs/api.md", f"docs/releases/{VERSION}.md"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, source / name)
     # Build the real embedded market against the already verified, local Go cache.
-    for pkg in ("plugins", "market", "spec"):
+    for pkg in ("plugins", "market", "spec", "identity"):
         shutil.copytree(ROOT / "internal" / pkg, source / "internal" / pkg)
     for folder in ("licenses", "sdk", "plugins", "bin", "modules", "themes"):
         (source / folder).mkdir()
@@ -242,13 +242,17 @@ if [ "${url##*/}" = "${CORRUPT_DOWNLOAD:-}" ]; then printf tampered > "$out"; fi
                     image = f"hopaxis-docker-linux-{arch}.tar.gz"
                     services = ["hopaxis-controller.service", "hopaxis-node.service"]
                     for script, options, files in (
-                        (case.local_install, ["both", "--drivers"], [binary, *services, f"hopaxis-drivers-linux-{arch}.tar.gz"]),
+                        (case.local_install, ["both", "--drivers"], [binary, services[0], "setup-bbr.sh", services[1], f"hopaxis-drivers-linux-{arch}.tar.gz"]),
                         (sandbox.IMAGE, [], [image]),
                     ):
                         urls = case.run_script(script, *options, *args, **env)
                         expected = [f"{self.base}/{VERSION}/{name}" for name in [SUMS, *files]]
                         self.assertEqual(urls, [] if offline else expected)
                     self.assertEqual(case.program.read_bytes(), program(arch))
+                    helper = (case.root / "etc/systemd/system/hopaxis-bbr.service").read_text()
+                    self.assertIn("bbr-host --mode native --from-config", helper)
+                    self.assertIn("PartOf=hopaxis-node.service", helper)
+                    self.assertIn("RestrictAddressFamilies=AF_UNIX", helper)
                     for name in services:
                         self.assertEqual((case.root / "etc/systemd/system" / name).read_bytes(),
                                          (self.dist / name).read_bytes())

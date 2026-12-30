@@ -28,6 +28,9 @@ services:
       HOPAXIS_NODE_ID: ${HOPAXIS_NODE_ID:-}
       HOPAXIS_FINGERPRINT: ${HOPAXIS_FINGERPRINT:-}
       HOPAXIS_TOKEN_FILE: /data/enrollment-token
+      HOPAXIS_BBR_HOST: "1"
+      HOPAXIS_ALLOW_BBR: "${HOPAXIS_ALLOW_BBR-1}"
+      HOPAXIS_ALLOW_BBR_PERSIST: "${HOPAXIS_ALLOW_BBR_PERSIST-1}"
     volumes:
       - node:/data
 

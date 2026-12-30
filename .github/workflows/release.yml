@@ -133,6 +133,7 @@ jobs:
           bash -n scripts/install-panel-docker.sh
           sh -n scripts/join-node.sh
           sh -n scripts/setup-updates.sh
+          sh -n scripts/setup-bbr.sh
           python3 -B scripts/check_defaults.py
           python3 -B scripts/test_setup_updates.py
           sh -n scripts/hopaxis-manage.sh
@@ -263,4 +264,4 @@ jobs:
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
             hopaxis-lite-linux-* hopaxis-lite-bundle-linux-*.tar.gz hopaxis-module-*.gz \
             hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
-            HopAxis-market.zip HopAxis-market.tgz HopAxis-docs.zip hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS
+            HopAxis-market.zip HopAxis-market.tgz HopAxis-docs.zip hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-bbr.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

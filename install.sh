@@ -449,8 +449,14 @@ fi
 case "$roles" in
     both) roles='controller node' ;;
 esac
+bbr_unit=0
 for role in $roles; do
     if [ "$init" = systemd ]; then
+        if [ "$role" = node ] && [ -n "$(checksum setup-bbr.sh)" ]; then
+            checked setup-bbr.sh 262144
+            sh "$work/setup-bbr.sh" render-native >"$work/hopaxis-bbr.service"
+            bbr_unit=1
+        fi
         [ ! -e "/etc/init.d/hopaxis-$role" ] && [ ! -L "/etc/init.d/hopaxis-$role" ] || fail '已有同名 init.d 服务。'
         checked "hopaxis-$role.service"
     else
@@ -598,6 +604,7 @@ config=/etc/hopaxis
 [ ! -L "$config" ] || fail "$config is a symlink."
 if [ "$init" = systemd ]; then
     for role in $roles; do guard_unit "$role"; done
+    if [ "$bbr_unit" = 1 ]; then guard_unit bbr; fi
     if [ "$tools_only" = 1 ] && transport_tools; then guard_unit node; fi
 fi
 if [ ! -d "$config" ]; then install -d -m 0700 "$config"; fi
@@ -653,6 +660,7 @@ components() {
             component "$file" /usr/local/lib/hopaxis 0755
         done
     fi
+    if [ "$bbr_unit" = 1 ]; then component hopaxis-bbr.service /etc/systemd/system 0644; fi
     for role in $roles; do
         if [ "$init" = systemd ]; then component "hopaxis-$role.service" /etc/systemd/system 0644
         else component "hopaxis-$role" /etc/init.d 0755; fi
@@ -700,6 +708,7 @@ if [ "$change" = 1 ]; then
 fi
 if [ "$init" = systemd ]; then
     for role in $roles; do guard_unit "$role"; done
+    if [ "$bbr_unit" = 1 ]; then guard_unit bbr; fi
     if [ "$tools_only" = 1 ] && transport_tools; then guard_unit node; fi
 fi
 if [ "$packages" = 1 ]; then install_packages; fi

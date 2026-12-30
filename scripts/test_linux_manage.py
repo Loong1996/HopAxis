@@ -400,7 +400,8 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(kw["input"], b"temporary-test-credential")
             return ""
         self.assertEqual(args[0], "systemctl")
-        for field, value in (("ActiveState", self.state), ("FragmentPath", str(self.service)), ("DropInPaths", self.drop)):
+        service = self.h.SYSTEM / "hopaxis-bbr.service" if args[-1] == "hopaxis-bbr.service" else self.service
+        for field, value in (("ActiveState", self.state), ("FragmentPath", str(service)), ("DropInPaths", self.drop)):
             if "--property=" + field in args:
                 return value
         self.assertTrue("daemon-reload" in args or "disable" in args)
@@ -456,6 +457,22 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(self.service.exists())
         self.assertEqual((self.data / "node.db").read_bytes(), b"test")
         self.assertTrue((h.CONFIG / "node.env").is_file())
+
+    def test_native_bbr_unit_must_be_managed_and_stopped(self):
+        h = self.h
+        self.native("node")
+        helper = h.SYSTEM / "hopaxis-bbr.service"
+        self.install(helper, "original")
+        h.confirm = lambda message: None
+        helper.write_text("edited")
+        with self.assertRaises(SystemExit):
+            h.native("node", "uninstall")
+        self.assertTrue(self.service.exists())
+        helper.write_text("original")
+        h.native("node", "uninstall")
+        self.assertFalse(helper.exists())
+        self.assertFalse(self.service.exists())
+        self.assertTrue((self.data / "node.db").exists())
 
     def test_shared_cleanup_requires_no_roles_and_owned_files(self):
         h = self.h
@@ -524,11 +541,23 @@ class Lifecycle(unittest.TestCase):
             popen.return_value.pid = 741
             popen.return_value.poll.return_value = None
             h.init_service("node", "start")
+            self.assertEqual(popen.call_args.kwargs["env"]["HOPAXIS_ALLOW_BBR"], "1")
+            self.assertEqual(popen.call_args.kwargs["env"]["HOPAXIS_ALLOW_BBR_PERSIST"], "1")
             self.assertEqual(popen.call_args.kwargs["user"], 32021)
             self.assertEqual(popen.call_args.kwargs["extra_groups"], [])
             self.assertNotIn("test-token", str(popen.call_args))
             self.assertEqual((h.RUN / "hopaxis-node/enrollment-token").stat().st_mode & 0o777, 0o400)
             libc.return_value.prctl.assert_called_once_with(38, 1, 0, 0, 0)
+
+    def test_bbr_root_child_uses_only_fixed_arguments(self):
+        h = self.h
+        self.install(h.PROGRAM, "binary")
+        h.start_child = mock.Mock()
+        h.bbr_service(True)
+        name, args, env, pidfile, user, role = h.start_child.call_args.args
+        self.assertEqual((name, pidfile, user.pw_uid, role), ("hopaxis-bbr", h.RUN / "hopaxis-bbr.pid", 0, "bbr-host"))
+        self.assertEqual(args, [h.PROGRAM, "bbr-host", "--mode", "native", "--from-config"])
+        self.assertEqual(set(env), {"PATH", "LC_ALL"})
 
     def docker_setup(self, role, compose=True):
         h = self.h
@@ -594,7 +623,8 @@ class Lifecycle(unittest.TestCase):
             if self.changed == "mount":
                 mounts[-1]["RW"] = not mounts[-1]["RW"]
             return json.dumps(dict(Id=self.cid, Image=IMAGE, State={"Status": self.state}, Mounts=mounts,
-                                   Config=dict(User="65532:65532", Entrypoint=["/usr/local/bin/hopaxis"], Cmd=d.cmd, Labels=labels),
+                                   Config=dict(User="65532:65532", Entrypoint=["/usr/local/bin/hopaxis"], Cmd=d.cmd, Labels=labels,
+                                               Env=getattr(self, "bbr_flags", [])),
                                    HostConfig=dict(Privileged=False, ReadonlyRootfs=True, CapDrop=["ALL"],
                                                    RestartPolicy={"Name": "unless-stopped"}, SecurityOpt=["no-new-privileges:true"], NetworkMode="host")))
         if args[1:3] == ("container", "rm"):
@@ -642,6 +672,21 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.deleted, ["hopaxis-panel-data", "hopaxis-panel-packages"])
         self.assertIn("DELETE hopaxis-panel hopaxis-panel-data hopaxis-panel-packages BACKUP-VERIFIED", self.calls)
         self.assertFalse(self.folder.exists())
+
+    def test_docker_bbr_reinstall_preserves_grants(self):
+        h = self.h
+        self.docker_setup("node", False)
+        (h.JOURNAL / "bbr").write_text("1:0")
+        self.bbr_flags = ["HOPAXIS_BBR_HOST=1", "HOPAXIS_ALLOW_BBR=1", "HOPAXIS_ALLOW_BBR_PERSIST=1"]
+        with self.assertRaises(SystemExit):
+            self.target().operate("reinstall")
+        self.bbr_flags[-1] = "HOPAXIS_ALLOW_BBR_PERSIST=0"
+        self.target().operate("reinstall")
+        self.assertTrue(any("HOPAXIS_ALLOW_BBR_PERSIST=0" in call for call in self.calls))
+        self.install(h.LIB / "setup-bbr.sh", "verified script")
+        self.install(h.CONFIG / "bbr-docker.env", "HOPAXIS_NODE_ID=other\nHOPAXIS_FINGERPRINT=" + SHA)
+        with self.assertRaises(SystemExit):
+            self.target().bbr_service("remove")
 
     def test_docker_node_compose_and_standalone(self):
         for compose in (True, False):

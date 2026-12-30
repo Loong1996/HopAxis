@@ -32,7 +32,7 @@ func NodeLimit(name string) int64 {
 		return 4096
 	case "hopaxis-forwardxwg-linux.tar.gz":
 		return 32 << 20
-	case "join-node.sh", "install.sh", "load-image.sh", "hopaxis-node.service", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "install-panel-docker.sh":
+	case "join-node.sh", "setup-bbr.sh", "install.sh", "load-image.sh", "hopaxis-node.service", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "install-panel-docker.sh":
 		return 256 << 10
 	case "hopaxis-dev-linux.tar.gz", "hopaxis-offline-linux.tar.gz":
 		return 512 << 20
@@ -83,6 +83,11 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 		return nil, err
 	}
 	names := []string{"join-node.sh"}
+	// Pre-helper releases have no host installer in the manifest.
+	bbr := s.Files["setup-bbr.sh"] != ""
+	if bbr {
+		names = append(names, "setup-bbr.sh")
+	}
 	if sel.Native {
 		names = append(names, "install.sh", "hopaxis-node.service")
 	}
@@ -103,7 +108,7 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 		names = append(names, DriverVersionsName)
 	}
 	for _, arch := range sel.Architectures {
-		if sel.Native {
+		if sel.Native || (bbr && sel.Docker) {
 			names = append(names, "hopaxis-linux-"+arch)
 		}
 		if sel.Drivers {
@@ -133,6 +138,15 @@ type NodeRelease struct {
 	Bytes          int64             `json:"bytes"`
 }
 
+// Once a release advertises the host helper, an incomplete local mirror
+// must not be mistaken for a legacy release that never shipped the helper.
+func (r NodeRelease) Required(sel Selection) ([]string, error) {
+	if slices.Contains(r.Missing, "setup-bbr.sh") {
+		return nil, errors.New("请先补齐同版 BBR 安装脚本 setup-bbr.sh")
+	}
+	return r.Snapshot.Required(sel)
+}
+
 // Build availability strictly from the files actually checked for this
 // source, not everything the release publisher included in SHA256SUMS.
 func Describe(s Snapshot, versions map[string]string) NodeRelease {
@@ -148,7 +162,8 @@ func Describe(s Snapshot, versions map[string]string) NodeRelease {
 				r.Drivers = append(r.Drivers, arch)
 			}
 		}
-		if s.Files["hopaxis-docker-linux-"+arch+".tar.gz"] != "" && slices.Contains(s.MirrorScripts, "load-image.sh") {
+		if s.Files["hopaxis-docker-linux-"+arch+".tar.gz"] != "" && slices.Contains(s.MirrorScripts, "load-image.sh") &&
+			(s.Files["setup-bbr.sh"] == "" || s.Files["hopaxis-linux-"+arch] != "") {
 			r.Docker = append(r.Docker, arch)
 		}
 	}
@@ -313,6 +328,9 @@ func (i *Inventory) Inspect(root *os.Root, manifest Snapshot) NodeRelease {
 	}
 	slices.Sort(checked.MirrorScripts)
 	r := Describe(checked, versions)
+	if manifest.Files["setup-bbr.sh"] != "" && checked.Files["setup-bbr.sh"] == "" {
+		r.Native, r.Docker, r.Drivers = []string{}, []string{}, []string{}
+	}
 	r.Missing = append(r.Missing, skipped...)
 	if len(r.Native) == 0 && len(r.Docker) == 0 {
 		for _, name := range []string{"install.sh", "hopaxis-node.service", "load-image.sh"} {

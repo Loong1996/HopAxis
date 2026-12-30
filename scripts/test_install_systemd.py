@@ -66,6 +66,8 @@ def fixture(vm, work, historical):
                          "join-node.sh": REPO / "scripts/join-node.sh",
                          "hopaxis-node.service": REPO / "deploy/systemd/hopaxis-node.service",
                          "hopaxis-controller.service": REPO / "deploy/systemd/hopaxis-controller.service"}
+                if not historical or version != "v2.1.0":
+                    files["setup-bbr.sh"] = REPO / "scripts/setup-bbr.sh"
                 if version == "v2.2.0":
                     files["setup-updates.sh"] = REPO / "scripts/setup-updates.sh"
                 if version == "v2.2.1":
@@ -283,7 +285,7 @@ def run(historical):
         assert not vm.exists()
         cli = [sys.executable, "-B", str(lab.SOURCE / "lab.py")]
         try:
-            subprocess.run([*cli, "create", name, "--allow", str(port)], stdout=subprocess.DEVNULL,
+            subprocess.run([*cli, "create", name, "--memory", "2048", "--allow", str(port)], stdout=subprocess.DEVNULL,
                            timeout=210, check=True)
             lab.check(vm, pristine=True)
             pins = fixture(vm, work, historical)
