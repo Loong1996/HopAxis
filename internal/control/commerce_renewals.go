@@ -195,6 +195,7 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 	expected.ExpiresAt = limits.ExpiresAt
 	expected.QuotaBytes = limits.QuotaBytes
 	expected.Bonus = limits.Bonus
+	expected.RateShares = limits.RateShares
 	if limits != expected || limits.QuotaBytes < p.Limits.QuotaBytes || limits.QuotaBytes > maxPackQuota || bytes > maxPackQuota-limits.QuotaBytes {
 		return problem(409, "额度与套餐不符或超过上限")
 	}

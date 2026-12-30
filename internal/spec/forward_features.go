@@ -54,5 +54,5 @@ const SocatUDPFeature = "socat-udp-v1"
 // Requires24 is consulted before restoring any v2.3 assignment reader.
 // An older Node must never acknowledge a policy it cannot enforce.
 func (l Listener) Requires24() bool {
-	return l.PrivateFXP() || l.ReverseFXP() || l.FXP != nil && (l.FXP.V3Options != nil || l.FXP.Routed && l.Driver != "fxp-v2udp") || ManagedNAT(l.Driver) || l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
+	return l.UsesProductRate() || l.PrivateFXP() || l.ReverseFXP() || l.FXP != nil && (l.FXP.V3Options != nil || l.FXP.Routed && l.Driver != "fxp-v2udp") || ManagedNAT(l.Driver) || l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
 }

@@ -11,7 +11,7 @@ export function selfProductFields(plan={}) {
     ${!data.id&&wizardFields(ui.state?.catalog)}
     ${enumSelect('套餐类型','self_product_type',[['fixed','固定线路订阅'],['selfservice','自助转发权益']],self?'selfservice':'fixed')}
     <fieldset class="self-product-scope" ${!self?'hidden disabled':''}>
-      ${notice(t('购买后获得自助名额。用户创建规则时才开放入口，套餐总速率与流量由各入口共享。'))}
+      ${notice(t('购买后获得自助名额。用户创建规则时才开放入口，默认速率与流量由各入口共享，可单独选择速率分配。'))}
       ${input('连续保留端口数','self_product_reserve',self?.reserve||0,html`type="number" min="0" max="65535" step="1" required`,
       '0 表示不承诺端口段。非零时在全部入口同时预留。')}
       ${grantFields(self?.grant,ui.state?.catalog,'sp_',true)}
@@ -71,7 +71,7 @@ export function selfProductSummary(plan) {
        · ${t('每条规则最多目标数')} ${grant.max_targets||1}</p>`}
     ${grant.restrictions?.map(r=>html`<small>${t('本模板的附加限制')} · <span data-i18n-skip>${grant.templates.find(v=>v.id===r.template)?.label||r.template}</span>
        · ${[r.ports,...r.addresses||[],protocols(r.protocols)].filter(Boolean).join(' · ')}</small>`)}
-    ${!!(terms.up||terms.down)&&html`<p>${t('套餐总速率')} ↑ ${terms.up||'∞'} ↓ ${terms.down||'∞'} Mbit/s · ${t('所有启用入口均分')}</p>`}
+    ${!!(terms.up||terms.down)&&html`<p>${t(limits?.rate_mode==='entry'?'每入口限速':'套餐总速率')} ↑ ${terms.up||'∞'} ↓ ${terms.down||'∞'} Mbit/s · ${t(limits?.rate_mode==='entry'?'各入口分别执行':'所有启用入口均分')}</p>`}
     ${!!limits?.quota_bytes&&html`<p>${t('授权共享额度')} ${size(limits.quota_bytes)} · ${t(caps[limits.direction||'total'])} × ${(limits.multiplier_milli||1000)/1000}</p>`}
     ${!!allowed.length&&html`<small>${allowed.join(' · ')}</small>`}
   </div>`

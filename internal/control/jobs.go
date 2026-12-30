@@ -290,6 +290,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if len(l.Shared) > 0 && !slices.Contains(n.Drivers, spec.SharedFeature) {
 				return nil, problem(409, "节点 "+id+" 需要升级以执行严格共享额度")
 			}
+			if l.UsesProductRate() && !slices.Contains(n.Drivers, spec.AccountPolicyFeature) {
+				return nil, problem(409, "节点 "+id+" 需要升级才能执行商品速率策略")
+			}
 			if (l.NodeLimits != nil || l.Limits != nil) && !slices.Contains(n.Drivers, "limits-v1") {
 				return nil, problem(409, "节点 "+id+" 需要更新才能应用限额策略")
 			}

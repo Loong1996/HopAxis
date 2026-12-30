@@ -13,7 +13,7 @@ import (
 func validateAccountLimits(rules []spec.AccountLimit) error {
 	pools, entries := map[string]bool{}, map[string]bool{}
 	for _, r := range rules {
-		if r.MaxIPs < 0 || r.MaxConnections < 0 || r.MaxIPs > 36864 || r.MaxConnections > 36864 || r.Pool == "" || len(r.Pool) > 128 || pools[r.Pool] || len(r.Entries) == 0 || r.BytesPerSecond > 125000*1000000 || r.Paused && r.BytesPerSecond > 0 {
+		if !r.AccountThresholds.Valid(r.MaxIPs) || r.MaxIPs < 0 || r.MaxConnections < 0 || r.MaxIPs > 36864 || r.MaxConnections > 36864 || r.Pool == "" || len(r.Pool) > 128 || pools[r.Pool] || len(r.Entries) == 0 || r.BytesPerSecond > 125000*1000000 || r.Paused && r.BytesPerSecond > 0 {
 			return errors.New("invalid account limit snapshot")
 		}
 		pools[r.Pool] = true
@@ -41,8 +41,20 @@ func (n *Node) loadAccountLimits() error {
 }
 
 func (n *Node) accountLimitReport(r *spec.Report) {
+	r.Status.Drivers = append(r.Status.Drivers, spec.AccountPolicyFeature)
+	if !n.negotiated(spec.AccountPolicyFeature) && r.Status.Limits != nil {
+		for i := range r.Status.Limits.Entries {
+			v := &r.Status.Limits.Entries[i]
+			v.ProductLimited, v.ProductBPS = false, 0
+		}
+	}
 	if len(n.accountLimits) > 0 && slices.Contains(n.features, spec.AccountLimitFeature) {
 		r.AccountLimits = n.driver.AccountLimitReport()
+		if !n.negotiated(spec.AccountPolicyFeature) && r.AccountLimits != nil {
+			for i := range r.AccountLimits.Pools {
+				r.AccountLimits.Pools[i].AccountThresholds = spec.AccountThresholds{}
+			}
+		}
 		if !n.negotiated(spec.AccountSessionFeature) {
 			r.AccountLimits = legacyAccountFeedback(r.AccountLimits)
 		}
@@ -50,6 +62,29 @@ func (n *Node) accountLimitReport(r *spec.Report) {
 }
 
 func (n *Node) accountLimitReply(reply spec.Reply) error {
+	// A legacy controller cannot revoke a persisted local deadline or
+	// observation policy merely by omitting fields it does not understand.
+	if !slices.Contains(reply.Features, spec.AccountPolicyFeature) {
+		reply.AccountLimits = slices.Clone(reply.AccountLimits)
+		for _, current := range n.accountLimits {
+			if current.AccountThresholds == (spec.AccountThresholds{}) {
+				continue
+			}
+			i := slices.IndexFunc(reply.AccountLimits, func(v spec.AccountLimit) bool { return current.Pool == v.Pool })
+			if i < 0 {
+				reply.AccountLimits = append(reply.AccountLimits, current)
+				continue
+			}
+			incoming := reply.AccountLimits[i]
+			current.Paused = current.Paused || incoming.Paused
+			if current.Paused {
+				current.BytesPerSecond = 0
+			} else if incoming.BytesPerSecond > 0 && (current.BytesPerSecond == 0 || current.BytesPerSecond > incoming.BytesPerSecond) {
+				current.BytesPerSecond = incoming.BytesPerSecond
+			}
+			reply.AccountLimits[i] = current
+		}
+	}
 	if !slices.Contains(reply.Features, spec.AccountSessionFeature) {
 		reply.AccountLimits = n.preserveAdmission(reply.AccountLimits)
 	}

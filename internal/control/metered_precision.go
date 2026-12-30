@@ -26,6 +26,9 @@ func (r meteredRate) denominator() int64 {
 }
 
 func (r meteredRate) amount(rx, tx uint64, carry int64) (int64, int64, bool) {
+	return r.scaledAmount(rx, tx, carry, false)
+}
+func (r meteredRate) scaledAmount(rx, tx uint64, carry int64, double bool) (int64, int64, bool) {
 	if !r.valid() || carry < 0 || carry >= r.denominator() {
 		return 0, 0, false
 	}
@@ -33,6 +36,9 @@ func (r meteredRate) amount(rx, tx uint64, carry int64) (int64, int64, bool) {
 	n.Add(n, new(big.Int).SetUint64(tx))
 	n.Mul(n, big.NewInt(r.Price*1000+r.PriceMilli))
 	n.Mul(n, big.NewInt(r.Multiplier))
+	if double {
+		n.Lsh(n, 1)
+	}
 	n.Add(n, big.NewInt(carry))
 	rem := new(big.Int)
 	n.QuoRem(n, big.NewInt(r.denominator()), rem)
@@ -62,7 +68,7 @@ func (r meteredRate) nextCost(prev, s meteredOrder, direction string, carry int6
 			rx -= max(prev.RX, prev.TX)
 		}
 	}
-	n, remainder, ok := r.amount(rx, tx, carry)
+	n, remainder, ok := r.scaledAmount(rx, tx, carry, direction == "total2")
 	if r.PriceMilli == 0 {
 		return n, 0, ok
 	}

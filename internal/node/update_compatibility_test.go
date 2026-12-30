@@ -17,7 +17,7 @@ func TestLocalUpdateCompatibility(t *testing.T) {
 	for _, l := range []spec.Listener{
 		{NodeLimits: &spec.NodeLimits{BlockSOCKS: true}}, {Shared: []spec.SharedBinding{{ID: "opaque"}}},
 		{SelfTargets: &spec.SelfDialPolicy{Public: true}}, {WGVersion: 3}, {Stream: &spec.StreamLink{}},
-		{FXP: &spec.FXPLink{Routed: true}}, {Strategy: "chain-backup-ip_hash"}, {WireGuard: "custom", Strategy: "reverse-accept"},
+		{Driver: "fxp-v2udp", FXP: &spec.FXPLink{Routed: true}}, {Strategy: "chain-backup-ip_hash"}, {WireGuard: "custom", Strategy: "reverse-accept"},
 	} {
 		n := Node{applied: spec.Assignment{Listeners: []spec.Listener{l}}}
 		for _, version := range []string{"v2.2.0", "v2.1.9", ""} {
@@ -48,6 +48,33 @@ func TestLocalUpdateCompatibility(t *testing.T) {
 	n.managedWG.states["k"] = wgLocal{Key: "local-only"}
 	if err := n.allowUpdate("v2.2.0", spec.Reply{}); err == nil {
 		t.Fatal("pending peer")
+	}
+}
+
+func TestLocalUpdatePolicyReaders(t *testing.T) {
+	for _, l := range []spec.Listener{
+		{Driver: "fxp-v1", FXP: &spec.FXPLink{Routed: true}}, {Driver: "fxp-v3", FXP: &spec.FXPLink{Routed: true}},
+		{Driver: "native", Limits: &spec.ServiceLimits{ProductRate: spec.ProductRate{RateMode: "shared"}}},
+		{Driver: "socat", Protocol: "both"}, {Driver: "nginx", TargetFamily: "ipv6"},
+	} {
+		n := Node{applied: spec.Assignment{Listeners: []spec.Listener{l}}}
+		for _, old := range []string{"", "v2.2.1", "v2.3.0"} {
+			if err := n.allowUpdate(old, spec.Reply{}); err == nil {
+				t.Fatal("allowed unsupported reader", l.Driver, old)
+			}
+		}
+		if err := n.allowUpdate("v2.4.0", spec.Reply{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := Node{}
+	reply := spec.Reply{AccountLimits: []spec.AccountLimit{{AccountThresholds: spec.AccountThresholds{Expires: 90}}}}
+	if n.allowUpdate("v2.3.0", reply) == nil {
+		t.Fatal("ignored incoming account expiration")
+	}
+	n.accountLimits = reply.AccountLimits
+	if n.allowUpdate("v2.3.0", spec.Reply{}) == nil {
+		t.Fatal("ignored local account expiration")
 	}
 }
 

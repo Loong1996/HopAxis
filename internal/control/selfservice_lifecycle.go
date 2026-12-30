@@ -53,6 +53,9 @@ func (s *Server) selfGrantWrite(r *http.Request, cmd selfCommand) (any, error) {
 				return problem(400, "缺少授权范围")
 			}
 			policy = *cmd.Grant
+			if policy.Limits != nil && policy.Limits.ProductRate != (spec.ProductRate{}) {
+				return problem(422, "商品动态策略须在套餐或按量资源中设置")
+			}
 			if e := policy.validate(cur.Catalog); e != nil {
 				return e
 			}

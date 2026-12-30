@@ -41,6 +41,7 @@ func legacyAccountFeedback(report *spec.AccountReport) *spec.AccountReport {
 	v.Pools = slices.Clone(report.Pools)
 	for i := range v.Pools {
 		p := &v.Pools[i]
+		p.AccountThresholds = spec.AccountThresholds{}
 		p.MaxIPs, p.MaxConnections, p.IPs, p.Connections, p.Confirmed = 0, 0, 0, 0, 0
 	}
 	return &v
@@ -83,7 +84,8 @@ func (n *Node) compatibleAdmission(next []spec.Listener) bool {
 	filtered := !n.negotiated(spec.FilterFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.NodeLimits.Filtering() })
 	targets := !n.negotiated(spec.SelfTargetFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.SelfTargets != nil })
 	access := len(n.applied.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature)
-	if !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
+	products := !n.negotiated(spec.AccountPolicyFeature) && (slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesProductRate) || slices.ContainsFunc(n.accountLimits, func(v spec.AccountLimit) bool { return v.AccountThresholds != (spec.AccountThresholds{}) }))
+	if !products && !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
 		return true
 	}
 	old := make(map[string]spec.Listener, len(n.applied.Listeners))
@@ -105,6 +107,13 @@ func (n *Node) compatibleLimits(raw *spec.LimitReport) *spec.LimitReport {
 		return nil
 	}
 	v := *raw
+	if !n.negotiated(spec.AccountPolicyFeature) && slices.ContainsFunc(v.Entries, func(l spec.LimitUsage) bool { return l.ProductLimited || l.ProductBPS != 0 }) {
+		v.Entries = slices.Clone(v.Entries)
+		for i := range v.Entries {
+			v.Entries[i].ProductLimited = false
+			v.Entries[i].ProductBPS = 0
+		}
+	}
 	if !n.negotiated(spec.FilterFeature) {
 		v.HTTPDenied, v.TLSDenied, v.SOCKSDenied, v.Unclassified = 0, 0, 0, 0
 	}

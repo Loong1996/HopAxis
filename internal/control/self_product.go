@@ -116,7 +116,7 @@ func selfProductBinding(c spec.Catalog, p commercePlan) (string, error) {
 		if t.Driver == "iptables" || t.Driver == "nftables" {
 			return "", problem(422, "此资源不支持节点本地到期，不能出售自助权益")
 		}
-		if p.Limits.QuotaBytes > 0 && !t.Meter {
+		if (p.Limits.QuotaBytes > 0 || p.Limits.TriggerMbps > 0) && !t.Meter {
 			return "", problem(422, "共享额度需要启用全部模板的入口计量")
 		}
 	}
@@ -209,6 +209,9 @@ func selfProductReserve(tx *sql.Tx, p commercePlan, o commerceOrder, _ int64) er
 	if err != nil {
 		return err
 	}
+	if e := checkSubscriptionAccess(tx, cur.Catalog, p, o); e != nil {
+		return e
+	}
 	hold, e := selfProductLease(cur, book, p, o)
 	if e != nil {
 		return e
@@ -223,6 +226,9 @@ func selfProductReserve(tx *sql.Tx, p commercePlan, o commerceOrder, _ int64) er
 		return e
 	}
 	if hold.Ports != nil {
+		if e = accountCatalogWithHolds(tx, o.Account, cur.Catalog, cur.Catalog, cur.Plan.SelfHolds, o.ID); e != nil {
+			return e
+		}
 		if _, e = planner.Build(cur.Catalog, cur.Plan); e != nil {
 			return problem(409, "连续端口无法预留，请核对入口、NAT 和其他产品库存")
 		}
@@ -314,6 +320,9 @@ func selfProductOrder(tx *sql.Tx, p commercePlan, o commerceOrder, q renewalQuot
 		return spec.Catalog{}, problem(422, "不是自助权益套餐")
 	}
 	if o.Kind != "stop" {
+		if e := checkSubscriptionAccess(tx, cur.Catalog, p, o); e != nil {
+			return spec.Catalog{}, e
+		}
 		if e := checkSelfNodes(tx, cur.Catalog, p.Self.Grant); e != nil {
 			return spec.Catalog{}, e
 		}
@@ -358,6 +367,9 @@ func selfProductPreflight(tx *sql.Tx, p commercePlan, o commerceOrder, cur snaps
 	}
 	actor := "selfservice:admin:" + o.Account
 	if e := authorizeRemoval(tx, actor, cur.Catalog, c); e != nil {
+		return bad(e)
+	}
+	if e := checkAccountCatalog(tx, o.Account, cur.Catalog, c); e != nil {
 		return bad(e)
 	}
 	plan, e := planner.Build(c, cur.Plan)
@@ -536,7 +548,9 @@ func selfRebind(tx *sql.Tx, c spec.Catalog, rec selfRecord, account string, src 
 // Integer Mbps ceilings round down. Never silently interpret a zero share
 // as unlimited. Every active entry of a paid grant shares the same budget.
 func selfSplitRate(c *spec.Catalog, account string, src selfSource) error {
-	if src.Kind != "subscription" && src.Kind != "metered" || src.Grant.Up == 0 && src.Grant.Down == 0 {
+	limits := src.Grant.Limits
+	dynamic := limits != nil && limits.TriggerMbps > 0
+	if src.Kind != "subscription" && src.Kind != "metered" || src.Grant.Up == 0 && src.Grant.Down == 0 && !dynamic {
 		return nil
 	}
 	total := 0
@@ -548,6 +562,9 @@ func selfSplitRate(c *spec.Catalog, account string, src selfSource) error {
 	if total == 0 {
 		return nil
 	}
+	if limits != nil && limits.RateMode == "entry" {
+		total = 1
+	}
 	if src.Grant.Up > 0 && src.Grant.Up < total || src.Grant.Down > 0 && src.Grant.Down < total {
 		return problem(409, "套餐总速率无法为全部启用入口分配至少 1 Mbit/s，请减少活动规则")
 	}
@@ -558,9 +575,30 @@ func selfSplitRate(c *spec.Catalog, account string, src selfSource) error {
 				up = selfMinLimit(up, m.Up)
 				down = selfMinLimit(down, m.Down)
 			}
+			if dynamic && v.Limits != nil {
+				value := *v.Limits
+				value.ProductRate = limits.ProductRate
+				if limits.RateMode != "entry" {
+					value.RateShares = total
+				}
+				c.Services[i].Limits = &value
+			}
 			c.Services[i].UpMbps = up
 			c.Services[i].DownMbps = down
 		}
 	}
 	return nil
+}
+
+func checkSubscriptionAccess(tx *sql.Tx, c spec.Catalog, p commercePlan, o commerceOrder) error {
+	g := p.Self.Grant
+	g.Limits = &p.Limits
+	if slices.Contains([]string{"bonus_expire", "stop"}, o.Kind) {
+		return nil
+	}
+	rec, e := selfLoad(tx, o.Account)
+	if e != nil {
+		return e
+	}
+	return checkAccountProduct(tx, o.Account, c, g, rec.Sources[o.Service].ID == "")
 }

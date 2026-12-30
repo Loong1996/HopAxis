@@ -52,10 +52,11 @@ type selfTargets struct {
 }
 
 type selfCommand struct {
-	Reset  *selfReset        `json:"reset,omitempty"`
-	Batch  *selfBatch        `json:"batch,omitempty"`
-	Group  *selfGroupCommand `json:"group,omitempty"`
-	Layout *selfLayout       `json:"layout,omitempty"`
+	DisplayDate string            `json:"display_date,omitempty"`
+	Reset       *selfReset        `json:"reset,omitempty"`
+	Batch       *selfBatch        `json:"batch,omitempty"`
+	Group       *selfGroupCommand `json:"group,omitempty"`
+	Layout      *selfLayout       `json:"layout,omitempty"`
 
 	Metered         *selfMeterRequest `json:"metered,omitempty"`
 	Managed         *selfManaged      `json:"managed,omitempty"`

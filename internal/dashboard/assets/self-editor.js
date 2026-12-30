@@ -6,6 +6,7 @@ import {modes, strategies, protocols,enumSelect} from './self-grant.js'
 
 import {familyFields,bindFamilies,familyDraft} from './self-family.js'
 import {matchSources,reviewRule} from './self-selection.js'
+import {productSummary} from './account-product.js'
 import {quotaDetails} from './self-usage.js'
 import {meterStatus} from './self-metered.js'
 const names = {manual:'手动授权', subscription:'订阅权益', metered:'按量资源'}
@@ -42,10 +43,10 @@ export function sourceCard(src,admin=false) {
        ${!!g.domains?.length&&html` · ${g.domains.join(', ')}`}</p>`}
      <small>${g.expires_at?stamp(g.expires_at):t('长期有效')} ·
        ${t('已用名额')} ${src.used}${g.limits?.quota_bytes?html` · ${t('共享额度（字节）')} ${g.limits.quota_bytes}`:''}</small>
-     ${!!(g.up||g.down)&&html`<small>${t(src.kind==='manual'?'每入口限速':'套餐总速率')} ↑ ${g.up||'∞'} ↓ ${g.down||'∞'} Mbit/s
-       ${src.kind!=='manual'&&html` · ${t('所有启用入口均分')}`}</small>`}
+     ${!!(g.up||g.down)&&html`<small>${t(src.kind==='manual'||g.limits?.rate_mode==='entry'?'每入口限速':'套餐总速率')} ↑ ${g.up||'∞'} ↓ ${g.down||'∞'} Mbit/s
+       ${src.kind!=='manual'&&g.limits?.rate_mode!=='entry'&&html` · ${t('所有启用入口均分')}`}</small>`}
     `}
-    ${quotaDetails(src.quota,src.raw_usage)}
+    ${productSummary(g.limits)}${quotaDetails(src.quota,src.raw_usage)}
     ${meterStatus(src,admin)}
   </section>`
 }

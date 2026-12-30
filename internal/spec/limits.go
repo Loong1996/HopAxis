@@ -56,6 +56,7 @@ var limitInterface = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$`)
 // ServiceLimits are evaluated separately at each client's entry Node.
 // The multiplier is in thousandths. Zero is the default (1:1).
 type ServiceLimits struct {
+	ProductRate
 	Bonus           *BonusPolicy `json:"bonus,omitempty"`
 	MaxIPs          int          `json:"max_ips,omitempty"`
 	MaxConnections  int          `json:"max_connections,omitempty"`
@@ -93,6 +94,9 @@ type NICLimitReport struct {
 }
 
 type LimitUsage struct {
+	ProductLimited bool   `json:"product_limited,omitempty"`
+	ProductBPS     uint64 `json:"product_bps,omitempty"`
+
 	Bonus       *BonusReport `json:"bonus,omitempty"`
 	ServiceID   string       `json:"service_id"`
 	Connections int          `json:"connections"`
@@ -147,6 +151,9 @@ func (n *NodeLimits) Validate() error {
 func (s *ServiceLimits) Validate() error {
 	if s == nil {
 		return nil
+	}
+	if err := s.ProductRate.Validate(); err != nil {
+		return err
 	}
 	if err := validateSessionCaps(s.MaxIPs, s.MaxConnections); err != nil {
 		return err

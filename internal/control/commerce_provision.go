@@ -121,6 +121,31 @@ func fixedSubscriptionPlan(tx *sql.Tx, cur snapshot, o commerceOrder, svc spec.S
 	if err = guardTargetPolicy(tx, cur.Catalog, next); err != nil {
 		return next, spec.Plan{}, nil, err
 	}
+	if o.Kind != "stop" && !svc.Disabled {
+		if e := accountCatalogWithHolds(tx, o.Account, cur.Catalog, next, nil, o.ID); e != nil {
+			return next, spec.Plan{}, nil, e
+		}
+		for i, v := range next.Services {
+			if v.ID != svc.ID || v.Limits == nil || v.Limits.RateMode != "shared" {
+				continue
+			}
+			n := max(1, len(selfTemplateByID(next, v.TemplateID).Paths))
+			if v.Limits.RateShares != 0 {
+				if v.Limits.RateShares != n {
+					return next, spec.Plan{}, nil, problem(409, "入口数改变，请重新核对共享带宽")
+				}
+				break
+			}
+			if v.UpMbps > 0 && v.UpMbps < n || v.DownMbps > 0 && v.DownMbps < n {
+				return next, spec.Plan{}, nil, problem(409, "共享带宽不足以为每个入口分配 1 Mbit/s")
+			}
+			limits := *v.Limits
+			limits.RateShares = n
+			next.Services[i].Limits = &limits
+			next.Services[i].UpMbps = v.UpMbps / n
+			next.Services[i].DownMbps = v.DownMbps / n
+		}
+	}
 	planned, err := planner.Build(next, cur.Plan)
 	if err != nil || len(next.Services) > spec.MaxServices {
 		return next, spec.Plan{}, nil, problem(409, "未能分配套餐线路，请联系管理员检查端口池")

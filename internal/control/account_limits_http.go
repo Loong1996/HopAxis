@@ -47,7 +47,7 @@ type accountLimitSummary struct {
 
 func (p *accountPool) summary(tx *sql.Tx, cache map[string]spec.NodeStatus, now time.Time, admin bool) (accountLimitSummary, error) {
 	row := accountLimitSummary{accountLimitRule: p.rule, Start: p.start, Reset: p.reset, RX: p.rx, TX: p.tx, Used: p.used(), Gap: p.gap,
-		Paused: p.state.PausedSince != "", Limited: p.state.Limited && p.state.PausedSince == "", WindowMbps: p.mbps, WindowAt: p.windowAt}
+		Paused: p.rule.expired(now) || p.state.PausedSince != "" && p.rule.OverMbps == 0, Limited: p.cap() > 0 && !p.rule.expired(now), WindowMbps: p.mbps, WindowAt: p.windowAt}
 	row.Remaining = p.rule.QuotaBytes - min(row.Used, p.rule.QuotaBytes)
 	if admin {
 		row.Unsupported = slices.Sorted(maps.Keys(p.unsupported))
@@ -134,7 +134,13 @@ func (s *Server) accountLimitView(r *http.Request, admin bool) (any, error) {
 		}
 		cache := map[string]spec.NodeStatus{}
 		if !admin {
-			result = accountLimitSummary{accountLimitRule: accountLimitRule{Account: account}}
+			rules, e := accountLimitRules(tx)
+			if e != nil {
+				return e
+			}
+			rule := rules[account]
+			rule.Account = account
+			result = accountLimitSummary{accountLimitRule: rule}
 			if p := a.pools[account]; p != nil {
 				result, err = p.summary(tx, cache, now, false)
 			}
@@ -211,6 +217,20 @@ func (s *Server) updateAccountLimit(r accountLimitRule) (accountLimitRule, error
 		if err != nil {
 			return err
 		}
+		if r.Enabled && r.restricted() {
+			cur, e := current(tx)
+			if e != nil {
+				return e
+			}
+			if e = checkAccountCatalog(tx, r.Account, cur.Catalog, cur.Catalog); e != nil {
+				return e
+			}
+			if d.Job.ID != "" {
+				if e = checkAccountCatalog(tx, r.Account, cur.Catalog, d.Next.Catalog); e != nil {
+					return e
+				}
+			}
+		}
 		now := time.Now().UTC()
 		a, err := s.accountRuntime(tx, now, d, nil, true)
 		if err != nil {
@@ -222,18 +242,20 @@ func (s *Server) updateAccountLimit(r accountLimitRule) (accountLimitRule, error
 			}
 		}
 		action := "account_limits_disable"
+		if r.Enabled {
+			action = "account_limits_update"
+		}
 		if p := a.pools[r.Account]; p != nil {
 			row, e := p.summary(tx, map[string]spec.NodeStatus{}, now, true)
 			if e != nil {
 				return e
 			}
 			if len(row.Unsupported) != 0 {
-				return problem(409, "节点 "+row.Unsupported[0]+" 无法执行账户策略，请开启入口计量、使用非 NAT 驱动并升级节点")
+				return problem(409, "节点 "+row.Unsupported[0]+" 无法执行账户策略，请开启入口计量、使用受管驱动并升级节点")
 			}
 			for node := range p.nodes {
 				persist.Notify(tx, "task", node)
 			}
-			action = "account_limits_update"
 		}
 		return audit(tx, "admin", action, r.Account)
 	})
@@ -246,6 +268,7 @@ func (s *Server) updateAccountLimit(r accountLimitRule) (accountLimitRule, error
 func init() { register(module{App: "commerce", Routes: (*Server).accountLimitRoutes}) }
 
 func (s *Server) accountLimitRoutes(mux *http.ServeMux) {
+	s.accountDisplayRoutes(mux)
 	s.adminRoute(mux, "GET /account-limits", func(r *http.Request) (any, error) {
 		return s.accountLimitView(r, true)
 	})

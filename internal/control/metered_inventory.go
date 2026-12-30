@@ -14,9 +14,11 @@ import (
 const meteredStockKey = "metered-stock/v1"
 
 type meteredPolicy struct {
-	Stock     int    `json:"stock"`
-	RuleLimit int    `json:"rule_limit"`
-	Version   string `json:"stock_version"`
+	Product   *spec.ProductRate `json:"product_rate,omitempty"`
+	Double    bool              `json:"double_total,omitempty"`
+	Stock     int               `json:"stock"`
+	RuleLimit int               `json:"rule_limit"`
+	Version   string            `json:"stock_version"`
 }
 
 type meteredResource struct {
@@ -146,6 +148,23 @@ func changeMeteredInventory(tx *sql.Tx, cmd meteredCommand, grants []*meteredGra
 	} else {
 		if cmd.Stock == nil || cmd.RuleLimit == nil || cmd.Amount != 0 || min(*cmd.Stock, *cmd.RuleLimit) < 0 || max(*cmd.Stock, *cmd.RuleLimit) > spec.MaxServices {
 			return "", problem(422, "请填写 0–12000 的库存和单用户规则上限")
+		}
+		if cmd.Product != nil {
+			v := *cmd.Product
+			if v.Validate() != nil || v.RateShares != 0 || v.TriggerMbps == 0 && v.RateMode != "" {
+				return "", problem(422, "请核对按量动态限速、分配方式与观察窗口")
+			}
+			p.Product = nil
+			if v.TriggerMbps > 0 {
+				t := selfTemplateByID(cur.Catalog, cmd.Template)
+				if t.Driver == "nftables" || t.Driver == "iptables" {
+					return "", problem(422, "请使用受管计量驱动")
+				}
+				p.Product = &v
+			}
+		}
+		if cmd.Double != nil {
+			p.Double = *cmd.Double
 		}
 		p.Stock, p.RuleLimit = *cmd.Stock, *cmd.RuleLimit
 		if p.Stock > 0 && p.Stock < len(r.byAccount) {

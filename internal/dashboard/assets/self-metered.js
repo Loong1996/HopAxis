@@ -1,3 +1,4 @@
+import {productFields,readProduct,productSummary} from './account-product.js'
 import {html, $, $$, button, input, check, details, notice, makeID, size, stamp} from './ui.js'
 import {open} from './sheet.js'
 import {t} from './i18n.js'
@@ -5,7 +6,7 @@ import {descriptionFields,bindDescription,readDescription,descriptionTree} from 
 import {tariff,carryText,rateFields,readRate,productCover,bindCover} from './metered-rate.js'
 import {grantFields,bindGrant,readGrant,enumSelect} from './self-grant.js'
 
-const directions=[['total','双向合计'],['upload','上传'],['download','下载'],['max','较大方向']]
+const directions=[['total','双向合计'],['total2','双向合计 ×2（另乘扣量倍率）'],['upload','上传'],['download','下载'],['max','较大方向']]
 const states={reserved:'等待首条规则',active:'正在计费',paused:'计费暂停',wait_stop:'等待停服回执',
   wait_start:'等待恢复回执',settling:'等待结清',closed:'已结清并回收'}
 const direction=value=>t(directions.find(([key])=>key===value)?.[1]||'双向合计')
@@ -23,7 +24,7 @@ export function offers(data,admin=false) {
     ${rows.map(({product:p,used,held,available,valid,claimed,description})=>{
       const g=p.grant
       return html`<div class="self-offer">
-        <div>${productCover(p.cover)}<div><b data-i18n-skip>${p.name}</b> · ${price(p)}</div>
+        <div>${productCover(p.cover)}<div><b data-i18n-skip>${p.name}</b> · ${price(p)}${productSummary(g.limits)}</div>
           ${descriptionTree(description)}
           <p>${t('入口端口')} ${g.first}–${g.last} · ${t('规则名额')} ${g.limit} ·
             ${t('目标端口')} ${g.target_ports||t('固定落地')} · ${t('剩余库存')} ${p.stock?available:t('不限')}</p>
@@ -66,7 +67,8 @@ export function offerEditor(data,catalog,id,save) {
           <input name="unit_account" type="checkbox" value="${a.id}" ${(product.accounts||[data.account]).includes(a.id)?'checked':''}>
           <span data-i18n-skip>${a.email}</span></label>`)}
       </details>
-      ${notice(t('请选择已开启入口计量的模板。此处的上下行限速按该账户全部启用入口均分。'))}
+      ${notice(t('请选择已开启入口计量的模板。默认上下行限速按本份授权的启用入口均分。'))}
+      ${productFields(product.grant?.limits)}
       ${grantFields(product.grant,catalog,'pay_')}
     `,confirm:async d=>{
       const next={id:product.id,version:product.version,name:d.get('product_name').trim(),
@@ -74,6 +76,8 @@ export function offerEditor(data,catalog,id,save) {
         stock:+d.get('unit_stock'),reserve:+d.get('unit_reserve'),direction:d.get('unit_direction'),
         rate:readRate(d,+d.get('unit_scale'),'unit_price'),stock_mode:d.get('unit_policy'),
         description:readDescription(d),cover:await cover(),grant:readGrant(d,'pay_')}
+      const limits={...next.grant.limits,...readProduct(d)}
+      if(Object.keys(limits).length)next.grant.limits=limits
       return save(data,{action:'meter_offer',key,metered:{product:next}})
     }})
   bindGrant($('#sheet .self-grant'))
@@ -97,7 +101,7 @@ export function submitOffer(data,id,save) {
   const g=product.grant,key=makeID('meter')
   open({title:'申请按量自助授权',apply:'确认费率并开通',body:html`
     <h3 data-i18n-skip>${product.name}</h3>
-    ${productCover(product.cover)}${descriptionTree(data.metered.find(row=>row.product.id===id).description)}
+    ${productSummary(g.limits)}${productCover(product.cover)}${descriptionTree(data.metered.find(row=>row.product.id===id).description)}
     ${details([['费率',price(product)],['规则名额',g.limit],['连续保留端口数',product.reserve||0],
       ['线路模板',g.templates.map(x=>x.label).join(' · ')],['目标端口',g.target_ports||t('固定落地')],
       ['允许的目标地址',g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')||t('固定落地')]])}

@@ -5,7 +5,18 @@ const AccountLimitFeature = "account-limits-v1"
 
 // Each reply replaces this Node's entire set, including on an empty reply.
 // Pool is an opaque key. Neither personal details nor billing data are sent.
+type AccountThresholds struct {
+	Expires       int64  `json:"expires,omitempty"`
+	ActiveSeconds int    `json:"active_seconds,omitempty"`
+	ActiveBytes   uint64 `json:"active_bytes,omitempty"`
+}
+
+func (t AccountThresholds) Valid(ips int) bool {
+	return t.Expires >= 0 && t.Expires <= 253402300799 && t.ActiveSeconds >= 0 && t.ActiveSeconds <= 86400 && t.ActiveBytes <= 1<<40 && (ips > 0 || t.ActiveSeconds == 0 && t.ActiveBytes == 0)
+}
+
 type AccountLimit struct {
+	AccountThresholds
 	MaxIPs         int      `json:"max_ips,omitempty"`
 	MaxConnections int      `json:"max_connections,omitempty"`
 	Pool           string   `json:"pool"`
@@ -22,6 +33,7 @@ type AccountReport struct {
 }
 
 type AccountSample struct {
+	AccountThresholds
 	MaxIPs         int    `json:"max_ips,omitempty"`
 	MaxConnections int    `json:"max_connections,omitempty"`
 	IPs            int    `json:"ips,omitempty"`

@@ -140,6 +140,9 @@ func (g *meteredGrant) deploy(tx *sql.Tx, cur snapshot, svc spec.Service, openin
 		return err
 	}
 	if !svc.Disabled {
+		if e := checkAccountCatalog(tx, g.Account, cur.Catalog, next, "metered-"+g.ID); e != nil {
+			return &meteredUnavailable{e}
+		}
 		if e := checkAccountEntries(tx, g.Account, svc.ID, plan); e != nil {
 			return &meteredUnavailable{e}
 		}
@@ -199,24 +202,29 @@ func (g *meteredGrant) deploy(tx *sql.Tx, cur snapshot, svc spec.Service, openin
 }
 
 type meteredCommand struct {
-	Action       string      `json:"action"`
-	ID           string      `json:"id"`
-	Account      string      `json:"account"`
-	Key          string      `json:"key"`
-	Revision     int64       `json:"revision"`
-	Service      string      `json:"service"`
-	Rate         meteredRate `json:"rate"`
-	Template     string      `json:"template,omitempty"`
-	StockVersion string      `json:"stock_version,omitempty"`
-	Stock        *int        `json:"stock,omitempty"`
-	RuleLimit    *int        `json:"rule_limit,omitempty"`
-	Amount       int         `json:"amount,omitempty"`
+	Action       string            `json:"action"`
+	ID           string            `json:"id"`
+	Account      string            `json:"account"`
+	Key          string            `json:"key"`
+	Revision     int64             `json:"revision"`
+	Service      string            `json:"service"`
+	Rate         meteredRate       `json:"rate"`
+	Template     string            `json:"template,omitempty"`
+	StockVersion string            `json:"stock_version,omitempty"`
+	Stock        *int              `json:"stock,omitempty"`
+	RuleLimit    *int              `json:"rule_limit,omitempty"`
+	Amount       int               `json:"amount,omitempty"`
+	Product      *spec.ProductRate `json:"product_rate,omitempty"`
+	Double       *bool             `json:"double_total,omitempty"`
 }
 
 func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	grants, err := meteredLoad(tx)
 	if err != nil {
 		return "", err
+	}
+	if cmd.Action != "inventory" && (cmd.Product != nil || cmd.Double != nil) {
+		return "", problem(422, "计量和限速策略只能在资源设置中修改")
 	}
 	if cmd.Action == "inventory" || cmd.Action == "restock" {
 		return changeMeteredInventory(tx, cmd, grants)
@@ -289,6 +297,22 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	}
 	g := &meteredGrant{ID: identity.Random(), Account: cmd.Account, Name: svc.Name, Service: svc.ID, Rate: cmd.Rate, Start: time.Now().UTC().Format(time.DateOnly), Request: cmd.Key}
 	g.Template, g.StockVersion = svc.TemplateID, cmd.StockVersion
+	resource := stock.resources[svc.TemplateID]
+	g.Product, g.Double = resource.Product, resource.Double
+	if resource.Product != nil {
+		var limits spec.ServiceLimits
+		if svc.Limits != nil {
+			limits = *svc.Limits
+			if limits.ProductRate != (spec.ProductRate{}) {
+				return "", problem(409, "线路已有独立动态策略，请先核对")
+			}
+		}
+		limits.ProductRate = *resource.Product
+		if limits.RateMode == "shared" {
+			limits.RateShares = max(1, len(selfTemplateByID(cur.Catalog, svc.TemplateID).Paths))
+		}
+		svc.Limits = &limits
+	}
 	// A fresh owner creates fresh entry identities, even on the same UTC day.
 	svc.Owner = "metered-" + g.ID
 	svc.Disabled = false

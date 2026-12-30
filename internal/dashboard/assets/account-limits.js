@@ -1,7 +1,7 @@
 import {html,$,input,select,check,notice,title,button,empty,size} from './ui.js'
 import {request} from './state.js'
 import {open,close,ask,notify} from './sheet.js'
-import {accountStatus,accountSummary,directions,cycles,label} from './account-limits-portal.js'
+import {usageDetails,accountStatus,accountSummary,directions,cycles,label} from './account-limits-portal.js'
 
 const resource='/account-limits'
 const GiB=2**30
@@ -17,7 +17,8 @@ function record(row){
   return html`<article class="record">
     <div class="between">
       <div class="inline"><strong translate="no">${row.email}</strong>${accountStatus(row)}</div>
-      ${button('account-limit-edit','配置策略','settings','small',row.account)}
+      <div class="actions">${button('account-usage','分栏用量','gauge','small',row.account)}
+      ${button('account-limit-edit','配置策略','settings','small',row.account)}</div>
     </div>
     ${row.enabled&&html`${accountSummary(row)}
       <small>${label('节点确认')} ${row.confirmed||0} / ${row.nodes||0}
@@ -64,6 +65,18 @@ async function mount(){
   render()
 }
 
+async function usage(id){
+ const data=await request(resource+'/usage?account='+encodeURIComponent(id))
+ if(data.account!==id)throw new Error('账户已变更')
+ open({title:'账户用量 · '+id,apply:'重置两栏展示',body:html`${usageDetails(data)}
+    ${notice('只重置这两栏展示，不返还额度、撤销扣款或改写历史账单。同日延迟上报会计入新展示值。')}`,
+    confirm:()=>ask('重置两栏展示',html`<p>${id}</p>${usageDetails(data)}`,'确认重置',async()=>{
+      await request(resource+'/usage',{account:id,version:data.version})
+      await usage(id)
+    })})
+}
+const drivers=['native','gost','realm','nginx','socat','fxp-v1','fxp-v2udp','fxp-v3','nftables-managed','iptables-managed','external','nftables','iptables']
+const tunnels={direct:'直连',relay:'中继及正向隧道',reverse:'反向隧道',wireguard:'WireGuard',external:'外部传输'}
 async function edit(id){
   const row=(await request(resource)).find(r=>r.account===id)
   if(!row)throw new Error('账户已变更，请刷新。')
@@ -71,9 +84,25 @@ async function edit(id){
   open({title:html`${label('共享额度')} · <span translate="no">${row.email}</span>`,apply:'核对策略',body:html`
     ${check('启用账户策略','enabled',row.enabled,'关闭后，各节点将在下次成功同步时解除此策略。')}
     <div class="fields">
+      ${input('整户截止时间（含时区）','expires',row.expires?new Date(row.expires*1000).toISOString():'',html`placeholder="2028-01-01T00:00:00+08:00"`,'留空长期有效，截止时节点本地停服。')}
+      ${input('总规则数','max_rules',row.max_rules||0,html`type="number" min="0" max="12000" required`,'停用的自助规则仍占名额，0 不限。')}
+      ${input('总入口端口数','max_ports',row.max_ports||0,rate,'每条规则每入口占 1 个，TCP + UDP 同端口计一次，含预留段和待付款预占。')}
+      ${select('套餐展示统计定时重置','display_cycle',[['','不自动重置'],...Object.entries(cycles)],row.display_cycle||'')}
+    </div>
+    ${check('停止新增规则','no_create',row.no_create)}
+    ${check('允许用户重置本人无独立额度的自助规则展示值','allow_reset',row.allow_reset)}
+    <details class="fold"><summary>允许的驱动与隧道类别</summary>
+     <p>每组留空表示不限，仍须符合原有授权。反向 WireGuard 线路要求两类同时获准。</p>
+     <div class="fields">${drivers.map(v=>html`<label class="check"><input type="checkbox" name="drivers" value="${v}" ${row.drivers?.includes(v)?'checked':''}><span>${v}</span></label>`)}</div>
+     <div class="fields">${Object.entries(tunnels).map(([v,name])=>html`<label class="check"><input type="checkbox" name="tunnels" value="${v}" ${row.tunnels?.includes(v)?'checked':''}><span>${name}</span></label>`)}</div>
+    </details>
+    <div class="fields">
       ${input('共享额度（GiB）','quota',row.quota_bytes/GiB,html`type="number" min="0" step="any" required`,'填 0 不设流量上限。')}
       ${input('每台入口共享来源 IP 数','max_ips',row.max_ips||0,html`type="number" min="0" max="36864" step="1" required`,'0 不限制，同机同来源跨规则只占一个 IP。')}
       ${input('每台入口共享会话数','max_connections',row.max_connections||0,html`type="number" min="0" max="36864" step="1" required`,'TCP 和 UDP 分别计会话。握手期间也会预占名额。')}
+      ${input('活跃 IP 时长（秒）','active_seconds',row.active_seconds||0,html`type="number" min="0" max="86400" required`,'时长或字节任一达标就计入，两个都为 0 则立即计入。')}
+      ${input('活跃 IP 流量（字节）','active_bytes',row.active_bytes||0,html`type="number" min="0" max="1099511627776" required`,'观察期间占会话数，建议同时设置会话上限。')}
+      ${input('超额后共享限速（Mbit/s）','over_mbps',row.over_mbps||0,rate,'0 表示达到共享额度就停服。')}
       ${input('计量倍率','multiplier',row.multiplier_milli/1000,html`type="number" min="0.001" max="1000" step="0.001" required`)}
       ${select('计量方向','direction',Object.entries(directions),row.direction)}
       ${select('重置周期（UTC）','cycle',Object.entries(cycles),row.cycle)}
@@ -86,8 +115,9 @@ async function edit(id){
       ${input('临时上限（Mbit/s）','limit_mbps',d.limit_mbps??50,rate)}
       ${input('解除值（Mbit/s）','release_mbps',d.release_mbps??25,rate)}
       ${input('解除窗口（秒）','release_seconds',d.release_seconds??120,seconds)}
+      ${input('最短限速时间（秒）','cooldown',row.cooldown||0,html`type="number" min="0" max="86400" required`)}
     </div>
-    ${notice('所有用户入口需开启计量并使用支持账户策略的节点和非 NAT 驱动。额度按整个当前周期重算，独立于套餐和按量账单。')}
+    ${notice('共享计量、会话门槛及动态限速需开启入口计量，支持受管 Netfilter。额度按整个当前周期重算，独立于套餐和按量账单。')}
     `,confirm:data=>{
       const quota=Math.round(Number(data.get('quota'))*GiB)
       if(!Number.isSafeInteger(quota)||quota<0)throw new Error('额度须小于 8 PiB。')
@@ -95,13 +125,17 @@ async function edit(id){
         max_ips:Number(data.get('max_ips')),max_connections:Number(data.get('max_connections')),
         multiplier_milli:Math.round(Number(data.get('multiplier'))*1000),direction:data.get('direction'),
         cycle:data.get('cycle'),reset_day:Number(data.get('reset_day')||1)}
+      const date=data.get('expires').trim()
+      if(date&&(!/(Z|[+-]\d\d:\d\d)$/.test(date)||!Number.isFinite(Date.parse(date))))throw new Error('请填写带时区的截止时间。')
+      Object.assign(payload,{expires:date?Math.floor(Date.parse(date)/1000):0,no_create:data.has('no_create'),allow_reset:data.has('allow_reset'),
+       drivers:data.getAll('drivers'),tunnels:data.getAll('tunnels'),display_cycle:data.get('display_cycle')})
+      for(const name of ['max_rules','max_ports','active_seconds','active_bytes','over_mbps','cooldown'])payload[name]=Number(data.get(name))
       if(data.has('dynamic')){
         const dynamic={}
         for(const k of ['trigger_mbps','trigger_seconds','limit_mbps','release_mbps','release_seconds'])dynamic[k]=Number(data.get(k))
         if(!(dynamic.trigger_mbps>dynamic.limit_mbps&&dynamic.limit_mbps>dynamic.release_mbps))throw new Error('触发值须高于临时上限，临时上限须高于解除值。')
         payload.dynamic=dynamic
       }
-      if(payload.enabled&&!quota&&!payload.dynamic&&!payload.max_ips&&!payload.max_connections)throw new Error('请设置共享额度、入口连接限制或动态限速。')
       ask('确认账户策略',html`<strong translate="no">${row.email}</strong>
         ${payload.enabled?html`
           ${(payload.max_ips>0||payload.max_connections>0)&&html`<p>${label('每台入口')} · IP ${payload.max_ips||'∞'} · ${label('会话')} ${payload.max_connections||'∞'}</p>`}
@@ -109,7 +143,9 @@ async function edit(id){
             ${payload.cycle==='monthly'&&html` · ${label('每月重置日')} ${payload.reset_day}`}</p>`}
           ${payload.dynamic&&html`<p>${label('双向平均速率')} · ${payload.dynamic.trigger_seconds} s ≥ ${payload.dynamic.trigger_mbps} Mbit/s → ${label('限至')} ${payload.dynamic.limit_mbps} Mbit/s
             · ${payload.dynamic.release_seconds} s ≤ ${payload.dynamic.release_mbps} Mbit/s → ${label('解除限速')}</p>`}
-          ${notice('额度按本期已上报的用量计算。达到额度时将暂停当前账户的全部受管入口。','warn')}`
+          <p>总规则 ${payload.max_rules||'∞'} · 总入口端口 ${payload.max_ports||'∞'} · ${payload.no_create?'停止新增':'允许按授权新增'} · ${date||'未设截止日'}</p>
+          <p>驱动 ${payload.drivers.join(' / ')||'不限'} · 隧道 ${payload.tunnels.join(' / ')||'不限'}</p>
+          ${!!quota&&notice(payload.over_mbps?'超额后共享限速 '+payload.over_mbps+' Mbit/s':'达到额度时暂停全部受管入口。','warn')}`
         :notice('关闭账户策略后，原有套餐、线路和按量计费规则继续生效。')}`,'确认保存',async()=>{
           await request(resource,payload)
           close()
@@ -117,9 +153,9 @@ async function edit(id){
           await mount()
         },false)
     }})
-  const cycle=$('#sheet [name=cycle]'),day=$('#sheet [name=reset_day]')
+  const display=$('#sheet [name=display_cycle]'),cycle=$('#sheet [name=cycle]'),day=$('#sheet [name=reset_day]')
   const dynamic=$('#sheet [name=dynamic]'),fields=$('#account-rate')
-  cycle.onchange=()=>{day.closest('label').hidden=day.disabled=cycle.value!=='monthly'}
+  display.onchange=cycle.onchange=()=>{day.closest('label').hidden=day.disabled=cycle.value!=='monthly'&&display.value!=='monthly'}
   dynamic.onchange=()=>{
     fields.hidden=!dynamic.checked
     for(const field of fields.querySelectorAll('input'))field.disabled=fields.hidden
@@ -128,4 +164,4 @@ async function edit(id){
   dynamic.onchange()
 }
 export default {id:'account-limits',label:'账户共享额度',group:'账户与计费',icon:'gauge',view,mount,
-  actions:{'account-limit-refresh':mount,'account-limit-edit':edit}}
+  actions:{'account-usage':usage,'account-limit-refresh':mount,'account-limit-edit':edit}}

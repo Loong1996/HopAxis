@@ -116,8 +116,16 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		return nil, err
 	}
 	online := map[string]bool{}
+	throttled := map[string]int{}
 	for _, n := range nodes {
 		online[n.ID] = n.Online && !n.Diverged
+		if online[n.ID] && n.Limits != nil {
+			for _, sample := range n.Limits.Entries {
+				if sample.ProductLimited {
+					throttled[sample.ServiceID]++
+				}
+			}
+		}
 	}
 	byService := map[string][]string{}
 	offline := map[string]bool{}
@@ -186,6 +194,11 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		}
 		sources = append(sources, view)
 	}
+	policies, e := accountLimitRules(db)
+	if e != nil {
+		return nil, e
+	}
+	policy := policies[account]
 	rules := []map[string]any{}
 	for _, v := range cur.Catalog.Services {
 		if !rec.owns(account, v) {
@@ -279,6 +292,14 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 				}
 			}
 		}
+		if v.Limits != nil && v.Limits.TriggerMbps > 0 {
+			row["limited_entries"] = throttled[v.ID]
+		}
+		row["can_reset"] = policy.Enabled && policy.AllowReset && !policy.expired(time.Now()) && !readOnly && v.SharedQuota == nil && (v.Limits == nil || v.Limits.QuotaBytes == 0)
+		if at, ok := rec.DisplayDates[v.ID]; ok {
+			row["created"] = at
+			row["date_adjusted"] = true
+		}
 		row["protocol"] = proto
 		row["raw_usage"] = meters.Raw[v.ID]
 		if b, ok := rec.Baselines[v.ID]; ok {
@@ -307,7 +328,7 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		row["groups"] = selfGroupNames(rec.Groups, v.ID)
 		rules = append(rules, row)
 	}
-	return map[string]any{"account": account, "version": rec.Version, "revision": cur.Revision, "grant": selfGrantView(account, g, admin),
+	return map[string]any{"no_create": policy.Enabled && (policy.NoCreate || policy.expired(time.Now())), "account": account, "version": rec.Version, "revision": cur.Revision, "grant": selfGrantView(account, g, admin),
 		"valid": valid, "sources": sources, "metered": offers, "groups": rec.Groups, "layout": rec.Layout, "batch": latest, "rules": rules, "status": status}, nil
 }
 

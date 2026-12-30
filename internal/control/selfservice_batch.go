@@ -200,6 +200,10 @@ func (s *Server) selfBatchAction(tx *sql.Tx, r *http.Request, cmd selfCommand, c
 			result[i].Message = "模板或落地已变更"
 			continue
 		}
+		if e = checkAccountCatalog(tx, cmd.Account, work.Catalog, next); e != nil {
+			result[i].Message = e.Error()
+			continue
+		}
 		plan, e := planner.Build(next, work.Plan)
 		if e != nil {
 			result[i].Message = "端口占用、入口映射冲突或模板不支持"

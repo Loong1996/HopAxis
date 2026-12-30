@@ -20,8 +20,8 @@ function render(data) {
     <h3 data-i18n>我的转发规则</h3>
     <div class="actions">${!!$('#portal-nav [data-id=account-limits]')&&button('tab','账户共享额度','gauge','small plain','account-limits')}
     ${button('self-refresh','刷新','refresh','small')}
-    ${!waiting(data)&&available.some(s=>s.valid&&s.remaining>0)&&button('self-create','新建规则','add','small primary')}</div></div>
-    ${feedback(data)}
+    ${!waiting(data)&&!data.no_create&&available.some(s=>s.valid&&s.remaining>0)&&button('self-create','新建规则','add','small primary')}</div></div>
+    ${feedback(data)}${data.no_create&&notice('账户已停止新增规则或已到期。','warn')}
     ${available.filter(s=>s.valid).length>1&&notice(t('多份授权可按模板、协议和端口匹配。每条规则只使用一份授权，迁移前请核对新来源。'))}
     ${!enabled&&notice(t('自助授权未开通或已失效。仍可停用或删除本人可管理的规则。'))}
     <div class="self-sources">${available.map(src=>sourceCard(src))}</div>
@@ -60,6 +60,15 @@ async function save(snapshot,payload) {
 }
 const actions = {
   ...workspaceActions(()=>current,save,mount),
+  'self-reset-display':async id=>{
+    const snapshot=current,key=makeID('reset'),reset={scope:'display',rule:id,reason:'本人重置展示'}
+    const {account,revision,version}=snapshot
+    const preview=await request(path,{account,revision,version,action:'reset',key,reset,preview:true})
+    if(current!==snapshot||$('#selfservice-portal')?.dataset.account!==account)throw new Error(t('登录状态已变更'))
+    ask('重置展示统计',html`<strong>${snapshot.rules.find(v=>v.id===id).name}</strong>
+      ${notice('仅将本条规则的展示用量归零。共享额度、按量费用和历史记录不变。')}`,
+      '确认重置',()=>save(snapshot,{action:'reset',key,reset:{...reset,ticket:preview.ticket}}))
+  },
   'self-claim':id=>submitOffer(current,id,save),
   'self-release-seat':id=>{
     const snapshot=current, key=makeID('meter')

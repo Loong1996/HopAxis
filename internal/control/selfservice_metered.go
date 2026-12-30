@@ -197,7 +197,7 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 func validateSelfOffer(tx *sql.Tx, cur snapshot, p selfMeterProduct) error {
 	if !selfName(p.Name) || p.Stock < 0 || p.Stock > 5000 || p.Reserve < 0 || p.Reserve > min(4096, p.Grant.Last-p.Grant.First+1) ||
 		!p.Rate.valid() ||
-		!slices.Contains([]string{"upload", "download", "total", "max"}, p.Direction) {
+		!slices.Contains([]string{"upload", "download", "total", "max", "total2"}, p.Direction) {
 		return problem(422, "请核对按量产品名称、库存、保留端口、计量方向、单价和倍率")
 	}
 	if e := p.Grant.validate(cur.Catalog); e != nil {
@@ -279,6 +279,9 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 		if !ok || !p.eligible(cmd.Account) {
 			return nil, problem(403, "当前账户不能申请此按量资源")
 		}
+		if e := checkAccountProduct(tx, cmd.Account, cur.Catalog, p.Grant, true); e != nil {
+			return nil, e
+		}
 		if e := guardSaleMethods(tx, cur.Catalog, "", &p.Grant); e != nil {
 			return nil, e
 		}
@@ -331,6 +334,9 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 			}
 			inventory.Active[sid] = selfLease{Account: cmd.Account, Service: sid, Plan: m.ID, Ports: &hold}
 			if e = inventory.apply(&cur); e != nil {
+				return nil, e
+			}
+			if e = accountCatalogWithHolds(tx, cmd.Account, cur.Catalog, cur.Catalog, cur.Plan.SelfHolds, ""); e != nil {
 				return nil, e
 			}
 			if _, e = planner.Build(cur.Catalog, cur.Plan); e != nil {

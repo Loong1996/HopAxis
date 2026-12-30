@@ -17,6 +17,7 @@ import (
 const accountLimitKey = "account-limits/v1"
 
 type accountLimitRule struct {
+	accountAccess
 	MaxIPs          int                `json:"max_ips,omitempty"`
 	MaxConnections  int                `json:"max_connections,omitempty"`
 	Account         string             `json:"account"`
@@ -32,11 +33,14 @@ type accountLimitRule struct {
 
 func (r accountLimitRule) admission() bool { return r.MaxIPs != 0 || r.MaxConnections != 0 }
 func (r accountLimitRule) supported(st spec.NodeStatus) bool {
-	return slices.Contains(st.Drivers, spec.AccountLimitFeature) && (!r.admission() || slices.Contains(st.Drivers, spec.AccountSessionFeature))
+	return (r.AccountThresholds == (spec.AccountThresholds{}) || slices.Contains(st.Drivers, spec.AccountPolicyFeature)) && slices.Contains(st.Drivers, spec.AccountLimitFeature) && (!r.admission() || slices.Contains(st.Drivers, spec.AccountSessionFeature))
 }
 func (r accountLimitRule) validate() error {
-	if r.Account == "" || r.Enabled && r.QuotaBytes == 0 && r.Dynamic == nil && !r.admission() {
-		return errors.New("请选择账户并设置共享额度、入口连接限制或动态限速")
+	if e := r.checkAccess(); e != nil {
+		return e
+	}
+	if r.Account == "" || r.Enabled && !r.onNode() && !r.restricted() && !r.AllowReset && r.DisplayCycle == "" {
+		return errors.New("请至少设置一项账户权限、计量或速率限制")
 	}
 	if r.Cycle != "daily" && r.Cycle != "weekly" && r.Cycle != "monthly" || r.ResetDay < 1 || r.ResetDay > 31 {
 		return errors.New("周期须为每天、每周或每月，重置日为 1–31 日")
@@ -81,26 +85,38 @@ func accountLimitRules(db persist.DB) (map[string]accountLimitRule, error) {
 // Never disclose a private Node ID to the customer in a preflight error.
 func checkAccountEntries(tx *sql.Tx, account, service string, plan spec.Plan) error {
 	rules, err := accountLimitRules(tx)
-	if err != nil || !rules[account].Enabled {
+	if err != nil {
 		return err
+	}
+	rule := rules[account]
+	if rule.expired(time.Now()) {
+		return problem(403, "账户已到期，无法启用线路")
 	}
 	for _, l := range plan.Listeners {
 		if l.ServiceID != service || l.Role != "entry" {
+			continue
+		}
+		dynamic := l.UsesProductRate()
+		if !dynamic && !rule.onNode() {
 			continue
 		}
 		st, e := status(tx, l.NodeID)
 		if e != nil {
 			return e
 		}
-		if !canEnforceAccount(l) || !rules[account].supported(st) {
+		if rule.onNode() && !rule.canEnforce(l) || dynamic && l.Limits.TriggerMbps > 0 && !l.Meter || rule.onNode() && !rule.supported(st) || dynamic && !slices.Contains(st.Drivers, spec.AccountPolicyFeature) {
 			return problem(409, "该线路无法执行账户额度，请联系管理员核对入口计量、驱动和节点版本")
 		}
 	}
 	return nil
 }
 
-func canEnforceAccount(l spec.Listener) bool {
-	return l.Meter && l.Driver != "nftables" && l.Driver != "iptables"
+func (r accountLimitRule) needsMeter() bool {
+	return r.QuotaBytes > 0 || r.Dynamic != nil || r.admission()
+}
+func (r accountLimitRule) canEnforce(l spec.Listener) bool {
+	controlled := strings.HasPrefix(l.ServiceID, "ss-") || strings.HasPrefix(l.ServiceID, "cs-")
+	return (l.Meter || controlled && !r.needsMeter()) && l.Driver != "nftables" && l.Driver != "iptables"
 }
 
 // The projected owner is immutable for a given entry ID. Preserve retired
@@ -111,10 +127,11 @@ type accountEntry struct {
 }
 
 type accountPoolState struct {
-	Version     uint64
-	Limited     bool
-	PausedSince string
-	Entries     map[string]accountEntry
+	Version      uint64
+	Limited      bool
+	RecoverAfter int64
+	PausedSince  string
+	Entries      map[string]accountEntry
 }
 
 type accountPool struct {
@@ -281,9 +298,12 @@ func (a *accountLimitRuntime) bind(tx *sql.Tx, snapshots ...snapshot) error {
 			if g := paid[l.ServiceID]; g != nil && g.Entries[l.NodeID] != l.ID {
 				continue
 			}
-			if !canEnforceAccount(l) {
+			if !p.rule.canEnforce(l) {
 				p.unsupported[l.NodeID] = true
 				continue
+			}
+			if !l.Meter {
+				p.reported[l.ID] = true
 			}
 			active[l.ID] = true
 			entry := accountEntry{Node: l.NodeID, Service: l.ServiceID}
@@ -402,7 +422,7 @@ func (s *Server) accountRuntime(tx *sql.Tx, now time.Time, d deployment, batch *
 	}
 	a := &accountLimitRuntime{day: day, pending: pending, pools: map[string]*accountPool{}, byEntry: map[string]*accountPool{}, byNode: map[string][]*accountPool{}}
 	for id, r := range rules {
-		if !r.Enabled {
+		if !r.onNode() {
 			continue
 		}
 		p := &accountPool{rule: r, key: identity.Hash(accountLimitKey + "/" + id), nodes: map[string]*accountFeedback{}, unsupported: map[string]bool{}, reported: map[string]bool{}}

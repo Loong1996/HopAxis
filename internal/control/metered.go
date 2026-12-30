@@ -26,6 +26,8 @@ type meteredRate struct {
 }
 
 type meteredGrant struct {
+	Product      *spec.ProductRate `json:",omitempty"`
+	Double       bool              `json:",omitempty"`
 	ID           string
 	Request      string
 	Account      string
@@ -145,6 +147,9 @@ func meteredBalance(tx *sql.Tx, user string) (*meteredWallet, error) {
 // A missing snapshot never clears debt or advances a baseline. A gap freezes
 // the last trusted totals, including any already incurred outstanding debt.
 func (g *meteredGrant) settle(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet) error {
+	if g.Double {
+		return g.settleDirection(tx, samples, wallet, "total2")
+	}
 	return g.settleDirection(tx, samples, wallet, "total")
 }
 func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet, direction string) error {
@@ -152,7 +157,7 @@ func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrd
 	if err != nil {
 		return err
 	}
-	if !slices.Contains([]string{"upload", "download", "max", "total"}, direction) {
+	if !slices.Contains([]string{"upload", "download", "max", "total", "total2"}, direction) {
 		return problem(409, "计量方向无效")
 	}
 	var carry int64

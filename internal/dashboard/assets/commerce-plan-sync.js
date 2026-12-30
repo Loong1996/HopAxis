@@ -1,3 +1,4 @@
+import {productFields,readProduct,productSummary} from './account-product.js'
 import {html,$,button,check,details,input,select,status,notice,size} from './ui.js'
 import {open,close,notify} from './sheet.js'
 import {ui} from './state.js'
@@ -17,7 +18,7 @@ const path=id=>'/commerce/plans/'+encodeURIComponent(id)
 const updateLabels=new Set(['已提交，等待节点确认','节点未确认，已回退到下发前的配置','已补偿恢复至原权益',
  '订阅权益已生效','检查或下发失败，请核对资源与节点状态后重试','正在补偿回退，等待节点确认','已过期，保留原权益快照，未延长期限'])
 const updateLabel=text=>updateLabels.has(text)?html`<span data-i18n>${text}</span>`:commerceError(text)
-const rates=p=>html`<span data-i18n>上传</span> ${p.up?p.up+' Mbit/s':html`<span data-i18n>不限</span>`}
+const rates=p=>html`${productSummary(p.limits,!!p.selfservice)}<span data-i18n>上传</span> ${p.up?p.up+' Mbit/s':html`<span data-i18n>不限</span>`}
  · <span data-i18n>下载</span> ${p.down?p.down+' Mbit/s':html`<span data-i18n>不限</span>`}`
 const control=(name,text)=>html`<label class="check">
  <input type="checkbox" name="${name}" required><span>${text}</span></label>`
@@ -60,18 +61,30 @@ export function salesPolicy(d){
 }
 export function meterFields(l={}){
  return html`
+  ${productFields(l)}
   <div class="fields">
    ${select('流量重置','cycle',[['monthly','每月 UTC'],['never','不重置'],['weekly','每周一 UTC'],['daily','每日 UTC']],l.reset||(l.quota_bytes?'never':'monthly'))}
    ${input('每月重置日','reset_day',l.reset_day||1,html`type="number" min="1" max="31" step="1"`)}
-   ${select('额度统计方向','direction',Object.entries(direction),l.direction||'total')}
+   ${select('额度统计方向','direction',[...Object.entries(direction),['total2','双向合计 ×2（倍率设为 2）']],l.direction||'total')}
    ${input('计量倍率','multiplier',(l.multiplier_milli||1000)/1000,html`type="number" min="0.001" max="1000" step="0.001" required`)}
   </div>`
 }
 export function bindMeter(form){
  const e=form.elements
+ let customMultiplier=null
+ e.direction.addEventListener('change',()=>{
+  if(e.direction.value==='total2'){
+   customMultiplier??=e.multiplier.value
+   e.multiplier.value='2'
+  }else if(customMultiplier!==null){
+   e.multiplier.value=customMultiplier
+   customMultiplier=null
+  }
+ })
  const update=()=>{
   const tracked=+e.quota.value>0
   e.cycle.disabled=e.direction.disabled=e.multiplier.disabled=!tracked
+  e.multiplier.readOnly=e.direction.value==='total2'
   e.reset_day.disabled=!tracked||e.cycle.value!=='monthly'
  }
  form.addEventListener('input',update)
@@ -79,10 +92,11 @@ export function bindMeter(form){
  update()
 }
 export function readLimits(d,old={}){
- const l={max_ips:+d.get('ip'),max_connections:+d.get('conn'),quota_bytes:Math.round(+d.get('quota')*1024**3)}
+ const l={...readProduct(d),max_ips:+d.get('ip'),max_connections:+d.get('conn'),quota_bytes:Math.round(+d.get('quota')*1024**3)}
  if(!l.quota_bytes)return l
  const cycle=d.get('cycle')||'never',multiplier=Math.round(+d.get('multiplier')*1000)
  l.direction=d.get('direction')==='total'&&!old.direction?'':d.get('direction')
+ if(l.direction==='total2')l.direction='total'
  l.reset=cycle==='never'&&old.quota_bytes&&!old.reset?'':cycle
  if(cycle==='monthly'&&(+d.get('reset_day')>1||old.reset_day))l.reset_day=+d.get('reset_day')
  if(multiplier!==1000||old.multiplier_milli)l.multiplier_milli=multiplier

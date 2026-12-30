@@ -151,6 +151,9 @@ func commerceBinding(c spec.Catalog, p commercePlan) (string, error) {
 			break
 		}
 	}
+	if p.Limits.TriggerMbps > 0 && !tpl.Meter {
+		return "", problem(422, "动态商品需要入口计量")
+	}
 	if target.ID == "" || tpl.ID == "" || tpl.Driver == "nftables" || tpl.Driver == "iptables" {
 		return "", problem(422, "请选择支持期限控制的有效模板和固定落地资源")
 	}
@@ -204,6 +207,9 @@ func (p *commercePlan) prepare(catalog spec.Catalog) error {
 	}
 	if !commerceText(p.Name, 56) || p.Price < 0 || p.Price > commerceMaxCents || p.Days < 1 || p.Days > 3650 || p.Stock < 0 || p.Stock > p.maxStock() || min(p.Up, p.Down) < 0 || max(p.Up, p.Down) > 1000000 || p.Limits.ExpiresAt != "" {
 		return problem(422, "请检查套餐名称、价格、天数、库存和限速")
+	}
+	if p.Limits.RateShares != 0 {
+		return problem(422, "入口份数由规划自动计算")
 	}
 	if p.Limits.Bonus != nil {
 		return problem(422, "套餐不能预置签到赠量批次")

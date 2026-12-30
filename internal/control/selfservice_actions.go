@@ -131,6 +131,7 @@ func selfManagedLimits(v spec.Service) *selfManaged {
 	var limits spec.ServiceLimits
 	if v.Limits != nil {
 		limits = *v.Limits
+		limits.ProductRate = spec.ProductRate{}
 	}
 	if q := v.SharedQuota; q != nil {
 		limits.QuotaBytes, limits.MultiplierMilli, limits.Direction = q.QuotaBytes, q.MultiplierMilli, q.Direction
@@ -165,6 +166,7 @@ func selfSetLimits(v *spec.Service, source selfSource, managed *selfManaged) err
 	v.GrantQuota = selfGrantQuota(v.Owner, source)
 	if g.Limits != nil {
 		a := g.Limits
+		limits.ProductRate = a.ProductRate
 		limits.MaxConnections = a.MaxConnections
 		limits.MaxIPs = a.MaxIPs
 		if err := v.GrantQuota.Validate(true); err != nil {
@@ -172,7 +174,7 @@ func selfSetLimits(v *spec.Service, source selfSource, managed *selfManaged) err
 		}
 	}
 	if managed != nil {
-		if managed.Limits != nil && managed.Limits.Bonus != nil {
+		if managed.Limits != nil && (managed.Limits.Bonus != nil || managed.Limits.ProductRate != (spec.ProductRate{})) {
 			return problem(422, "不得在规则中预置赠量批次")
 		}
 		if err := managed.Limits.Validate(); err != nil {
@@ -606,6 +608,30 @@ func (s *Server) selfExecute(tx *sql.Tx, r *http.Request, cmd selfCommand, admin
 		return nil, err
 	}
 	switch cmd.Action {
+	case "display_date":
+		if !admin || cmd.ID == "" || !commerceKey.MatchString(cmd.Key) || cmd.Preview || !slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool { return v.ID == cmd.ID && rec.owns(cmd.Account, v) }) {
+			return nil, problem(403, "请由管理员选择本账户的规则")
+		}
+		if cmd.DisplayDate == "" {
+			delete(rec.DisplayDates, cmd.ID)
+		} else {
+			at, e := time.Parse(time.RFC3339, cmd.DisplayDate)
+			if e != nil || at.Unix() < 0 || at.After(time.Now()) {
+				return nil, problem(422, "创建日期应在 1970 年至当前时间之间")
+			}
+			if rec.DisplayDates == nil {
+				rec.DisplayDates = map[string]time.Time{}
+			}
+			rec.DisplayDates[cmd.ID] = at.UTC()
+		}
+		rec.Version++
+		if e := persist.Save(tx, "selfservice/"+cmd.Account, rec); e != nil {
+			return nil, e
+		}
+		if e := audit(tx, "admin", "selfservice_display_date", cmd.Account+"/"+cmd.ID+"/"+cmd.DisplayDate); e != nil {
+			return nil, e
+		}
+		return map[string]string{"status": "succeeded"}, persist.Save(tx, selfReceiptKey(cmd, true), selfReceipt{Digest: selfServiceRequestHash(cmd), Response: []byte(`{"status":"succeeded"}`)})
 	case "reset":
 		return selfResetUsage(tx, r, cmd, cur, rec, admin)
 	case "batch":
@@ -668,6 +694,32 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 	plan, err := planner.Build(c, cur.Plan)
 	if err != nil {
 		return nil, problem(409, "无法生成配置，请检查端口占用、映射及资源组合")
+	}
+	if err = checkAccountCatalog(tx, cmd.Account, cur.Catalog, c); err != nil {
+		return nil, err
+	}
+	// Batch edits and automatic balance recovery can change sibling
+	// shares even without a single target service. Verify each changed
+	// product entry once and do not require an unrelated node to be online.
+	prior := make(map[string]*spec.ServiceLimits)
+	for _, l := range cur.Plan.Listeners {
+		if l.UsesProductRate() {
+			prior[l.ID] = l.Limits
+		}
+	}
+	checked := map[string]bool{}
+	for _, l := range plan.Listeners {
+		if !l.UsesProductRate() || checked[l.NodeID] || reflect.DeepEqual(prior[l.ID], l.Limits) {
+			continue
+		}
+		state, e := status(tx, l.NodeID)
+		if e != nil {
+			return nil, e
+		}
+		if !slices.Contains(state.Drivers, spec.AccountPolicyFeature) {
+			return nil, problem(409, "请联系管理员升级商品入口节点")
+		}
+		checked[l.NodeID] = true
 	}
 	var changed spec.Service
 	for _, v := range c.Services {

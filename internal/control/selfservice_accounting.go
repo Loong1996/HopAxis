@@ -139,7 +139,10 @@ func selfAccountQuotaPaused(db persist.DB, account string) (bool, error) {
 		return false, e
 	}
 	r := rules[account]
-	if !r.Enabled || r.QuotaBytes == 0 {
+	if r.expired(time.Now()) {
+		return true, nil
+	}
+	if !r.Enabled || r.QuotaBytes == 0 || r.OverMbps > 0 {
 		return false, nil
 	}
 	var state accountPoolState
@@ -202,8 +205,29 @@ func (rec *selfRecord) setEpoch(source, epoch string) {
 }
 
 func selfResetUsage(tx *sql.Tx, r *http.Request, cmd selfCommand, cur snapshot, rec selfRecord, admin bool) (any, error) {
-	if !admin || r == nil {
-		return nil, problem(403, "仅管理员可调整计量基线")
+	if r == nil {
+		return nil, problem(403, "需要浏览器会话")
+	}
+	if !admin {
+		q := cmd.Reset
+		rules, e := accountLimitRules(tx)
+		if e != nil {
+			return nil, e
+		}
+		rule := rules[cmd.Account]
+		if supportMode(r) != nil || !rule.Enabled || !rule.AllowReset || rule.expired(time.Now()) || q == nil || q.Scope != "display" || q.Rule == "" || q.Source != "" {
+			return nil, problem(403, "没有此项重置权限")
+		}
+		cookie, e := r.Cookie(commerceCookie)
+		if e != nil {
+			return nil, problem(401, "请重新登录")
+		}
+		for _, v := range cur.Catalog.Services {
+			if v.ID == q.Rule && rec.owns(cmd.Account, v) && v.SharedQuota == nil && (v.Limits == nil || v.Limits.QuotaBytes == 0) && (v.Self == nil || !v.Self.Managed) {
+				return selfResetAuthorized(tx, cmd, cur, rec, identity.Hash(cookie.Value), "portal:"+cmd.Account)
+			}
+		}
+		return nil, problem(403, "仅可重置本人无独立额度的自助规则展示值")
 	}
 	return selfResetAuthorized(tx, cmd, cur, rec, sshSession(r), "admin")
 }
@@ -272,7 +296,9 @@ func selfResetAuthorized(tx *sql.Tx, cmd selfCommand, cur snapshot, rec selfReco
 	}
 	proof := memberHash([]any{session, cmd.Account, cmd.Revision, cmd.Version, cmd.Key, q.Scope, q.Source, q.Rule, q.Reason, ids})
 	key := "self-reset/" + cmd.Account
-	if actor != "admin" {
+	if actor == "portal:"+cmd.Account {
+		key += "/portal"
+	} else if actor != "admin" {
 		key += "/bot/" + identity.Hash(actor)
 	}
 	if cmd.Preview {
@@ -333,5 +359,5 @@ func selfResetAuthorized(tx *sql.Tx, cmd selfCommand, cur snapshot, rec selfReco
 		return nil, e
 	}
 	answer := map[string]string{"status": "succeeded"}
-	return answer, persist.Save(tx, selfReceiptKey(cmd, true), selfReceipt{Digest: selfServiceRequestHash(cmd), Response: []byte(`{"status":"succeeded"}`)})
+	return answer, persist.Save(tx, selfReceiptKey(cmd, actor != "portal:"+cmd.Account), selfReceipt{Digest: selfServiceRequestHash(cmd), Response: []byte(`{"status":"succeeded"}`)})
 }

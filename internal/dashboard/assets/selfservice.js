@@ -1,4 +1,4 @@
-import {html,$,title,button,select,notice,status,empty} from './ui.js'
+import {html,$,title,input,makeID,button,select,notice,status,empty} from './ui.js'
 import {request} from './localized-request.js'
 import {open,ask,close,notify} from './sheet.js'
 import {t} from './i18n.js'
@@ -84,6 +84,13 @@ async function confirmAction(action,text,message){
     t('确认')+' '+t(text),()=>save(snapshot,{action}))
 }
 const actions={
+ 'self-admin-rule-date':id=>{
+   const snapshot=state,rule=snapshot.rules.find(v=>v.id===id),key=makeID('date')
+   open({title:'补录创建日期 · '+rule.name,apply:'保存',body:html`
+     ${input('创建时间（含时区）','display_date',rule.created||'',html`placeholder="2026-01-01T12:00:00+08:00"`)}
+     ${notice('仅用于展示，不改动原始创建记录、期限、用量、账单或审计历史。留空恢复原始日期。')}`,
+     confirm:d=>save(snapshot,{action:'display_date',id,key,display_date:d.get('display_date').trim()})})
+ },
  'self-admin-reset':()=>resetUsage(state,save),
  'self-offer':id=>offerEditor(state,catalog,id,save),
  'self-admin-refresh':mount,'self-admin-edit':edit,

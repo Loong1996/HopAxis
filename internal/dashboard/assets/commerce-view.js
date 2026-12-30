@@ -1,3 +1,4 @@
+import {productSummary} from './account-product.js'
 import {t as tr} from './i18n.js'
 import './inventory-en.js'
 import {ticketDesk, ticketActions, openTicket} from './tickets.js'
@@ -27,6 +28,7 @@ function stockDetails(inv){
 }
 export function planDetails(p,inventory) {
   return html`${money(p.price)} / ${p.days} 天 · 上传 ${p.up?p.up+' Mbit/s':'不限'} · 下载 ${p.down?p.down+' Mbit/s':'不限'}
+    ${productSummary(p.limits,!!p.selfservice)}
     ${p.limits?.quota_bytes>0 && html` · <span data-i18n>${p.selfservice?'共享':'每入口'}</span> ${size(p.limits.quota_bytes)}`}${p.limits?.max_ips>0 && ' · '+p.limits.max_ips+' 个 IP'}
     ${p.limits?.max_connections>0 && ' · '+p.limits.max_connections+' 个连接'}
     ${p.limits?.quota_bytes>0&&html`<br><span data-i18n>计量公式</span> · <span data-i18n>${({max:'取较大值',upload:'上传',download:'下载'})[p.limits.direction]||'合计'}</span> × ${(p.limits.multiplier_milli||1000)/1000}

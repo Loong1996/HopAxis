@@ -240,6 +240,9 @@ func (g selfGrant) validate(c spec.Catalog) error {
 	if g.expired() {
 		return problem(422, "授权到期时间须为未来的带时区时间")
 	}
+	if g.Limits != nil && g.Limits.RateShares != 0 {
+		return problem(422, "入口份数由规划自动计算")
+	}
 	if g.Limits != nil && g.Limits.Bonus != nil {
 		return problem(422, "不得在手动授权中预置签到批次")
 	}
@@ -282,7 +285,7 @@ func (g selfGrant) validate(c spec.Catalog) error {
 				}
 			}
 		}
-		if g.Limits != nil && g.Limits.QuotaBytes > 0 && !t.Meter {
+		if g.Limits != nil && (g.Limits.QuotaBytes > 0 || g.Limits.TriggerMbps > 0) && !t.Meter {
 			return problem(422, "授权共享流量要求模板启用入口计量")
 		}
 		if g.mode() != "fixed" {

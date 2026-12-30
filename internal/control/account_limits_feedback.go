@@ -22,18 +22,31 @@ type accountFeedback struct {
 }
 
 func (p *accountPool) cap() uint64 {
-	if !p.state.Limited || p.state.PausedSince != "" || p.rule.Dynamic == nil || len(p.nodes) == 0 {
+	if len(p.nodes) == 0 {
 		return 0
 	}
-	return max(1, uint64(p.rule.Dynamic.LimitMbps)*125000/uint64(len(p.nodes)))
+	rate := 0
+	if p.state.Limited && p.rule.Dynamic != nil {
+		rate = p.rule.Dynamic.LimitMbps
+	}
+	if p.state.PausedSince != "" {
+		if p.rule.OverMbps == 0 {
+			return 0
+		}
+		rate = selfMinLimit(rate, p.rule.OverMbps)
+	}
+	if rate == 0 {
+		return 0
+	}
+	return max(1, uint64(rate)*125000/uint64(len(p.nodes)))
 }
 
 func (p *accountPool) instruction(id string) spec.AccountLimit {
-	return spec.AccountLimit{MaxIPs: p.rule.MaxIPs, MaxConnections: p.rule.MaxConnections, Pool: p.nodes[id].pool, Entries: slices.Clone(p.nodes[id].entries), Paused: p.state.PausedSince != "", BytesPerSecond: p.cap()}
+	return spec.AccountLimit{AccountThresholds: p.rule.AccountThresholds, MaxIPs: p.rule.MaxIPs, MaxConnections: p.rule.MaxConnections, Pool: p.nodes[id].pool, Entries: slices.Clone(p.nodes[id].entries), Paused: p.state.PausedSince != "" && p.rule.OverMbps == 0, BytesPerSecond: p.cap()}
 }
 
 func (p *accountPool) confirmed(f *accountFeedback, now time.Time) bool {
-	return !f.at.IsZero() && !now.Before(f.at) && now.Sub(f.at) <= accountSampleTTL && f.sample.Paused == (p.state.PausedSince != "") && f.sample.BytesPerSecond == p.cap() && f.sample.MaxIPs == p.rule.MaxIPs && f.sample.MaxConnections == p.rule.MaxConnections
+	return !f.at.IsZero() && !now.Before(f.at) && now.Sub(f.at) <= accountSampleTTL && f.sample.AccountThresholds == p.rule.AccountThresholds && f.sample.Paused == (p.state.PausedSince != "" && p.rule.OverMbps == 0 || p.rule.expired(now)) && f.sample.BytesPerSecond == p.cap() && f.sample.MaxIPs == p.rule.MaxIPs && f.sample.MaxConnections == p.rule.MaxConnections
 }
 
 func (p *accountPool) restartWindow() {
@@ -58,7 +71,7 @@ func (p *accountPool) observe(id string, s spec.AccountSample, now time.Time) bo
 	}
 	f.sample, f.at = s, now
 	d := p.rule.Dynamic
-	if d == nil || p.state.PausedSince != "" || len(p.unsupported) > 0 || !p.confirmed(f, now) {
+	if d == nil || p.rule.expired(now) || p.state.PausedSince != "" && p.rule.OverMbps == 0 || len(p.unsupported) > 0 || !p.confirmed(f, now) {
 		f.start = time.Time{}
 		return false
 	}
@@ -96,8 +109,11 @@ func (p *accountPool) observe(id string, s spec.AccountSample, now time.Time) bo
 		return false
 	}
 	p.mbps, p.windowAt = mbps, now
-	if !p.state.Limited && mbps >= float64(d.TriggerMbps) || p.state.Limited && mbps <= float64(d.ReleaseMbps) {
+	if !p.state.Limited && mbps >= float64(d.TriggerMbps) || p.state.Limited && now.Unix() >= p.state.RecoverAfter && mbps <= float64(d.ReleaseMbps) {
 		p.state.Limited = !p.state.Limited
+		if p.state.Limited {
+			p.state.RecoverAfter = now.Add(time.Duration(p.rule.Cooldown) * time.Second).Unix()
+		}
 		// Wait until the new cap is acknowledged before measuring recovery.
 		p.restartWindow()
 		return true
@@ -106,6 +122,11 @@ func (p *accountPool) observe(id string, s spec.AccountSample, now time.Time) bo
 }
 
 func (s *Server) accountLimitExchange(tx *sql.Tx, r spec.Report, reply *spec.Reply, diverged bool, now time.Time, d deployment, fresh bool) error {
+	// Never replay a product assignment to an older, re-enrolled node
+	// that cannot apply its product policy.
+	if reply.Target != nil && !slices.Contains(r.Status.Drivers, spec.AccountPolicyFeature) && slices.ContainsFunc(reply.Target.Listeners, spec.Listener.UsesProductRate) {
+		reply.Target = nil
+	}
 	var batch *spec.Batch
 	if fresh {
 		batch = r.Batch
@@ -116,6 +137,9 @@ func (s *Server) accountLimitExchange(tx *sql.Tx, r spec.Report, reply *spec.Rep
 	}
 	capable := !diverged && slices.Contains(r.Status.Drivers, spec.AccountLimitFeature)
 	if capable {
+		if slices.Contains(r.Status.Drivers, spec.AccountPolicyFeature) {
+			reply.Features = append(reply.Features, spec.AccountPolicyFeature)
+		}
 		reply.Features = append(reply.Features, spec.AccountLimitFeature)
 	}
 	id := r.Status.ID
@@ -156,8 +180,9 @@ func (s *Server) accountLimitExchange(tx *sql.Tx, r spec.Report, reply *spec.Rep
 		}
 		if capable {
 			rule := p.instruction(id)
-			if p.rule.admission() && !p.rule.supported(r.Status) {
+			if !p.rule.supported(r.Status) {
 				// A downgraded entry cannot silently provide unlimited sessions.
+				rule.AccountThresholds = spec.AccountThresholds{}
 				rule.Paused = true
 				rule.MaxIPs, rule.MaxConnections, rule.BytesPerSecond = 0, 0, 0
 			}

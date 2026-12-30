@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -25,9 +26,10 @@ type selfOption struct {
 	Label string `json:"label"`
 }
 type selfRecord struct {
-	ManualEpoch string                  `json:",omitempty"`
-	Baselines   map[string]selfBaseline `json:",omitempty"`
-	History     map[string]string       `json:",omitempty"`
+	DisplayDates map[string]time.Time    `json:",omitempty"`
+	ManualEpoch  string                  `json:",omitempty"`
+	Baselines    map[string]selfBaseline `json:",omitempty"`
+	History      map[string]string       `json:",omitempty"`
 
 	Groups       []selfGroup       `json:",omitempty"`
 	Layout       *selfLayout       `json:",omitempty"`

@@ -1,4 +1,5 @@
-import {html,$,input,select,button,title,notice,makeID,details} from './ui.js'
+import {productFields,readProduct,productSummary} from './account-product.js'
+import {html,$,check,input,select,button,title,notice,makeID,details} from './ui.js'
 import {request,find,ui} from './state.js'
 import {open,close,notify,ask} from './sheet.js'
 import {tariff,rateFields,readRate} from './metered-rate.js'
@@ -14,9 +15,9 @@ function stockRows(resources){
   ${resources.map(r=>html`<article class="record">
     <div class="between"><strong translate="no">${r.name||r.template}</strong><div class="actions">
     ${r.stock>0&&r.stock<12000&&button('metered-restock','补货','add','small',r.template)}
-    ${button('metered-inventory','库存设置','settings','small',r.template)}</div></div>
+    ${button('metered-inventory','库存与限速','settings','small',r.template)}</div></div>
     <p><code>${r.template}</code> · <span data-i18n>库存上限</span> ${r.stock||'不限'} · <span data-i18n>已占用</span> ${r.used} · <span data-i18n>预占</span> ${r.reserved} · <span data-i18n>剩余名额</span> ${limit(r.remaining)}</p>
-    <p><span data-i18n>持有规则总数</span> ${r.rules} · <span data-i18n>单用户规则上限</span> ${r.rule_limit||'不限'}</p>
+    <p><span data-i18n>持有规则总数</span> ${r.rules} · <span data-i18n>单用户规则上限</span> ${r.rule_limit||'不限'} · ${r.double_total?'双向合计 ×2':'双向合计'}${productSummary(r.product_rate,false)}</p>
   </article>`)}`
 }
 function stockForm(template,add){
@@ -28,12 +29,19 @@ function stockForm(template,add){
    ${details([['线路模板',template],['已占用',r.used],['预占',r.reserved]])}
    ${add?input('新增账户名额','amount',1,html`type="number" min="1" max="${12000-r.stock}" step="1" required`):
     html`${input('库存上限','stock',r.stock,attrs)}${input('单用户规则上限','rule_limit',r.rule_limit,attrs)}
+    ${check('双向合计 ×2（另乘流量倍率）','double_total',r.double_total)}
+    ${productFields(r.product_rate)}
+    ${notice('分配方式只作用于本条授权的动态限速，默认每入口。已有授权保留原计价及限速。')}
     ${notice('0 表示不限。上限不能低于当前占用和预占，修改不会终止已有授权。')}`}`,
    confirm:d=>{
     const changes=add?{amount:+d.get('amount')}:{stock:+d.get('stock'),rule_limit:+d.get('rule_limit')}
+    if(!add){
+      changes.double_total=d.has('double_total')
+      changes.product_rate=d.has('product_dynamic')?readProduct(d):{}
+    }
     const next=add?r.stock+changes.amount:changes.stock
-    ask('确认库存变更',details([['线路模板',template],['库存上限',(r.stock||'不限')+' → '+(next||'不限')],
-     ['单用户规则上限',(add?r.rule_limit:changes.rule_limit)||'不限']]),'确认变更',()=>send({...cmd,...changes}),false)
+    ask('确认库存变更',html`${details([['线路模板',template],['库存上限',(r.stock||'不限')+' → '+(next||'不限')],
+     ['单用户规则上限',(add?r.rule_limit:changes.rule_limit)||'不限']])}${!add&&html`<p>${changes.double_total?'双向合计 ×2':'双向合计'}${productSummary(changes.product_rate,false)}</p>`}`,'确认变更',()=>send({...cmd,...changes}),false)
    }})
 }
 
@@ -84,6 +92,7 @@ async function grant(){
    if(resource?.remaining===0&&!rules)throw new Error('按量资源库存不足，无法分配给新账户')
    if(resource?.rule_limit&&rules>=resource.rule_limit)throw new Error('该账户已达到此按量资源的规则上限')
    ask('确认计费授权',html`${notice(email+' 将为线路 '+service+' 支付 '+tariff(rate)+' 倍，余额不足自动停服。')}
+    ${resource&&html`<p>${resource.double_total?'双向合计 ×2':'双向合计'}${productSummary(resource.product_rate,false)}</p>`}
     ${resource&&details([['线路模板',template],['剩余名额',limit(resource.remaining)],['新增账户名额占用',rules?0:1],['授权后规则数',rules+1],['单用户规则上限',resource.rule_limit||'不限']])}`,
     '授权并启用',()=>send({action:'grant',key,revision:data.revision,account,service,rate,stock_version:resource?.stock_version}),false)
   }})

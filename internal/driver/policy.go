@@ -60,6 +60,9 @@ type admissions struct {
 }
 type lease struct {
 	registry    *clientRegistry
+	opened      time.Time
+	transferred atomic.Uint64
+	probe       atomic.Pointer[sourceProbe]
 	activity    atomic.Uint32
 	addr        netip.Addr
 	cancel      context.CancelFunc
@@ -186,7 +189,16 @@ func (m *Manager) checkLimits(now time.Time) {
 			p.down.tick(now)
 		}
 	}
+	m.clients.refresh(now)
+	for id, h := range m.accountLimits.holds {
+		if !now.Before(h.until) {
+			delete(m.accountLimits.holds, id)
+		}
+	}
 	for _, w := range m.running {
+		if a := w.flow.up.account; a != nil {
+			m.sampleProduct(w.cfg.ID, w.cfg.ServiceID, a.product, now)
+		}
 		g := w.flow.up.guard
 		paused := g != nil && g.state(now).Paused != ""
 		if paused {
@@ -249,6 +261,12 @@ func (m *Manager) LimitReport() *spec.LimitReport {
 		}
 		entry := g.usage(now, true)
 		entry.ServiceID = w.cfg.ServiceID
+		if a := w.flow.up.account; a != nil {
+			if b := a.product.cap(); b != nil {
+				entry.ProductLimited = true
+				entry.ProductBPS = uint64(b.Limit())
+			}
+		}
 		if entry.Paused == "storage" {
 			r.Error = "额度持久化失败，相关入口已暂停，请检查节点存储。"
 		}
@@ -277,6 +295,9 @@ func prepareLimits(c *config) error {
 	if c.Limits != nil {
 		if c.Role != "entry" || c.ServiceID == "" {
 			return errors.New("service limits require an entry and service ID")
+		}
+		if c.Limits.TriggerMbps > 0 && !c.Meter {
+			return errors.New("动态商品需要入口计量")
 		}
 		if err := c.Limits.Validate(); err != nil {
 			return err

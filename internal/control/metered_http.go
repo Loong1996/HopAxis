@@ -47,6 +47,12 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		}
 		slices.SortFunc(rows, func(a, b meteredOrder) int { return strings.Compare(b.Day, a.Day) })
 		item := map[string]any{"id": g.ID, "name": g.Name, "rate": g.Rate, "orders": rows, "entries": len(g.Entries), "state": g.State, "start": g.Start, "end": g.End, "due": g.Due, "stop": g.Stop}
+		if g.Product != nil {
+			item["product_rate"] = g.Product
+		}
+		if g.Double {
+			item["double_total"] = true
+		}
 		if err = showMeteredCarry(tx, g.ID, g.Rate, item); err != nil {
 			return nil, err
 		}

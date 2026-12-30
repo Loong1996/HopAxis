@@ -88,8 +88,8 @@ export function grantFields(g={}, catalog={}, prefix='', product=false) {
       ${!product && html`
         ${input('授权到期时间（选填）',key('expires_at'),g.expires_at,html`placeholder="2027-12-31T23:59:59+08:00"`,'须包含时区，留空长期有效。')}
         <div class="fields">
-         ${number('单入口上传上限（Mbit/s）',key('up'),g.up||0,1000000,0)}
-         ${number('单入口下载上限（Mbit/s）',key('down'),g.down||0,1000000,0)}
+         ${number(prefix==='pay_'?'分配前上传上限（Mbit/s）':'单入口上传上限（Mbit/s）',key('up'),g.up||0,1000000,0)}
+         ${number(prefix==='pay_'?'分配前下载上限（Mbit/s）':'单入口下载上限（Mbit/s）',key('down'),g.down||0,1000000,0)}
          ${number('授权共享额度（字节）',key('quota'),g.limits?.quota_bytes||0,Number.MAX_SAFE_INTEGER,0)}
          ${enumSelect('计量方向',key('direction'),[['total','双向合计'],['upload','上传'],['download','下载'],['max','较大方向']],g.limits?.direction||'total')}
          ${number('扣量倍率（千分数）',key('multiplier'),g.limits?.multiplier_milli||1000,1000000)}

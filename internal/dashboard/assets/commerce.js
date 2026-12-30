@@ -189,7 +189,7 @@ const actions={
    ${meterFields(limits)}
    ${salesFields(p)}
    ${edit&&select('影响范围','edit_mode',[['future','仅后续购买使用新权益'],['sync','同步已购用户并保留逐户回执']])}
-   ${notice(html`<span data-i18n>限制填 0 表示不限。固定套餐由管理员分配独立线路。自助权益按授权使用，额度和总速率由多条规则共享。</span>`)}`,
+   ${notice(html`<span data-i18n>限制填 0 表示不限。固定套餐由管理员分配独立线路。自助权益按授权共享额度，速率按所选分配方式执行。</span>`)}`,
    confirm:async d=>{
     const plan={name:d.get('name'),template:d.get('template'),destination:d.get('destination'),price:cents(d.get('price')),days:+d.get('days'),up:+d.get('up'),down:+d.get('down'),stock:+d.get('stock'),public:d.has('public'),limits:readLimits(d,limits),sales:salesPolicy(d),description:readDescription(d)}
     const self=readSelfProduct(d)

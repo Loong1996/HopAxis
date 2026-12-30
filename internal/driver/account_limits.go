@@ -21,15 +21,18 @@ type accountGate struct {
 	active   atomic.Pointer[accountBucket]
 	sessions *clientRegistry
 	entry    string
+	product  *productGate
 }
 
 type accountBucket struct {
 	paused  bool
+	expires int64
 	limit   *rate.Limiter
 	changed chan struct{}
 }
 
 type accountLimitSet struct {
+	holds   map[string]productHold
 	rules   []spec.AccountLimit
 	entries map[string]*accountBucket
 }
@@ -39,7 +42,7 @@ func (g *accountGate) paused() bool {
 		return false
 	}
 	b := g.active.Load()
-	return b != nil && b.paused
+	return b.blocked(time.Now())
 }
 
 func (g *accountGate) packet(now time.Time, n int) bool {
@@ -47,7 +50,7 @@ func (g *accountGate) packet(now time.Time, n int) bool {
 		return true
 	}
 	b := g.active.Load()
-	return b == nil || !b.paused && (b.limit == nil || b.limit.AllowN(now, n))
+	return !b.blocked(now) && (b == nil || b.limit == nil || b.limit.AllowN(now, n)) && g.product.packet(now, n)
 }
 
 // A small slice of shared bandwidth can imply long waits. Cancel old
@@ -56,12 +59,20 @@ func (g *accountGate) wait(ctx context.Context, n int) error {
 	if g == nil {
 		return nil
 	}
+	if g.product != nil {
+		if err := waitAccountBucket(ctx, n, &g.product.active); err != nil {
+			return err
+		}
+	}
+	return waitAccountBucket(ctx, n, &g.active)
+}
+func waitAccountBucket(ctx context.Context, n int, active *atomic.Pointer[accountBucket]) error {
 	for {
-		b := g.active.Load()
+		b := active.Load()
 		if b == nil {
 			return nil
 		}
-		if b.paused {
+		if b.blocked(time.Now()) {
 			return errAccountPaused
 		}
 		if b.limit == nil {
@@ -92,10 +103,38 @@ func (g *accountGate) wait(ctx context.Context, n int) error {
 }
 
 func (m *Manager) attachAccountLimit(f *flow, c *config) {
-	if !c.Meter || c.Driver == "nftables" || c.Driver == "iptables" {
+	if !c.Meter && !strings.HasPrefix(c.ServiceID, "ss-") && !strings.HasPrefix(c.ServiceID, "cs-") || c.Driver == "nftables" || c.Driver == "iptables" {
 		return
 	}
 	g := &accountGate{sessions: &m.clients, entry: c.ID}
+	if c.Limits != nil && c.Limits.TriggerMbps > 0 {
+		g.product = &productGate{cfg: c.Limits.ProductRate, start: time.Now(), up: f.up.count, down: f.down.count}
+		g.product.base = g.product.total()
+		if hold, ok := m.accountLimits.holds[c.ID]; ok && hold.service == c.ServiceID && g.product.start.Before(hold.until) {
+			hold.cfg.RateShares = g.product.cfg.RateShares
+			if hold.cfg == g.product.cfg {
+				g.product.recoverAfter = hold.recoverAfter
+				g.product.restrict(g.product.start)
+			}
+		}
+		// Restarts and edits that keep the same listener and metering
+		// epoch must not grant a new trigger window or cancel cooldown.
+		if w := m.running[c.ID]; w != nil && w.flow.up.account != nil {
+			prior := w.flow.up.account.product
+			if prior != nil && prior.up == g.product.up && prior.down == g.product.down {
+				old := prior.cfg
+				old.RateShares = g.product.cfg.RateShares
+				if prior.cfg == g.product.cfg {
+					g.product = prior
+				} else if old == g.product.cfg && prior.cap() != nil {
+					// Changing the number of active siblings adjusts the share
+					// without prematurely restoring the full rate.
+					g.product.recoverAfter = prior.recoverAfter
+					g.product.restrict(time.Now())
+				}
+			}
+		}
+	}
 	g.active.Store(m.accountLimits.entries[c.ID])
 	f.up.account, f.down.account = g, g
 }
@@ -106,7 +145,7 @@ func (m *Manager) SetAccountLimits(rules []spec.AccountLimit) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	previous := m.accountLimits
-	next := accountLimitSet{rules: slices.Clone(rules), entries: map[string]*accountBucket{}}
+	next := accountLimitSet{holds: previous.holds, rules: slices.Clone(rules), entries: map[string]*accountBucket{}}
 	keep := map[*accountBucket]bool{}
 	old := map[string]spec.AccountLimit{}
 	for _, r := range previous.rules {
@@ -115,11 +154,11 @@ func (m *Manager) SetAccountLimits(rules []spec.AccountLimit) {
 	for i, r := range rules {
 		next.rules[i].Entries = slices.Clone(r.Entries)
 		var b *accountBucket
-		if p, ok := old[r.Pool]; ok && p.Paused == r.Paused && p.BytesPerSecond == r.BytesPerSecond {
+		if p, ok := old[r.Pool]; ok && p.Expires == r.Expires && p.Paused == r.Paused && p.BytesPerSecond == r.BytesPerSecond {
 			b = previous.entries[p.Entries[0]]
 			keep[b] = true
 		} else {
-			b = &accountBucket{paused: r.Paused, changed: make(chan struct{})}
+			b = &accountBucket{expires: r.Expires, paused: r.Paused, changed: make(chan struct{})}
 			if v := r.BytesPerSecond; v != 0 {
 				burst := max(maxDatagram, int(v/100))
 				b.limit = rate.NewLimiter(rate.Limit(v), burst)
@@ -130,7 +169,7 @@ func (m *Manager) SetAccountLimits(rules []spec.AccountLimit) {
 			next.entries[id] = b
 		}
 	}
-	m.clients.replace(rules)
+	m.clients.replace(next.rules)
 	m.accountLimits = next
 	for id, w := range m.running {
 		if g := w.flow.up.account; g != nil {
@@ -157,7 +196,7 @@ func (m *Manager) AccountLimitReport() *spec.AccountReport {
 	}
 	out := &spec.AccountReport{}
 	for _, r := range m.accountLimits.rules {
-		s := spec.AccountSample{Pool: r.Pool, Paused: r.Paused, BytesPerSecond: r.BytesPerSecond, MaxIPs: r.MaxIPs, MaxConnections: r.MaxConnections}
+		s := spec.AccountSample{AccountThresholds: r.AccountThresholds, Pool: r.Pool, Paused: r.Paused || r.Expires > 0 && time.Now().Unix() >= r.Expires, BytesPerSecond: r.BytesPerSecond, MaxIPs: r.MaxIPs, MaxConnections: r.MaxConnections}
 		if r.MaxIPs > 0 || r.MaxConnections > 0 {
 			s.IPs, s.Connections, s.Confirmed = m.clients.counts(r.Entries[0])
 		}
@@ -165,6 +204,11 @@ func (m *Manager) AccountLimitReport() *spec.AccountReport {
 		for _, id := range r.Entries {
 			c := m.counters[id]
 			w := m.running[id]
+			if c == nil && w != nil && w.flow.up.account != nil && !w.cfg.Meter && r.Expires > 0 {
+				s.Entries++
+				epochs.WriteString(id)
+				continue
+			}
 			if c == nil || w == nil || w.flow.up.account == nil || c.role != "entry" || c.ipBytes {
 				continue
 			}

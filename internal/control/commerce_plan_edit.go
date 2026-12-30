@@ -140,17 +140,19 @@ func sameQuotaFormula(a, b spec.ServiceLimits) bool {
 			c.MultiplierMilli = 1000
 		}
 		c.ExpiresAt = ""
+		c.ProductRate = spec.ProductRate{}
 		c.QuotaBytes, c.MaxIPs, c.MaxConnections = 0, 0, 0
 		return c
 	}
 	return canonical(a) == canonical(b)
 }
 func projectedService(svc spec.Service, old, next commercePlan, until int64) (spec.Service, error) {
-	if svc.Limits == nil || svc.Disabled || svc.Limits.ExpiresAt != renewalExpiry(until) || svc.Limits.QuotaBytes < old.Limits.QuotaBytes || svc.UpMbps != old.Up || svc.DownMbps != old.Down {
+	if svc.Limits == nil || svc.Disabled || svc.Limits.ExpiresAt != renewalExpiry(until) || svc.Limits.QuotaBytes < old.Limits.QuotaBytes || svc.UpMbps != old.Up/max(1, svc.Limits.RateShares) || svc.DownMbps != old.Down/max(1, svc.Limits.RateShares) {
 		return svc, problem(409, "原订阅已暂停或与开通时配置不一致，请先核实")
 	}
 	current, expected := *svc.Limits, old.Limits
 	current.Bonus = nil
+	current.RateShares = 0
 	extra := current.QuotaBytes - expected.QuotaBytes
 	current.QuotaBytes, current.ExpiresAt = expected.QuotaBytes, ""
 	if current != expected {

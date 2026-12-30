@@ -54,10 +54,11 @@ export function rowCard(rule,src,admin,busy,selector='') {
       ${quotaDetails(rule.rule_usage,rule.raw_usage)}
       ${rule.display_reset_at&&html`<small>${t('展示重置于')} ${stamp(rule.display_reset_at*1000)}</small>`}
       ${!!left&&!rule.rule_usage&&html`<small>${t('跨入口额度')} · ${size(left)}</small>`}
+      ${rule.limited_entries>0&&html`<small>节点上报动态限速中 · ${rule.limited_entries} 个入口</small>`}
       ${!!(rule.up||rule.down)&&html`<small>${t('每入口限速')} · ↑ ${rule.up||'∞'} · ↓ ${rule.down||'∞'} Mbit/s</small>`}
       ${!!(rule.limits?.max_ips||rule.limits?.max_connections)&&html`<small>${t('来源 IP 数上限')} · ${rule.limits.max_ips||'∞'}
         · ${t('并发连接数上限')} · ${rule.limits.max_connections||'∞'}</small>`}
-      ${rule.readonly&&rule.created&&html`<small>${t('创建时间')} · ${stamp(rule.created)}</small>`}
+      ${rule.created&&html`<small>${t('创建时间')} · ${stamp(rule.created)} ${rule.date_adjusted&&'（补录）'}</small>`}
       ${rule.limits?.expires_at&&html`<small>${t('到期时间')} · ${stamp(rule.limits.expires_at)}</small>`}
     </div>
     ${(stopLabels.length>0||why)&&html`<p class="self-reasons">${[why,...stopLabels].filter(Boolean).join(' · ')}</p>`}
@@ -66,6 +67,8 @@ export function rowCard(rule,src,admin,busy,selector='') {
     ${rule.endpoints?.length>1&&button(action('address'),'复制全部入口','copy','small plain',rule.id)}
     ${live&&src.grant?.allow_test&&!rule.disabled&&!!$('#portal-nav [data-id=network-tests]')&&html`<div class="actions">${button('network-rule','自测与历史','pulse','small',rule.id)}</div>`}
     ${!busy&&canEdit&&html`<div class="self-controls actions">
+      ${admin&&button(action('date'),'补录日期','edit','small plain',rule.id)}
+      ${!admin&&rule.can_reset&&button('self-reset-display','重置展示','refresh','small plain',rule.id)}
       ${mutable&&button(action('edit'),'修改','edit','small',rule.id)}
       ${!admin&&rule.can_move&&button(action('move'),'迁移授权','routes','small',rule.id)}
       ${!admin&&mutable&&rule.can_copy&&button(action('copy'),'复制规则','copy','small plain',rule.id)}
