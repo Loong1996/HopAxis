@@ -14,19 +14,18 @@ import (
 // Re-open every controller subsystem, including in-memory security state, after
 // a committed primary change. Never leave the old HTTP handler on the new DB.
 func serveDatabaseController(ctx context.Context, o control.Options, addr string) error {
+	host, err := control.NewPanelHost(o, addr)
+	if err != nil {
+		return err
+	}
+	defer host.Close()
+	o.Password = ""
 	for {
-		ctl, err := control.Open(o)
+		ctl, listener, panel, err := host.Open()
 		if err != nil {
 			return err
 		}
-		o.Password = ""
-		listener, err := net.Listen("tcp", addr)
-		if err != nil {
-			ctl.Close()
-			return err
-		}
-		addr = listener.Addr().String()
-		again, err := runDatabaseController(ctx, o, ctl, listener)
+		again, err := runDatabaseController(ctx, o, ctl, listener, panel)
 		err = errors.Join(err, ctl.Close())
 		if err != nil || !again || ctx.Err() != nil {
 			return err
@@ -34,9 +33,10 @@ func serveDatabaseController(ctx context.Context, o control.Options, addr string
 	}
 }
 
-func runDatabaseController(ctx context.Context, o control.Options, ctl *control.Server, listener net.Listener) (bool, error) {
+func runDatabaseController(ctx context.Context, o control.Options, ctl *control.Server, listener net.Listener, panel *control.PanelSession) (bool, error) {
 	restart := ctl.DatabaseRestart()
-	srv := &http.Server{Handler: ctl.Handler(), TLSConfig: ctl.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
+	defer panel.WatchExpiry()()
+	srv := &http.Server{Handler: panel.Handler(), TLSConfig: panel.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
 	srv.RegisterOnShutdown(ctl.CloseManagementEvents)
 	closed := make(chan error, 1)
 	go func() { closed <- srv.ServeTLS(listener, "", "") }()

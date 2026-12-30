@@ -229,6 +229,9 @@ func (s *Server) init(host string) error {
 			if e := persist.Save(tx, "auth", s.auth); e != nil {
 				return e
 			}
+			if err := persist.Save(tx, firstSetupKey, true); err != nil {
+				return err
+			}
 			if err := persist.Save(tx, appKey, appDefaults(s.options.Profile)); err != nil {
 				return err
 			}

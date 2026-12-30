@@ -85,6 +85,10 @@ export function settingsPage() {
           ['管理地址',ui.state.controller || location.origin],['程序版本',ui.state.version],
           ['配置版本',ui.state.revision],['管理指纹',ui.state.fingerprint],
         ])}
+        ${ui.hasPanelSetup && !ui.state.staff && html`<div class="actions">
+          ${button('panel-setup','初始化向导','settings','small')}
+          ${button('panel-https','管理地址与 HTTPS','lock','small')}
+        </div>`}
         <div class="between">
           <h3>版本管理</h3>${button('page',ui.state.update_available?'发现新版本':'更新中心','up','small plain','updates')}
         </div>

@@ -1,6 +1,7 @@
 import {html, $, title, status, details, button, notice, check, input, select, stamp, size} from './ui.js'
-import {request} from './state.js'
+import {request, ui} from './state.js'
 import {open, close, copyField} from './sheet.js'
+import {setupActions} from './panel-setup.js'
 
 const engines = {sqlite:'SQLite', mysql:'MySQL 8.4', postgres:'PostgreSQL 17+'}
 const actions = {copy:'复制并切换主库', restore:'从备份恢复并切换', export:'导出加密备份'}
@@ -16,6 +17,7 @@ function view() {
     <section class="surface block module-group"><h2>当前控制器</h2>
       <div id="database-health" aria-live="polite">正在检查主库…</div>
       <div class="actions">
+        ${ui.hasPanelSetup && button('panel-setup','初始化向导','settings')}
         ${button('database-action','测试与切换','forward','primary','copy')}
         ${button('database-action','导出加密备份','lock','','export')}
         ${button('database-action','恢复备份','history','','restore')}
@@ -98,13 +100,13 @@ async function mount() {
   return watch(info.job?.id?info.job:info.receipt)
 }
 
-async function selectTarget(action) {
+export async function selectTarget(action,selected='sqlite',setup=false) {
   const info=await request('/database/health')
   if (info.health.code!=='ok') throw new Error(info.health.advice)
   if (action==='export') return review(await request('/database/test',{action}))
   const choices=info.profiles.map(p=>[p.name,p.driver==='sqlite'?'SQLite · 新建本机库':engines[p.driver]+' · '+p.name])
   open({title:actions[action],apply:'测试空库',body:html`
-    ${select('选择目标库','target',choices,'sqlite')}
+    ${select('选择目标库','target',choices,selected)}
     ${choices.length===1 && notice('尚未发现外库连接文件。请按页面说明在主机准备连接文件并刷新。')}
     ${action==='restore' && html`
       ${input('本页导出的主库快照','backup','',html`type="file" accept=".age" required`,'最大 '+size(info.limit)+'，仅支持当前控制器的加密主库快照。')}
@@ -121,11 +123,11 @@ async function selectTarget(action) {
         const received=await response.json()
         if (!response.ok || received.sha256!==preview.sha256) throw new Error(received.error||'密文摘要不符，请核对文件。')
       }
-      review(preview)
+      review(preview,setup)
     }})
 }
 
-function review(preview) {
+function review(preview,setup=false) {
   const {action,source,target,driver,ticket}=preview
   const changing=action!=='export'
   const unavailable=changing&&!preview.restart
@@ -148,6 +150,7 @@ function review(preview) {
       const passphrase=data.get('passphrase')||''
       if (action==='export' && passphrase!==data.get('repeat')) throw new Error('两次备份口令不一致。')
       const job=await request('/database/apply',{ticket,target,action,password:data.get('password'),otp:data.get('otp')||'',passphrase,confirm:true})
+      if (setup) history.replaceState(null,'','/admin?setup=1#database')
       close()
       $('#database-job')?.scrollIntoView({block:'nearest'})
       await watch(job)
@@ -155,4 +158,4 @@ function review(preview) {
 }
 
 export default {id:'database',label:'数据库与备份',group:'系统运维',icon:'stack',view,mount,
-  actions:{'database-refresh':mount,'database-action':selectTarget}}
+  actions:{...setupActions,'database-refresh':mount,'database-action':action=>selectTarget(action)}}

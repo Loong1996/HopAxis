@@ -1,3 +1,4 @@
+import { panelWelcome } from './panel-setup.js'
 import {budgetDetails} from './shared-budget.js'
 import { html, $, $$, button, stamp, status } from './ui.js'
 import { ui, request, labels, find } from './state.js'
@@ -47,6 +48,7 @@ export function update(data) {
   ui.updated = Date.now()
   syncResult()
   render(true)
+  if (first && !data.staff && ui.hasPanelSetup) panelWelcome()
 }
 
 export function render(keep = false, active = document.activeElement) {

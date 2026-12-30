@@ -193,6 +193,7 @@ export async function request(path, payload, method = payload === undefined ? 'G
     data = result.status === 204 ? {} : await result.json()
     if (path==='/state' && result.ok) {
       ui.themePreferences=result.headers?.get?.('X-HopAxis-Appearance')||''
+      ui.hasPanelSetup=result.headers?.get?.('X-HopAxis-Setup')==='v1'
       ui.hasPluginPages=result.headers?.get?.('X-HopAxis-Plugin-Pages')==='enabled'
     }
     if (result.ok && method==='GET' && (path==='/portal/state'||path==='/pay'||path.startsWith('/pay?'))) {
