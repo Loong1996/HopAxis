@@ -4,6 +4,7 @@
 Only a temporary copy is executed. All service paths are below a temporary
 root. Its private PATH contains no real Docker, privilege or service commands.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ name=${0##*/}
 printf '%s %s\n' "$name" "$*" >> "$TRACE"
 case "$name" in
     id) echo 0 ;;
+    sleep) [ "$1" = 1 ] ;;
     uname) echo Linux ;;
     stat)
         case "$2" in
@@ -34,15 +36,55 @@ case "$name" in
     hopaxis)
         case "$*" in
             'update-host --help') echo '-bridge' ;;
-            version) echo "${TAG:-v2.2.0}" ;;
+            version)
+                echo "${TAG:-v2.2.0}"
+                if [ "${FAULT:-}" = before ]; then : >"$ROOT/changed"; fi ;;
             'update-host --check-setup '*) [ "${DRIFT:-}" != yes ] ;;
             *) exit 41 ;;
         esac ;;
     systemctl)
+        bin=$ROOT/usr/local/bin/hopaxis
+        service=$ROOT/etc/systemd/system/${2:-}
+        case "$service" in *controller*) role=controller; pid=271;; *) role=node; pid=312;; esac
+        fault=${FAULT:-}
         case "$*" in
-            "is-active --quiet "*) [ "${STOPPED:-}" != yes ] ;;
-            "show "*" --property=FragmentPath --value") echo "$ROOT/etc/systemd/system/$2" ;;
-            daemon-reload|"restart hopaxis-"*|"enable --now hopaxis-update-"*) : ;;
+            "is-active --quiet "*)
+                [ "${STOPPED:-}" != yes ]
+                if [ "$fault" = exited ] && [ -f "$ROOT/restarted" ]; then exit 3; fi ;;
+            "show "*" --property=FragmentPath --value") echo "${FRAGMENT:-$service}" ;;
+            "show "*" --property=LoadState --value") echo "${LOADED:-loaded}" ;;
+            "show "*" --property=NeedDaemonReload --value") echo "${STALE:-no}" ;;
+            "show "*" --property=InvocationID --value")
+                if [ -f "$ROOT/restarted" ]; then echo cccccccccccccccccccccccccccccccc
+                elif [ -f "$ROOT/changed" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
+            "show "*" --property=MainPID --value") echo "${PID_OVERRIDE:-$pid}" ;;
+            "show "*" --property=ExecStart --value")
+                if [ "$fault" = override ]; then bin=/bin/true; fi
+                echo "{ path=$bin ; argv[]=$bin $role --data /var/lib/hopaxis/$role ; ignore_errors=no ; }" ;;
+            "show "*" --property=DropInPaths --value")
+                if [ "$fault" = runtime ]; then echo "$ROOT/run/systemd/system/$2.d/unknown.conf"; fi
+                for config in "$service.d"/*.conf; do
+                    if [ -e "$config" ] || [ -L "$config" ]; then printf '%s ' "$config"; fi
+                done ;;
+            "show "*" --property=KillMode --value") echo mixed ;;
+            "show "*" --property=Environment --value")
+                if [ "$fault" != revoked ]; then echo HOPAXIS_ALLOW_UPDATES=1; fi ;;
+            daemon-reload)
+                case "$fault" in
+                    during) : >"$ROOT/changed" ;;
+                    config) echo HOPAXIS_NODE_ID=other > "$ROOT/etc/hopaxis/node.env" ;;
+                    replace)
+                        grant=$ROOT/etc/systemd/system/hopaxis-node.service.d/90-hopaxis-updates.conf
+                        rm -f "$grant"; echo "operator edit" >"$grant" ;;
+                    reload-failed) exit 1 ;;
+                esac ;;
+            "try-restart hopaxis-"*)
+                [ "$fault" != restart-failed ]
+                if [ "$fault" != no-restart ]; then : >"$ROOT/restarted"; fi
+                if [ "$fault" = missing-grant ]; then : >"$ROOT/proc/$pid/environ"
+                else printf 'HOPAXIS_ALLOW_UPDATES=1\000' >"$ROOT/proc/$pid/environ"; fi ;;
+            "enable --now hopaxis-update-"*) : ;;
             *) exit 42 ;;
         esac ;;
     docker)
@@ -77,14 +119,19 @@ class TestUpdateSetup(unittest.TestCase):
                        r / "etc/hopaxis", r / "var/run"]:
             folder.mkdir(parents=True)
         self.base.write_text("services: {}")
-        for role in ("controller", "node"):
+        for role, pid in (("controller", 271), ("node", 312)):
             shutil.copyfile(ROOT / "deploy/systemd" / ("hopaxis-" + role + ".service"),
                             self.units / ("hopaxis-" + role + ".service"))
             p = self.units / ("hopaxis-" + role + ".service")
-            p.write_text(p.read_text().replace("/usr/local/bin/hopaxis", str(self.host)))
-        for name in "cat chmod cmp dirname grep ln mkdir mktemp rm".split():
+            p.write_text(p.read_text().replace("/usr/local/bin/hopaxis", str(self.host))
+                         .replace("/etc/hopaxis", str(r / "etc/hopaxis")))
+            proc = r / "proc" / str(pid)
+            proc.mkdir(parents=True)
+            (proc / "exe").symlink_to(self.host)
+            (proc / "cmdline").write_bytes(f"{self.host}\0{role}\0--data\0/var/lib/hopaxis/{role}\0".encode())
+        for name in "awk cat chmod cmp dirname grep ln mkdir mktemp rm sha256sum tr".split():
             (tools / name).symlink_to(shutil.which(name))
-        for name in "uname stat chown id systemctl docker".split():
+        for name in "uname stat chown id sleep systemctl docker".split():
             (tools / name).write_text(STUB)
             (tools / name).chmod(0o700)
         self.host.write_text(STUB)
@@ -92,10 +139,16 @@ class TestUpdateSetup(unittest.TestCase):
         # Bind a local, unconnected file only to exercise the socket type check.
         sock = socket.socket(socket.AF_UNIX)
         self.addCleanup(sock.close)
-        sock.bind(str(r / "var/run/docker.sock"))
+        # A long checkout or TMPDIR may exceed Darwin's Unix socket limit.
+        previous = os.getcwd()
+        try:
+            os.chdir(r)
+            sock.bind("var/run/docker.sock")
+        finally:
+            os.chdir(previous)
         raw = SCRIPT.read_text()
         for path in ("/etc/systemd", "/etc/hopaxis", "/usr/local/bin/hopaxis",
-                     "/var/lib/hopaxis-updates", "/var/run/docker.sock"):
+                     "/var/lib/hopaxis-updates", "/var/run/docker.sock", "/proc/"):
             self.assertIn(path, raw)
             raw = raw.replace(path, str(r) + path)
         path = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -110,10 +163,13 @@ class TestUpdateSetup(unittest.TestCase):
 
     def invoke(self, *args, success=True, **env):
         self.trace.write_text("")
+        (self.root / "changed").unlink(missing_ok=True)
+        (self.root / "restarted").unlink(missing_ok=True)
         p = subprocess.run(["/bin/sh", self.copy, *args], cwd=self.root,
-                           text=True, capture_output=True, timeout=15,
+                           text=True, capture_output=True, timeout=25,
                            env={**self.env, **env})
         log = self.trace.read_text()
+        self.assertNotIn("never-log-this", p.stdout + p.stderr + log)
         self.assertEqual(p.returncode == 0, success, p.stderr + "\n" + log)
         return log
 
@@ -129,8 +185,8 @@ class TestUpdateSetup(unittest.TestCase):
             self.assertFalse(drop.exists())
             for _ in range(2):
                 log = self.invoke("native", role, "--apply")
-                self.assertIn("systemctl restart " + unit, log)
-                self.assertEqual(log.count("systemctl restart"), 1)
+                self.assertIn("systemctl try-restart " + unit, log)
+                self.assertEqual(log.count("systemctl try-restart"), 1)
                 self.assertEqual(drop.read_text(), "[Service]\nEnvironment=HOPAXIS_ALLOW_UPDATES=1\nKillMode=mixed\n")
             drop.write_text("operator change\n")
             log = self.invoke("native", role, "--apply", success=False)
@@ -147,6 +203,87 @@ class TestUpdateSetup(unittest.TestCase):
         self.invoke("native", "node", "--project", "sample", success=False)
         self.invoke("docker", "node", "--file", self.base, "--project", "-other", success=False)
         self.invoke("docker", "web", success=False)
+
+    def test_native_rejects_foreign_unit_source_and_wrong_process(self):
+        unit = self.units / "hopaxis-node.service"
+        vendor = self.root / "usr/lib/systemd/system" / unit.name
+        vendor.parent.mkdir(parents=True)
+        vendor.write_bytes(unit.read_bytes())
+        grant = self.units / (unit.name + ".d/90-hopaxis-updates.conf")
+        for opts in [dict(FRAGMENT=str(vendor)), dict(LOADED="masked"), dict(STALE="yes"),
+                     dict(PID_OVERRIDE="0"), dict(PID_OVERRIDE="271"), dict(FAULT="override"),
+                     dict(FAULT="runtime")]:
+            with self.subTest(opts=opts):
+                log = self.invoke("native", "node", "--apply", success=False, **opts)
+                self.assertNotIn("hopaxis update-host", log)
+                self.assertNotIn("daemon-reload", log)
+                self.assertNotIn("restart", log)
+                self.assertFalse(grant.exists())
+        exe = self.root / "proc/312/exe"
+        exe.unlink()
+        exe.write_bytes(self.host.read_bytes())
+        self.assertNotIn("hopaxis update-host", self.invoke("native", "node", success=False))
+        exe.unlink()
+        exe.symlink_to(self.host)
+        for text in [f"#ExecStart={self.host} node --data /other\n[Service]\nExecStart=/bin/true",
+                     f"[Unit]\nExecStart={self.host} node --data /other",
+                     f"[Service]\nExecStart={self.host} node-alt --data /other",
+                     f"[Service]\nExecStart={self.host} node --update-bridge /other"]:
+            unit.write_text(text + "\n")
+            self.assertNotIn("hopaxis update-host", self.invoke("native", "node", success=False))
+        unit.unlink()
+        unit.symlink_to(vendor)
+        self.assertNotIn("hopaxis update-host", self.invoke("native", "node", success=False))
+
+    def test_native_installer_records_and_customizations(self):
+        unit = self.units / "hopaxis-node.service"
+        config = self.root / "etc/hopaxis"
+        drop = self.units / (unit.name + ".d")
+        drop.mkdir()
+        extra = drop / "30-onboarding.conf"
+        extra.write_text("[Service]\nLoadCredential=manager-proxy:/etc/hopaxis/node-proxy\n")
+        (config / "node.env").write_text("HOPAXIS_NODE_NAME=never-log-this\n")
+        self.invoke("native", "node")
+        for file in (self.host, unit):
+            record = config / (".installed-" + file.name)
+            record.write_text(hashlib.sha256(file.read_bytes()).hexdigest() + "\n")
+            if file == self.host:
+                self.invoke("native", "node", success=False)
+        self.invoke("native", "node")
+        for override in [f"ExecStart={self.host} node --data /tmp/other", "Environment=HOPAXIS_ALLOW_UPDATES=0",
+                         "EnvironmentFile=/etc/other/env"]:
+            extra.write_text("[Service]\n" + override + "\n")
+            self.assertNotIn("daemon-reload", self.invoke("native", "node", "--apply", success=False))
+        extra.unlink()
+        for file in (self.host, unit):
+            saved = file.read_bytes()
+            file.write_bytes(saved + b"\n")
+            self.assertNotIn("hopaxis update-host", self.invoke("native", "node", success=False))
+            file.write_bytes(saved)
+
+    def test_native_changed_between_preflight_and_restart(self):
+        grant = self.units / "hopaxis-node.service.d/90-hopaxis-updates.conf"
+        after = ("restart-failed", "no-restart", "missing-grant", "exited")
+        for fault in ("before", "during", "config", "revoked", "reload-failed", *after, "replace"):
+            with self.subTest(fault=fault):
+                log = self.invoke("native", "node", "--apply", success=False, FAULT=fault)
+                if fault not in after:
+                    self.assertNotIn("try-restart", log)
+                if fault == "before":
+                    self.assertNotIn("daemon-reload", log)
+                if fault == "replace":
+                    self.assertEqual(grant.read_text(), "operator edit\n")
+                else:
+                    self.assertFalse(grant.exists())
+                self.assertFalse(list(grant.parent.glob(".hopaxis-update.*")))
+
+    def test_native_retains_existing_grant_on_failed_recheck(self):
+        grant = self.units / "hopaxis-node.service.d/90-hopaxis-updates.conf"
+        self.invoke("native", "node", "--apply")
+        before = (grant.stat().st_ino, grant.read_bytes())
+        log = self.invoke("native", "node", "--apply", success=False, FAULT="during")
+        self.assertNotIn("try-restart", log)
+        self.assertEqual((grant.stat().st_ino, grant.read_bytes()), before)
 
     def test_docker_dry_run_and_enrollment(self):
         for role in ("controller", "node"):

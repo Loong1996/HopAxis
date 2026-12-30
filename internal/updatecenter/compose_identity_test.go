@@ -85,3 +85,60 @@ func TestComposeLaunchIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeIsolationPinnedBeforeReplacement(t *testing.T) {
+	d, a, cfg := recoveryCompose(t)
+	edit := func(name, from, to string) {
+		t.Helper()
+		f := filepath.Join(d.StateDir, name+".json")
+		b, err := os.ReadFile(f)
+		if err != nil || !strings.Contains(string(b), from) {
+			t.Fatal(name, err)
+		}
+		recoveryFile(t, f, strings.Replace(string(b), from, to, 1), 0600)
+	}
+	edit("image", `"Config":{`, `"Config":{"User":"65532:65532",`)
+	edit("container", `"Config":{`, `"HostConfig":{"ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges=true"],"IpcMode":"private","NetworkMode":"host"},
+	"Config":{"User":"65532:65532",`)
+	edit("container", `"Mounts":[`, `"Mounts":[{"Type":"bind","Source":"/private/input","Destination":"/run/secrets/token","RW":false},`)
+	cfg = strings.Replace(cfg, `"command":`, `"network_mode":"host","read_only":true,"cap_drop":["ALL"],"security_opt":["no-new-privileges:true"],"command":`, 1)
+	cfg = strings.Replace(cfg, `"volumes":[`, `"volumes":[{"target":"/run/secrets/token","source":"/private/input","read_only":true,"type":"bind"},`, 1)
+	config := filepath.Join(d.StateDir, "config.json")
+	recoveryFile(t, config, cfg, 0600)
+	if err := d.check(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	for _, setup := range []bool{false, true} {
+		d.CheckSetup = setup
+		if err := d.validateCompose(t.Context(), "", "hopaxis-local-update:"+strings.Repeat("a", 64), a); err != nil {
+			t.Fatal(err)
+		}
+		for name, change := range map[string][2]string{
+			"root":           {`"command":`, `"user":"0","command":`},
+			"readonly":       {`"read_only":true`, `"read_only":false`},
+			"privilege":      {`"command":`, `"privileged":true,"command":`},
+			"cap-add":        {`"command":`, `"cap_add":["NET_ADMIN"],"command":`},
+			"cap-drop":       {`"cap_drop":["ALL"]`, `"cap_drop":[]`},
+			"new-privileges": {`"no-new-privileges:true"`, `"no-new-privileges:false"`},
+			"secret":         {"/private/input", "/private/other"},
+			"socket":         {`"volumes":[`, `"volumes":[{"target":"/var/run/docker.sock","source":"/var/run/docker.sock","type":"bind"},`},
+			"namespace":      {`"command":`, `"pid":"host","command":`},
+			"network":        {`"network_mode":"host"`, `"network_mode":"none"`},
+		} {
+			recoveryFile(t, config, strings.Replace(cfg, change[0], change[1], 1), 0600)
+			if err := d.replace(t.Context(), a); err == nil {
+				t.Fatal("accepted", name, setup)
+			}
+		}
+		recoveryFile(t, config, cfg, 0600)
+	}
+	d.CheckSetup = false
+	edit("image", "65532:65532", "0")
+	if err := d.replace(t.Context(), a); err == nil {
+		t.Fatal("adopted new image default UID")
+	}
+	calls, err := os.ReadFile(filepath.Join(d.StateDir, "calls"))
+	if err != nil || strings.Contains(string(calls), " up ") {
+		t.Fatal("unexpected service replacement", err)
+	}
+}

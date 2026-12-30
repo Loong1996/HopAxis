@@ -1,6 +1,7 @@
 #!/bin/sh
 # One-time enrollment only. The web application never receives a Docker socket.
 # All paths and Compose inputs below must be trusted by the host operator.
+set +x +v +a
 set -eu
 umask 077
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -44,9 +45,11 @@ trusted(){
 }
 [ -f "$bin" ] && [ -x "$bin" ] || fail '请先用同一发布包的 install.sh 安装宿主机程序。'
 trusted "$bin"
-"$bin" update-host --help 2>&1 | grep -q -- '-bridge' || fail '请先手动升级到包含更新中心的版本。'
-version=$("$bin" version)
-printf '%s\n' "$version" | grep -Eq '^v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$' || fail '仅支持正式版。'
+probe(){
+    "$bin" update-host --help 2>&1 | grep -q -- '-bridge' || fail '请先手动升级到包含更新中心的版本。'
+    version=$("$bin" version)
+    printf '%s\n' "$version" | grep -Eq '^v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$' || fail '仅支持正式版。'
+}
 # Write a new dedicated file or recognize our exact previous content.
 # Refuse to replace an unrelated or locally customized unit.
 materialize(){
@@ -67,29 +70,167 @@ materialize(){
 }
 if [ "$mode" = native ]; then
     [ -z "$file$project" ] || fail '原生模式不需要 Compose 参数。'
+    unset SYSTEMD_UNIT_PATH SYSTEMD_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS
+    export SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat LC_ALL=C
     unit=hopaxis-$role.service
-    systemctl is-active --quiet "$unit" || fail '请先检查原服务，脚本不会启动已停止的角色。'
-    service=$(systemctl show "$unit" --property=FragmentPath --value)
-    [ -f "$service" ] && grep -Fq "ExecStart=$bin $role " "$service" || fail '只支持由标准安装脚本部署的服务。'
-    trusted "$service"
-    if [ -e "/etc/hopaxis/$role.env" ] || [ -L "/etc/hopaxis/$role.env" ]; then
-        trusted "/etc/hopaxis/$role.env"
-        if grep -Eq '^[[:space:]]*HOPAXIS_(ALLOW_UPDATES|UPDATE_BRIDGE)[[:space:]]*=' "/etc/hopaxis/$role.env"; then
-            fail '服务环境文件已有更新选项，请先按部署说明核对，防止覆盖本机授权。'
+    service=/etc/systemd/system/$unit
+    drop=$service.d
+    grant=$drop/90-hopaxis-updates.conf
+    config=/etc/hopaxis
+    role_env=$config/$role.env
+    standard='仅支持 /etc/systemd/system 中直接运行标准程序的服务。请保留数据和身份，按 docs/update-center.md 的手动部署步骤核对本机授权。'
+    changed='检查期间服务或配置已变化，未重启，请核实后重新预检。'
+    property(){ systemctl show "$unit" --property="$1" --value; }
+    grant_text(){ printf '%s\n' '[Service]' 'Environment=HOPAXIS_ALLOW_UPDATES=1' 'KillMode=mixed'; }
+    verify_file(){
+        [ -f "$1" ] || fail "$standard"
+        trusted "$1"
+    }
+    # Compare both installer records when present. A hand-installed standard
+    # service may have neither record. Never silently ignore a partial record.
+    verify_component(){
+        verify_file "$1"
+        sum=$(sha256sum "$1") || fail '无法计算安装文件摘要。'
+        if [ "$managed" = yes ]; then
+            record=$config/.installed-${1##*/}
+            verify_file "$record"
+            [ "$(cat "$record")" = "${sum%% *}" ] || fail '安装文件与记录不符，请先检查原安装。'
         fi
-    fi
-    drop=/etc/systemd/system/$unit.d
+        printf '%s\n' "$sum"
+    }
+    # Never source or print configuration. Recognize exactly one active
+    # ExecStart in the base unit, and no command overrides in drop-ins.
+    verify_commands(){
+        awk -v binary="$bin" -v role="$role" -v envfile="$role_env" -v expected="$2" '
+            /^[[:space:]]*([#;]|$)/ { next }
+            /HOPAXIS_(ALLOW_UPDATES|UPDATE_BRIDGE)|[[:space:]]-(-)?(allow-updates|update-bridge)(=|[[:space:]]|$)/ { bad=1 }
+            /^[[:space:]]*\[/ { service=($0 ~ /^[[:space:]]*\[Service\][[:space:]]*$/); next }
+            /^[[:space:]]*EnvironmentFile[[:space:]]*=/ {
+                sub(/^[^=]*=[[:space:]]*-?/, "")
+                if (!expected || $0!=envfile) bad=1
+            }
+            /^[[:space:]]*ExecStart[[:space:]]*=/ {
+                sub(/^[^=]*=[[:space:]]*/, "")
+                if (!service || $1!=binary || $2!=role) bad=1
+                count++
+            }
+            END {exit (bad || count+0!=expected)}
+        ' "$1" || fail "$standard"
+    }
+    # All output stays in the shell as a comparison token. Check both the
+    # loaded command and the running inode, even on an unmarked manual install.
+    native_identity() (
+        systemctl is-active --quiet "$unit" || fail '请先检查原服务，脚本不会启动已停止的角色。'
+        [ "$(property LoadState)" = loaded ] && [ "$(property FragmentPath)" = "$service" ] &&
+            [ "$(property NeedDaemonReload)" = no ] || fail "$standard"
+        invocation=$(property InvocationID) || fail "$standard"
+        pid=$(property MainPID) || fail "$standard"
+        case "$pid" in ''|0*|1|*[!0-9]*) fail "$standard";; esac
+        case "$invocation" in *[!a-f0-9]*) fail "$standard";; esac
+        [ "${#invocation}" = 32 ] && [ "/proc/$pid/exe" -ef "$bin" ] || fail "$standard"
+        tr '\n\000' ' \n' <"/proc/$pid/cmdline" | awk -v binary="$bin" -v role="$role" '
+            NR==1 {ok=($0==binary)} NR==2 {ok=ok && $0==role} END {exit (NR<2 || !ok)}
+        ' || fail "$standard"
+        command_line=$(property ExecStart) || fail "$standard"
+        case "$command_line" in
+            *'} {'*) fail "$standard";;
+            "{ path=$bin ; argv[]=$bin $role "*) ;;
+            *) fail "$standard";;
+        esac
+        managed=no
+        for marker in "$config/.installed-hopaxis" "$config/.installed-$unit"; do
+            if [ -e "$marker" ] || [ -L "$marker" ]; then managed=yes; fi
+        done
+        printf '%s:%s|%s\n' "$invocation" "$pid" "$managed"
+        verify_component "$bin"
+        verify_component "$service"
+        verify_commands "$service" 1
+        if [ -e "$role_env" ] || [ -L "$role_env" ]; then
+            verify_file "$role_env"
+            if grep -Eq '^[[:space:]]*HOPAXIS_(ALLOW_UPDATES|UPDATE_BRIDGE)[[:space:]]*=' "$role_env"; then
+                fail '服务环境文件已有更新选项，请先按部署说明核对，防止覆盖本机授权。'
+            fi
+            sha256sum "$role_env" || fail "$standard"
+        fi
+        if [ -e "$drop" ] || [ -L "$drop" ]; then trusted "$drop"; fi
+        paths=$(property DropInPaths) || fail "$standard"
+        # Refuse hidden, runtime or not-yet-loaded overrides. Local certificate
+        # and onboarding credential settings remain intact.
+        for extra in "$drop"/*.conf; do
+            if [ ! -e "$extra" ] && [ ! -L "$extra" ]; then continue; fi
+            case " $paths " in *" $extra "*) ;; *) fail "$standard";; esac
+        done
+        set -f
+        for extra in $paths; do
+            [ "${extra%/*}" = "$drop" ] || fail "$standard"
+            verify_file "$extra"
+            if [ "$extra" = "$grant" ]; then
+                grant_text | cmp -s - "$grant" || fail "文件已有其他内容，请手动检查 $grant"
+            else
+                verify_commands "$extra" 0
+                sha256sum "$extra" || fail "$standard"
+            fi
+        done
+        if [ "$1" = enabled ] || [ "$1" = running ]; then
+            case " $paths " in *" $grant "*) ;; *) fail "$changed";; esac
+            [ "$(property KillMode)" = mixed ] || fail "$changed"
+            property Environment | grep -Eq '(^|[[:space:]])HOPAXIS_ALLOW_UPDATES=1([[:space:]]|$)' || fail "$changed"
+            if [ "$1" = running ]; then
+                tr '\000' '\n' <"/proc/$pid/environ" | grep -qx HOPAXIS_ALLOW_UPDATES=1 ||
+                    fail '重启后的服务没有获得受管更新授权。'
+            fi
+        elif [ "$1" = present ]; then
+            [ -f "$grant" ] || fail "$changed"
+        else
+            [ ! -e "$grant" ] && [ ! -L "$grant" ] || fail "$changed"
+        fi
+        [ "$(property InvocationID)" = "$invocation" ] || fail "$changed"
+    )
+    before=absent
+    if [ -e "$grant" ] || [ -L "$grant" ]; then before=present; fi
+    original=$(native_identity "$before")
+    probe
     printf '将为 %s 启用受管更新，仅重启该服务。程序版本 %s\n' "$unit" "$version"
     [ "$apply" = yes ] || exit 0
+    current=$(native_identity "$before")
+    [ "$current" = "$original" ] || fail "$changed"
     mkdir -p "$drop"
     trusted "$drop"
-    printf '%s\n' '[Service]' 'Environment=HOPAXIS_ALLOW_UPDATES=1' 'KillMode=mixed' | materialize "$drop/90-hopaxis-updates.conf"
+    # Keep the staging link until the new effective unit has passed validation.
+    # Only undo our own newly added file, never an operator replacement.
+    stage=
+    cleanup(){
+        if [ -n "$stage" ]; then
+            if [ ! -L "$grant" ] && [ "$stage" -ef "$grant" ] && grant_text | cmp -s - "$grant"; then
+                rm -f "$grant"
+                systemctl daemon-reload || :
+            fi
+            rm -f "$stage"
+        fi
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    if [ "$before" = absent ]; then
+        stage=$(mktemp "$drop/.hopaxis-update.XXXXXXXX")
+        grant_text >"$stage"
+        chmod 0644 "$stage"
+        ln "$stage" "$grant" || fail "$changed"
+    fi
     systemctl daemon-reload
-    systemctl restart "$unit"
-    systemctl is-active --quiet "$unit"
+    current=$(native_identity enabled)
+    [ "$current" = "$original" ] || fail "$changed"
+    systemctl try-restart "$unit"
+    # Type=exec can report active and then exit during initialization.
+    # Confirm a new invocation of the same installation, including its grant.
+    sleep 1
+    restarted=$(native_identity running) || fail '原生服务启动未通过核验，请检查本机服务日志。'
+    [ "${restarted%%|*}" != "${original%%|*}" ] && [ "${restarted#*|}" = "${original#*|}" ] ||
+        fail '未确认原服务已按预期重启，请检查本机服务日志。'
+    if [ -n "$stage" ]; then rm -f "$stage"; stage=; fi
     printf '已重启 %s，请检查「更新中心」的服务状态。\n' "$unit"
     exit 0
 fi
+probe
 
 case "$project" in ''|[-_]*|*[!a-z0-9_-]*) fail '请填写已有项目名。';; esac
 [ "${#project}" -le 63 ] || fail '项目名过长。'

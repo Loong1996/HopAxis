@@ -59,10 +59,58 @@ func safeOwner(fi os.FileInfo) bool {
 		fi.Mode().Perm()&0022 == 0 && fi.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0
 }
 
+// With DynamicUser=yes, systemd makes StateDirectory=hopaxis/node a
+// root-owned link into a private mount. Only trust that exact layout, with
+// neither the service UID nor other users able to replace the link or target.
+func systemdNodeDirectory(link os.FileInfo, target string, lstat func(string) (os.FileInfo, error)) bool {
+	const private = "/var/lib/private/hopaxis/node"
+	st, ok := link.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != 0 || link.Mode()&os.ModeSymlink == 0 ||
+		(target != "../private/hopaxis/node" && target != private) {
+		return false
+	}
+	directory := func(path string, uid int) (os.FileMode, bool) {
+		fi, err := lstat(path)
+		if err != nil || !fi.IsDir() || !safeOwner(fi) {
+			return 0, false
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		return fi.Mode().Perm(), ok && int(st.Uid) == uid
+	}
+	for _, parent := range []string{"/var", "/var/lib", "/var/lib/hopaxis", "/var/lib/private", "/var/lib/private/hopaxis"} {
+		if _, ok := directory(parent, 0); !ok {
+			return false
+		}
+	}
+	mode, ok := directory(private, os.Geteuid())
+	return ok && mode == 0700
+}
+
+func safeNodeDirectory(dir string) bool {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return false
+	}
+	if fi.IsDir() {
+		// A trailing slash or "/." makes Lstat follow a final symlink.
+		if clean := filepath.Clean(dir); clean != dir {
+			other, err := os.Lstat(clean)
+			if err != nil || !os.SameFile(fi, other) {
+				return false
+			}
+		}
+		return safeOwner(fi)
+	}
+	if runtime.GOOS != "linux" || dir != "/var/lib/hopaxis/node" {
+		return false
+	}
+	target, err := os.Readlink(dir)
+	return err == nil && systemdNodeDirectory(fi, target, os.Lstat)
+}
+
 func read(dir string) (state, error) {
 	var s state
-	fi, err := os.Lstat(dir)
-	if err != nil || !fi.IsDir() || !safeOwner(fi) {
+	if !safeNodeDirectory(dir) {
 		return s, errors.New("请使用仅本机服务用户可写的节点数据目录")
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "update.json"), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
@@ -73,7 +121,7 @@ func read(dir string) (state, error) {
 		return s, err
 	}
 	defer f.Close()
-	fi, err = f.Stat()
+	fi, err := f.Stat()
 	const limit = 64 << 10
 	if err != nil || !fi.Mode().IsRegular() || !safeOwner(fi) || fi.Size() > limit {
 		return s, errors.New("升级记录文件无效")

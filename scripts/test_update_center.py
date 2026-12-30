@@ -79,8 +79,8 @@ ARG TEST_OWNER
 LABEL io.hopaxis.acceptance=$TEST_OWNER
 LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.source="https://github.com/Loong1996/HopAxis"
 COPY --chown=65532:65532 empty/ /data/
-COPY binary /usr/local/bin/hopaxis
-COPY echo /echo
+COPY --chmod=0755 binary /usr/local/bin/hopaxis
+COPY --chmod=0755 echo /echo
 ENV HOPAXIS_DATA=/data TMPDIR=/data PATH=/usr/local/bin
 USER 65532:65532
 VOLUME ["/data"]

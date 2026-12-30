@@ -47,13 +47,16 @@ type imageDetails struct {
 	OS                    string `json:"Os"`
 	Architecture, Variant string
 	Config                struct {
+		User       string
 		Labels     dockerLabels
 		Entrypoint []string
 	}
 }
 type containerDetails struct {
-	Image  string
-	Config struct {
+	Image      string
+	HostConfig engineHostConfig
+	Config     struct {
+		User       string
 		Cmd        []string
 		Entrypoint []string
 		Labels     dockerLabels
@@ -112,32 +115,40 @@ func (d *composePlatform) compose(ctx context.Context, overlay string, args ...s
 	return d.run(ctx, 2*time.Minute, append(base, args...)...)
 }
 func (d *composePlatform) inspect(ctx context.Context, ref string) (artifact, error) {
+	image, _, err := d.inspectUser(ctx, ref)
+	return image, err
+}
+
+func (d *composePlatform) inspectUser(ctx context.Context, ref string) (artifact, string, error) {
 	out, err := d.run(ctx, 20*time.Second, "image", "inspect", ref)
 	if err != nil {
-		return artifact{}, err
+		return artifact{}, "", err
 	}
 	var imgs []imageDetails
 	if json.Unmarshal(out, &imgs) != nil || len(imgs) != 1 {
-		return artifact{}, errors.New("无法核验 Docker 镜像")
+		return artifact{}, "", errors.New("无法核验 Docker 镜像")
 	}
 	i := imgs[0]
 	ver := i.Config.Labels["org.opencontainers.image.version"]
 	if !imageID.MatchString(i.ID) || !ValidVersion(ver) || i.OS != "linux" || i.Config.Labels["org.opencontainers.image.source"] != "https://github.com/Loong1996/HopAxis" || !slices.Equal(i.Config.Entrypoint, []string{"/usr/local/bin/hopaxis"}) {
-		return artifact{}, errors.New("仅支持有正式版本和来源标识的 HopAxis Linux 镜像")
+		return artifact{}, "", errors.New("仅支持有正式版本和来源标识的 HopAxis Linux 镜像")
 	}
 	arch := i.Architecture
 	if arch == "arm" && i.Variant == "v7" {
 		arch = "armv7"
 	}
 	if arch != "armv7" && arch != "amd64" && arch != "arm64" || d.arch != "" && arch != d.arch {
-		return artifact{}, errors.New("镜像架构不匹配")
+		return artifact{}, "", errors.New("镜像架构不匹配")
 	}
 	d.arch = arch
-	return artifact{Version: ver, Digest: i.ID}, nil
+	return artifact{Version: ver, Digest: i.ID}, i.Config.User, nil
 }
 
 func hostPath(p string) string {
-	return filepath.Clean(strings.TrimPrefix(p, "/host_mnt"))
+	if strings.HasPrefix(p, "/host_mnt/") {
+		p = strings.TrimPrefix(p, "/host_mnt")
+	}
+	return filepath.Clean(p)
 }
 
 // Require the same effective storage and mailbox in the running container
@@ -188,7 +199,7 @@ func (d *composePlatform) validPaths(cmd []string, env map[string]string) bool {
 // Compose's rendered model. A missing .env can silently empty the controller
 // address, Node identity or pinned key even when the data mount is unchanged.
 // Keep the digest private. No arguments or environment values reach the panel.
-func launchDigest(cmd []string, env map[string]string) string {
+func launchDigest(cmd []string, env map[string]string, isolation containerIsolation) string {
 	settings := make(map[string]string)
 	for k, v := range env {
 		if strings.HasPrefix(k, "HOPAXIS_") && k != "HOPAXIS_DATA" && k != "HOPAXIS_UPDATE_BRIDGE" {
@@ -197,9 +208,10 @@ func launchDigest(cmd []string, env map[string]string) string {
 	}
 	// The data and bridge paths are checked independently by validPaths.
 	b, _ := json.Marshal(struct {
-		Command  []string
-		Settings map[string]string
-	}{cmd, settings})
+		Command   []string
+		Settings  map[string]string
+		Isolation containerIsolation
+	}{cmd, settings, isolation})
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 }
 
@@ -259,9 +271,9 @@ func (d *composePlatform) current(ctx context.Context) (artifact, error) {
 	if !enrolling && !mailbox || dataVolume == "" || d.dataMount != "" && d.dataMount != dataVolume {
 		return artifact{}, errors.New("挂载的更新目录或持久数据卷与本机配置不匹配")
 	}
-	digest := launchDigest(c.Config.Cmd, env)
+	digest := launchDigest(c.Config.Cmd, env, c.isolation())
 	if d.launchDigest != "" && d.launchDigest != digest {
-		return artifact{}, errors.New("运行实例的命令或 HopAxis 环境配置已变更，请核对后重启宿主机更新服务")
+		return artifact{}, errors.New("运行实例的启动参数、挂载或权限已变更，请核对后重启宿主机更新服务")
 	}
 	image, err := d.inspect(ctx, c.Image)
 	if err != nil {
@@ -474,29 +486,22 @@ func (d *composePlatform) validateCompose(ctx context.Context, name, tag string,
 		return err
 	}
 	var m struct {
-		Services map[string]struct {
-			Image       string
-			Command     []string
-			Entrypoint  []string
-			Environment map[string]string
-			Volumes     []struct {
-				Source, Target, Type string
-				ReadOnly             bool `json:"read_only"`
-			}
-		}
-		Volumes map[string]struct{ Name string }
+		Services map[string]composeService
+		Volumes  map[string]volumeDef
 	}
 	if json.Unmarshal(config, &m) != nil {
 		return errors.New("无法核验 Compose 合并结果")
 	}
 	svc, ok := m.Services[d.Service]
+	var defaultUser string
 	if d.CheckSetup {
 		// Enrollment adds a mailbox only. Never combine it with a change
 		// of image hidden in an edited Compose file or stale local tag.
 		if !ok || svc.Image == "" {
 			return errors.New("缺少 Compose 服务镜像")
 		}
-		image, err := d.inspect(ctx, svc.Image)
+		image, user, err := d.inspectUser(ctx, svc.Image)
+		defaultUser = user
 		if err != nil || image != initial {
 			return errors.New("首次接入要求 Compose 选用已运行的同一个本机镜像")
 		}
@@ -506,8 +511,25 @@ func (d *composePlatform) validateCompose(ctx context.Context, name, tag string,
 		svc.Entrypoint != nil && !slices.Equal(svc.Entrypoint, []string{"/usr/local/bin/hopaxis"}) {
 		return errors.New("更新后的 Compose 角色、镜像或更新授权不匹配")
 	}
-	if d.launchDigest == "" || launchDigest(svc.Command, svc.Environment) != d.launchDigest {
-		return errors.New("Compose 启动命令或 HopAxis 环境变量与运行实例不一致，请核对 .env 和服务配置")
+	if !d.CheckSetup && svc.User == "" {
+		// A candidate tag need not exist at preflight. Inspect the immutable
+		// image ID that the temporary overlay represents instead.
+		id := "sha256:" + strings.TrimPrefix(tag, "hopaxis-local-update:")
+		if !imageID.MatchString(id) {
+			return ErrStale
+		}
+		image, user, err := d.inspectUser(ctx, id)
+		if err != nil || image.Digest != id {
+			return ErrStale
+		}
+		defaultUser = user
+	}
+	isolation, err := svc.isolation(defaultUser, m.Volumes)
+	if err != nil {
+		return err
+	}
+	if d.launchDigest == "" || launchDigest(svc.Command, svc.Environment, isolation) != d.launchDigest {
+		return errors.New("Compose 启动命令、环境、权限或挂载与运行实例不一致，请核对 .env 和服务配置")
 	}
 	var data string
 	var mb bool
