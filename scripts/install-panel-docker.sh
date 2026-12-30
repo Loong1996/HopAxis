@@ -18,7 +18,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9810   Required for remote access
   --profile light|full   Initial applications, default light
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.3.0. Other releases may require --sha256
+  --version v2.x.y       Default v2.4.0. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -274,7 +274,7 @@ panel_main() {
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
     bind=127.0.0.1 port=9810 advertise= profile=light cache=0 allow_docker=0 check=0 offline=
     project=hopaxis-panel sync_time=0 manage=0
-    version=${HOPAXIS_VERSION:-v2.3.0}
+    version=${HOPAXIS_VERSION:-v2.4.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -341,6 +341,16 @@ panel_main() {
     for tool in curl stat flock sha256sum tar awk install; do command -v "$tool" >/dev/null || fail "缺少 $tool" "Missing $tool"; done
     check_dir "$dir"
     if [[ -z $pin && $version == v2.3.0 ]]; then pin=de52ef54317b0ba1785a9cb72ac30bc181ba21f7364f5dee622f471389dc4b5e; fi
+    # SHA256SUMS includes this script. The tag cannot embed its own
+    # manifest digest. The release is pinned in the source repository
+    # after publication. Offline and mirror installs never request it.
+    if [[ -z $pin && $version == v2.4.0 && $action == install && $check == 0 &&
+          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
+        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
+            --max-filesize 128 --retry 2 \
+            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
+            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
+    fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action == install && $check == 0 ) ]]; then
