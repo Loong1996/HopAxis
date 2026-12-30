@@ -58,6 +58,18 @@ func commercePre24Rollback(db persist.DB) error {
 			return e
 		}
 		for _, id := range ids {
+			rec, e := selfLoad(db, id)
+			if e != nil {
+				return e
+			}
+			if rec.Grant.Enabled && grantRequires24(rec.Grant) || rec.Pending != nil && grantRequires24(rec.Pending.Grant) {
+				return problem(409, "旧版无法执行随机端口、不限规则、规则组或动态限速，请先处理手动授权")
+			}
+			for _, src := range rec.Sources {
+				if src.Grant.Enabled && grantRequires24(src.Grant) {
+					return problem(409, "请先迁移含新版端口分配或速率策略的自助订阅")
+				}
+			}
 			member, e := commissionMemberFor(db, id)
 			if e != nil {
 				return e

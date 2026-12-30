@@ -1,9 +1,10 @@
 package control
 
 import (
+	"slices"
+
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
-	"slices"
 )
 
 func pre24Rollback(db persist.DB) error {
@@ -17,6 +18,15 @@ func pre24Rollback(db persist.DB) error {
 	if err := commercePre24Rollback(db); err != nil {
 		return err
 	}
+	accounts, e := accountLimitRules(db)
+	if e != nil {
+		return e
+	}
+	for _, r := range accounts {
+		if r.Enabled && (r.restricted() || r.AccountThresholds != (spec.AccountThresholds{}) || r.OverMbps != 0 || r.Cooldown != 0 || r.DisplayCycle != "" || r.AllowReset) {
+			return problem(409, "旧版无法执行新的账户权限、速率或计量策略，请先核对并解除")
+		}
+	}
 	cur, e := current(db)
 	if e != nil {
 		return e
@@ -24,7 +34,9 @@ func pre24Rollback(db persist.DB) error {
 	if len(cur.Catalog.AccessGroups) > 0 {
 		return problem(409, accessRollbackWarning)
 	}
-	if slices.ContainsFunc(cur.Catalog.Services, func(s spec.Service) bool { return s.Targets.Timed() || s.ListenFamily != "" || s.TargetFamily != "" }) || slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool {
+	if slices.ContainsFunc(cur.Catalog.Services, func(s spec.Service) bool {
+		return productRate24(s.Limits) || s.Targets.Timed() || s.ListenFamily != "" || s.TargetFamily != ""
+	}) || slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool {
 		return t.Policy != nil && (t.Policy.PublishPrivate || t.Driver == "fxp-v2udp" && t.Policy.Strategy == "reverse") || t.WireGuard != "" && spec.FXPDriver(t.Driver) || t.FXPV3Options != nil || (t.Driver == "fxp-v3" || t.Driver == "fxp-v1") && (t.Policy != nil || slices.ContainsFunc(t.Paths, func(p spec.Path) bool { return len(p.Hops) > 1 })) || spec.ManagedNAT(t.Driver) || t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
 	}) {
 		return problem(409, "请先迁移旧节点不支持的转发设置并核对回执")
@@ -47,4 +59,11 @@ func pre24Rollback(db persist.DB) error {
 		}
 	}
 	return nil
+}
+
+func productRate24(l *spec.ServiceLimits) bool {
+	return l != nil && l.ProductRate != (spec.ProductRate{})
+}
+func grantRequires24(g selfGrant) bool {
+	return g.Limit == 0 || g.Random || g.TargetGroup != "" || productRate24(g.Limits)
 }
