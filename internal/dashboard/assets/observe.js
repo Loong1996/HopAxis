@@ -149,6 +149,13 @@ function record(row){
   </article>`
 }
 export function observePage(){
+  if(ui.inspectSegment){
+    path=ui.inspectSegment.id+'/'+ui.inspectSegment.entry
+    selected=ui.inspectSegment.entry
+    kind='tcp'
+    hop=0
+    ui.inspectSegment=null
+  }
   const nodes=ui.state.catalog.nodes
   if(!nodes.some(n=>n.id===selected))selected=nodes[0]?.id||''
   return html`${title('监控与测速','单独检查节点资源和已配置的业务路径。')}

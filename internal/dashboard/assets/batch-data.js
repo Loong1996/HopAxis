@@ -13,6 +13,7 @@ function ensure(ok, reason) {
   if (!ok) throw new Error(reason)
 }
 export const managers = {
+  'forward-groups':{type:'转发组子规则',label:'转发链与主备组'},
   commerce:{type:'订阅线路',label:'订阅管理'},
   selfservice:{type:'自助线路',label:'自助转发'},
   metered:{type:'按量线路',label:'按流量计费'},

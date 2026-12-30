@@ -71,6 +71,9 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 			}
 			break
 		}
+		if l.GroupReceiver && c.Speed == nil {
+			break
+		}
 		if c.Port != ProbePort() || c.Port < 1024 || c.Port > 65535 || !l.SpeedSource(c.Peer) ||
 			slices.ContainsFunc(listeners, func(x spec.Listener) bool { return x.NodeID == node && x.Port == c.Port }) {
 			break
@@ -81,6 +84,9 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 			}
 		} else {
 			canRelay := l.Tunnel == nil || l.RelayHop && l.Tunnel.Protocol == "tcp" && l.Tunnel.Endpoint == ""
+			if c.Speed != nil && (l.GroupReceiver || l.StageEndpoint(c.Speed.NextListener, c.Endpoint)) {
+				canRelay = allowed
+			}
 			if c.Kind != "tcp-chain-rate" && c.Kind != "udp-chain-rate" || c.NextPort < 1024 || c.NextPort > 65535 || len(c.NextSecret) < 24 || !canRelay || !allowed {
 				break
 			}

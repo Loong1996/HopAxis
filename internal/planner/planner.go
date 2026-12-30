@@ -117,6 +117,9 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	if err := applySelfDestinations(c, &plan); err != nil {
 		return zero, err
 	}
+	if err := b.bindStageEdges(c, &plan); err != nil {
+		return zero, err
+	}
 	graph := plan
 	graph.Routes = b.targetRoutes(branchRoutes(plan.Routes))
 	if err := b.checkLoops(graph); err != nil {

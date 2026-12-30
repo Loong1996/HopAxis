@@ -1,0 +1,28 @@
+#forward-groups,.fg-paths,#fg-edit,#fg-members,#fg-rules,.fg-step,.fg-rule,.fg-member,.fg-mode,.fg-test{
+  display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr);
+}
+.fg-route,.fg-rule,.fg-member,.fg-mode{
+  border-radius:18px;padding:16px;min-width:0;
+  border:1px solid color-mix(in srgb,currentColor 12%,transparent);
+  background:color-mix(in srgb,currentColor 2%,transparent)
+}
+.fg-route[data-selected=true]{
+  border-color:color-mix(in srgb,var(--accent-ink) 36%,transparent);
+  background:color-mix(in srgb,var(--accent-ink) 5%,transparent)
+}
+.fg-path{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:12px 0}
+.fg-path span{overflow-wrap:anywhere;font-weight:520}
+.fg-path i{color:var(--accent-ink);font-style:normal}
+.fg-step,.fg-test{border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding:12px 0 4px}
+.fg-step[draggable=true]>.between{cursor:grab}
+.fg-step[draggable=true]>.between strong:before{content:"⠿";color:var(--accent-ink);margin-right:8px}
+.fg-rule input,.fg-step select,#fg-edit .fields>*,.fg-mode select,#fg-edit fieldset{min-width:0;max-width:100%}
+#forward-groups .between,#fg-edit .between{flex-wrap:wrap;gap:10px;overflow-wrap:anywhere}
+#forward-groups code,.fg-test code{overflow-wrap:anywhere;white-space:normal;max-width:100%}
+.fg-mode fieldset{padding:0;border:0;display:grid;gap:12px}
+.fg-mode fieldset[hidden]{display:none}
+@media(max-width:650px){
+ #fg-edit .fields,.fg-member .fields{display:grid;grid-template-columns:minmax(0,1fr)}
+ .fg-route,.fg-rule,.fg-member,.fg-mode{padding:12px}
+ #forward-groups .inline{flex-wrap:wrap}
+}

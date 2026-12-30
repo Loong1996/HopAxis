@@ -179,7 +179,7 @@ function targetHealth(service,routes){
 function managementAction(service,compact=false){
   const section=managedBy(service)
   if (!canOpen(section)) return ''
-  const text=({commerce:'订阅管理',selfservice:'自助转发',metered:'按流量计费'})[section]
+  const text=({'forward-groups':'转发链与主备组',commerce:'订阅管理',selfservice:'自助转发',metered:'按流量计费'})[section]
   const action=section==='commerce'?'biz-subscriptions':'page'
   return compact?tool(action,text,'key',section):button(action,text,'key','small',section)
 }

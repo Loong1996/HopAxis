@@ -29,6 +29,7 @@ import bulletins from './bulletins.js'
 import themes from './themes.js'
 import targetPolicy from './target-policy.js'
 import groups from './groups.js'
+import forwardGroups from './forward-groups.js'
 import apps from './apps.js'
 import accountLimits from './account-limits.js'
 import commerce from './commerce.js'
@@ -45,7 +46,7 @@ import pools from './pools.js'
 import dispatchQuota from './dispatch-quota.js'
 
 // Only explicitly linked modules can register interface actions.
-export const modules = [access,world,groups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,managementTraffic,hostOverview,logicalUsage,managedWG,streams,carrierTests,healthProbes,supportPack,hostProtection,siteEditor,botHub,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,mergePanel,handoff,database,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
+export const modules = [access,world,groups,forwardGroups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,managementTraffic,hostOverview,logicalUsage,managedWG,streams,carrierTests,healthProbes,supportPack,hostProtection,siteEditor,botHub,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,mergePanel,handoff,database,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
   {id:'observe', label:'监控与测速', group:'运行与维护', icon:'gauge',view:observePage,actions:observeActions, mount:mountObserve},
 ]
 export const moduleById = new Map(modules.map(m=>[m.id,m]))

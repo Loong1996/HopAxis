@@ -108,6 +108,7 @@ type TargetPool struct {
 	Addresses      []string `json:"addresses"`
 }
 type Service struct {
+	NextStage     string         `json:"next_stage,omitempty"`
 	ListenFamily  string         `json:"listen_family,omitempty"`
 	TargetFamily  string         `json:"target_family,omitempty"`
 	Self          *SelfRule      `json:"self,omitempty"`
@@ -184,6 +185,8 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
+	GroupReceiver   bool            `json:"group_receiver,omitempty"`
+	StageEdges      []StageEdge     `json:"stage_edges,omitempty"`
 	FXPRelayNext    string          `json:"fxp_relay_next,omitempty"`
 	DrainService    string          `json:"drain_service,omitempty"`
 	ListenFamily    string          `json:"listen_family,omitempty"`

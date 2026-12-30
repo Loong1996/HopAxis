@@ -118,6 +118,9 @@ func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (
 // Removing a registered Node implicitly revokes its certificate. Check twice
 // since a pending enrollment may complete between preview and application.
 func authorizeRemoval(db persist.DB, actor string, old, next spec.Catalog) error {
+	if err := guardForwardChildren(actor, old, next); err != nil {
+		return err
+	}
 	if actor != "admin" && !reflect.DeepEqual(old.AccessGroups, next.AccessGroups) {
 		return problem(403, "只有主管理员可以修改共享访问规则组")
 	}
@@ -475,6 +478,9 @@ func (d *deployment) advance(tx *sql.Tx) error {
 	j := &d.Job
 	j.UpdatedAt = time.Now().UTC()
 	if j.Completed == 0 && j.Status == "pending" {
+		if err := guardForwardChildren(j.Actor, d.Previous.Catalog, d.Next.Catalog); err != nil {
+			return err
+		}
 		if err := checkEntryGuards(tx, d.Previous, d.Next); err != nil {
 			return err
 		}
@@ -496,6 +502,9 @@ func (d *deployment) advance(tx *sql.Tx) error {
 			if e := audit(tx, j.Actor, "rolled_back", j.ID); e != nil {
 				return e
 			}
+		}
+		if err := completeForwardJob(tx, *j, j.Status == "succeeded"); err != nil {
+			return err
 		}
 		if d.indexed {
 			if _, e := tx.Exec("DELETE FROM kv WHERE k='deployment-progress'"); e != nil {

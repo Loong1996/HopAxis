@@ -7,6 +7,13 @@ import (
 )
 
 func pre24Rollback(db persist.DB) error {
+	groups, err := readForwardBook(db)
+	if err != nil {
+		return err
+	}
+	if len(groups.Groups) > 0 {
+		return problem(409, "请先迁移或移除转发组，旧控制器无法维护子规则")
+	}
 	if err := commercePre24Rollback(db); err != nil {
 		return err
 	}

@@ -87,7 +87,7 @@ func selectedSpeedRoute(route spec.Route, options speedInput, ids map[string]spe
 		l, ok := ids[id]
 		if !ok || id == "" || l.NodeID == "" || seen[l.NodeID] || !l.SpeedAllowed() ||
 			i == 0 && (l.Role != "entry" || l.NodeID != route.Entry || l.ServiceID != route.ServiceID) ||
-			i > 0 && l.Role != "transit" {
+			i > 0 && l.Role != "transit" && !(l.GroupReceiver && l.Role == "entry" && ids[route.ListenerIDs[i-1]].StageEndpoint(id, route.Via[i-1])) {
 			return route, deny
 		}
 		seen[l.NodeID] = true

@@ -3,6 +3,7 @@ import { ui, catalog, activeJob, driverName, protocolName, routeHealth, isoDay, 
 // The controller also enforces ownership using its subscription records.
 export function managedBy(item) {
   if (typeof item.owner!=='string' || typeof item.id!=='string') return ''
+  if(item.id.startsWith('ha-fg-')&&item.owner.startsWith('forward-group/'))return 'forward-groups'
   if (item.id.startsWith('cs-') && item.owner.startsWith('portal-')) return 'commerce'
   if (item.id.startsWith('ss-') && item.owner.startsWith('selfservice-')) return 'selfservice'
   if (item.owner.startsWith('metered-')) return 'metered'

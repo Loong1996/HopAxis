@@ -201,6 +201,9 @@ func (l Listener) SpeedEndpoint(next, endpoint string) bool {
 	if !l.SpeedAllowed() || endpoint == "" || next == "" || next == l.ID {
 		return false
 	}
+	if l.StageEndpoint(next, endpoint) {
+		return true
+	}
 	if l.FXP != nil {
 		if l.FXP.Routed {
 			return l.Role == "entry" && (l.FXP.Next == next && l.FXP.Endpoint == endpoint || slices.ContainsFunc(l.FXPAlternates, func(v FXPLink) bool { return v.Next == next && v.Endpoint == endpoint }))
@@ -224,11 +227,11 @@ func (l Listener) SpeedEndpoint(next, endpoint string) bool {
 
 func (l Listener) SpeedSource(peer string) bool {
 	ip, e := netip.ParseAddr(peer)
-	if e != nil || ip.Zone() != "" || ip.Is4In6() || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || !l.SpeedAllowed() || l.Role != "transit" {
+	if e != nil || ip.Zone() != "" || ip.Is4In6() || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || !l.SpeedAllowed() || l.Role != "transit" && !(l.Role == "entry" && l.GroupReceiver && strings.HasPrefix(l.ServiceID, "ha-fg-")) {
 		return false
 	}
 	return slices.ContainsFunc(l.Allow, func(s string) bool {
 		p, e := netip.ParsePrefix(s)
-		return e == nil && p.Contains(ip)
+		return e == nil && p.Contains(ip) && (!l.GroupReceiver || p.IsSingleIP())
 	})
 }
