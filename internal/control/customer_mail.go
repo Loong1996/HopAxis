@@ -97,7 +97,7 @@ func (s *Server) customerMail(r *http.Request) (any, error) {
 	}
 	state := "sent"
 	// The existing SMTP target owns headers, sender, TLS policy and timeouts.
-	if s.sendPortalCode(r.Context(), "email", recipient, in.Title+"\n\n"+in.Text) != nil {
+	if s.sendPortalMessage(r.Context(), "email", recipient, in.Title, in.Text) != nil {
 		state = "uncertain"
 	}
 	err = s.db.Update(func(tx *sql.Tx) error {

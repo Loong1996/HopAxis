@@ -48,7 +48,7 @@ function mail(v){
  const key=makeID('mail')
  open({title:'单独发送邮件',push:true,apply:'预览邮件',body:html`
   ${target(v)}
-  ${notice('邮件主题沿用 SMTP 通道的「HopAxis 运维通知」。自定义标题在正文首行显示。仅发送纯文本，24 小时内相同内容只提交一次。')}
+  ${notice('自定义标题将作为邮件主题。仅发送纯文本，24 小时内相同内容只提交一次。')}
   ${input('正文标题','title','',html`required maxlength="80"`)}
   <label class="field"><span>正文</span><textarea name="text" required maxlength="1700" rows="7"></textarea></label>`,
   confirm:d=>{

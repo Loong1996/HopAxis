@@ -7,14 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // Credentials never enter SQLite, browser settings or the operational report.
@@ -167,25 +165,10 @@ func (p Provider) send(req *http.Request) (string, error) {
 	return answer, nil
 }
 
-func (p Provider) request(req *http.Request, limit int64) ([]byte, error) {
-	if p.key != "" {
-		req.Header.Set("Authorization", "Bearer "+p.key)
-	}
-	// No environment proxy, redirect, cookie jar or automatic retry.
-	client := &http.Client{Timeout: 18 * time.Second, Transport: &http.Transport{
-		DisableKeepAlives: true, MaxResponseHeaderBytes: 16384, DisableCompression: true,
-	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, unavailable
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, unavailable
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(b)) > limit {
-		return nil, unavailable
-	}
-	return b, nil
+// ModelRequest carries only the already approved operation, not the
+// parent environment or any other provider's secrets.
+type ModelRequest struct {
+	Endpoint, Model, Key string
+	Models               bool
+	Body                 []byte
 }

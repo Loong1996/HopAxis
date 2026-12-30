@@ -1,3 +1,5 @@
+//go:build !hopaxis_lite
+
 package dnsupdate
 
 import (
@@ -9,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -25,8 +26,6 @@ type cfRecord struct {
 	TTL     int    `json:"ttl,omitempty"`
 	Proxied bool   `json:"proxied"`
 }
-
-var cfID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func cfRequest(ctx context.Context, client *http.Client, token, method, path string, body *cfRecord, list *[]cfRecord) error {
 	var data []byte

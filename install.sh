@@ -12,13 +12,14 @@ export LC_ALL
 roles=
 offline=
 upgrade=0
-drivers=0 manage=0 manage_only=0 init=auto sync_time=0
+drivers=0 manage=0 manage_only=0 lite=0 init=auto sync_time=0
 tools= packages=0 fxp= fxp_sha= fxp_trust=0 fxp_release=0 allow_fxwg=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         controller|node|both) [ -z "$roles" ] || fail 'Specify one role or both.'; roles=$1 ;;
         --drivers) drivers=1 ;;
+        --lite) lite=1 ;;
         --init|--tools|--mirror)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail "缺少 $1 参数。"
             case "$1" in
@@ -39,7 +40,7 @@ while [ "$#" -gt 0 ]; do
         --upgrade) upgrade=1 ;;
         --offline) [ "$#" -gt 1 ] && [ -d "$2" ] || fail 'Expected a trusted release directory.'; offline=$(CDPATH= cd -P -- "$2" && pwd -P); shift ;;
         --help|-h)
-            printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--upgrade] [--offline DIRECTORY]' \
+            printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--lite] [--upgrade] [--offline DIRECTORY]' \
                '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
                '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp,forwardxwg' \
                '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
@@ -365,6 +366,13 @@ if [ "$packages" = 1 ]; then
 fi
 if [ "$sync_time" = 1 ]; then enable_time_sync; fi
 binary=hopaxis-linux-$arch
+if [ "$lite" = 1 ]; then
+    [ "$roles" = controller ] && [ -z "$tools" ] && [ "$drivers$manage_only$tools_only" = 000 ] || fail '--lite 仅适用于独立 controller 角色。'
+    for item in /etc/systemd/system/hopaxis-node.service /etc/init.d/hopaxis-node /etc/hopaxis/.installed-hopaxis-node.service /etc/hopaxis/.installed-hopaxis-node; do
+        [ ! -e "$item" ] && [ ! -L "$item" ] || fail '已检测到本机 Node，请保留标准版或在独立主机上安装精简控制器。'
+    done
+    binary=hopaxis-lite-linux-$arch
+fi
 work=$(mktemp -d /tmp/hopaxis-install.XXXXXXXX)
 staged=
 trap 'rm -rf "$work"; if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT

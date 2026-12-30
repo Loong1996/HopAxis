@@ -1,0 +1,58 @@
+//go:build !hopaxis_lite
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"path/filepath"
+	"strings"
+
+	"github.com/Loong1996/HopAxis/v2/internal/node"
+	"github.com/Loong1996/HopAxis/v2/internal/updater"
+)
+
+func runWorker(ctx context.Context, version string, cmd string, fs *flag.FlagSet, args []string) error {
+	if cmd == "node-status" {
+		return localNodeStatus(fs, args)
+	}
+	var o node.Options
+	o.LocalStatus = true
+	fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "本机受管容器更新目录")
+	o.Version = version
+	fs.BoolVar(&o.AllowManagementRelays, "allow-management-relays", env("ALLOW_MANAGEMENT_RELAYS", "") == "1", "允许本机作为其他已授权节点的控制器管理中继")
+	fs.BoolVar(&o.AllowKernels, "allow-kernels", env("ALLOW_KERNELS", "") == "1", "允许管理授权清单中的外置内核，默认只检测")
+	fs.StringVar(&o.KernelActions, "kernel-actions", env("KERNEL_ACTIONS", ""), "限定外置内核管理操作，按逗号分隔 install,upgrade,remove")
+	fs.StringVar(&o.KernelManifest, "kernel-manifest", env("KERNEL_MANIFEST", ""), "本机独立核对的外置内核发布清单 SHA-256")
+	fs.BoolVar(&o.Updates, "allow-updates", env("ALLOW_UPDATES", "") == "1", "显式允许控制器请求已发布的 HopAxis 升级")
+	fs.StringVar(&o.PackageDir, "package-dir", env("PACKAGE_DIR", ""), "仅使用本机受信发布目录中的离线程序与校验清单")
+	fs.StringVar(&o.ProxyFile, "proxy-file", env("PROXY_FILE", ""), "初次接入的管理代理地址文件")
+	fs.StringVar(&o.ID, "id", env("NODE_ID", ""), "控制器中登记的节点 ID")
+	fs.StringVar(&o.Controller, "controller", env("CONTROLLER", ""), "管理地址 https://主机:端口")
+	fs.StringVar(&o.Fingerprint, "fingerprint", env("FINGERPRINT", ""), "经可信通道核对的控制器公钥指纹")
+	fs.StringVar(&o.Announce, "announce-address", env("ANNOUNCE_ADDRESS", ""), "使用批量发现密钥时向控制器登记的业务地址")
+	fs.StringVar(&o.DisplayName, "name", env("NODE_NAME", ""), "发现模式的显示名称")
+	fs.StringVar(&o.TokenFile, "token-file", env("TOKEN_FILE", ""), "一次性登记文件，仅首次接入读取")
+	fs.StringVar(&o.Driver.DataDir, "data", env("DATA", "data/node"), "本机独立持久目录")
+	fs.StringVar(&o.Driver.RealmPath, "realm", env("REALM", ""), "Realm 程序路径")
+	fs.StringVar(&o.Driver.GOSTPath, "gost", env("GOST", ""), "GOST 程序路径")
+	fs.BoolVar(&o.Driver.EnableIPTables, "enable-iptables", env("ENABLE_IPTABLES", "") == "1", "显式允许 Linux iptables 转发")
+	fs.BoolVar(&o.Driver.EnableNFT, "enable-nft", env("ENABLE_NFT", "") == "1", "显式启用 Linux nftables 转发，需网络管理权限")
+	if e := parse(fs, args); e != nil {
+		return e
+	}
+	o.Controller = strings.TrimSuffix(o.Controller, "/")
+	if o.UpdateBridge != "" && (o.Updates || !filepath.IsAbs(o.UpdateBridge)) {
+		return errors.New("容器更新目录须为绝对路径，不能同时启用原生自升级")
+	}
+	if o.Updates && !updater.Managed() {
+		return updater.Supervise(ctx, o.Driver.DataDir, append([]string{"node"}, args...))
+	}
+	return node.Run(ctx, o)
+}
+
+const workerCommands = `  hopaxis node         连接控制器并执行本机转发
+  hopaxis node-status  在本机核实认证心跳与驱动，首次登记可从标准输入重试
+`
+const workerNote = "管理机转发时，另起一个 Node 进程并使用独立数据目录。"

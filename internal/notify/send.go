@@ -1,4 +1,5 @@
-// Package notify sends operator-configured notifications. No credentials are logged.
+//go:build !hopaxis_lite
+
 package notify
 
 import (
@@ -11,60 +12,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/mail"
 	"net/smtp"
-	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
 
-type Target struct {
-	Kind      string `json:"kind"`
-	Server    string `json:"server"`
-	User      string `json:"user"`
-	Recipient string `json:"recipient"`
-	Secret    string `json:"secret"`
-}
-
-var bot = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]{12,120}$`)
-
-func (t Target) Validate() error {
-	if len(t.Secret) > 2048 || strings.ContainsAny(t.Server+t.User+t.Recipient+t.Secret, "\n\r\x00") {
-		return errors.New("通知配置格式错误")
-	}
-	switch t.Kind {
-	case "telegram":
-		if t.Recipient == "" || !bot.MatchString(t.Secret) {
-			return errors.New("请填写 Telegram Bot Token 和会话 ID")
-		}
-	case "discord", "webhook":
-		u, e := url.Parse(t.Secret)
-		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-			return errors.New("请使用 HTTPS Webhook URL")
-		}
-		if t.Kind == "discord" && (u.Hostname() != "discord.com" || !strings.HasPrefix(u.Path, "/api/webhooks/")) {
-			return errors.New("Discord Webhook 地址无效")
-		}
-	case "smtp":
-		if _, _, e := net.SplitHostPort(t.Server); e != nil {
-			return errors.New("SMTP 服务器应含端口")
-		}
-		for _, x := range []string{t.User, t.Recipient} {
-			a, e := mail.ParseAddress(x)
-			if e != nil || a.Address != x {
-				return errors.New("发信和收信地址须为有效邮箱")
-			}
-		}
-		if t.Secret == "" {
-			return errors.New("请填写 SMTP 授权码")
-		}
-	default:
-		return errors.New("请选择通知渠道")
-	}
-	return nil
-}
-func (t Target) Send(ctx context.Context, msg string) error {
+func (t Target) Deliver(ctx context.Context, subject, msg string) error {
 	if e := t.Validate(); e != nil {
 		return e
 	}
@@ -72,7 +25,7 @@ func (t Target) Send(ctx context.Context, msg string) error {
 		msg = string([]rune(msg)[:1890]) + "…"
 	}
 	if t.Kind == "smtp" {
-		if e := t.smtp(ctx, msg); e != nil {
+		if e := t.smtp(ctx, subject, msg); e != nil {
 			return errors.New("SMTP 投递失败，请检查 TLS、授权码与收件人")
 		}
 		return nil
@@ -105,7 +58,13 @@ func (t Target) Send(ctx context.Context, msg string) error {
 	}
 	return nil
 }
-func (t Target) smtp(ctx context.Context, msg string) error {
+func (t Target) smtp(ctx context.Context, subject, msg string) error {
+	if subject == "" {
+		subject = "HopAxis 运维通知"
+	}
+	if len(subject) > 480 || strings.ContainsAny(subject, "\r\n\x00") {
+		return errors.New("邮件主题无效")
+	}
 	host, port, _ := net.SplitHostPort(t.Server)
 	conn, e := (&net.Dialer{Timeout: 6 * time.Second}).DialContext(ctx, "tcp", t.Server)
 	if e != nil {
@@ -140,7 +99,7 @@ func (t Target) smtp(ctx context.Context, msg string) error {
 	if e != nil {
 		return e
 	}
-	_, e = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", t.User, t.Recipient, mime.BEncoding.Encode("UTF-8", "HopAxis 运维通知"), msg)
+	_, e = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", t.User, t.Recipient, mime.BEncoding.Encode("UTF-8", subject), msg)
 	if e != nil {
 		return e
 	}

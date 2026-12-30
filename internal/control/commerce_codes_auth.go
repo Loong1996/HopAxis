@@ -41,7 +41,13 @@ func (s *Server) authTelegramAvailable() bool {
 	return s.appEnabled("bots") && (botToken("telegram") != "" || s.portalAuth.send != nil)
 }
 func (s *Server) sendPortalCode(ctx context.Context, kind, to, msg string) error {
+	return s.sendPortalMessage(ctx, kind, to, "", msg)
+}
+func (s *Server) sendPortalMessage(ctx context.Context, kind, to, subject, msg string) error {
 	if s.portalAuth.send != nil {
+		if subject != "" {
+			msg = subject + "\n\n" + msg
+		}
 		return s.portalAuth.send(ctx, kind, to, msg)
 	}
 	if kind == "telegram" && s.authTelegramAvailable() {
@@ -52,7 +58,7 @@ func (s *Server) sendPortalCode(ctx context.Context, kind, to, msg string) error
 		dest := c.find("smtp")
 		if e == nil && dest.Enabled {
 			dest.Destination.Recipient = to
-			return dest.Destination.Send(ctx, msg)
+			return dest.Destination.Deliver(ctx, subject, msg)
 		}
 	}
 	return errors.New("未配置安全验证通道")

@@ -172,7 +172,7 @@ def browser():
 
 
 def defaults():
-    cli = read("internal/cli/cli.go")
+    cli = read("internal/cli/cli.go") + "\n" + read("internal/cli/worker.go")
     require(cli, "CLI", f'env("LISTEN", "{LOCAL}")', 'env("PROFILE", "light")',
             'env("RELEASE_DIR", "")', 'env("ALLOW_UPDATES", "") == "1"',
             'env("ENABLE_IPTABLES", "") == "1"', 'env("ENABLE_NFT", "") == "1"',

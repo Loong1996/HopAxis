@@ -1,4 +1,5 @@
 import {html,$,$$,button,title,symbol,check,notice,status,tabs,icon} from './ui.js'
+import {nativeTools,nativeActions} from './native-apps.js'
 import {downloads} from './release-links.js'
 import {ui,request} from './state.js'
 import {open,close,notify} from './sheet.js'
@@ -52,6 +53,7 @@ async function mount(){
   <div>${symbol('layers')}<div><h2 data-i18n>${!count&&!modules.length?'轻量模式':count===d.apps.length?'完整模式':'自定义模式'}</h2>
   <p><span data-i18n>已启用</span> ${count} / ${d.apps.length} · <span data-i18n>核心转发始终可用</span></p></div></div>
   <div class="actions">${(count>0||modules.length>0)&&button('apps-light','轻量模式','','small')}${count<d.apps.length&&button('apps-full','启用全部','','small')}</div></header>
+  ${nativeTools(d)}
   ${modules.length>0&&html`<div class="actions market-shortcuts">
     <strong data-i18n>独立模块</strong>${modules.map(m=>button('market-open',html`<span translate="no">${m.name}</span>`,'next','small',m.id))}
   </div>`}
@@ -97,6 +99,7 @@ function preferences(){
 }
 export default {id:'apps',label:'应用中心',group:'系统运维',icon:'grid',view,mount,actions:{
  ...marketActions,
+ ...nativeActions(mount),
  'apps-filter':id=>{
    filter=id
    for(const b of $$('[data-do=apps-filter]'))b.setAttribute('aria-pressed',String(b.dataset.id===id))

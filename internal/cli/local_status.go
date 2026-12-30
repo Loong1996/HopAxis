@@ -1,3 +1,5 @@
+//go:build !hopaxis_lite
+
 package cli
 
 import (

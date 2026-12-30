@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nativepack"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"golang.org/x/crypto/bcrypt"
@@ -127,6 +128,10 @@ func Open(o Options) (*Server, error) {
 		return nil, e
 	}
 	if err := checkHandoff(o.DataDir); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := nativepack.Configure(o.DataDir, o.Version, o.AllowOfficialPackages); err != nil {
 		db.Close()
 		return nil, err
 	}

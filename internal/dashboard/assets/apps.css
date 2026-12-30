@@ -49,3 +49,12 @@
  .market-stats>div{padding:12px}
  .market-record dl{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+
+.native-panel{padding:14px 16px;border:var(--line);background:var(--column);border-radius:16px;overflow-wrap:anywhere}
+.native-panel h3,.native-panel p{margin:0}
+.native-panel p{font-size:14px;color:var(--hint);padding-block:4px 12px}
+.native-panel article{padding-block:12px;border-top:var(--line);gap:10px}
+.native-panel article>div>small{display:block;margin-top:6px}
+.native-panel article .status{margin-left:6px}
+.native-panel article>small{max-width:30ch}

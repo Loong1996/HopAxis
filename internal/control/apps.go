@@ -12,11 +12,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nativepack"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
-// Optional components are linked into the same executable. Native code is
-// never accepted from an application manifest. The installed set controls
+// Native workers are either linked or pinned at build time. An application
+// manifest cannot authorize executable code. The installed set controls
 // server endpoints, background workers and discovery by the UI.
 type appDefinition struct {
 	ID          string   `json:"id"`
@@ -239,10 +240,16 @@ func appResponse(c appConfig) map[string]any {
 	return map[string]any{"revision": c.Revision, "status": c.Status, "hidden": c.Hidden, "apps": appDefinitions}
 }
 func (s *Server) appRoutes(mux *http.ServeMux) {
+	if nativepack.Split {
+		s.adminRoute(mux, "POST /apps/native", s.nativeChange)
+	}
 	s.adminRoute(mux, "GET /apps", func(r *http.Request) (any, error) {
 		s.apps.gate.RLock()
 		defer s.apps.gate.RUnlock()
 		out := appResponse(s.apps.value.Load().appConfig)
+		if nativepack.Split {
+			out["native"] = nativepack.Inventory()
+		}
 		v, err := loadMarket(s.db)
 		if err != nil {
 			return nil, err
@@ -341,6 +348,13 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 	}
 	if err := validateApps(cfg); err != nil {
 		return nil, err
+	}
+	if nativepack.Split {
+		for _, id := range nativepack.IDs {
+			if cfg.Status[id] == "enabled" && old.Status[id] != "enabled" && !nativepack.Ready(id) {
+				return nil, problem(409, nativepack.Missing.Error()+" · "+id)
+			}
+		}
 	}
 	err := s.db.Update(func(tx *sql.Tx) error {
 		if old.Status["commerce"] == "enabled" && cfg.Status["commerce"] != "enabled" {
