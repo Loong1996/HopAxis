@@ -6,6 +6,10 @@
 - 三个 `hopaxis-docker-linux-*.tar.gz` 是 Docker 整镜像，各自同时包含控制器和 Node 两个运行角色。按 Docker 服务端架构选择一个。使用本目录的 `compose.yaml`，项目名 `hopaxis-dev`，镜像标签 `hopaxis:dev`。
 - `hopaxis-manage.sh` 用于在 Linux 宿主机管理已存在的本机服务。Android 的 `HopAxis-debug.apk` 仅供开发试用，使用一次性签名，后续安装可能需要先卸载。未签名 APK 和 IPA 需自行签名。OpenWrt ipk 仅用于架构与包管理器匹配的设备。
 
+## 从这批文件接入新机
+
+先独立核对外层 `SHA256SUMS` 的摘要。控制器可用 `hopaxis mirror prepare` 生成公开目录，也可启用专用缓存后在「系统运维 → 节点安装包 → 离线导入」导入此目录中的文件。请参阅归档内 `docs/node-packages.md`。向导默认生成 Linux 原生 systemd 完整命令，等服务提示登记后再领取令牌。参阅 `docs/onboarding.md` 与 `docs/ssh-install.md`。控制器、程序和安装脚本请使用同一套开发包，多个 `dev` 构建要按清单摘要区分。
+
 ## 首次启动
 
 开发版全新控制器只启用核心功能。打开「系统运维 → 应用中心」选择需要的应用。开启「用户与套餐」后可从同一站点的 `/portal` 访问用户前台。开发版可以查看更新中心，正式版本切换需要受管的 Linux 正式发行程序。要亲手试用升级和回滚，请在源码目录运行 `python3 -B scripts/demo_update_center.py --mode docker` 或选用 `--mode native`，准备条件见归档中的 `docs/update-center.md`。演练独立于常驻实例。只做转发可以保持轻量模式。使用国内服务器时，可在得到可信文件后完全离线部署。安装开发包必须显式选择 dev。完整部署与恢复步骤见归档内的 `docs/deployment-cn.md`。

@@ -1,0 +1,12 @@
+# Optional controller cache, for use with the matching HopAxis image.
+# The daemon initializes an empty named volume from the image-owned directory.
+services:
+  controller:
+    environment:
+      HOPAXIS_NODE_PACKAGE_DIR: /node-packages
+      HOPAXIS_NODE_PACKAGE_SOURCES: ${HOPAXIS_NODE_PACKAGE_SOURCES:-}
+      HOPAXIS_MIRROR_ONLY: "1"
+    volumes:
+      - node-packages:/node-packages
+volumes:
+  node-packages:

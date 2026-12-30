@@ -8,9 +8,11 @@
 
 当前源码在 v2.1.0 之上增加了[更新中心](docs/update-center.md)、[接入和换机向导](docs/onboarding.md)与[客户门户](docs/portal.md)。可在本机[演练升级与回滚](docs/update-center.md#在本地试用升级与回滚)。首次从旧版本迁移前请阅读[新旧版本与备份兼容性](docs/compatibility.md)。下方的 v2.1.0 发行链接指向已发布版本，新功能请使用对应源码或后续正式包。
 
+**新机接入（当前源码）**　先在[节点安装包](docs/node-packages.md)核验一次版本和下载源。新增节点时复制[一键安装命令](docs/onboarding.md)，或通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[验收记录与限制](docs/node-installation-validation.md)。这些功能需要当前源码的控制器和同版发布包。
+
 **只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。旧数据库保留已有功能。内置功能随程序升级，外部插件可独立安装、更新和停用。
 
-[当前源码验收](docs/next-validation.md) · [v2.1.0 交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
+[管理功能验证](docs/next-validation.md) · [v2.1.0 交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
 
 ![转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
 
@@ -24,6 +26,7 @@
 | --- | --- |
 | 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
 | 控制带宽与用量 | [固定限速](docs/shaping.md) · [动态限速、配额与有效期](docs/limits.md) · [nftables](docs/nat-meter.md) · [iptables](docs/iptables-meter.md) · [调度额度](docs/dispatch-quota.md) · [传输选项](docs/transports.md) · [WireGuard](docs/wireguard.md) · [FXP](docs/fxp.md) · [外部服务](docs/managed-transport.md) |
+| 节点与安装源 | [安装与中断恢复](docs/join-recovery.md) · [接入接口](docs/node-installation-api.md) · [离线实测](docs/linux-node-lab.md) · [受限 SSH 验收](docs/linux-ssh-lab.md) · [中继验收](docs/linux-relay-lab.md) |
 | 安装、更新和恢复 | [首次接入和换机](docs/onboarding.md) · [控制器及节点升级与回滚](docs/update-center.md) · [节点镜像和签名](docs/node-mirrors.md) · [原生 Node 中断恢复](docs/node-update-recovery.md) · [版本兼容性](docs/compatibility.md) |
 | 发现异常与维护 | [测速诊断](docs/observe.md) · [状态看板](docs/status.md) · [通知与日报](docs/notifications.md) · [Telegram](docs/telegram.md) · [Discord](docs/discord.md) · [SSH 运维](docs/manage.md) · [批量接入、管理代理、升级和动态 DNS](docs/automation.md) |
 | 登录、订阅与支付 | [用户中心](docs/portal.md) · [全历史与脱敏导出](docs/portal-ledger.md) · [套餐与按量库存](docs/inventory.md) · [管理员权限](docs/staff.md) · [两步验证](docs/admin-factor.md) · [用户登录与绑定](docs/federation.md) · [余额与库存核对](docs/commerce-final.md) · [套餐与经营概览](docs/commerce.md) · [工单](docs/tickets.md) · [收银台](docs/payments.md) |

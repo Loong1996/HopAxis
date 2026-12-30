@@ -1,0 +1,39 @@
+{
+  "manifest": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+  "case": "relay-dual",
+  "passed": true,
+  "started": "2026-12-30T02:41:20.883846+00:00",
+  "finished": "2026-12-30T02:43:34.554934+00:00",
+  "independent_systems": 3,
+  "continuity": {
+    "one_uninterrupted_tcp_socket": true,
+    "rounds": 73,
+    "bytes": 4784128,
+    "new_socket_opened_on_backup": true,
+    "same_ix_pid_and_identity": true,
+    "unchanged_plan_sha256": "dde4ccf8a2e1d1b331b3225eb2d4eceecd6eaaef3c20be2a7c85b2705ff503c9"
+  },
+  "switches": [
+    {
+      "at": "2026-12-30T02:42:48.578722+00:00",
+      "step": "Powered off front A VM"
+    },
+    {
+      "at": "2026-12-30T02:43:13.004723+00:00",
+      "step": "Automatic failover to B while A is powered off",
+      "active": "front-b",
+      "heartbeat": "2026-12-30T02:43:11.729741Z",
+      "seconds_from_shutdown_request": 5.24,
+      "existing_rounds": 50,
+      "new_bytes": 65536
+    },
+    {
+      "at": "2026-12-30T02:43:25.462695+00:00",
+      "step": "Restored A and reconfirmed the original order",
+      "active": "front-a",
+      "heartbeat": "2026-12-30T02:43:23.780079Z",
+      "existing_rounds": 73,
+      "connection_from_backup_bytes": 65536
+    }
+  ]
+}

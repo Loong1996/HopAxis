@@ -1,0 +1,1003 @@
+{
+  "manifest_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+  "cases": {
+    "native": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "client": "curl",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        }
+      ],
+      "clipboard_sha256": "2dcfd05289b034fd3a2105bf8ec8db67b7bc21a04f4e23e4e67d659b66a7988f"
+    },
+    "drivers": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "client": "curl",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 200,
+          "client": "curl",
+          "bytes": 18402824,
+          "sha256": "7f3ded81406bb61e6cab7e2386cc5bedd5c2e7faffdae5dbd64b7e7fef556c22"
+        }
+      ]
+    },
+    "compose": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/load-image.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 12736,
+          "sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "status": 200,
+          "client": "curl",
+          "bytes": 28798567,
+          "sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        }
+      ]
+    },
+    "docker": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/load-image.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 12736,
+          "sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "status": 200,
+          "client": "curl",
+          "bytes": 28798567,
+          "sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        }
+      ]
+    },
+    "curl": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "curl",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "client": "curl",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "client": "curl",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        }
+      ]
+    },
+    "wget": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "wget",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "wget",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "client": "wget",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "client": "wget",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "client": "wget",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        }
+      ]
+    },
+    "fallback": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "downloads": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "client": "wget",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "client": "wget",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "client": "wget",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "client": "wget",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "client": "wget",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 404,
+          "client": "wget"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 200,
+          "client": "wget",
+          "bytes": 18402824,
+          "sha256": "7f3ded81406bb61e6cab7e2386cc5bedd5c2e7faffdae5dbd64b7e7fef556c22"
+        }
+      ]
+    },
+    "cache-native": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "prefetch": [
+        {
+          "path": "/approved/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/approved/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/approved/dev/install.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "path": "/approved/dev/hopaxis-node.service",
+          "status": 200,
+          "method": "GET",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "path": "/approved/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        }
+      ],
+      "reused": 5,
+      "downloads": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "method": "GET",
+          "anonymous_recheck_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "method": "GET",
+          "anonymous_recheck_sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/install.sh",
+          "method": "GET",
+          "anonymous_recheck_sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-linux-arm64",
+          "method": "GET",
+          "anonymous_recheck_sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-node.service",
+          "method": "GET",
+          "anonymous_recheck_sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087",
+          "reported_by_installer": true
+        }
+      ]
+    },
+    "cache-drivers": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "prefetch": [
+        {
+          "path": "/approved/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/approved/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/approved/dev/install.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "path": "/approved/dev/hopaxis-node.service",
+          "status": 200,
+          "method": "GET",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "path": "/approved/dev/hopaxis-drivers.json",
+          "status": 200,
+          "method": "GET",
+          "bytes": 33,
+          "sha256": "3539cbfa28de6f13c7a0a64b2a292c8cf55d69cbfa7c2c2c3fecba80220eb3da"
+        },
+        {
+          "path": "/approved/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "path": "/approved/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 200,
+          "method": "GET",
+          "bytes": 18402824,
+          "sha256": "7f3ded81406bb61e6cab7e2386cc5bedd5c2e7faffdae5dbd64b7e7fef556c22"
+        }
+      ],
+      "reused": 7,
+      "downloads": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "method": "GET",
+          "anonymous_recheck_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "method": "GET",
+          "anonymous_recheck_sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/install.sh",
+          "method": "GET",
+          "anonymous_recheck_sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-linux-arm64",
+          "method": "GET",
+          "anonymous_recheck_sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-node.service",
+          "method": "GET",
+          "anonymous_recheck_sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "method": "GET",
+          "anonymous_recheck_sha256": "7f3ded81406bb61e6cab7e2386cc5bedd5c2e7faffdae5dbd64b7e7fef556c22",
+          "reported_by_installer": true
+        }
+      ]
+    },
+    "cache-compose": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "prefetch": [
+        {
+          "path": "/approved/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/approved/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/approved/dev/load-image.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 12736,
+          "sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4"
+        },
+        {
+          "path": "/approved/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "status": 200,
+          "method": "GET",
+          "bytes": 28798567,
+          "sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269"
+        }
+      ],
+      "reused": 4,
+      "downloads": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/load-image.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269",
+          "reported_by_installer": true
+        }
+      ]
+    },
+    "cache-docker": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "prefetch": [
+        {
+          "path": "/approved/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/approved/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/approved/dev/load-image.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 12736,
+          "sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4"
+        },
+        {
+          "path": "/approved/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "status": 200,
+          "method": "GET",
+          "bytes": 28798567,
+          "sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269"
+        }
+      ],
+      "reused": 4,
+      "downloads": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/load-image.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "856c92dbc315c99aef834a6feeaa11e0b1b43bcf6d5233903536e75a588e45b4",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-docker-linux-arm64.tar.gz",
+          "method": "GET",
+          "untrusted_primary_attempts": 0,
+          "anonymous_recheck_sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269",
+          "reported_by_installer": true
+        }
+      ]
+    },
+    "cache-fallback": {
+      "authenticated": true,
+      "tcp_bytes": 65536,
+      "prefetch": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/install.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-node.service",
+          "status": 200,
+          "method": "GET",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "status": 200,
+          "method": "GET",
+          "bytes": 2374,
+          "sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 56228,
+          "sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/install.sh",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23139,
+          "sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-node.service",
+          "status": 200,
+          "method": "GET",
+          "bytes": 876,
+          "sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087"
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "method": "GET",
+          "bytes": 23986338,
+          "sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77"
+        }
+      ],
+      "reused": 5,
+      "downloads": [
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/SHA256SUMS",
+          "method": "GET",
+          "untrusted_primary_attempts": 2,
+          "anonymous_recheck_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/join-node.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 2,
+          "anonymous_recheck_sha256": "3106bc0dc35c2dd905efee19db72a046cde59e834193da88002ba58792be99be",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/install.sh",
+          "method": "GET",
+          "untrusted_primary_attempts": 1,
+          "anonymous_recheck_sha256": "1e0d643d6767bed5a7f455e46d5c1e87e2afdd4538603981b8cda918483e916e",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-linux-arm64",
+          "method": "GET",
+          "untrusted_primary_attempts": 1,
+          "anonymous_recheck_sha256": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77",
+          "reported_by_installer": true
+        },
+        {
+          "path": "/node-packages/724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093/dev/hopaxis-node.service",
+          "method": "GET",
+          "untrusted_primary_attempts": 1,
+          "anonymous_recheck_sha256": "e64e0ca9c8ca232b169281761dd2b5fb3b5911f5e81890d0b2c65b06cafda087",
+          "reported_by_installer": true
+        }
+      ]
+    },
+    "failure-paths": {
+      "wrong-selection": [],
+      "unreachable": [],
+      "redirect": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 302
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 302
+        }
+      ],
+      "bad-manifest": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "bytes": 2375
+        }
+      ],
+      "legacy": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "bytes": 2295
+        }
+      ],
+      "bad-program": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "bytes": 2374
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "bytes": 56228
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "bytes": 23139
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "bytes": 23986338
+        }
+      ],
+      "wrong-elf": [
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "bytes": 2374
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "bytes": 56228
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "bytes": 23139
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "bytes": 25845922
+        }
+      ],
+      "recover": [
+        {
+          "source": "mirror-1",
+          "status": "tls-timeout"
+        },
+        {
+          "source": "mirror-1",
+          "status": "tls-timeout"
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/SHA256SUMS",
+          "status": 200,
+          "bytes": 2374
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 404
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/join-node.sh",
+          "status": 404
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/join-node.sh",
+          "status": 200,
+          "bytes": 56228
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/install.sh",
+          "status": 404
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/install.sh",
+          "status": 200,
+          "bytes": 23139
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 404
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 200,
+          "bytes": 524288
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-linux-arm64",
+          "status": 206,
+          "range": "bytes=524288-",
+          "bytes": 23462050
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 404
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-node.service",
+          "status": 200,
+          "bytes": 876
+        },
+        {
+          "source": "mirror-1",
+          "path": "/releases/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 404
+        },
+        {
+          "source": "mirror-2",
+          "path": "/releases/dev/hopaxis-drivers-linux-arm64.tar.gz",
+          "status": 200,
+          "bytes": 18402824
+        }
+      ]
+    }
+  }
+}

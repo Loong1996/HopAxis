@@ -1,0 +1,143 @@
+# 安装向导导出的隔离测试命令，阅读用。请从自己的控制台复制当前命令。
+# 已把主机改为保留的 .invalid 域名，节点名、登记公钥指纹与临时进度标识也已替换。
+# 下方 dev 清单摘要只对应验收样本。只在新机交互终端的隐藏提示中输入自己的登记凭据。
+(
+set +x +v +a
+set -efu
+umask 077
+PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+LC_ALL=C
+export PATH LC_ALL
+unset CDPATH ENV BASH_ENV HOPAXIS_SUMS_FILE HOPAXIS_INSTALL_TRACE HOPAXIS_CA_FILE HOPAXIS_PANEL_CA HOPAXIS_PANEL_ORIGIN
+download_root=
+download_root=''
+export HOPAXIS_PANEL_ORIGIN=''
+export HOPAXIS_VERSION='dev'
+export HOPAXIS_MIRRORS='https://packages.example.invalid/releases'
+export HOPAXIS_MIRROR_ONLY=1
+export HOPAXIS_SUMS_SHA256='724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093'
+export HOPAXIS_CA_FILE=''
+export HOPAXIS_INSTALL_TRACE='00000000000000000000000000000000'
+official=''
+archs='amd64,arm64,armv7'
+panel='https://controller.example.invalid:9810'
+issued=1798598385
+deploy=native
+space=98304
+offline=''
+die(){ printf '%s\n' "$*" >&2; exit 1; }
+deps(){
+  printf '缺少 %s。请在授权后使用系统软件源补齐依赖，再重新粘贴本命令。\n' "$1" >&2
+  if command -v apt-get >/dev/null; then echo 'apt-get update && apt-get install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
+  elif command -v dnf >/dev/null; then echo 'dnf install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
+  elif command -v yum >/dev/null; then echo 'yum install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
+  elif command -v zypper >/dev/null; then echo 'zypper install ca-certificates curl coreutils util-linux gawk tar gzip' >&2
+  else echo '需要受信 CA、curl 或 GNU wget、GNU coreutils、awk、tar 和 gzip。' >&2; fi
+  exit 1
+}
+[ "$(uname -s)" = Linux ] || die '仅支持 Linux。'
+[ "$(id -u)" = 0 ] || die '请先用 sudo -i 进入 root 终端，再粘贴本命令。'
+case "$(uname -m)" in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; armv7l|armv7) arch=armv7;; *) die '仅支持 amd64、arm64、armv7。';; esac
+case ",$archs," in *,"$arch",*) :;; *) die "此安装包没有已核验的 $arch 文件，请回面板准备对应架构。";; esac
+for t in mktemp awk flock wc od sed sleep sha256sum mkdir rm rmdir grep stat cp mv cut tr df date install tar gzip stty; do command -v "$t" >/dev/null || deps "$t"; done
+if [ "$deploy" = native ]; then
+  [ -d /run/systemd/system ] && command -v systemctl >/dev/null || die '未运行 systemd。请改用 Docker 或选择已安装程序手动启动。'
+  systemctl --system show --property=Version --value >/dev/null 2>&1 || die '无法连接系统服务管理器，请核对 systemd 和 root 权限。'
+else
+  command -v docker >/dev/null && [ -S /var/run/docker.sock ] || die '请先安装并启动本机 Docker Engine。'
+fi
+clock=$(date +%s)
+[ "$clock" -ge 1704067200 ] && [ "$clock" -le 4102444800 ] || die '系统时钟异常，请校时后再验证证书。'
+[ "$clock" -ge "$((issued-86400))" ] || die '系统时间比面板早一天以上，请核对时间。'
+df -Pk /tmp | awk -v need="$space" 'END {exit !($4+0 >= need)}' || die "请为 /tmp 预留至少 $space KiB。"
+client=local
+if [ -z "$offline" ]; then
+  if command -v curl >/dev/null; then client=curl
+  elif command -v wget >/dev/null && wget --version 2>/dev/null | grep -q 'GNU Wget' && command -v timeout >/dev/null; then client=wget
+  else deps 'curl 或 GNU wget'; fi
+  if [ -n "$HOPAXIS_CA_FILE" ]; then
+    [ -r "$HOPAXIS_CA_FILE" ] && [ -s "$HOPAXIS_CA_FILE" ] || die '请先通过可信渠道将下载站 CA 放在指定的绝对路径。'
+  elif [ -z "$download_root" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/ca-bundle.pem ] && [ ! -s /etc/ssl/cert.pem ]; then
+    deps ca-certificates
+  fi
+fi
+work=$(mktemp -d /tmp/hopaxis-first.XXXXXXXX)
+progress(){
+  [ -n "$HOPAXIS_INSTALL_TRACE" ] || return 0
+  phase=$1; shift
+  if [ -n "${HOPAXIS_PANEL_CA:-}" ] && [ "$panel" = "$HOPAXIS_PANEL_ORIGIN" ]; then
+    if [ "$client" = curl ]; then set -- --cacert "$HOPAXIS_PANEL_CA"; else set -- --ca-certificate="$HOPAXIS_PANEL_CA"; fi
+  fi
+  case "$client" in
+    curl) curl -q -fsS "$@" --proto '=https' --max-redirs 0 --max-time 2 --data-binary "$HOPAXIS_INSTALL_TRACE $phase" "$panel/api/v2/installation-stage" -o /dev/null;;
+    wget) timeout 3 wget --no-config --no-netrc --no-hsts --output-file=/dev/null "$@" -q --max-redirect=0 --timeout=2 -t 1 --post-data="$HOPAXIS_INSTALL_TRACE $phase" "$panel/api/v2/installation-stage" -O /dev/null;;
+  esac >/dev/null 2>&1 || :
+}
+cleanup(){
+  rc=$?
+  [ "$rc" = 0 ] || progress failed
+  for part in SHA256SUMS join-node.sh partial controller-ca.pem; do
+    if [ -f "$work/$part" ]; then rm "$work/$part"; fi
+  done
+  rmdir "$work" 2>/dev/null || :
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+cd "$work"
+if [ -n "$download_root" ]; then
+  printf '%s\n' "$download_root" >controller-ca.pem
+  export HOPAXIS_PANEL_CA="$work/controller-ca.pem"
+fi
+get(){
+  ca=$HOPAXIS_CA_FILE
+  if [ -n "${HOPAXIS_PANEL_CA:-}" ]; then
+    case "$1" in "$HOPAXIS_PANEL_ORIGIN"/*) ca=$HOPAXIS_PANEL_CA;; esac
+  fi
+  case "$client" in
+    curl)
+      set -- "$1" "$2"
+      if [ -n "$ca" ]; then set -- "$@" --cacert "$ca"; fi
+      url=$1; max=$2; shift 2
+      curl -q -fsSL --globoff --proto '=https' --proto-redir '=https' --max-redirs "$max" --connect-timeout 6 --max-time 45 --max-filesize 4194304 "$@" "$url" -o partial;;
+    wget)
+      url=$1; max=$2; shift 2
+      if [ -n "$ca" ]; then set -- --ca-certificate="$ca"; fi
+      # Under timeout, GNU Wget can treat its process group as background
+      # and create wget-log files that prevent cleanup of the private directory.
+      (ulimit -f 8192; timeout 48 wget --no-config --no-netrc --no-hsts --append-output=/dev/stderr -nv --https-only --max-redirect="$max" --timeout=12 --tries=1 "$@" "$url" -O partial);;
+  esac
+}
+fetch(){
+  file=$1; expected=$2
+  if [ -n "$offline" ]; then
+    [ -f "$offline/$file" ] && [ ! -L "$offline/$file" ] || die "离线包缺少 $file，请使用包含接入脚本的新版本。"
+    cp "$offline/$file" partial
+    printf '%s  partial\n' "$expected" | sha256sum -c - >/dev/null || die "离线 $file 摘要不符。"
+    mv partial "$file"; return
+  fi
+  saved=$IFS; IFS=,; set -- $HOPAXIS_MIRRORS; IFS=$saved
+  if [ "$HOPAXIS_MIRROR_ONLY" = 0 ]; then set -- "$@" "$official"; fi
+  for root in "$@"; do
+    max=0
+    if [ -n "$official" ] && [ "$root" = "$official" ]; then max=10; fi
+    for try in 1 2; do
+      printf '下载 %s · %s · 第 %s 次\n' "$file" "$root" "$try" >&2
+      : >partial
+      if get "$root/$HOPAXIS_VERSION/$file" "$max" && [ -s partial ]; then
+        if printf '%s  partial\n' "$expected" | sha256sum -c - >/dev/null 2>&1; then mv partial "$file"; return; fi
+        printf '%s 摘要不符，弃用该来源的文件。\n' "$file" >&2
+        break
+      fi
+    done
+  done
+  die "没有取得可信 $file，请检查可达性、证书、版本和清单摘要。"
+}
+progress download
+fetch SHA256SUMS "$HOPAXIS_SUMS_SHA256"
+progress verify
+sum=$(awk '{sub(/\r$/,"");sub(/^\*/,"",$2);sub(/^\.\//,"",$2)} $2=="join-node.sh"{if(++n>1||NF!=2||length($1)!=64||$1~/[^0-9a-fA-F]/)exit 1;print tolower($1)}END{if(n!=1)exit 1}' SHA256SUMS) || die '受信清单缺少唯一的 join-node.sh，请在面板准备支持一键接入的版本。'
+fetch join-node.sh "$sum"
+printf '接入脚本已校验 · %s · %s\n' "$HOPAXIS_VERSION" "$arch"
+export HOPAXIS_SUMS_FILE="$work/SHA256SUMS"
+sh ./join-node.sh native --controller 'https://controller.example.invalid:9810' --fingerprint '1111111111111111111111111111111111111111111111111111111111111111' --id 'edge-01'
+)

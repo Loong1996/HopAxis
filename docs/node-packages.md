@@ -1,0 +1,152 @@
+# 节点安装包与国内分发
+
+在「系统运维 → 节点安装包」准备一次文件，新节点可重复使用相同版本和摘要。默认禁止回退到 GitHub，项目没有预设公共国内镜像。
+
+## 选择分发方式
+
+| 可用条件 | 管理员操作 | 新节点连接的地址 |
+| --- | --- | --- |
+| 管理机已有完整可信发布文件 | 用 `hopaxis mirror prepare` 核验发布目录，再给控制器指定 `--release-dir` | `/releases/<version>/<file>` |
+| 控制器可以访问国内镜像、企业内部缓存、对象存储或 CDN | 本机授权镜像与缓存，在面板执行「准备节点安装包」 | `/node-packages/<digest>/<version>/<file>` |
+| 控制器不方便存储文件 | 本机授权镜像，在面板执行「测试下载源」 | 通过检测的 HTTPS 镜像根地址下的 `/<version>/<file>` |
+| 控制器完全离线，但管理机能访问控制器 | 本机授权缓存，通过面板「离线导入」 | 控制器公开缓存，或已将这些文件复制到的内部 HTTPS 下载站 |
+| IX 无法直接访问控制器 | 准备 IX 可达的受信内部下载地址，或经获准的前置 SSH 传输已核验文件 | 内部站点或预先传输的本机目录 |
+
+管理 HTTPS 地址和下载基地址可以不同。下载根地址不含版本、文件名、账号、查询或片段。不要把浏览器的 SSH 隧道回环地址作为其他服务器的下载地址。管理中继负责 Node 控制连接，不提供任意软件下载代理。
+
+## 本机授权
+
+保留控制器现有数据目录、管理地址、TLS 和服务配置，只在已有启动参数或服务环境中添加需要的选项。不要另开使用同一数据库的控制器。下列变量值均由本机运维人员提供。
+
+| 启动参数 | 环境变量 | 作用 |
+| --- | --- | --- |
+| `--release-dir` | `HOPAXIS_RELEASE_DIR` | 原有独立只读发布根目录。面板不能写入或清理 |
+| `--node-package-dir` | `HOPAXIS_NODE_PACKAGE_DIR` | 专用可写缓存绝对路径，首次使用须为空。不能与数据、只读分发、更新目录重叠 |
+| `--node-package-sources` | `HOPAXIS_NODE_PACKAGE_SOURCES`，未设时读取 `HOPAXIS_MIRRORS` | 最多 8 个经本机明确授权的 HTTPS 镜像根地址，逗号分隔。可使用内网地址 |
+| `--allow-official-packages` | `HOPAXIS_ALLOW_OFFICIAL_PACKAGES=1` | 允许管理员在正式版显式开启官方直连。默认关闭，`HOPAXIS_MIRROR_ONLY=1` 强制关闭 |
+| 无 | `HOPAXIS_NODE_PACKAGE_CA_FILE` | 可选的镜像私有 CA 证书 PEM 绝对路径，普通文件不超过 1 MiB。仅供控制器核验镜像 |
+| 无 | `HOPAXIS_SUMS_SHA256` | 首次未保存面板配置时，预填控制器当前版本的可信清单摘要 |
+
+指定镜像根目录即授予控制器访问该确切 HTTPS 路径下的固定版本和安装文件的权限。只授权本机运维方控制 DNS 和证书的站点。控制器不使用环境代理、鉴权头和 Cookie，镜像重定向一律拒绝。正式版官方直连仅允许固定发布目录和限定的 GitHub HTTPS 发布资源主机。源地址权限、CA 文件和缓存目录均不能通过数据库恢复或远程请求新增。
+
+### 内置 CA 的同源临时信任
+
+通过可信管理员会话打开向导，文件来源选「自动 · 已核验的在线源」。当控制器使用内置证书并从自己的只读分发目录或已核验缓存提供文件时，向导可将控制器的 **公开 CA 证书** 随命令交给新机。首次安装无需提前把这份 CA 写入系统信任库。命令不含 CA 私钥、Node 私钥或登记令牌。
+
+- 控制器先验证内置证书链、有效期，以及公告地址 `--advertise` 中的主机名或 IP 是否在证书 SAN 内。未设置公告地址时检查当前面板的 HTTPS 主机。验证失败或使用自备 TLS 证书时，不会提供内置 CA。
+- 下载地址必须与上述控制器 HTTPS 地址同源，即协议、主机和有效端口都相同。仅路径不同不影响同源。若经 SSH 隧道从本机回环打开面板，仍须配置目标机能访问且证书覆盖的公告地址，不能把浏览器的回环地址直接当作新机地址。
+- 优先使用外部镜像时，若备用地址是同源的 `/releases` 或 `/node-packages/<digest>`（可带已保存的下载基路径），且控制器已核验同一版本、摘要、架构和部署内容，仍可临时携带内置 CA。若候选列表还包含同源但未获准的其他路径，则本次命令不携带内置 CA。
+- 引导程序把公开证书写入权限受限的临时工作目录。curl 或 GNU wget 仅对该控制器同源请求使用这份证书，包括同源进度提示。下游安装器也按请求地址选择 CA。退出时清理临时证书，不修改系统信任库。其他域名、同一主机的其他端口、外部镜像与官方站点均不继承此信任。
+- 在「下载证书和高级选项」中勾选「仅使用系统信任库或指定的下载 CA」，或提供「目标机上的下载站 CA 文件」，即可停用本次内置 CA 携带。外部镜像使用系统信任库或已通过独立渠道预置的 `HOPAXIS_CA_FILE`。控制器向镜像预取时使用的 `HOPAXIS_NODE_PACKAGE_CA_FILE` 只作用于控制器。
+- 离线导入、手工指定镜像和已有外部证书的站点不自动携带内置 CA。下载站 HTTPS 验证、发布清单 SHA-256 与 Node 登记时核对的控制器 SPKI 指纹是三项独立检查。出现名称不符时，应修正可达地址或证书，不能关闭 TLS 校验。
+
+## 准备和复用
+
+1. 从可信发布记录或独立核验的签名清单取得 **SHA256SUMS 文件本身** 的 SHA-256。不要直接相信待测站点同时给出的文件和摘要。开发版固定为 `dev`，正式版使用 `v2.x.y`。
+2. 在「分发设置」保存版本、摘要、下载基地址和所选镜像顺序。下载基地址只填 HTTPS 前缀，控制器自动追加公开分发路径。未填写时使用有效且非回环的控制器公告地址。
+3. 选择「测试下载源」可逐站下载并完整核验所选文件，不写入缓存。此结果只证明控制器侧当时的可达性。若需让多台国内节点只访问控制器，选择「准备节点安装包」，默认优先使用控制器缓存。
+4. 选择目标架构及原生、外置 Realm 和 GOST 或 Docker。核对预览的公开范围、许可证与来源后提交。上传或预取完成后，确认目标架构显示「可用」。在节点接入向导核对实际下载地址。
+5. 重新准备同版同摘要时先核验并复用缓存，缺失部分按镜像顺序获取。每份文件必须匹配同一清单。支持 HTTP Range 断点续传，回复范围异常时重新下载。下载中断可重试，停止或重启不会把半成品当作可用文件。
+
+单个下载连接超时 8 秒，等待响应头最多 15 秒，清单/小文件检测超时 25 秒，单个大文件每次尝试最多 4 分钟，后台任务总时限 30 分钟。控制器文件服务并发上限 8。预取过程中只有所选、已验证的公开安装文件可见，未完成的数据在私有暂存区。缓存最多 64 份清单，按摘要和版本隔离，同一摘要只绑定一个版本。管理员按指定版本和摘要清理缓存及暂存文件，不影响已安装节点。原安装命令、CDN 或代理的已有缓存可能仍有效，部署方应自行管理下游缓存策略。
+
+### 从已有发布文件导入
+
+本机只读分发目录沿用原命令。示例中的变量由运维人员先从可信渠道确认。
+
+```sh
+hopaxis mirror prepare --from "$DIST" --to "$RELEASE_DIR" \
+  --version "$VERSION" --sha256 "$SUMS_SHA256"
+```
+
+面板「离线导入」支持同时选取一组同级文件，或单个 ZIP。可在可信管理机的发布目录中打包一个原生 amd64 节点所需文件。
+
+```sh
+zip node-linux-amd64.zip SHA256SUMS join-node.sh install.sh \
+  hopaxis-node.service hopaxis-linux-amd64
+```
+
+| 部署内容 | 必需的同级文件 |
+| --- | --- |
+| 所有安装方式 | 原始 `SHA256SUMS`、`join-node.sh` |
+| Linux 原生 | `install.sh`、`hopaxis-node.service`、`hopaxis-linux-<arch>` |
+| 外置驱动 | 优先 `hopaxis-drivers-linux-<arch>.tar.gz`，清单含 `hopaxis-drivers.json` 时也需携带该文件。旧清单回退到完整 `hopaxis-dev-linux.tar.gz` 或 `hopaxis-offline-linux.tar.gz` |
+| Docker 和 Compose | `load-image.sh`、`hopaxis-docker-linux-<arch>.tar.gz` |
+
+ZIP 限 4 GiB、512 个同级普通文件。只读取所选制品，拒绝子目录、链接和重名项。原始发布包内的 Linux 离线归档作为旧版驱动载体，单独上传该归档不能替代外层受信清单和入口脚本。旧开发版清单中的 `PREVIEW.html` 可保留，不会作为安装文件发布。清单缺少 `join-node.sh` 时需准备支持一键接入的发布版本。驱动与镜像的再分发须遵守所附许可。
+
+## 管理 API
+
+以下相对路径统一以 `/api/v2/node-packages` 开头。仅控制器管理员浏览器会话可访问，普通 API 密钥和子账号没有权限。写入使用同源 JSON 请求，禁止提交任意主机路径。
+
+| 请求 | 语义 |
+| --- | --- |
+| `GET /`（不带末尾斜杠） | 读取 `settings`、`review`、`sources`、`releases`、`capabilities`、`cache`、最近一次 `job` 与 `warnings` |
+| `POST /settings` | 提交 `{review,settings}`，返回新的 `review`。一次更新只影响其后发起的任务 |
+| `POST /preview` | 预览 `prepare`、`import`、`test`、`verify` 或 `clean`，返回 `approval`、`job` 和 `settings` |
+| `POST /jobs` | 原样携带预览请求并增加 `approval`。凭据限原会话、原范围、单次使用、10 分钟有效 |
+| `GET /jobs/{id}` | 获取当前任务及分片偏移、已复用数量、进度和失败记录 |
+| `POST /jobs/{id}/chunk` | `{name,offset,data}`，data 为 Base64，解码后每片不超过 2 MiB。仅接受任务选定文件与正确偏移，最后一片自动触发后台核验 |
+| `POST /jobs/{id}/cancel`、`POST /jobs/{id}/retry` | 请求体为 `{}`。提交文件时不可取消。清理和已变更授权须重新预览 |
+
+准备、检测或导入请求结构如下。地址、版本和摘要取自当前已保存设置。导入多文件时增加原始清单 Base64 字段 `manifest` 及 `files` 数组，每项包含 `name` 和 `size`。单 ZIP 使用固定传输名 `bundle.zip`。清理请求另外指定目标 `version` 和 `digest`。
+
+```json
+{
+  "action": "prepare",
+  "review": "<GET 返回的 review>",
+  "selection": {
+    "architectures": ["amd64", "arm64", "armv7"],
+    "native": true,
+    "drivers": true,
+    "docker": false
+  }
+}
+```
+
+`releases` 的每一条记录包含 `version`、`digest`、`kind`、`files`、`mirror_scripts`、`native`、`drivers`、`docker`、`missing`、`mirrors`、`allow_official`。架构列表仅显示已核验范围。下载 URL 由有序的 `mirrors` 根地址逐个追加 `/<version>/<file>` 得到。新节点仍须验证清单摘要和每份文件。控制器只检查程序散列和 ELF 架构，不在本机执行上传的代码，目标机还须核对版本与运行状态。
+
+不带管理会话的公开下载仅支持 GET 和 HEAD，可使用 Range。每次请求都检查清单和文件名。旧只读分发目录继续支持已列入清单的 SDK、移动端、OpenWrt 等发布制品。缺少合法清单、未列入清单或摘要不符时返回 404。签名文件须为标准 Base64 编码的 Ed25519 签名，签名真实性由客户端使用独立公钥核验。
+
+只读与缓存端点共享 8 个下载名额，同时至多 2 次大文件散列。Linux 与 macOS 对超过 1 MiB 的普通文件最多复用 2 分钟的核验结果，最多 256 条。设备、文件标识、大小、修改时间、状态变更时间或受信摘要发生变化会使其失效。不支持可靠变更时间的文件系统回退到完整校验。SSH 部署和内核维护不复用 HTTP 校验结果。
+
+暂存区、SDK、移动应用、控制器配置、数据库及签名密钥都不会通过可写缓存公开。原有 `GET /api/v2/releases` 和 `/releases/` 保留原只读授权边界。
+
+## 隔离验证
+
+```sh
+export GOTOOLCHAIN=go1.26.12 GOPROXY=off
+mkdir -p bin/node-packages-qa
+export TMPDIR="$PWD/bin/node-packages-qa"
+go test -race ./internal/distribution
+go test -race ./internal/control -run '^TestNodePackage'
+node --test scripts/test_install_controller_ca.mjs
+go build -buildvcs=false -o "$TMPDIR/hopaxis" ./cmd/hopaxis
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -o "$TMPDIR/hopaxis-linux-amd64" ./cmd/hopaxis
+python3 -B scripts/test_node_packages.py --binary "$TMPDIR/hopaxis" \
+  --linux "$TMPDIR/hopaxis-linux-amd64" --screenshots "$TMPDIR"
+```
+
+浏览器测试使用临时 TLS 控制器和回环镜像，检查重定向拒绝、备用镜像、缓存复用、匿名分段读取、清理、离线导入、移动布局及中英文界面。安装向导还会核对外部镜像优先时同源备用路径使用内置 CA、手填同一路径或选择系统信任库时移除内置 CA。此测试不执行 Linux 安装，不替代新机 systemd、Docker 或真实心跳验收。
+
+如需使用现有实包的完整清单，指定 `--linux "$TRUSTED_DEV_DIRECTORY/hopaxis-linux-amd64" --sha256 "$APPROVED_MANIFEST_SHA256"`。测试从同目录取得安装脚本和服务文件，保留与生产交付相同的清单字节。回环镜像只提供所选 amd64 原生安装所需的文件。
+
+### 用单一控制器出口验证全新 Linux 主机
+
+在已准备好的[隔离 Linux 实验室](linux-node-lab.md)运行下列命令。使用经独立审批的 dev 发布目录、清单摘要和配套控制器程序，测试不会连接任何现有生产服务。
+
+```sh
+python3 -B scripts/lab_linux/cache_journey.py \
+  --packages "$TRUSTED_DEV_DIRECTORY" \
+  --sha256 "$APPROVED_MANIFEST_SHA256" \
+  --binary "$TEST_CONTROLLER" \
+  --mode native --mode drivers --mode docker --mode compose --mode fallback
+```
+
+测试从空的控制器缓存开始，不配置只读发布目录。浏览器在真实面板授权下载，临时 HTTPS 上游只允许所选架构和组件。关闭上游后再次准备，确认全部文件复用。每个场景重新创建一台无默认路由的 Debian ARM64 来宾，只开放控制器 HTTPS 端口，测试入口也仅绑定宿主回环。默认控制器端口为 19480，临时上游为 19481，业务回显入口为 33232。
+
+`fallback` 场景使用控制器内置 CA，来宾不预装任何实验 CA。来宾上的回环端口仅转到该控制器，模拟另一 HTTPS 来源。两个来源使用同一张覆盖两端地址的证书、同一份清单和文件。测试先独立验证首选站点有能力正常提供文件，再确认安装器逐项拒绝该来源的私有证书，随后只在备用的控制器地址使用临时 CA。安装后再次核对系统信任库未改变、临时证书已清理。
+
+测试直接使用浏览器剪贴板命令和远程 SSH 终端，在核对指纹并确认关闭回显后才输入新签发的令牌。它比较控制器认证心跳、驱动、服务自启或容器安全属性，并对 65,536 字节随机 TCP 数据做逐字节回显检查。
+
+证据保存在 `bin/node-linux-lab/evidence/cache-<mode>/`。其中 `result.json` 区分上游预取请求、原始安装器上报的公开下载路径，以及完成安装后在同一来宾执行的匿名 HTTPS 下载摘要复核。每份结果都包含发布清单摘要和测试通过状态。这里只记录公开路径，不保存终端原文、登录凭据或令牌。缓存目录中用于驱动兼容性展示的 `hopaxis-drivers.json` 由控制器核验，普通 Node 安装只需下载与本机架构一致的驱动归档。

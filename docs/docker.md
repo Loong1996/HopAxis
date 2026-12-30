@@ -2,6 +2,19 @@
 
 控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
 
+## 当前开发包的节点分发
+
+在有 Docker Engine 的新 Linux 主机上，从[安装向导](onboarding.md)选择 Compose 或独立 Docker。镜像由受信清单验证，导入后只按本地镜像 ID 启动。新装无需提前向目标机复制安装脚本或应用容器的令牌文件。
+
+当前配套镜像为控制器预留了空的 `/node-packages` 目录。要允许面板离线导入和缓存包，可显式叠加 [compose.packages.yaml](examples/compose.packages.yaml)。这个文件只增加控制器的专用缓存卷和严格镜像设置。默认 Compose 仍只挂载数据卷。首次在独立开发目录使用时，先按[试用说明](try-dev.md)核验并导入对应架构镜像，再运行下列命令。已有部署要沿用项目名和现有覆盖文件，不要用新的卷冒充旧库。
+
+```sh
+docker compose -f compose.yaml -f docs/examples/compose.packages.yaml config --quiet
+docker compose -f compose.yaml -f docs/examples/compose.packages.yaml up -d --pull never controller
+```
+
+`HOPAXIS_NODE_PACKAGE_SOURCES` 可用于明确允许本机访问指定 HTTPS 源，留空只允许导入本地文件。挂载[SSH 授权清单](ssh-install.md)时给 UID 65532 只读权限。不要挂载宿主机 Docker 套接字。使用更新中心前先核对受管 Compose 服务使用的最终配置包含同一个卷及全部挂载。
+
 ## 受管更新
 
 下方 v2.1.0 示例适用手工部署。迁到包含[更新中心](update-center.md)的版本后，可在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。

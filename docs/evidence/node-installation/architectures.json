@@ -1,0 +1,216 @@
+{
+  "manifest_sha256": "724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093",
+  "results": {
+    "amd64": {
+      "binary_sha256": {
+        "gost": "a60f87707d679d154fad93d05313284baf3dea71fdb9ec18afecaac35db946dd",
+        "hopaxis": "c037e54208d2c1fd9ad359845e35b2987a195ee73938c06d478a10e26293616a",
+        "realm": "6a1733bfc51e3d19743757ca08f4c81f36afe7972eab0607bef264fc99064208"
+      },
+      "docker_archive_sha256": "e8f9069c10b33c36a8add9f88ddde1b121b60511624eceb5650d5ce8de750ba9",
+      "docker_programs": {
+        "usr/local/bin/gost": "a60f87707d679d154fad93d05313284baf3dea71fdb9ec18afecaac35db946dd",
+        "usr/local/bin/hopaxis": "c037e54208d2c1fd9ad359845e35b2987a195ee73938c06d478a10e26293616a",
+        "usr/local/bin/realm": "6a1733bfc51e3d19743757ca08f4c81f36afe7972eab0607bef264fc99064208"
+      },
+      "drivers_archive_sha256": "3ef887ed904b479ec3e5aa9e818392890d304cd18b1d6bd16874aaaab5667401",
+      "runtime": {
+        "admin_tls": true,
+        "arch": "amd64",
+        "local_status": "online",
+        "mtls": true,
+        "network": "none",
+        "passed": true,
+        "restarted": true,
+        "traffic": [
+          {
+            "driver": "native",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "native",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          }
+        ],
+        "uid": 65532,
+        "unauthenticated_status": 401,
+        "unprivileged": true,
+        "versions": {
+          "gost": "3.3.3",
+          "hopaxis": "dev",
+          "realm": "2.9.6"
+        },
+        "wrong_fingerprint_rejected": true
+      }
+    },
+    "arm64": {
+      "binary_sha256": {
+        "gost": "54e51ce27ade96e6908d4b5e013bee07721f8a2c5fb31c8a14c038162f17d69c",
+        "hopaxis": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77",
+        "realm": "386f1f3845d3ccf07541b00fcf7e9ba51209666134265ef49cf63dc1896e7326"
+      },
+      "docker_archive_sha256": "45d3bde6dda9ead0ea74d346d620b32dabe05e736b2962d992339b8f96d3a269",
+      "docker_programs": {
+        "usr/local/bin/gost": "54e51ce27ade96e6908d4b5e013bee07721f8a2c5fb31c8a14c038162f17d69c",
+        "usr/local/bin/hopaxis": "a214ac74e123fe303c4f53fb8c22a8a96f4f659dc8da95ccff16a88d39567d77",
+        "usr/local/bin/realm": "386f1f3845d3ccf07541b00fcf7e9ba51209666134265ef49cf63dc1896e7326"
+      },
+      "drivers_archive_sha256": "7f3ded81406bb61e6cab7e2386cc5bedd5c2e7faffdae5dbd64b7e7fef556c22",
+      "runtime": {
+        "admin_tls": true,
+        "arch": "arm64",
+        "local_status": "online",
+        "mtls": true,
+        "network": "none",
+        "passed": true,
+        "restarted": true,
+        "traffic": [
+          {
+            "driver": "native",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "native",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          }
+        ],
+        "uid": 65532,
+        "unauthenticated_status": 401,
+        "unprivileged": true,
+        "versions": {
+          "gost": "3.3.3",
+          "hopaxis": "dev",
+          "realm": "2.9.6"
+        },
+        "wrong_fingerprint_rejected": true
+      }
+    },
+    "armv7": {
+      "binary_sha256": {
+        "gost": "103412ac0db2dc420293c361f022b823f70925b9592fdda8b508cfd63feb91fc",
+        "hopaxis": "e8ee497fd0327735031ae7ad6567fa06c4683405d5b367852772d9caa42a9220",
+        "realm": "ac3772583d6f0cd86576960e87e06b652d3a645ce0da70f451318391988f8cfd"
+      },
+      "docker_archive_sha256": "90bf36347d9ed34ac26c9bc4550c4007c03886fd223ab974af379c6a223a53ea",
+      "docker_programs": {
+        "usr/local/bin/gost": "103412ac0db2dc420293c361f022b823f70925b9592fdda8b508cfd63feb91fc",
+        "usr/local/bin/hopaxis": "e8ee497fd0327735031ae7ad6567fa06c4683405d5b367852772d9caa42a9220",
+        "usr/local/bin/realm": "ac3772583d6f0cd86576960e87e06b652d3a645ce0da70f451318391988f8cfd"
+      },
+      "drivers_archive_sha256": "d098a6f6e923bc4fae31eae41655d8acf23fda380b909be8e041c0ff7a76f2e7",
+      "runtime": {
+        "admin_tls": true,
+        "arch": "armv7",
+        "local_status": "online",
+        "mtls": true,
+        "network": "none",
+        "passed": true,
+        "restarted": true,
+        "traffic": [
+          {
+            "driver": "native",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "applied",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "native",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "realm",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          },
+          {
+            "driver": "gost",
+            "stage": "restarted",
+            "tcp_bytes": 65536,
+            "udp_bytes": 1200
+          }
+        ],
+        "uid": 65532,
+        "unauthenticated_status": 401,
+        "unprivileged": true,
+        "versions": {
+          "gost": "3.3.3",
+          "hopaxis": "dev",
+          "realm": "2.9.6"
+        },
+        "wrong_fingerprint_rejected": true
+      }
+    }
+  },
+  "runtime_image": "sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8"
+}

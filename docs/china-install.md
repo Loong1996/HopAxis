@@ -1,5 +1,7 @@
 # 国内镜像加速与离线安装
 
+新机直接使用当前控制器的[准备节点安装包](node-packages.md)和[安装向导](onboarding.md)。从第一份清单开始即可限制到指定来源，无需提前传入接入脚本。项目不提供默认公共加速域名。下文是手工取得安装器后的独立操作。
+
 适用于 Linux amd64、arm64、armv7。原生安装使用 [install.sh](../install.sh)，Docker 使用 [load-image.sh](../deploy/docker/load-image.sh) 和 [compose.yaml](../compose.yaml)。两种安装都只准备文件或导入镜像，之后按 [Linux 部署](linux.md) 或 [Docker 部署](docker.md) 配置服务、登记节点并启动。
 
 从 [v2.1.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.1.0) 或已核验的内网制品库取得同版安装器、清单和制品。v2.0.0 原版脚本没有镜像选项。
