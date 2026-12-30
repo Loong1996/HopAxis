@@ -162,8 +162,8 @@ function editDNS(id){
    $('#dns-dual').hidden=field('same_member').disabled=!dual
    if(!dual)field('same_member').checked=false
    const same=dual&&field('same_member').checked
-   if(!same||!bound)field('clear_missing').checked=false
-   $('#dns-clear').hidden=field('clear_missing').disabled=!same||!bound
+   if(!same||field('address_only').checked)field('clear_missing').checked=false
+   $('#dns-clear').hidden=field('clear_missing').disabled=!same||field('address_only').checked
    $('#dns-all').hidden=field('all_addresses').disabled=!multiple
    if(!multiple)field('all_addresses').checked=false
    $('#dns-scope').innerHTML=notice(same?

@@ -418,7 +418,7 @@ func (s *Server) dnsSources(tx *sql.Tx, r dnsupdate.Rule, now time.Time) ([]dnsS
 		return nil, problem(409, "DNS 规则或入口组无效，保留原值")
 	}
 	var blocked map[string]bool
-	if len(ids) > 1 || r.ServiceID != "" {
+	if len(ids) > 1 || r.ServiceID != "" || r.AddressOnly {
 		blocked, e = s.excludedNodes(tx, now)
 		if e != nil {
 			return nil, e
