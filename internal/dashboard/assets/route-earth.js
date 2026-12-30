@@ -23,8 +23,22 @@ function toolbar(){
   <label class="search">${icon('search')}<input type="search" id="geo-query" placeholder="搜索线路、端口、节点或路径" maxlength="160" aria-label="搜索线路、端口、节点或路径" value="${q.filter}" autocomplete="off"></label>
   ${meters()&&html`<select id="geo-sort" data-filter="geo-sort" aria-label="流量排行">${options([['total','本月总量'],['rx','本月入向'],['tx','本月出向'],['order','目录顺序']],q.sort)}</select>`}
   ${hostMode()&&button('geo-locate','定位落地','target','small')}
+  ${hostMode()&&ui.portal===true&&button('geo-sharing','客户地图','globe','small')}
   ${tabs('map-mode',viewNames,q.mode,'地图视图')}
  </div>`
+}
+async function sharing(){
+ const settings=await request('/map/sharing')
+ open({title:'客户地图',apply:'保存分享设置',body:html`
+   <p data-i18n>默认只按客户已有的入口和自填落地估算地区。额外分享适用于所有客户本人有权使用的线路。</p>
+   ${check('分享入口标注','entries',settings.entries)}
+   ${check('分享中转和出口地区','hops',settings.hops)}
+   ${check('分享固定落地地区','destinations',settings.destinations)}
+   ${notice('手动坐标取整到度。分享可能透露业务路径或大致机房位置，请核对后保存。','warn')}
+ `,confirm:async form=>{
+  await request('/map/sharing',{version:settings.version,entries:form.has('entries'),hops:form.has('hops'),destinations:form.has('destinations')})
+  close();notify(t('客户地图设置已保存。'))
+ }})
 }
 function locate(){
  const model=mapIndex(),q=state(),revision=ui.state.revision
@@ -280,7 +294,7 @@ const actions={
   $('#geo-title')?.focus({preventScroll:true})
   $('.hx-map-details')?.scrollIntoView({block:'nearest'})
  },
- 'geo-locate':locate,'geo-reset':()=>{setRegionRows(null);state().point='';refresh()},
+ 'geo-sharing':sharing,'geo-locate':locate,'geo-reset':()=>{setRegionRows(null);state().point='';refresh()},
  'geo-page':delta=>{state().page+=Number(delta);refresh()},
  'geo-branches':delta=>{state().branchPage+=Number(delta);refresh()},
  'geo-mark':choose,'geo-clear':()=>choose(''),

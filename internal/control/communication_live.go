@@ -259,11 +259,18 @@ type serviceSample struct {
 func (s *Server) liveServices(r *http.Request) (any, error) {
 	var req struct {
 		Services []string `json:"services"`
+		Focus    string   `json:"focus"`
+		Account  string   `json:"account"`
+		Revision int64    `json:"revision"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
-	if len(req.Services) == 0 || len(req.Services) > 32 {
+	focused := req.Focus != ""
+	if focused && supportMode(r) != nil {
+		return nil, problem(403, "仅限客户本人查看")
+	}
+	if focused && (len(req.Focus) != 32 || req.Account == "" || len(req.Services) != 0) || !focused && (len(req.Services) == 0 || len(req.Services) > 32 || req.Account != "" || req.Revision != 0) {
 		return nil, problem(422, "请选择 1 至 32 条可见规则")
 	}
 	s.mu.Lock()
@@ -279,27 +286,60 @@ func (s *Server) liveServices(r *http.Request) (any, error) {
 		if e != nil {
 			return e
 		}
-		rec, e := selfLoad(tx, account)
-		if e != nil {
-			return e
+		if focused && req.Account != account {
+			return problem(401, "登录账户已变化")
 		}
 		cur, e := current(tx)
 		if e != nil {
 			return e
 		}
-		selected := map[string]bool{}
-		for _, id := range req.Services {
-			if id == "" || selected[id] || len(id) > 80 {
-				return problem(422, "规则选择无效")
-			}
-			selected[id] = true
-		}
 		enabled := map[string]bool{}
-		for _, v := range cur.Catalog.Services {
-			if !selected[v.ID] || !selfLiveAllowed(cur.Catalog, rec, account, v) {
-				continue
+		if focused {
+			if req.Revision != cur.Revision {
+				return problem(409, "目录已变化，请刷新")
 			}
-			enabled[v.ID] = !v.Disabled
+			for _, v := range cur.Catalog.Services {
+				if v.Owner == "" || insightHandle(account, v.ID) != req.Focus {
+					continue
+				}
+				ok, e := insightAvailable(tx, cur, account, v)
+				if e != nil {
+					return e
+				}
+				if !ok {
+					break
+				}
+				routes, e := publishedRoutes(tx, cur)
+				if e != nil {
+					return e
+				}
+				if slices.ContainsFunc(routes, func(r spec.Route) bool { return r.ServiceID == v.ID }) {
+					enabled[v.ID] = true
+					req.Services = []string{v.ID}
+				}
+				break
+			}
+			if len(req.Services) == 0 {
+				return problem(404, "规则不存在或当前不可订阅")
+			}
+		} else {
+			rec, e := selfLoad(tx, account)
+			if e != nil {
+				return e
+			}
+			selected := map[string]bool{}
+			for _, id := range req.Services {
+				if id == "" || selected[id] || len(id) > 80 {
+					return problem(422, "规则选择无效")
+				}
+				selected[id] = true
+			}
+			for _, v := range cur.Catalog.Services {
+				if !selected[v.ID] || !selfLiveAllowed(cur.Catalog, rec, account, v) {
+					continue
+				}
+				enabled[v.ID] = !v.Disabled
+			}
 		}
 		if len(enabled) != len(req.Services) {
 			return problem(404, "规则不存在或当前不可订阅")
@@ -372,6 +412,10 @@ func (s *Server) liveServices(r *http.Request) (any, error) {
 	}
 	// Only return per-service payload counters, never physical listeners,
 	// internal IDs, hosts, management operations or aggregate node traffic.
+	if focused {
+		rows[0].Service = req.Focus
+		return map[string]any{"account": req.Account, "sample": rows[0]}, nil
+	}
 	return map[string]any{"services": rows, "lease_seconds": int(spec.LiveLease / time.Second)}, nil
 }
 

@@ -184,7 +184,11 @@ def first_order(page, admin, account, plan, shot):
     }})["code"]
     action(page, "redeem")
     field(page, "coupon").fill(code)
-    submit(page, "兑换余额")
+    submit(page, "兑换余额或套餐")
+    expect(loc("#sheet-title")).to_have_text("确认兑换")
+    expect(loc("#sheet")).to_contain_text("¥20.00")
+    assert api(page, "portal/state")["accounts"][0]["cents"] == 0
+    submit(page, "确认兑换")
     expect(loc("#portal-balance")).to_have_text("¥20.00")
     page.set_viewport_size({"width": 320, "height": 640})
     buy.press("Enter")
@@ -258,7 +262,8 @@ def subscription(page, admin, account, plan, first, endpoint, shot):
     tab(page, "renewals")
     action(page, "renewal-pack")
     expect(loc("#sheet")).to_contain_text("扣除 ¥1.25")
-    expect(loc("#sheet")).to_contain_text("期限不变")
+    expect(loc("#sheet")).to_contain_text("每入口增加 1 MiB")
+    expect(loc("#sheet")).to_contain_text("加量截止 " + loc("#sheet dd").nth(2).inner_text())
     fit(page)
     submit(page, "购买一次性流量包")
     expect(loc("#portal-renewals")).to_contain_text("每入口额度 2 MiB", timeout=30000)
@@ -328,12 +333,12 @@ def support(page, admin, plan, shot):
     subject = "回环入口咨询"
     field(page, "subject").fill(subject)
     field(page, "category").select_option("service")
-    field(page, "plan").select_option(plan)
+    assert any(sub["plan"] == plan for sub in api(page, "portal/state")["subscriptions"])
+    field(page, "resource").select_option(label="订阅 · " + PLAN)
     field(page, "text").fill("请确认本期用量")
     fit(page)
     submit(page, "提交工单")
     expect(loc(".ticket-results")).to_contain_text(subject)
-    expect(loc(".ticket-results")).to_contain_text(PLAN)
     item, = api(admin, "commerce/tickets")["items"]
     api(admin, "commerce/tickets", {"action": "reply", "id": item["id"], "version": item["version"],
                                     "text": "请查看入口额度提醒"})
@@ -355,6 +360,7 @@ def support(page, admin, plan, shot):
 
     tab(page, "tickets")
     action(page, "biz-ticket")
+    expect(loc("#sheet .ticket-ref")).to_contain_text("订阅 · " + PLAN)
     expect(loc(".biz-thread")).to_contain_text("请查看入口额度提醒")
     fit(page)
     action(page, "ticket-close")

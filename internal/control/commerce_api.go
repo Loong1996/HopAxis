@@ -567,6 +567,9 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 		}
 	}
 	result["subscriptions"] = activeSubs
+	if !admin && actor != "" {
+		result["insights_enabled"] = true
+	}
 	result["archive_versions"] = archives
 	if !admin {
 		if e = customerNoticePortal(tx, actor, cur, result); e != nil {

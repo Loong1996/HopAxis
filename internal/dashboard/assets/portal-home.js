@@ -5,6 +5,7 @@ import {html, $, button, icon, notice, status, size} from './ui.js'
 import {contractSummary,money, when, row, empty, orderRows, ledger, captions, words, stateLabel, planDetails} from './commerce-view.js'
 import {t} from './i18n.js'
 import {selfProductSummary} from './self-product.js'
+import {mountInsightsSummary} from './portal-insights.js'
 import {orderPortal} from './theme-runtime.js'
 
 const day=86400
@@ -146,8 +147,14 @@ function entry(s,index){
  </article>`
 }
 function subscriptions(data,box){
- if(!data.subscriptions.length){box.innerHTML=firstSteps(data);return}
+ if(!data.subscriptions.length){
+  if(!$('.portal-start',box))box.innerHTML=html`<div class="portal-start"></div><div class="portal-insight-slot" hidden></div>`
+  $('.portal-start',box).innerHTML=firstSteps(data)
+  mountInsightsSummary(data,$('.portal-insight-slot',box))
+  return
+ }
  if(!$('.portal-list',box))box.innerHTML=html`<div class="portal-summary" data-theme-slot="summary"></div>
+   <div class="portal-insight-slot" data-theme-slot="summary" hidden></div>
    <div class="between" data-theme-slot="entries"><h3 data-i18n>我的入口</h3><div class="actions">${jump('renewals','续费与加量','refresh')}${jump('account-limits','共享额度','gauge')}</div></div>
    <div class="portal-list" data-theme-slot="entries"></div>
    <small data-theme-slot="help" data-i18n>用量按 UTC 自然月汇总已上报数据，可能有缺口。各入口额度独立计算。</small>
@@ -162,6 +169,7 @@ function subscriptions(data,box){
    entries:active?s.endpoints||[]:[],waiting:pending(data,s.plan),offer:canBuy(data,p)}
  }).sort((a,b)=>Number(b.active)-Number(a.active)||(a.active?a.expires-b.expires:b.expires-a.expires))
  $('.portal-summary',box).innerHTML=overview(items)
+ mountInsightsSummary(data,$('.portal-insight-slot',box))
  const states={'':'全部',active:'有效',soon:'7 天内到期',expired:'已到期',stopped:'已停用',missing:'无可用入口',waiting:'处理中'}
  collection($('.portal-list',box),{name:'搜索套餐或入口',field:'订阅状态',options:states,items,
   match:(s,q,k)=>contains(q,s.name||t('历史套餐'),...s.entries)&&(!k||({active:s.active,soon:s.soon,expired:s.expires&&!s.active,
