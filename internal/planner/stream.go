@@ -2,16 +2,20 @@ package planner
 
 import (
 	"fmt"
-	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"slices"
+
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 func checkStream(t spec.Template) error {
 	if t.StreamProfile == "" {
 		return nil
 	}
-	if !spec.WireGuardName(t.StreamProfile) || t.Driver != "nginx" || t.WireGuard != "" || t.Transport != nil || t.ExternalProfile != "" || t.Carrier != "" || t.Policy != nil && t.Policy.Strategy == "reverse" {
+	if !spec.WireGuardName(t.StreamProfile) || t.Driver != "nginx" || t.WireGuard != "" || t.ExternalProfile != "" || t.Carrier != "" || t.Policy != nil && t.Policy.Strategy == "reverse" {
 		return fmt.Errorf("独立 Stream 监听只支持 Nginx 正向转发")
+	}
+	if !t.Transport.StreamCompatible(t.Protocol) {
+		return fmt.Errorf("Stream 仅支持向 TCP 业务目标发送 PROXY 头，外层 TLS 请在隧道版本中设置")
 	}
 	for _, p := range t.Paths {
 		if len(p.HopCandidates) != 0 || p.Mapping != "" || t.Policy == nil && len(p.Hops) != 1 || t.Policy != nil && len(p.Hops) != 0 {

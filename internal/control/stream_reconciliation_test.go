@@ -87,6 +87,32 @@ func TestStreamFullReconciliation(t *testing.T) {
 			t.Fatal("persisted sensitive Stream material", err)
 		}
 	}
+	for _, protocol := range []string{"tcp", "udp", "invalid"} {
+		restricted := spec.Assignment{Listeners: slices.Clone(exit.Listeners)}
+		restricted.Listeners[0].Protocol = protocol
+		plan := spec.Plan{Listeners: restricted.Listeners}
+		err := verifyStreamPlan(s.db, plan)
+		materialErr := s.issueStreamMaterial(s.db, &restricted, identity.Fingerprint(peers["ix"]))
+		if protocol == "invalid" {
+			if err == nil || materialErr == nil {
+				t.Fatal("unknown protocol received an endpoint")
+			}
+			continue
+		}
+		if err != nil || materialErr != nil {
+			t.Fatal("cannot select a single protocol from both", err, materialErr)
+		}
+		m := restricted.Listeners[0].Stream.Material
+		if m == nil || len(m.Checks) != 1 {
+			t.Fatal("missing stream checks")
+		}
+		if protocol == "udp" && (m.Certificate != "" || m.ServerName != "" || m.PrivateKey != "") {
+			t.Fatal("UDP-only assignment included TCP identity")
+		}
+		if protocol == "tcp" && (m.Certificate == "" || m.ServerName == "" || m.PrivateKey != pair.Key) {
+			t.Fatal("lost TLS protection on TCP-only assignment")
+		}
+	}
 	p := pulses["ix"]
 	exit.Listeners[0].Stream.Material.PrivateKey = "different"
 	p.Configuration = spec.ConfigurationDigest(exit)
@@ -94,5 +120,16 @@ func TestStreamFullReconciliation(t *testing.T) {
 	ack, err := s.processPulse(peers["ix"], p)
 	if err != nil || ack.Delta == nil || !ack.Delta.Diverged || ack.Delta.Ack != "" || ack.Delta.Target != nil {
 		t.Fatal("accepted altered material or acknowledged usage before reconciliation", err)
+	}
+}
+
+func TestStreamProtocolSubset(t *testing.T) {
+	for _, grant := range []string{"both", "tcp", "udp", ""} {
+		for _, selected := range []string{"both", "tcp", "udp", "", "*"} {
+			want := grant != "" && selected != "" && selected != "*" && (grant == selected || grant == "both")
+			if (streamInfo{Protocol: grant}).allowsProtocol(selected) != want {
+				t.Errorf("grant=%q selected=%q want=%v", grant, selected, want)
+			}
+		}
 	}
 }

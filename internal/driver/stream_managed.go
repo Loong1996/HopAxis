@@ -23,7 +23,10 @@ func streamAllowed() bool { return os.Getenv("HOPAXIS_ALLOW_STREAM") == "1" }
 func (m *Manager) prepareStream(c *config) (*config, error) {
 	bad := errors.New("Nginx Stream 端点、授权或协议与本机配置不符")
 	s := c.Stream
-	if !streamAllowed() || c.Driver != "nginx" || m.binaries["nginx"] == "" || !spec.WireGuardName(s.Ref) || s.Material == nil || c.FXP != nil || c.WireGuard != "" || c.Tunnel != nil || c.Transport != nil || c.Targets != nil || c.RelayHop || len(c.RelayChain)+len(c.RelayPaths)+len(c.Alternatives)+len(c.FXPAlternates) > 0 {
+	if !streamAllowed() || c.Driver != "nginx" || m.binaries["nginx"] == "" || !spec.WireGuardName(s.Ref) || s.Material == nil || c.FXP != nil || c.WireGuard != "" || c.Tunnel != nil || c.Targets != nil || c.RelayHop || len(c.RelayChain)+len(c.RelayPaths)+len(c.Alternatives)+len(c.FXPAlternates) > 0 {
+		return nil, bad
+	}
+	if c.Transport != nil && (c.Role != "entry" || !c.Transport.StreamCompatible(c.Protocol)) {
 		return nil, bad
 	}
 	material := s.Material

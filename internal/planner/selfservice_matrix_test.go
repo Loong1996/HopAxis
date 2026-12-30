@@ -80,3 +80,30 @@ func TestSelfProxyDoesNotChangeInboundTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfStreamAndFXPTransport(t *testing.T) {
+	tpl := spec.Template{Driver: "nginx", Protocol: "tcp", StreamProfile: "branch",
+		Paths: []spec.Path{{Entry: "edge", Hops: []string{"exit"}}}}
+	for _, s := range []spec.Transport{{ProxySend: "v1"}, {ProxySend: "v2"}, {ProxySend: "invalid"},
+		{ProxyReceive: true, ProxyTrusted: []string{"192.0.2.8"}}, {TLSServerName: "outer.test"}, {FastOpen: true}} {
+		tpl.Transport = &s
+		if (checkStream(tpl) == nil) != (s.ProxySend == "v1" || s.ProxySend == "v2") {
+			t.Fatal("unexpected allowed Stream transport", s)
+		}
+		tpl.Protocol = "udp"
+		if checkStream(tpl) == nil {
+			t.Fatal("UDP must never transmit a PROXY header")
+		}
+		tpl.Protocol = "tcp"
+	}
+	tpl = spec.Template{Driver: "fxp-v3", Protocol: "both", FXPV3Transport: "ws"}
+	for _, p := range []string{"udp", "tcp", "both"} {
+		s := spec.Service{ID: "ss-test", Owner: "selfservice-owner", DestinationID: "alias",
+			Self: &spec.SelfRule{Mode: "fixed", Source: "manual", Protocol: p}}
+		narrowed, err := selfTemplate(tpl, s)
+		if err != nil || narrowed.Protocol != p || tpl.FXPV3Transport != "ws" ||
+			(p == "udp") != (narrowed.FXPV3Transport == "") {
+			t.Fatalf("bad protocol narrowing %s %+v %v", p, narrowed, err)
+		}
+	}
+}

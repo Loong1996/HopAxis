@@ -25,6 +25,14 @@ type StreamMaterial struct {
 	Checks      map[string]string `json:"checks"`
 }
 
+// Stream permits an optional PROXY header in the original TCP payload.
+// Own the outer TLS exclusively in StreamMaterial. Never reinterpret the
+// next hop as an inbound trusted proxy, or enable a second TLS or WS layer.
+func (t *Transport) StreamCompatible(protocol string) bool {
+	return t == nil || protocol == "tcp" && t.Validate(protocol, "nginx") == nil &&
+		!t.ProxyReceive && len(t.ProxyTrusted) == 0 && !t.FastOpen && t.TLSServerName == "" && t.WebSocketPath == ""
+}
+
 var streamDNS = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Verify leaf and chain order independently of the endpoint performing the

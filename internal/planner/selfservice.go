@@ -27,6 +27,11 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 		if !validProtocol(r.Protocol) || t.Protocol != "both" && t.Protocol != r.Protocol {
 			return t, errors.New("协议超出模板范围")
 		}
+		// An FXP V3 outer connection preference belongs only to TCP.
+		// A UDP-only rule never instantiates the template's TCP carrier.
+		if r.Protocol == "udp" && t.Protocol == "both" && t.Driver == "fxp-v3" {
+			t.FXPV3Transport = ""
+		}
 		t.Protocol = r.Protocol
 	}
 	if r.Proxy != "" && r.Proxy != "inherit" {

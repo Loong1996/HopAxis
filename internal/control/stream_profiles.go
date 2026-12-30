@@ -212,6 +212,20 @@ func guardStreamProfiles(db persist.DB, actor string, old, next spec.Catalog) er
 	}
 	return nil
 }
+
+// A self-service rule or a diagnostic can select one protocol from a
+// dual-protocol template. The template itself must still match exactly.
+func (r streamInfo) allowsProtocol(protocol string) bool {
+	switch protocol {
+	case "tcp", "udp":
+		return r.Protocol == "both" || r.Protocol == protocol
+	case "both":
+		return r.Protocol == "both"
+	default:
+		return false
+	}
+}
+
 func verifyStreamPlan(db persist.DB, plan spec.Plan) error {
 	if !slices.ContainsFunc(plan.Listeners, func(l spec.Listener) bool { return l.Stream != nil }) {
 		return nil
@@ -227,7 +241,9 @@ func verifyStreamPlan(db persist.DB, plan spec.Plan) error {
 			continue
 		}
 		r, ok := v.Items[l.Stream.Ref]
-		if !ok || l.Driver != "nginx" || r.Protocol != l.Protocol || l.Role == "entry" && !slices.Contains(r.Entries, l.NodeID) || l.Role == "transit" && !slices.Contains(r.Exits, l.NodeID) {
+		if !ok || l.Driver != "nginx" || !r.allowsProtocol(l.Protocol) ||
+			!(l.Role == "entry" && slices.Contains(r.Entries, l.NodeID) ||
+				l.Role == "transit" && slices.Contains(r.Exits, l.NodeID)) {
 			return problem(409, "当前 Stream 授权与该监听不一致")
 		}
 		if r.Expires != 0 && r.Expires <= time.Now().Unix() {
@@ -275,6 +291,9 @@ func (s *Server) issueStreamMaterial(db persist.DB, a *spec.Assignment, peer str
 		if !ok {
 			return problem(409, "Stream 凭据已撤销")
 		}
+		if l.Driver != "nginx" || !r.allowsProtocol(l.Protocol) {
+			return problem(409, "当前 Stream 授权与该监听不一致")
+		}
 		p, ok := cache[r.ID]
 		if !ok {
 			if e := persist.Load(db, streamKey(r.ID), &p); e != nil {
@@ -285,10 +304,15 @@ func (s *Server) issueStreamMaterial(db persist.DB, a *spec.Assignment, peer str
 		if peer == "" || p.Identities[l.NodeID] != peer || p.Probe == "" {
 			return problem(409, "请重新授权 Stream 节点身份")
 		}
-		m := &spec.StreamMaterial{Certificate: p.Cert, ServerName: r.SNI, Checks: map[string]string{}}
+		// UDP carries no TLS handshake. Do not decrypt or send any TCP
+		// credentials to an endpoint receiving a UDP-only assignment.
+		m := &spec.StreamMaterial{Checks: map[string]string{}}
+		if l.Protocol != "udp" {
+			m.Certificate, m.ServerName = p.Cert, r.SNI
+		}
 		switch {
 		case l.Role == "transit" && slices.Contains(r.Exits, l.NodeID):
-			if r.SNI != "" {
+			if m.ServerName != "" {
 				m.PrivateKey, e = identity.OpenMaterial(s.auth.Root.Key, streamKey(r.ID), p.Secret)
 				if e != nil {
 					return e
