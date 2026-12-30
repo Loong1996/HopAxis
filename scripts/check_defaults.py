@@ -99,6 +99,9 @@ def installation():
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/hopaxis-manage.sh",
                  "scripts/join-node.sh", "scripts/setup-updates.sh"):
         require(read(file).splitlines(), file, "umask 077")
+    require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9810",
+            "umask 077", "read_only: true", "cap_drop: [ALL]", "no-new-privileges:true",
+            "--pull never", "--no-recreate", "--cacert", "HOPAXIS_SUMS_SHA256")
     installer = read("install.sh")
     require(installer, "install.sh", 'install -d -m 0700 "$config"', '= 0:700 ]', 'install -m 0600')
     check(not re.search(r"\bsystemctl\s+(?:enable|start|restart|stop)\b", installer),

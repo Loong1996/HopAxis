@@ -51,6 +51,20 @@
 
 Controller 只负责管理。需要在管理机上转发时，另外运行一个独立 Node，使用自己的数据目录、身份和生命周期。没有可安装软件的 IX 只登记商家映射。没有公网但有内网路径的机器可经[私网或 SSH 管理通道](docs/ix.md)接入。落地只需已有服务。
 
+## 一键安装 Docker 面板
+
+在源码目录执行，替换为已授权的目标 Linux 主机。默认使用已核验的 v2.2.0 正式镜像，仅监听本机，完成后打印访问方式和初始密码文件位置。
+
+```bash
+ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-panel-docker.sh
+```
+
+以下在线命令在当前脚本合入公开主分支后可用。可将 `main` 换为已审阅的完整提交号。详见[国内镜像、离线安装和远程接入](docs/install-panel.md)。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
+```
+
 ## 从当前源码试用开发版
 
 在仓库根目录执行以下命令。首次启动使用单独的 Compose 项目和本地端口，避免接触原控制器的数据卷。请勿同时启动两个使用相同身份的控制器。

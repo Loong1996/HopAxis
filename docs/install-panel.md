@@ -1,0 +1,38 @@
+# 一条命令安装 Docker 管理面板
+
+本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验已发布的 v2.2.0 容器，绑定本机 127.0.0.1:9810。新功能开发期间请用同批次开发镜像验证新功能。
+
+## 现在使用
+
+在当前源码目录发给目标服务器，在本机终端把示例里的 SSH 地址替换为已授权的 Linux 机器。
+
+```bash
+ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-panel-docker.sh
+```
+
+目标机上已有脚本时，直接执行 `bash scripts/install-panel-docker.sh install --language zh-CN`。已有受信 HTTPS 文件站时，可直接放置此脚本并替换下方第一段 URL。公开仓库合入本文件后，命令为
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
+```
+
+管道会执行源站提供的代码。固定审阅过的提交可用完整提交号替换 `main`。需独立核查脚本时，先下载到私有目录，核对摘要后再运行。已有 v2.2.0 标签中没有本次新增脚本，勿将该标签用于脚本 URL。镜像清单及文件会另行验证。存量部署请读[升级与回退](compatibility.md)。
+
+- 安装前加 `--check` 核对 Docker 及输入参数。缺少 Docker 时，先按[官方安装说明](https://docs.docker.com/engine/install/)配置系统软件源。允许脚本在已配好软件源的 apt 或 dnf 主机上安装缺少的软件包并启用服务时，再显式加 `--install-docker`。镜像或离线安装不会安装这些依赖。
+- 语言支持 `zh-CN` 和 `en-US`，仅影响安装终端。`--profile full` 为新库启用完整功能。`--node-cache` 授权独立的离线 Node 包缓存卷，默认禁用 GitHub 回源。两项都不要求授予宿主 Docker 套接字。
+- root 默认目录为 `/opt/hopaxis`，其他用户为 `$HOME/hopaxis`。可用 `--dir` 指定私有绝对路径，目录及父路径不能是符号链接，也不能由其他用户写入。项目名为 `hopaxis-panel`，数据卷为 `hopaxis-panel-data`。
+- HTTPS 验证通过后打印访问地址、CA 文件和查看初始密码的命令。首次凭据位于安装目录的 `admin-password`，权限为 0600；从可信通道取得后改密，清理不再需要的副本。`controller-ca.pem` 是公开 CA，先核对再信任。远程管理时执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server`，然后访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。
+- 需要远端 Node 接入时，首次安装显式提供 `--bind 10.0.0.5 --port 9810 --advertise https://panel.example.org:9810`，换成实际管理网地址和 Node 可达的 HTTPS 地址。在上游限制访问，脚本不修改防火墙。内置证书不是公网 CA 证书。
+- 状态查看使用 `bash install-panel-docker.sh status`。重复安装使用原参数，核验容器、镜像、权限、数据卷和证书，不重置初始密码，也不唤醒维护中已停的控制器。遇到端口冲突，先解决冲突后用原命令重试。已变更的部署使用原 Compose 项目或[更新中心](update-center.md)维护。不要删除数据卷。
+
+## 国内镜像和离线
+
+下例中的两个地址均为示意地址。镜像站提供脚本及对应版本目录，含 `SHA256SUMS` 与 `hopaxis-docker-linux-<arch>.tar.gz`。可重复使用 `--mirror`。镜像只接受直达 HTTPS，指定镜像默认不会请求 GitHub，显式配置 `HOPAXIS_MIRROR_ONLY=0` 才允许补充官方源。私有 CA 由引导命令和安装脚本分别设置，不能关闭 TLS 校验。
+
+```bash
+curl -fsSL https://repo.example.org/install-panel-docker.sh | bash -s -- install --language zh-CN --mirror https://repo.example.org/releases --node-cache
+bash install-panel-docker.sh install --offline /srv/hopaxis/v2.2.0 --node-cache
+bash install-panel-docker.sh install --offline /srv/hopaxis/dev --version dev --sha256 "$TRUSTED_SUMS_SHA256" --profile full
+```
+
+版本号和清单摘要同时固定，内置 v2.2.0 摘要为 `2dbae5106962dc7d7e854239e0b5e4a6e9ba31803e61f6c841be926f59539d39`。使用其他批次必须从独立可信渠道提供该版本 `SHA256SUMS` 文件本身的摘要。开发包只允许镜像和离线方式。脚本按 Docker 守护进程架构选镜像，不依赖 Docker Hub 或 GHCR。

@@ -22,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$out" "$work/empty"
 if [ -n "$(ls -A "$out")" ]; then echo 'Output directory must be empty' >&2; exit 2; fi
 cp -R licenses "$work/"
-cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh deploy/systemd/hopaxis-*.service "$out/"
+cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh deploy/systemd/hopaxis-*.service "$out/"
 if [ "$version" = dev ]; then
   sed -E 's@ghcr.io/loong1996/hopaxis:[0-9.]+@hopaxis:dev@; s/^name: hopaxis$/name: hopaxis-dev/' compose.yaml > "$out/compose.yaml"
   cp docs/try-dev.md "$out/TRY.md"
@@ -65,7 +65,7 @@ for arch in amd64 arm64 armv7; do
 done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
-cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
 find "$bundle/sdk" -type d \( -name __pycache__ -o -name node_modules \) -prune -exec rm -rf '{}' ';'
 for arch in amd64 arm64 armv7; do
   mkdir -p "$bundle/drivers/$arch"
