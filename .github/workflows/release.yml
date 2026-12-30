@@ -165,7 +165,11 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx create --use --driver docker-container
-          HOPAXIS_PACKAGE_FORWARDXWG=1 HOPAXIS_PACKAGE_LITE=1 sh scripts/package.sh "$GITHUB_REF_NAME"
+          python3 -m venv "$RUNNER_TEMP/handbook"
+          "$RUNNER_TEMP/handbook/bin/python" -m pip install --only-binary=:all: --require-hashes -r handbook/requirements.txt
+          PATH="$RUNNER_TEMP/handbook/bin:$PATH" HOPAXIS_PACKAGE_FORWARDXWG=1 HOPAXIS_PACKAGE_LITE=1 \
+            HOPAXIS_PACKAGE_DOCS=1 sh scripts/package.sh "$GITHUB_REF_NAME"
+          unzip -tq dist/HopAxis-docs.zip
           HOPAXIS_TEST_COMPONENT_DIR="$PWD/dist" HOPAXIS_TEST_COMPONENT_VERSION="$GITHUB_REF_NAME" \
             go test -mod=readonly -count=1 -tags hopaxis_lite ./internal/nativepack
           python3 -B scripts/test_lite_linux.py --dir dist --version "$GITHUB_REF_NAME"
@@ -259,4 +263,4 @@ jobs:
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
             hopaxis-lite-linux-* hopaxis-lite-bundle-linux-*.tar.gz hopaxis-module-*.gz \
             hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
-            HopAxis-market.zip HopAxis-market.tgz hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS
+            HopAxis-market.zip HopAxis-market.tgz HopAxis-docs.zip hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

@@ -1,0 +1,45 @@
+# Install HopAxis
+
+Start with a controller on a Linux host. It manages routes, accounts and updates. A separate Node handles traffic. The two processes can share a host if they use separate data directories.
+
+## Install with Docker
+
+Use a clean host with Bash 4.4 or later, curl, tar, sha256sum, flock, Docker Engine and Compose v2. Run this as root in a trusted session. It executes the project's [installer](../../scripts/install-panel-docker.sh). You can download and review it first.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language en-US
+```
+
+The default HTTPS listener is local to the host on port 9810. Append `--profile full` to enable the customer portal and optional apps on first installation. Append `--node-cache` to allocate a separate volume for Node packages.
+
+> For a running controller, see [Upgrades and rollback](maintenance.md). Identify the existing Compose project and persistent volume before reinstalling. Keep only one active controller for each identity.
+
+## Sign in for the first time
+
+1. Note the URL and paths printed by the installer. Verify the CA certificate over a trusted channel. Read the initial password privately on the host.
+2. For a remote server, run this on your own computer and keep the session open. Replace `user@server` with your SSH destination.
+
+```sh
+ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server
+```
+
+3. Open `https://127.0.0.1:9810/setup`. Sign in as the primary administrator, confirm the database, select apps and change the password. SQLite works for a new local deployment.
+
+![First-run database selection showing the active SQLite store](../../docs/images/first-setup.png)
+
+4. Sign in again and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
+
+## Install offline or from a mirror
+
+Transfer `install-panel-docker.sh`, `SHA256SUMS` and the matching `hopaxis-docker-linux-ARCH.tar.gz` from one release. Verify the script and manifest independently. Set `TRUSTED_SUMS_SHA256` to the digest of the manifest and run the installer from that directory.
+
+```bash
+bash ./install-panel-docker.sh install --offline "$PWD" --language en-US \
+  --version {{version}} --sha256 "$TRUSTED_SUMS_SHA256"
+```
+
+To use an operator-controlled HTTPS mirror, supply `--mirror` with its base URL. Add `--mirror-only` to prevent fallback. See the [mirror guide](../../docs/china-install.md) for the version folder layout.
+
+## Choose a native package
+
+The standard Linux binary runs either role. The [controller-only build](../../docs/lite.md) installs DNS, notification and model connectors on demand. Check the architecture and service manager in the [native installer guide](../../docs/linux.md).

@@ -1,0 +1,68 @@
+name: Publish HopAxis handbook
+on:
+  workflow_run:
+    workflows: [Release HopAxis]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hopaxis-handbook
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Get the latest published handbook without executing release code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json
+          tag=$(jq -r .tag_name release.json)
+          [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p HopAxis-docs.zip -p SHA256SUMS
+          pin=$(jq -er '.assets[] | select(.name == "SHA256SUMS" and .state == "uploaded") | .digest' release.json)
+          [[ "$pin" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s  SHA256SUMS\n' "${pin#sha256:}" | sha256sum -c -
+          grep -Ex '[a-f0-9]{64}  HopAxis-docs\.zip' SHA256SUMS | sha256sum -c -
+          python3 -I - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import re, stat
+          root = Path("site")
+          root.mkdir()
+          with ZipFile("HopAxis-docs.zip") as z:
+              assert len(z.infolist()) < 2000
+              assert sum(e.file_size for e in z.infolist()) < 100 * 1024 * 1024
+              for entry in z.infolist():
+                  assert stat.S_ISREG(entry.external_attr >> 16)
+                  assert re.fullmatch(r"HopAxis-docs/(?:[\w-]+/)*[\w-]+\.(?:html|png|webp|jpg|svg|css|js)", entry.filename)
+                  path = root / entry.filename.split("/", 1)[1]
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with path.open("xb") as f:
+                      f.write(z.read(entry))
+          for name in ("index.html", "en/index.html", "topics.js"):
+              assert (root/name).stat().st_size
+          PY
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+  deploy:
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -62,6 +62,10 @@ sh scripts/build_market_offline.sh "$out"
 if [ "${HOPAXIS_PACKAGE_LITE:-0}" = 1 ]; then
   python3 -B scripts/package_lite.py --version "$version" --out "$out"
 fi
+if [ "${HOPAXIS_PACKAGE_DOCS:-0}" = 1 ]; then
+  python3 -B scripts/build_handbook.py --version "$version" --out "$work/site" --zip "$out/HopAxis-docs.zip"
+  rm -r "$work/site"
+fi
 # The independent companion has its own license, executable and buildable source.
 # Normal source and offline builds never fetch upstream code implicitly.
 wg_asset=hopaxis-forwardxwg-linux.tar.gz

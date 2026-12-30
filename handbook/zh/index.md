@@ -1,0 +1,45 @@
+# 安装 HopAxis 面板
+
+先在一台 Linux 主机上安装控制器。它负责管理线路、账户和版本。实际转发流量的机器运行独立的 Node，两者可以在同一台主机上。
+
+## 用 Docker 安装
+
+准备 Bash 4.4 或更高版本、curl、tar、sha256sum、flock、Docker Engine 和 Compose v2。在新机受信任的管理终端中以 root 身份执行。命令会运行从项目仓库获取的[安装脚本](../../scripts/install-panel-docker.sh)，可先下载审阅。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
+```
+
+默认只在本机开放 HTTPS 9810。新安装要直接启用客户门户和完整应用，可在命令末尾加 `--profile full`。需要控制器为 Node 缓存安装包时再加 `--node-cache`。
+
+> 已有控制器请使用[升级与回滚](maintenance.md)。重复安装前先确定原项目和数据卷，不要创建第二份正在运行的控制器身份。
+
+## 打开首次设置
+
+1. 记下安装器给出的地址、CA 文件和初始口令文件位置。通过受信渠道核对证书后再登录，不要公开口令或将它写入工单。
+2. 远程部署时，先在自己的电脑上建立 SSH 转发。把 `user@server` 替换为你的登录地址，保持终端开启。
+
+```sh
+ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server
+```
+
+3. 打开 `https://127.0.0.1:9810/setup`。使用主管理员身份登录，在向导中核对主库、选择应用、更改初始密码。新用户可保留 SQLite。
+
+![首次设置中确认当前 SQLite 数据库](../../docs/images/first-setup.png)
+
+4. 重新登录后打开「节点管理」。若 Node 在其他主机，需先配置可达的管理地址与相应的 HTTPS 证书。SSH 隧道仅供当前电脑访问。
+
+## 国内镜像和离线包
+
+若目标机无法连接 GitHub，从可信设备取得同一版本的 `install-panel-docker.sh`、`SHA256SUMS` 和相应架构的 `hopaxis-docker-linux-架构.tar.gz`。通过独立渠道核对脚本和清单摘要后，设置 `TRUSTED_SUMS_SHA256`，在归档目录运行。
+
+```bash
+bash ./install-panel-docker.sh install --offline "$PWD" --language zh-CN \
+  --version {{version}} --sha256 "$TRUSTED_SUMS_SHA256"
+```
+
+可用 `--mirror` 指向自建 HTTPS 镜像，使用 `--mirror-only` 禁止回源。详见[国内安装](../../docs/china-install.md)和[面板安装](../../docs/install-panel.md)。
+
+## 选择原生部署
+
+标准 Linux 发布包同时包含控制器和节点角色。独立的[精简控制器](../../docs/lite.md)可按需补装 DNS、通知和模型连接组件。部署前按[原生安装](../../docs/linux.md)核对架构、初始化系统和数据路径。
