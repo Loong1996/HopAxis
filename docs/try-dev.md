@@ -6,6 +6,16 @@
 - 三个 `hopaxis-docker-linux-*.tar.gz` 是 Docker 整镜像，各自同时包含控制器和 Node 两个运行角色。按 Docker 服务端架构选择一个。使用本目录的 `compose.yaml`，项目名 `hopaxis-dev`，镜像标签 `hopaxis:dev`。
 - `hopaxis-manage.sh` 用于在 Linux 宿主机管理已存在的本机服务。Android 的 `HopAxis-debug.apk` 仅供开发试用，使用一次性签名，后续安装可能需要先卸载。未签名 APK 和 IPA 需自行签名。OpenWrt ipk 仅用于架构与包管理器匹配的设备。
 
+## 一键启动集成版面板
+
+若已收到单文件安装包，请先独立核对整个包的摘要。Linux x86_64 在放置该文件的目录执行 `bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full`，ARM64 或 ARMv7 改用对应文件。它包含启动面板必需的镜像，目标机仍需已有 Docker 与 Compose。使用完整交付目录时，先核对该批次清单的独立摘要，再在目录内执行
+
+```bash
+bash install-panel-docker.sh install --language zh-CN --profile full --version dev --offline "$PWD" --sha256 "$TRUSTED_SUMS_SHA256"
+```
+
+仅执行其中一种安装方式。默认入口为目标机的 `https://127.0.0.1:9810`，使用 SSH 本地转发访问，首次密码存入安装目录的私有文件。仅转发场景可改 `--profile light`。详情见离线归档中的 `docs/install-panel.md`。
+
 ## 从这批文件接入新机
 
 先独立核对外层 `SHA256SUMS` 的摘要。控制器可用 `hopaxis mirror prepare` 生成公开目录，也可启用专用缓存后在「系统运维 → 节点安装包 → 离线导入」导入此目录中的文件。请参阅归档内 `docs/node-packages.md`。向导默认生成 Linux 原生 systemd 完整命令，等服务提示登记后再领取令牌。参阅 `docs/onboarding.md` 与 `docs/ssh-install.md`。控制器、程序和安装脚本请使用同一套开发包，多个 `dev` 构建要按清单摘要区分。

@@ -2,7 +2,17 @@
 
 本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验已发布的 v2.2.0 容器，绑定本机 127.0.0.1:9810。新功能开发期间请用同批次开发镜像验证新功能。
 
-## 现在使用
+## 国内或断网环境试用本轮集成版
+
+选择和目标 Linux Docker 守护进程一致的 `HopAxis-panel-linux-amd64.run`、`HopAxis-panel-linux-arm64.run` 或 `HopAxis-panel-linux-armv7.run`。拷到预装 Docker 和 Compose 的空白测试机，用独立可信的 SHA-256 核实整个文件，再直接运行。以 x86_64 为例，以下命令会启用完整应用，新实例的管理端和客户前台分别位于 `/` 和 `/portal`。
+
+```bash
+bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full
+```
+
+单文件包含引导脚本、同批次开发清单和该架构的 Docker 镜像。它只从本地取包，不依赖外网。用 `verify` 复核内嵌载荷，`status` 查看本脚本安装的容器。单文件是带二进制尾部的本地安装包，不能通过管道执行。保留 `hopaxis:dev` 同名镜像和已有项目保护。旧开发版已占用标签时应使用新的隔离测试机。不要删除原有卷。
+
+## 使用正式镜像
 
 在当前源码目录发给目标服务器，在本机终端把示例里的 SSH 地址替换为已授权的 Linux 机器。
 

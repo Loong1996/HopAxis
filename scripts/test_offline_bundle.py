@@ -13,14 +13,15 @@ import zipfile
 ARCH = {"amd64": ("x86_64", 2, 62), "arm64": ("aarch64_generic", 2, 183),
         "armv7": ("arm_cortex-a9_vfpv3-d16", 1, 40)}
 DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
-COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "join-node.sh", "setup-updates.sh",
+COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "join-node.sh", "setup-updates.sh", "install-panel-docker.sh",
           "hopaxis-controller.service", "hopaxis-node.service",
           *(f"hopaxis-linux-{a}" for a in ARCH)}
 LINUX = "hopaxis-dev-linux.tar.gz"
 SOURCE = "hopaxis-dev-source.tar.gz"
 SUMS = "SHA256SUMS"
 SDK = {"docs/api.md", "sdk/README.md", "sdk/openapi.yaml", "sdk/python/hopaxis.py",
-       "sdk/typescript/hopaxis.ts", "sdk/php/Client.php"}
+       "sdk/typescript/hopaxis.ts", "sdk/php/Client.php", "sdk/examples/selfservice.py",
+       "sdk/examples/management_traffic.py", "sdk/examples/administrative_observations.py"}
 
 
 def check(condition, message):
@@ -83,10 +84,15 @@ def linux_bundle(path, outer):
                 files[name] = digest(stream)
     require(files, SDK | {"README.md", "plugins/node-info.json", "licenses/LICENSE-Go",
                           "docs/linux.md", "docs/docker.md", "docs/china-install.md", "docs/update-center.md",
-                          "docs/portal.md", "docs/next-validation.md", "themes/harbor/theme.json",
+                          "docs/portal.md", "docs/next-validation.md", "licenses/NOTICE-geo.md",
+                          "docs/install-panel.md", "docs/next-progress.md", "internal/geodata/README.md", "themes/harbor/theme.json",
                           "modules/maintenance.json", "plugins/handover-v2.json"}, LINUX)
     check(inner, f"{LINUX} 缺少内层清单或清单为空")
-    require(inner, COMMON | {f"drivers/{a}/{f}" for a in ARCH for f in DRIVERS}, "内层清单")
+    require(inner, COMMON | {"scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
+                             "scripts/package_live2d.py", "scripts/live2d_bridge.js", "go.mod", "go.sum",
+                             "scripts/build_geodata.py", "scripts/build_province_map.py"} |
+            {f"internal/plugins/catalog/{n}.json" for n in ("operations", "ingress", "crisp", "live2d")} |
+            {f"drivers/{a}/{f}" for a in ARCH for f in DRIVERS}, "内层清单")
     for name, value in inner.items():
         check(files.get(name) == value != hashlib.sha256(b"").hexdigest(), f"内层校验失败 {name}")
     for name in COMMON | {"compose.yaml"}:
@@ -205,9 +211,10 @@ def verify(root, pin=None, complete=False):
         prefixes = {name.removesuffix("cmd/hopaxis/main.go") for name in names
                     if name.endswith("cmd/hopaxis/main.go")}
         check(any({prefix + file for file in ("go.mod", "scripts/package.sh", "install.sh", "scripts/join-node.sh",
-                                            "scripts/setup-updates.sh", "internal/updatecenter/host.go",
+                                            "scripts/setup-updates.sh", "scripts/install-panel-docker.sh", "internal/updatecenter/host.go",
                                             "internal/dashboard/assets/updates.js", "mobile/android/build.py",
-                                            "mobile/ios/App.swift", "docs/next-validation.md")} <= names
+                                            "mobile/ios/App.swift", "docs/next-validation.md", "internal/geodata/regions.hx.gz",
+                                            "scripts/test_integration_scope.py", "scripts/panel_kit.py", "docs/next-progress.md")} <= names
                   for prefix in prefixes), f"{SOURCE} 缺少源码入口、go.mod 或打包安装脚本")
         forbidden = {"bin", "dist", "node_modules", ".git", "__pycache__"}
         for name in names:

@@ -22,6 +22,29 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$out" "$work/empty"
 if [ -n "$(ls -A "$out")" ]; then echo 'Output directory must be empty' >&2; exit 2; fi
 cp -R licenses "$work/"
+dockerfile=deploy/docker/Dockerfile.release
+# Offline integration builds may reuse the exact public root bundle shipped
+# in the pinned v2.2.0 image. Never import the builder's local trust store.
+if [ -n "${HOPAXIS_VERIFIED_CA:-}" ]; then
+  [ "$version" = dev ] || { echo "Offline CA input is dev-only" >&2; exit 1; }
+  cp "$HOPAXIS_VERIFIED_CA" "$work/ca-certificates.crt"
+  python3 -B - "$dockerfile" "$work" <<'PY'
+from pathlib import Path
+import hashlib, sys
+source, out = map(Path, sys.argv[1:])
+if hashlib.sha256((out/"ca-certificates.crt").read_bytes()).hexdigest() != "e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7":
+    raise SystemExit("Unexpected public root bundle")
+lines = source.read_text().splitlines()
+copy = "COPY --from=trust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/"
+tr = [line for line in lines if line.startswith("FROM --platform=") and line.endswith(" AS trust")]
+if len(tr)!=1 or lines.count(copy)!=1:
+    raise SystemExit("Review changes to the release Dockerfile first")
+lines.remove(tr[0])
+lines[lines.index(copy)] = "COPY ca-certificates.crt /etc/ssl/certs/"
+(out/"Dockerfile.offline").write_text("\n".join(lines)+"\n")
+PY
+  dockerfile="$work/Dockerfile.offline"
+fi
 cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh deploy/systemd/hopaxis-*.service "$out/"
 if [ "$version" = dev ]; then
   sed -E 's@ghcr.io/loong1996/hopaxis:[0-9.]+@hopaxis:dev@; s/^name: hopaxis$/name: hopaxis-dev/' compose.yaml > "$out/compose.yaml"
@@ -58,7 +81,7 @@ for arch in amd64 arm64 armv7; do
   platform=linux/$arch
   if [ "$arch" = armv7 ]; then platform=linux/arm/v7; fi
   docker buildx build --platform "$platform" --provenance=false \
-    --build-arg "VERSION=$version" --tag "$tag" --file deploy/docker/Dockerfile.release \
+    --build-arg "VERSION=$version" --tag "$tag" --file "$dockerfile" \
     --output "type=docker,dest=$work/$arch.tar" "$work"
   gzip -1 -c "$work/$arch.tar" >"$out/hopaxis-docker-linux-$arch.tar.gz"
   rm "$work/$arch.tar"
@@ -66,15 +89,23 @@ done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
 cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+mkdir -p "$bundle/scripts" "$bundle/integrations/forwardxwg"
+cp scripts/build-forwardxwg.sh scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
+cp integrations/forwardxwg/adapter.go.in "$bundle/integrations/forwardxwg/"
+cp go.mod go.sum "$bundle/"
+mkdir -p "$bundle/internal/plugins" "$bundle/internal/geodata"
+cp -R internal/plugins/catalog "$bundle/internal/plugins/"
+cp internal/geodata/README.md "$bundle/internal/geodata/"
+cp scripts/build_geodata.py scripts/build_province_map.py "$bundle/scripts/"
 find "$bundle/sdk" -type d \( -name __pycache__ -o -name node_modules \) -prune -exec rm -rf '{}' ';'
 for arch in amd64 arm64 armv7; do
   mkdir -p "$bundle/drivers/$arch"
   cp "$work/$arch/realm" "$work/$arch/gost" "$work/$arch/"LICENSE.* "$bundle/drivers/$arch/"
 done
 (cd "$bundle" && if command -v sha256sum >/dev/null; then
-  sha256sum *.service *.sh hopaxis-linux-* drivers/*/* > SHA256SUMS
+  sha256sum *.service *.sh hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 else
-  shasum -a 256 *.service *.sh hopaxis-linux-* drivers/*/* > SHA256SUMS
+  shasum -a 256 *.service *.sh hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 fi)
 tar -czf "$out/$archive" -C "$work/archive" hopaxis
 python3 - "$out" <<'PY'
