@@ -2,14 +2,19 @@ package control
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/metrics"
 	"strings"
 	"testing"
 	"time"
@@ -29,12 +34,21 @@ func statementPreview(t *testing.T, c webClient, root string, q statementQuery) 
 	q.Preview = out.Token
 	return q, out
 }
-func statementArchive(t *testing.T, c webClient, route string, q statementQuery) map[string][]byte {
+func downloadStatement(t *testing.T, c webClient, route string, q statementQuery) []byte {
 	t.Helper()
 	raw, response := c.call(t, "POST "+route+"export", accessJSON(q), 200)
 	if response.Header.Get("Content-Type") != statementMIME || !strings.Contains(response.Header.Get("Content-Disposition"), ".xlsx") {
 		t.Fatal("wrong download type")
 	}
+	if os.Getenv("HOPAXIS_STATEMENT_EVIDENCE") == "1" {
+		name := filepath.Join("../../bin/next-release/commerce", t.Name()+"-"+q.Type+".xlsx")
+		settlementCheck(t, os.WriteFile(name, raw, 0600))
+	}
+	return raw
+}
+func statementArchive(t *testing.T, c webClient, route string, q statementQuery) map[string][]byte {
+	t.Helper()
+	raw := downloadStatement(t, c, route, q)
 	file, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	settlementCheck(t, e)
 	items := map[string][]byte{}
@@ -66,10 +80,6 @@ func statementArchive(t *testing.T, c webClient, route string, q statementQuery)
 	}
 	if len(items["xl/styles.xml"]) < 100 || len(items["xl/workbook.xml"]) < 100 {
 		t.Fatal("malformed workbook")
-	}
-	if os.Getenv("HOPAXIS_STATEMENT_EVIDENCE") == "1" {
-		name := filepath.Join("../../bin/next-release/commerce", t.Name()+"-"+q.Type+".xlsx")
-		settlementCheck(t, os.WriteFile(name, raw, 0600))
 	}
 	return items
 }
@@ -231,14 +241,130 @@ func TestCommerceStatementLarge(t *testing.T) {
 		}
 		return nil
 	}))
+	// The generic console client times out after 15s. This route has a 4m
+	// generation budget (5m including writes). Use the former as an upper
+	// bound even with the race detector, only for these two requests.
+	client := f.admin
+	client.http = &http.Client{Transport: client.http.Transport, Timeout: 4 * time.Minute}
+	stop := make(chan struct{})
+	peakResult := make(chan uint64)
+	defer close(stop)
+	runtime.GC()
+	baseline := statementHeap()
+	go func() {
+		peak := baseline
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				peak = max(peak, statementHeap())
+			case peakResult <- peak:
+				return
+			}
+		}
+	}()
 	start := time.Now()
-	q, view := statementPreview(t, f.admin, adminStatement, statementQuery{statementFilter: statementFilter{Account: f.user, Type: "ledger", Kind: "adjust", State: "income", Min: new(int64(1)), Max: new(int64(1))}})
+	q, view := statementPreview(t, client, adminStatement, statementQuery{statementFilter: statementFilter{Account: f.user, Type: "ledger", Kind: "adjust", State: "income", Min: new(int64(1)), Max: new(int64(1))}})
+	preview := time.Since(start)
 	if view.Count["ledger"] != count || len(view.Totals) != 1 || view.Totals[0].Amount != "500.00" {
 		t.Fatal(view)
 	}
-	sheets := statementArchive(t, f.admin, adminStatement, q)
-	if n := bytes.Count(sheets["xl/worksheets/sheet2.xml"], []byte("<row ")); n != count+1 {
-		t.Fatalf("lost rows %d", n)
+	raw := downloadStatement(t, client, adminStatement, q)
+	elapsed := time.Since(start)
+	peak := max(<-peakResult, statementHeap())
+	t.Logf("%d rows / ¥500.00. Preview %s, export %s, HTTP total %s, XLSX %d bytes. Sampled Go heap including local client, baseline %.2f MiB, peak %.2f MiB (+%.2f MiB)", count, preview.Round(time.Millisecond), (elapsed - preview).Round(time.Millisecond), elapsed.Round(time.Millisecond), len(raw), float64(baseline)/(1<<20), float64(peak)/(1<<20), float64(peak-baseline)/(1<<20))
+	// Stream the tall worksheet instead of retaining a second expanded copy
+	// in the test process. The bounded cells in this fixture fit in 64 KiB.
+	archive, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	settlementCheck(t, e)
+	sheet, e := archive.Open("xl/worksheets/sheet2.xml")
+	settlementCheck(t, e)
+	defer sheet.Close()
+	reader := bufio.NewReaderSize(sheet, 64<<10)
+	var rows, literals int
+	var frozen, filters bool
+	for {
+		tag, err := reader.ReadSlice('>')
+		if err == io.EOF && len(tag) == 0 {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case bytes.HasPrefix(tag, []byte("<row ")):
+			rows++
+		case bytes.HasPrefix(tag, []byte("=1+1</t>")):
+			literals++
+		case bytes.HasPrefix(tag, []byte("<f>")) || bytes.HasPrefix(tag, []byte("<f ")):
+			t.Fatal("untrusted text became a formula")
+		case bytes.Contains(tag, []byte(`state="frozen"`)):
+			frozen = true
+		case bytes.HasPrefix(tag, []byte("<autoFilter ")):
+			filters = true
+		}
 	}
-	t.Logf("%d rows / ¥500.00, preview and workbook validated in %s", count, time.Since(start).Round(time.Millisecond))
+	if rows != count+1 || literals != count || !frozen || !filters {
+		t.Fatalf("invalid workbook rows=%d literals=%d frozen=%t filters=%t", rows, literals, frozen, filters)
+	}
+	t.Logf("Preview, export and streamed validation in %s", time.Since(start).Round(time.Millisecond))
+}
+
+func statementHeap() uint64 {
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(samples)
+	return samples[0].Value.Uint64()
+}
+
+type statementProbe func([]byte) (int, error)
+
+func (f statementProbe) Write(p []byte) (int, error) { return f(p) }
+
+func TestCommerceStatementWALSnapshot(t *testing.T) {
+	f := newInventorySite(t)
+	if f.db.External() {
+		t.Skip("SQLite WAL only")
+	}
+	const count = 1000
+	now := time.Now().Unix()
+	const insert = "INSERT INTO commerce_ledger(ref,account,kind,delta,balance,note,at) VALUES(?,?,?,?,?,?,?)"
+	settlementCheck(t, f.db.Update(func(tx *sql.Tx) error {
+		for i := range count {
+			if _, err := tx.Exec(insert, fmt.Sprintf("wal/%d", i), f.user, "adjust", 1, i+1, "test", now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	// Trigger an independent write while reading the first buffered block,
+	// before the rest of the ledger has been scanned. The snapshot should
+	// exclude this row, while the next request should include it.
+	var emitted int
+	var latency time.Duration
+	probe := statementProbe(func(p []byte) (int, error) {
+		if emitted == 0 {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			begin := time.Now()
+			if _, err := f.db.ExecContext(ctx, insert, "wal/new", f.user, "adjust", 1, count+1, "new", now); err != nil {
+				return 0, err
+			}
+			latency = time.Since(begin)
+		}
+		emitted++
+		return len(p), nil
+	})
+	// Exclude the existing account-opening credit from this synthetic batch.
+	filter := statementFilter{Type: "ledger", Account: f.user, Kind: "adjust", Min: new(int64(1)), Max: new(int64(1))}
+	first, digest, err := f.statementSnapshot(t.Context(), filter, true, probe)
+	settlementCheck(t, err)
+	next, updated, err := f.statementSnapshot(t.Context(), filter, true, io.Discard)
+	settlementCheck(t, err)
+	if emitted < 2 || first.Count["ledger"] != count || next.Count["ledger"] != count+1 || digest == updated {
+		t.Fatal("inconsistent independent read snapshot", emitted, first.Count, next.Count)
+	}
+	t.Logf("Concurrent ledger insert in %s, reader saw %d rows, fresh snapshot saw %d", latency.Round(time.Microsecond), count, count+1)
 }

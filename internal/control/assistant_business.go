@@ -89,7 +89,7 @@ func (s *Server) guideBusiness(tx *sql.Tx, a chatActor, p botPolicy, step *guide
 		evidence = append(evidence, proof)
 	case "grant", "revoke", "publish", "unlist":
 		id := stringValue(args[len(args)-1])
-		row, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", id)
+		row, e := salePlan(tx, id)
 		if e != nil {
 			return d, problem(404, "未找到套餐")
 		}

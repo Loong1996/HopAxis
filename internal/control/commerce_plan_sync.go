@@ -167,7 +167,7 @@ func syncCandidate(tx *sql.Tx, b planBatch, row planReceipt, restore bool, now t
 	var prepared preparedSync
 	var cur snapshot
 	v := row.Item
-	next, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", b.Plan)
+	next, e := salePlan(tx, b.Plan)
 	if e != nil {
 		return prepared, next, cur, e
 	}

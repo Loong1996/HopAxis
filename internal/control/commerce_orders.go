@@ -388,7 +388,7 @@ func commerceOrderTx(tx *sql.Tx, user string, p commercePurchase, kind string, q
 	if !enabled && kind != "stop" {
 		return nil, problem(409, "该账号已禁用")
 	}
-	plan, err := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", p.Plan)
+	plan, err := salePlan(tx, p.Plan)
 	if err != nil {
 		return nil, err
 	}

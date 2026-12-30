@@ -3,9 +3,12 @@ package control
 import (
 	"database/sql"
 	"fmt"
-	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
 )
 
 type pagingOrders struct {
@@ -138,4 +141,82 @@ func TestCommerceInquiryBrowser(t *testing.T) {
 	f.expect(t, 1, "SELECT count(*) FROM pay_orders WHERE state='paid'")
 	f.expect(t, 1, "SELECT count(*) FROM commerce_code_uses")
 	f.expect(t, 0, "SELECT count(*) FROM commerce_ledger WHERE kind='refund'")
+}
+
+// Check the registered administrative routes over TLS for every non-admin
+// principal. A support tab is verified with the real issuing admin cookie
+// present; losing the support scope must not fall through to that cookie.
+func TestPaymentPrivilegedCommerceRoutes(t *testing.T) {
+	f := newDirectSite(t, true)
+	guest := f.admin
+	guest.cookie = nil
+	f.admin.call(t, "POST /staff", `{"username":"alice","password":"alice-login-test","role":"observer","mfa":false}`, 200)
+	restricted := []webClient{loginStaff(t, guest, staffCredentials)}
+	for _, scope := range []string{"read", "write"} {
+		item, _ := f.admin.call(t, "POST /keys", accessJSON(map[string]string{"name": "billing-scope-" + scope, "scope": scope}), 200)
+		api := guest
+		api.token = accessRead[struct{ Token string }](t, item).Token
+		if api.token == "" {
+			t.Fatal("missing restricted API key")
+		}
+		restricted = append(restricted, api)
+	}
+	existing, err := accessPolicy(f.db)
+	settlementCheck(t, err)
+	existing.Support = true
+	policy := accessRead[accountPolicy](t, inventoryPost(t, f.admin, "/commerce/access", map[string]any{"policy": existing}, 200))
+	entry := accessRead[struct{ Entry string }](t, inventoryPost(t, f.admin, "/commerce/support", map[string]any{
+		"account": f.user, "reason": "Check billing visibility", "revision": policy.Revision,
+	}, 200))
+	payload, res := f.admin.call(t, "POST /portal/support/enter", accessJSON(map[string]string{"entry": entry.Entry}), 200)
+	tab := accessRead[struct{ Tab string }](t, payload).Tab
+	if len(res.Cookies()) != 1 || tab == "" {
+		t.Fatal("missing independent support credential")
+	}
+	scope := func(r *http.Request) { r.AddCookie(res.Cookies()[0]); r.Header.Set(supportHeader, tab) }
+	f.admin.call(t, "GET /portal/state", "", 200, scope)
+	operations := []string{
+		"GET /commerce/access", "POST /commerce/access", "POST /commerce/access/mail-test", "POST /commerce/support",
+		"GET /payments", "POST /payments/settings", "POST /payments/orders/internal-id-test/check", "POST /payments/orders/internal-id-test/retry",
+		"POST /payments/archive/preview", "POST /payments/archive/apply",
+		"GET /commerce/codes", "POST /commerce/codes/issue", "POST /commerce/codes/revoke",
+		"POST /commerce/plans/fixture/preview", "POST /commerce/plans/fixture/apply", "GET /commerce/plans/fixture/batches",
+		"POST /commerce/plans/fixture/batches/1/preview", "POST /commerce/plans/fixture/batches/1/apply",
+		"GET /commerce/descriptions", "POST /commerce/descriptions", "POST /commerce/descriptions/preview",
+		"GET /commerce/renewals", "POST /commerce/renewals", "GET /commerce/commissions", "POST /commerce/commissions",
+		"POST /commerce/statements/preview", "POST /commerce/statements/export", "GET /commerce/tickets", "POST /commerce/tickets",
+	}
+	for _, operation := range operations {
+		body := ""
+		if strings.HasPrefix(operation, "POST ") {
+			body = "{}"
+		}
+		for _, client := range []webClient{guest, f.alice, f.bob} {
+			client.call(t, operation, body, 401)
+		}
+		for _, client := range restricted {
+			client.call(t, operation, body, 403)
+		}
+		f.admin.call(t, operation, body, 403, scope)
+	}
+	// Also target the user portal with the customer's own Cookie
+	// present, as when multiple portal tabs share the same browser.
+	withCustomer := func(r *http.Request) { scope(r); r.AddCookie(f.alice.cookie) }
+	for _, operation := range []string{
+		"GET /pay", "POST /pay", "POST /pay/preview", "POST /pay/orders/internal-id-test/cancel",
+		"GET /portal/commissions", "POST /portal/commissions", "POST /portal/action", "POST /portal/security/verify",
+		"POST /portal/codes/preview", "POST /portal/renewals", "POST /portal/statements/preview",
+		"POST /portal/statements/export", "POST /portal/tickets",
+	} {
+		body := ""
+		if strings.HasPrefix(operation, "POST ") {
+			body = accessJSON(map[string]string{"account": f.user})
+		}
+		f.admin.call(t, operation, body, 403, withCustomer)
+	}
+	f.admin.call(t, "POST /portal/support/leave", "{}", 200, scope)
+	f.admin.call(t, "GET /payments", "", 401, scope)
+	f.admin.call(t, "GET /payments", "", 200)
+	f.alice.call(t, "GET /portal/state", "", 200)
+	t.Logf("%d admin routes denied for guest, two customers, restricted staff, read and write keys and active support. No mixed-Cookie fallback.", len(operations))
 }

@@ -309,7 +309,7 @@ func planEditPreview(tx *sql.Tx, id string, in planEdit, now time.Time) (editPre
 	if id != in.Plan.ID || !commerceKey.MatchString(in.Key) || !commerceKey.MatchString(id) || in.Mode != "future" && in.Mode != "sync" {
 		return out, problem(422, "请提交有效的套餐、编辑范围和请求编号")
 	}
-	old, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", id)
+	old, e := salePlan(tx, id)
 	if e != nil {
 		return out, e
 	}

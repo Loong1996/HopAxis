@@ -93,7 +93,7 @@ func onlinePlan(tx *sql.Tx, user string, in commercePurchase, now time.Time) (*o
 	if err := availableSubscription(tx, user, in.Plan); err != nil {
 		return nil, 0, err
 	}
-	plan, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", in.Plan)
+	plan, e := salePlan(tx, in.Plan)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -163,7 +163,7 @@ func reserveDirect(tx *sql.Tx, payID, user string, detail *paymentDetail, now ti
 		return e
 	}
 	// Reacquisition after a late receipt must still obey the current policy.
-	listed, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", p.Plan.ID)
+	listed, e := salePlan(tx, p.Plan.ID)
 	if e != nil {
 		return e
 	}
@@ -361,7 +361,7 @@ func (d *paymentDetail) publish(tx *sql.Tx, row paymentRow, now time.Time) error
 	if e != nil {
 		return e
 	}
-	listed, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", p.Plan.ID)
+	listed, e := salePlan(tx, p.Plan.ID)
 	if e != nil {
 		return e
 	}

@@ -26,6 +26,16 @@ type planPermission struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// A legacy ledger label may outlive its product. Never authorize an order,
+// discount or entitlement using a different product's embedded ID.
+func salePlan(tx *sql.Tx, id string) (commercePlan, error) {
+	p, err := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", id)
+	if err == nil && (id == "" || p.ID != id) {
+		return commercePlan{}, sql.ErrNoRows
+	}
+	return p, err
+}
+
 func (p commercePlan) salePolicy() planSales {
 	if p.Sales == nil {
 		return planSales{Store: true, New: true, Renew: true, Expired: true}

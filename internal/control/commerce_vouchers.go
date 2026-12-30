@@ -89,7 +89,7 @@ func (in voucherRequest) policy(tx *sql.Tx, now time.Time) (voucherPolicy, error
 	if in.Kind != "subscription" || !commerceKey.MatchString(in.Plan) || in.Amount != 0 {
 		return c, problem(422, "请选择兑换套餐")
 	}
-	plan, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", in.Plan)
+	plan, e := salePlan(tx, in.Plan)
 	if e != nil {
 		return c, e
 	}
@@ -299,7 +299,7 @@ func previewVoucher(tx *sql.Tx, user, raw string) (voucherPreview, error) {
 	if code.Kind != "subscription" || policy.Term == nil {
 		return result, problem(409, "券码配置不完整，请联系管理员")
 	}
-	plan, err := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", policy.Plan)
+	plan, err := salePlan(tx, policy.Plan)
 	if err != nil {
 		return result, err
 	}
@@ -378,7 +378,7 @@ func redeemVoucher(tx *sql.Tx, user, raw, key, expected string) (any, error) {
 	if e = availableSubscription(tx, user, policy.Plan); e != nil {
 		return nil, e
 	}
-	plan, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", policy.Plan)
+	plan, e := salePlan(tx, policy.Plan)
 	if e != nil {
 		return nil, e
 	}

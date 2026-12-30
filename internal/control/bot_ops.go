@@ -109,7 +109,7 @@ func reviewRenewal(tx *sql.Tx, uid, plan string) (commercePurchase, string, stri
 	if e != nil || !user.Enabled {
 		return cmd, "", "", problem(403, "账户不可用")
 	}
-	p, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", plan)
+	p, e := salePlan(tx, plan)
 	if e != nil {
 		return cmd, "", "", e
 	}

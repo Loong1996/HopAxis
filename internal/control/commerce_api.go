@@ -372,6 +372,14 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 			return nil, e
 		}
 		if !admin {
+			// Older ledgers may retain only a plan label. Keep the row ID
+			// for historical lookups without manufacturing a sale contract.
+			if pl.ID == "" || pl.ID != row["id"] {
+				row["body"] = commercePlan{Name: pl.Name}
+				row["valid"], row["purchase"] = false, planPermission{}
+				visible = append(visible, row)
+				continue
+			}
 			sid, until, _, err := readSubscription(tx, actor, pl.ID)
 			if err != nil {
 				return nil, err
