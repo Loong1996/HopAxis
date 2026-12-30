@@ -63,6 +63,15 @@ func Open(dir, role, schema string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	store := &Store{DB: db, lock: f}
+	if role == "controller" && exists(path+".primary") {
+		if err = store.verifySQLiteBinding(path); err == nil {
+			err = checkPrimaryIdentity(store)
+		}
+		if err != nil {
+			store.Close()
+			return nil, err
+		}
+	}
 	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v BLOB NOT NULL);" + schema); err != nil {
 		store.Close()
 		return nil, err

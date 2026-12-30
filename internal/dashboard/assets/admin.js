@@ -93,9 +93,9 @@ export function settingsPage() {
         </div>
       </section>
       <section class="surface block">
-        <h2>备份与恢复</h2>
+        <div class="between"><h2>备份与恢复</h2>${button('page','数据库与备份','stack','small','database')}</div>
         ${ui.state.external_database === true ? html`
-          <p>当前使用外部主库。请用 MySQL 或 PostgreSQL 的原生工具备份和恢复整个数据库，保留数据目录与自有 TLS 凭据。</p>
+          <p>当前使用外部主库。可在「数据库与备份」导出加密备份，或用数据库原生工具备份。请单独保留数据目录与 TLS 凭据。</p>
           ${notice('恢复前先隔离旧控制器。恢复时请保留安装标识、约束、触发器和编号生成器。')}` : html`
         <p>下载一致的控制器数据库副本。备份包含身份与访问凭据，请加密离线保存，另行保管外部 TLS 证书和密钥。</p>
         <div class="inline">${button('backup-encrypted','加密备份','lock','primary')}

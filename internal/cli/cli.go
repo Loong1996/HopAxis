@@ -7,12 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/control"
 	"github.com/Loong1996/HopAxis/v2/internal/distribution"
@@ -57,7 +54,7 @@ func Run(ctx context.Context, version string, args []string) error {
   hopaxis admin        读取状态、预览、提交目录或备份
   hopaxis token        从标准输入保存 Node 的首次登记令牌
   hopaxis passwd       离线更新管理员密码，标准输入读取新密码
-  hopaxis restore      将控制器备份恢复至新目录
+  hopaxis restore      将控制器备份恢复至新目录，主库加密快照使用 restore --primary --help
   hopaxis migrate      只读转换 realmctl 数据
   hopaxis merge        核对并增量合并到已有面板（默认仅预览）
   hopaxis version      查看版本
@@ -118,31 +115,7 @@ func Run(ctx context.Context, version string, args []string) error {
 				o.Password = secret
 			}
 		}
-		ctl, err := control.Open(o)
-		if err != nil {
-			return err
-		}
-		defer ctl.Close()
-		listener, e := net.Listen("tcp", *addr)
-		if e != nil {
-			return e
-		}
-		srv := &http.Server{Handler: ctl.Handler(), TLSConfig: ctl.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
-		srv.RegisterOnShutdown(ctl.CloseManagementEvents)
-		closed := make(chan error, 1)
-		go func() { closed <- srv.ServeTLS(listener, "", "") }()
-		if o.UpdateBridge != "" {
-			defer watchController(ctx, ctl, listener.Addr())()
-		}
-		log.Printf("HopAxis %s Controller https://%s  公钥指纹 %s", version, listener.Addr(), ctl.Fingerprint())
-		select {
-		case <-ctx.Done():
-			stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			return srv.Shutdown(stop)
-		case err := <-closed:
-			return err
-		}
+		return serveDatabaseController(ctx, o, *addr)
 	case "node-status":
 		return localNodeStatus(fs, args)
 	case "node":
@@ -184,6 +157,9 @@ func Run(ctx context.Context, version string, args []string) error {
 	case "merge":
 		return merge(ctx, fs, args)
 	case "restore":
+		if len(args) > 0 && args[0] == "--primary" {
+			return restorePrimary(ctx, fs, args[1:])
+		}
 		if len(args) > 0 && args[0] == "--merge" {
 			return merge(ctx, fs, args[1:])
 		}

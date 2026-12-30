@@ -49,6 +49,10 @@ func OpenExternalTarget(ctx context.Context, schema string) (*ExternalTarget, er
 	if err != nil || dsn == "" {
 		return nil, errors.New("无法读取目标主库 DSN")
 	}
+	return openTarget(ctx, driver, dsn)
+}
+
+func openTarget(ctx context.Context, driver, dsn string) (*ExternalTarget, error) {
 	pg := driver == "postgres"
 	queries, err := compileCatalog(pg)
 	if err != nil {
@@ -63,7 +67,7 @@ func OpenExternalTarget(ctx context.Context, schema string) (*ExternalTarget, er
 	conn, err := owner.Conn(ctx)
 	if err != nil {
 		owner.Close()
-		return nil, errors.New("无法连接目标主库，请检查 DSN、网络与认证")
+		return nil, targetConnectionError(err)
 	}
 	s := &session{owner: owner, conn: conn, executor: conn, queries: queries}
 	if err = s.prepareTarget(ctx, pg); err != nil {
@@ -84,14 +88,12 @@ func OpenExternalTarget(ctx context.Context, schema string) (*ExternalTarget, er
 	return &ExternalTarget{db: db, driver: driver}, nil
 }
 
-func (s *session) prepareTarget(ctx context.Context, pg bool) error {
+func (s *session) checkEmpty(ctx context.Context, pg bool) error {
 	if err := s.acquire(ctx, pg); err != nil {
 		return err
 	}
-	schema := mysqlSchema
 	q := "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()"
 	if pg {
-		schema = postgresSchema
 		q = "SELECT COUNT(*) FROM pg_class WHERE relnamespace='public'::regnamespace"
 	} else if _, err := s.conn.ExecContext(ctx, "SET SESSION information_schema_stats_expiry=0"); err != nil {
 		return err
@@ -99,6 +101,17 @@ func (s *session) prepareTarget(ctx context.Context, pg bool) error {
 	var n int
 	if err := s.conn.QueryRowContext(ctx, q).Scan(&n); err != nil || n != 0 {
 		return errors.New("目标主库必须是独立的新空库，不能覆盖已有内容")
+	}
+	return nil
+}
+
+func (s *session) prepareTarget(ctx context.Context, pg bool) error {
+	if err := s.checkEmpty(ctx, pg); err != nil {
+		return err
+	}
+	schema := mysqlSchema
+	if pg {
+		schema = postgresSchema
 	}
 	// Validate DDL and permissions before requesting retirement. Blank installation
 	// fails closed in initialize(), even for partially committed MySQL DDL.
@@ -118,28 +131,20 @@ func (s *session) prepareTarget(ctx context.Context, pg bool) error {
 			return errors.New("请确认 MySQL 目标账号有 ALTER 权限，可以还原自增编号")
 		}
 	}
-	for _, stmt := range s.queries {
-		if !pg && strings.Contains(stmt.sql, "SAVEPOINT ") {
-			continue
-		}
-		p, err := s.conn.PrepareContext(ctx, stmt.sql)
-		if err != nil {
-			return fmt.Errorf("目标主库语句预检失败: %w", err)
-		}
-		if err = p.Close(); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.checkRuntime(ctx, pg)
 }
 
 var validInstallation = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (t *ExternalTarget) Restore(ctx context.Context, r io.Reader, validate func(DB) error) error {
+	return t.restore(ctx, r, validate, false, nil)
+}
+
+func (t *ExternalTarget) restore(ctx context.Context, r io.Reader, validate func(DB) error, portable bool, progress PrimaryProgress) error {
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
 	var h archiveHeader
-	if err := dec.Decode(&h); err != nil || h.Format != "hopaxis-external-v1" || h.Driver != t.driver || h.Schema != ExternalArchiveSchema() || !validInstallation.MatchString(h.Installation) {
+	if err := dec.Decode(&h); err != nil || !validPrimaryHeader(h, portable) || !portable && h.Driver != t.driver || h.Schema != ExternalArchiveSchema() || !validInstallation.MatchString(h.Installation) {
 		return errors.New("主库备份格式、引擎、结构或安装标识不匹配")
 	}
 	tables, err := archiveTables()
@@ -171,8 +176,8 @@ func (t *ExternalTarget) Restore(ctx context.Context, r io.Reader, validate func
 			return err
 		}
 		defer tx.Rollback()
-		for _, table := range tables {
-			if err = table.restore(ctx, tx, pg, dec); err != nil {
+		for i, table := range tables {
+			if err = table.restoreProgress(ctx, tx, pg, dec, i, len(tables), progress, h.Next[table.name]); err != nil {
 				return fmt.Errorf("恢复表 %s: %w", table.name, err)
 			}
 		}
@@ -196,7 +201,7 @@ func (t *ExternalTarget) Restore(ctx context.Context, r io.Reader, validate func
 	return nil
 }
 
-func (t archiveTable) restore(ctx context.Context, tx *sql.Tx, pg bool, dec *json.Decoder) error {
+func (t archiveTable) restoreProgress(ctx context.Context, tx *sql.Tx, pg bool, dec *json.Decoder, i, total int, progress PrimaryProgress, next int64) error {
 	stmt, err := tx.PrepareContext(ctx, t.query(pg, true))
 	if err != nil {
 		return err
@@ -219,7 +224,12 @@ func (t archiveTable) restore(ctx context.Context, tx *sql.Tx, pg bool, dec *jso
 			case b == nil:
 				values[i] = nil
 			case t.types[i] == "BIGINT":
-				values[i], err = strconv.ParseInt(string(b), 10, 64)
+				var integer int64
+				integer, err = strconv.ParseInt(string(b), 10, 64)
+				if next > 0 && t.sequence == t.columns[i] && integer >= next {
+					return errors.New("编号生成器低于实际记录")
+				}
+				values[i] = integer
 				if err != nil {
 					return errors.New("主库数值无效")
 				}
@@ -243,6 +253,9 @@ func (t archiveTable) restore(ctx context.Context, tx *sql.Tx, pg bool, dec *jso
 	}
 	if actual != expected {
 		return errors.New("主库表回读行数或摘要不一致")
+	}
+	if progress != nil {
+		progress(i+1, total, actual.Rows)
 	}
 	return nil
 }

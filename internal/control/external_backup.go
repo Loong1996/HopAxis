@@ -159,7 +159,7 @@ func (s *Server) writeExternalBackup(ctx context.Context, f *os.File, pass strin
 	if err = json.NewEncoder(w).Encode(externalIdentity{cur.Revision, s.fingerprint, s.options.CertFile != ""}); err != nil {
 		return err
 	}
-	if err = s.db.ArchiveExternal(ctx, w); err != nil {
+	if err = s.db.ArchivePrimary(ctx, w); err != nil {
 		return err
 	}
 	if err = encrypted.Close(); err != nil {

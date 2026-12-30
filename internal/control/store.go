@@ -60,6 +60,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	database         databaseRuntime
 	access           accessState
 	carrier          carrierRuntime
 	widgetAssets     widgetAssets
@@ -180,6 +181,7 @@ func (s *Server) startWorkers() {
 	}
 }
 func (s *Server) Close() error {
+	s.database.close()
 	s.CloseManagementEvents()
 	s.mu.Lock()
 	if s.supportTimer != nil {

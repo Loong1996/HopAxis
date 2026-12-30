@@ -212,8 +212,12 @@ func archiveSession(ctx context.Context, c *sql.Conn, driver, id string, w io.Wr
 	if err != nil {
 		return err
 	}
+	return writeArchive(ctx, tx, pg, w, tables, archiveHeader{"hopaxis-external-v1", driver, id, ExternalArchiveSchema(), next})
+}
+
+func writeArchive(ctx context.Context, tx *sql.Tx, pg bool, w io.Writer, tables []archiveTable, header archiveHeader) error {
 	enc := json.NewEncoder(w)
-	if err = enc.Encode(archiveHeader{"hopaxis-external-v1", driver, id, ExternalArchiveSchema(), next}); err != nil {
+	if err := enc.Encode(header); err != nil {
 		return err
 	}
 	for _, t := range tables {

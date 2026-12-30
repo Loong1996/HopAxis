@@ -89,10 +89,13 @@ func (s *Store) MergeWindow(ctx context.Context, check func(*sql.Tx) error, back
 // order are taken exclusively from the existing embedded schema. A source
 // archive can never supply SQL or a connection string to this routine.
 func ReadMergeArchive(ctx context.Context, db *sql.DB, src io.Reader) (string, error) {
+	return restoreSQLite(ctx, db, src, false, nil)
+}
+func restoreSQLite(ctx context.Context, db *sql.DB, src io.Reader, portable bool, progress PrimaryProgress) (string, error) {
 	dec := json.NewDecoder(src)
 	dec.DisallowUnknownFields()
 	var h archiveHeader
-	if err := dec.Decode(&h); err != nil || h.Format != "hopaxis-external-v1" || h.Driver != "mysql" && h.Driver != "postgres" || h.Schema != ExternalArchiveSchema() || !validInstallation.MatchString(h.Installation) {
+	if err := dec.Decode(&h); err != nil || !validPrimaryHeader(h, portable) || h.Schema != ExternalArchiveSchema() || !validInstallation.MatchString(h.Installation) {
 		return "", errors.New("外部归档的版本、结构或安装标识不匹配")
 	}
 	tables, e := archiveTables()
@@ -105,10 +108,10 @@ func ReadMergeArchive(ctx context.Context, db *sql.DB, src io.Reader) (string, e
 	}
 	defer tx.Rollback()
 	counters := 0
-	for _, t := range tables {
+	for i, t := range tables {
 		// SQLite supports the same quoted names and placeholders used by our
 		// MySQL statement generator, including rowid for legacy SQLite tables.
-		if e = t.restore(ctx, tx, false, dec); e != nil {
+		if e = t.restoreProgress(ctx, tx, false, dec, i, len(tables), progress, h.Next[t.name]); e != nil {
 			return "", fmt.Errorf("归档表 %s 的列、行数或摘要无效", t.name)
 		}
 		if t.sequence != "" {
@@ -122,6 +125,16 @@ func ReadMergeArchive(ctx context.Context, db *sql.DB, src io.Reader) (string, e
 	}
 	if len(h.Next) != counters || dec.Decode(new(any)) != io.EOF {
 		return "", errors.New("外部归档未完整验证或含多余内容")
+	}
+	if portable {
+		// jobs is the only AUTOINCREMENT table in the legacy SQLite schema.
+		// Restore its high-water mark even if the last job was pruned.
+		if _, e = tx.ExecContext(ctx, "DELETE FROM sqlite_sequence WHERE name='jobs'"); e != nil {
+			return "", e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO sqlite_sequence(name,seq) VALUES('jobs',?)", h.Next["jobs"]-1); e != nil {
+			return "", e
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return "", e

@@ -18,6 +18,14 @@ import (
 // ExternalController reports a requested or previously bound native primary.
 // Treat inaccessible markers as bound so recovery commands always fail closed.
 func ExternalController(dir string) bool {
+	path := filepath.Join(dir, "controller.db")
+	if exists(path + ".switch") {
+		return true
+	}
+	if exists(path + ".primary") {
+		b, err := readPrimary(path)
+		return err != nil || b.Target.Driver != "sqlite" || !exists(path)
+	}
 	if os.Getenv("HOPAXIS_DB_DRIVER") != "" || os.Getenv("HOPAXIS_DB_DSN_FILE") != "" {
 		return true
 	}
@@ -26,6 +34,14 @@ func ExternalController(dir string) bool {
 }
 
 func controllerDB(path, schema string) (*sql.DB, error) {
+	if exists(path + ".switch") {
+		if err := finishSwitch(path, schema); err != nil {
+			return nil, fmt.Errorf("主库切换待恢复，拒绝启动其他写入端: %w", err)
+		}
+	}
+	if exists(path + ".primary") {
+		return managedDB(path, schema)
+	}
 	driver, file := os.Getenv("HOPAXIS_DB_DRIVER"), os.Getenv("HOPAXIS_DB_DSN_FILE")
 	if driver == "" && file == "" {
 		if _, err := os.Lstat(path + ".external"); !errors.Is(err, os.ErrNotExist) {
@@ -166,8 +182,26 @@ func (s *session) initialize(ctx context.Context, marker string, pg bool) error 
 	if bound && string(b) != identity {
 		return errors.New("此数据目录已绑定另一外部主库")
 	}
+	if err = s.checkRuntime(ctx, pg); err != nil {
+		return err
+	}
+	if !bound {
+		f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(identity)
+		return errors.Join(err, f.Sync(), f.Close())
+	}
+	return nil
+}
+
+// Use the startup checks on newly prepared targets before retiring a source.
+func (s *session) checkRuntime(ctx context.Context, pg bool) error {
+	var n int
+	var err error
 	if !pg {
-		if err = s.conn.QueryRowContext(ctx, countSQL+" AND engine='InnoDB' AND table_collation='utf8mb4_0900_bin'").Scan(&n); err != nil || n != strings.Count(schema, "CREATE TABLE ")+1 {
+		if err = s.conn.QueryRowContext(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND engine='InnoDB' AND table_collation='utf8mb4_0900_bin'").Scan(&n); err != nil || n != strings.Count(mysqlSchema, "CREATE TABLE ")+1 {
 			return errors.New("MySQL 运行表不完整或未使用 InnoDB 与 utf8mb4_0900_bin")
 		}
 	}
@@ -213,14 +247,6 @@ func (s *session) initialize(ctx context.Context, marker string, pg bool) error 
 		if err = p.Close(); err != nil {
 			return err
 		}
-	}
-	if !bound {
-		f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString(identity)
-		return errors.Join(err, f.Sync(), f.Close())
 	}
 	return nil
 }

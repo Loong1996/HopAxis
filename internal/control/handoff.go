@@ -110,6 +110,9 @@ func RetiredSource(dir string) (HandoffRecord, error) {
 
 func (s *Server) withHandoff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.databaseProgress(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v2/handoff" {
 			if e := s.exportHandoff(w, r); e != nil {
 				write(w, nil, e)
