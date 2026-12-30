@@ -412,6 +412,9 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             guard let self, self.generation == ticket else { return }
             guard let rules else { self.failed("无法启用同源限制，已取消加载。"); return }
             let config = WKWebViewConfiguration()
+            // Select the public sign-in shell at the same restricted root,
+            // even when a separate public homepage has been published.
+            config.applicationNameForUserAgent = "HopAxisMobile/1"
             config.websiteDataStore = .nonPersistent()
             config.userContentController.add(rules)
             if #unavailable(iOS 18.4) {

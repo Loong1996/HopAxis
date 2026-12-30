@@ -187,8 +187,14 @@ func (s *Server) siteMenu(role string) []spec.SiteLink {
 func (s *Server) withHome(w http.ResponseWriter, r *http.Request, fallback http.Handler) {
 	v := s.site.active.Load()
 	if r.URL.Path == "/" && v != nil && v.Site.Enabled && (r.Method == "GET" || r.Method == "HEAD") {
-		dashboard.Homepage(w, r)
-		return
+		// The native clients intentionally restrict top-level navigation
+		// to the origin root. This product token only chooses the public
+		// login shell. It grants no session or API privileges.
+		w.Header().Add("Vary", "User-Agent")
+		if !slices.Contains(strings.Fields(r.UserAgent()), "HopAxisMobile/1") {
+			dashboard.Homepage(w, r)
+			return
+		}
 	}
 	if r.URL.Path == "/admin" {
 		r = r.Clone(r.Context())

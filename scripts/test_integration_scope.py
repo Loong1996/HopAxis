@@ -25,10 +25,10 @@ FILES={
         commerce_rollback commerce_session commerce_shared_bonus commerce_statement commerce_vouchers
         communication communication_network cross_channel commerce_inventory commerce_settlement assistant_plan customer_diagnosis entry_gates health_probes
         health_public health_station ingress logical_usage managed_wg merge_accounting merge_flow merge_pages
-        merge_recovery merge_source node_compatibility ops_daily payments_direct payments_recovery
+        merge_recovery merge_source merge_resources node_compatibility ops_daily payments_direct payments_recovery
         plugin_operations plugin_widget power power_notices public_metrics self_product selfservice_accounting
         selfservice_batch selfservice_external selfservice_management selfservice_metered selfservice_relay selfservice_receipts
-        selfservice_target_policy shared_budget site source_geo support_pack ticket_resources
+        selfservice_target_policy shared_budget site site_mobile source_geo stream_reconciliation support_pack ticket_resources
     """,
     "driver":"""
         account_sessions entry_gate managed_wg protocol_filter quota_bonus reverse_wg selfservice
@@ -36,7 +36,7 @@ FILES={
     """,
     "geodata":"geodata",
     "ingress":"policy",
-    "node":"communication_recovery communication health ingress power update_compatibility managed_wg",
+    "node":"communication_snapshot communication_recovery communication health ingress power update_compatibility managed_wg",
     "observe":"health_iperf health_public health_station health",
     "payments":"currency_recovery query",
     "persist":"notify",
@@ -55,8 +55,8 @@ LINKED={
         NoticeChannelAPI NoticePartialRetryAndRecovery NoticeDailySurvivesLargeBatch
         DispatchQuotaLifecycle DispatchQuotaFixedPaths DispatchQuotaMeterError
         CommittedVersionAndConcurrency CancelAndCompensateUnknown StaffOperationLifecycle
-        HTTPSessionsAndKeyScopes PortalFactorsAndAccountBinding SubscriptionGuardSettlement
-        TargetPolicyStopRestoreAndRollback PaymentPageAuthorization PaymentLateCouponReuse
+        HTTPSessionsAndKeyScopes PortalFactorsAndAccountBinding SubscriptionGuardSettlement PortalLedgerHistory PortalLedgerIsolation
+        TargetPolicyStopRestoreAndRollback PaymentPageAuthorization PaymentLateCouponReuse PaymentPrivilegedCommerceRoutes
     """,
     "dashboard":"EmbeddedRepresentation ConcurrentEmbeddedCompression Dashboard",
     "distribution":"ManifestScopeAndCompatibility OfflineArchiveAndIncorrectArchitecture",

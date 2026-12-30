@@ -64,6 +64,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         if self.path != "/":
             self.send_error(404)
             return
+        if "HopAxisMobile/1" not in self.headers.get("User-Agent", "").split():
+            self.send_error(403)
+            return
+        self.server.console_requests += 1
         html = ('<!doctype html><html data-dark="'+self.server.dark+'" data-brand-color="'+self.server.color+
                 '" style="--custom-light:#123456"><body>HopAxis · Theme '+self.server.color+"</body></html>").encode()
         self.send_response(200)
@@ -94,6 +98,7 @@ def main():
             site=stack.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1",0),Site))
             site.socket=secure.wrap_socket(site.socket,server_side=True)
             site.color,site.dark=color,dark
+            site.console_requests=0
             threading.Thread(target=site.serve_forever,daemon=True).start()
             stack.callback(site.shutdown)
             return site,"https://127.0.0.1:"+str(site.server_port)
@@ -160,6 +165,8 @@ def main():
             second.server_close()
             test("offline","","GlacierNight")
             test("off","dark/teal","GlacierNight")
+            assert first.console_requests and second.console_requests
+            print("PASS Native console product on both authorized roots",flush=True)
         finally:
             try:
                 sim("shutdown",device,timeout=80)

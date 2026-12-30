@@ -385,6 +385,7 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
             assert not user_rules()["rules"]
             layout(portal,"protection")
             modal.locator("[name=target_host]:visible").fill(block+"3")
+            expect(portal.locator("#sheet-error")).to_be_hidden()
             layout(portal,"new-rule")
             submit(portal)
             state=wait(acknowledged,"first web rule applied")

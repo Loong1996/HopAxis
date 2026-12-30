@@ -18,6 +18,7 @@ export function marketView(){
  if(section===null)return
  return html`${title('应用市场','签名目录中的独立模块和主题。安装后需单独启用或发布。',html`<div class="actions">
    ${button(section?'market-home':'market-exit',section?'返回市场':'应用中心','back')}
+   ${!section&&button('plugin-market','随附应用','package')}
    ${button('market-reload','刷新','refresh')}
    ${!section&&button('market-upload','导入签名包','up','primary')}</div>`)}
  <section id="module-market" class="surface block"><p role="status" data-i18n>正在读取应用…</p></section>`

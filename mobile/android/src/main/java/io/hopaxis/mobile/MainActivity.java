@@ -408,6 +408,7 @@ public class MainActivity extends Activity {
             panel.setSaveEnabled(false);
             panel.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             WebSettings settings = panel.getSettings();
+            settings.setUserAgentString(settings.getUserAgentString() + " " + PanelBundle.USER_AGENT);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
             settings.setAllowFileAccessFromFileURLs(false);

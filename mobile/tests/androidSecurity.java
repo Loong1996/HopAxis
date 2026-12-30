@@ -23,6 +23,7 @@ public class androidSecurity {
         @Override public int getResponseCode() throws IOException {
             assert url.toString().equals("https://panel.lan:9810/");
             assert "HEAD".equals(getRequestMethod());
+            assert "HopAxisMobile/1".equals(getRequestProperty("User-Agent"));
             assert !getUseCaches() && !getInstanceFollowRedirects();
             assert getConnectTimeout() > 0 && getReadTimeout() > 0;
             assert getRequestProperty("Cookie") == null && getRequestProperty("Authorization") == null;

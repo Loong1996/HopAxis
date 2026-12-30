@@ -233,6 +233,17 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
     field('source').closest('label').hidden=sources.length<2
     updateTemplate(reset)
   }
+  // A validation error belongs to the last submitted destination. Clear it
+  // when the customer edits that draft. The server still validates every
+  // subsequent preview and submission.
+  function changedDraft() {
+    const alert=$('#sheet-error',box.closest('form'))
+    if(alert&&!alert.hidden) {
+      alert.hidden=true
+      alert.textContent=''
+    }
+  }
+  box.addEventListener('input',changedDraft)
   box.addEventListener('change',event=>{
     if(event.target.name==='source')updateSource(true)
     else if(event.target.name==='template')updateTemplate(true)
@@ -243,7 +254,7 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
     if(add && $$('.self-target-row',box).length<selected().grant.max_targets)
       $('[data-self-targets]',box).insertAdjacentHTML('beforeend',String(targetRow()))
     if(remove && $$('.self-target-row',box).length>2)remove.closest('.self-target-row').remove()
-    if(add||remove)redraw()
+    if(add||remove){changedDraft();redraw()}
   })
   updateSource(false)
 }

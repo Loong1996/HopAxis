@@ -9,6 +9,9 @@ import javax.net.ssl.HttpsURLConnection;
 /** One choice of resource set per top-level navigation. No API or session data in the bundle. */
 final class PanelBundle {
     static final String HEADER = "X-HopAxis-UI-SHA256";
+    // Only selects the sign-in shell when the server publishes a separate
+    // homepage. Older controllers ignore this standard product token.
+    static final String USER_AGENT = "HopAxisMobile/1";
     static final String BLOCKED = "";
     private final Controller controller;
     private volatile boolean local;
@@ -21,6 +24,7 @@ final class PanelBundle {
         try {
             request = (HttpsURLConnection) new URL(controller.origin + "/").openConnection();
             request.setRequestMethod("HEAD");
+            request.setRequestProperty("User-Agent", USER_AGENT);
             request.setInstanceFollowRedirects(false);
             request.setUseCaches(false);
             request.setConnectTimeout(3000);

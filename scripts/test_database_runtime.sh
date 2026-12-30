@@ -48,7 +48,7 @@ check() {
     failed=0
     if [ "$suite" = integration ]; then
         set -- CommunicationPulseCacheUsageAndIdentity CommunicationEventsCommitAndReplacement CommunicationPoliciesAndScope \
-            CommunicationCapabilitiesSelectedPerNode CommunicationFullReconciliation \
+            CommunicationCapabilitiesSelectedPerNode CommunicationFullReconciliation StreamFullReconciliation \
             EntryGateQuotaAndAdjustment SharedBudgetControllerCommit LogicalUsageDedupAndHistory LogicalUsageFirstUpgradeRetainsOriginalAssignment ManagedWGAuthorization \
             NodeRollingCompatibility ControllerDowngradeAuthorization PublicMonitoringBounds SourceGeoAtomicUpdatesAndFallback \
             SourceGeoPrivacySharedOwnerAndRetention HostCostEndOfMonthAndRetry OpsReportDaily HealthServiceWorkflow \
@@ -58,7 +58,7 @@ check() {
             SelfServiceBatchGroupsAndRetry SelfServiceManagedRuleIsolation SelfServiceMeteredSettlement \
             SelfManagementRelayApprovalAndInFlight PortalConcurrentTakeover PortalRegistrationProof PortalPolicyChallenges PortalTemporarySupport PortalSingleSessionAndBot PortalRecoveryAndVerifiedEmail \
             DirectFixedReceiptAndRenewal DirectSelfGrantAndLastSeat PaymentArchiveLateAndRecovery PaymentNoInventedRefund CommerceVoucherBatch \
-            PaymentPageAuthorization PaymentLateCouponReuse CommercePlanVersionlessSafety \
+            PaymentPageAuthorization PaymentLateCouponReuse PaymentPrivilegedCommerceRoutes CommercePlanVersionlessSafety CommercePlanLegacyLabel CommercePlanWrongRowIdentity \
             CommercePlanFutureAndSync CommercePlanStoppedSale CommerceWeightedConcurrentPlans CommerceCommissionPayoutAndDebt \
             CommerceStatementAmounts CommerceStatementPermissions TicketOnlyOwnedReferences TicketPrivateNotifications \
             CrossChannelAdminApply CrossChannelPersonalWrite AssistantStepsOperations AssistantStepsClarifyRenewAndCheckScope \

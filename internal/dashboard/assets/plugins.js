@@ -1,6 +1,6 @@
 import {pluginOperations,permissionButtons,permissionSummary,permissionLifecycle} from './plugin-operations.js'
 import {html, $, button, title, status, notice, details, input, select, empty, stamp, tabs, symbol, check} from './ui.js'
-import {catalog, name, node, request} from './state.js'
+import {catalog, name, node, request, ui} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
 
 import {bbrForm,bindBBRForm,bbrTarget,bbrParams as params,bbrJob,bbrReview} from './plugin-bbr.js'
@@ -269,8 +269,21 @@ async function mount() {
   draw()
 }
 
+function focusPackage(id) {
+  filters={query:id,source:'',state:''}
+  section='store'
+  ui.navigate('plugins')
+}
+
 async function submit(path,payload,text,page) {
+  const market=path==='sources'&&$('#module-market')
   await request('/plugins/'+path,payload)
+  if(market) {
+    if(!market.isConnected)return
+    focusPackage(JSON.parse(payload.manifest).id)
+    notify(text)
+    return
+  }
   if(path==='sources')filters={query:'',source:payload.source,state:''}
   close()
   notify(text)
@@ -369,6 +382,7 @@ export default {id:'plugins',label:'插件商店',group:'运行与维护',icon:'
   actions:{
     ...runtimeActions(findPlugin,mount),
     ...pluginOperations(findPlugin,mount,submit),
+    'plugin-focus':focusPackage,
     'plugin-tab':id=>{section=id;draw()},
     'plugin-reset':()=>{filters={query:'',source:'',state:''};draw();$('#plugin-query').focus()},
     'plugin-signed':importSigned,'plugin-refresh':mount,'plugin-remote':refreshRemote,'plugin-run':run,'plugin-import':importPackage,
