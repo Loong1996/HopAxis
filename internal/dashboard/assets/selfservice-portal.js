@@ -55,7 +55,7 @@ async function save(snapshot,payload) {
   const result=await request(path,{account,revision,version,...payload})
   if($('#selfservice-portal')?.dataset.account!==account)return
   close()
-  notify(t(result.status==='pending'?'变更已提交，等待节点确认':'变更已生效'))
+  notify(t(result.status==='pending'?'变更已提交':'变更已生效'))
   await mount()
 }
 const actions = {

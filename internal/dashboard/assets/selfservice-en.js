@@ -200,6 +200,7 @@ Object.assign(english,{
   "已切换账户，请重新核对。": "The account changed. Review the selection again.",
   "已开通": "Active",
   "已扣量": "Charged usage",
+  "变更已提交": "Change submitted.",
   "已提交，请等待节点确认": "Submitted. Waiting for Node confirmation.",
   "已显示流量": "Displayed traffic",
   "已核对本产品的费率、限额和使用范围": "I verified the rate, limits and permissions.",
