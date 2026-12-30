@@ -63,13 +63,22 @@ func selfSourceView(c spec.Catalog, account string, source selfSource, admin boo
 			if t.Transport != nil && t.Transport.ProxySend != "" {
 				send = t.Transport.ProxySend
 			}
-			opts = append(opts, map[string]any{"id": id, "label": o.Label, "protocols": g.protocols(t), "proxy_default": send})
+			opts = append(opts, map[string]any{
+				"id": id, "label": o.Label, "protocols": g.protocols(t), "proxy_default": send,
+				"family_supported": selfFamilyAvailable(t), "listen_family": t.ListenFamily, "target_family": t.TargetFamily,
+			})
 		}
 	} else {
 		g = selfGrant{}
 	}
+	remaining := max(0, g.Limit-used)
+	if valid && g.Limit == 0 {
+		// Legacy clients gate creation on remaining > 0. The catalog cap
+		// still bounds any single grant even without a grant-specific cap.
+		remaining = max(0, spec.MaxServices-used)
+	}
 	return map[string]any{"id": source.handle(account), "kind": source.Kind, "label": source.Label, "valid": valid,
-		"expired": source.Grant.expired(), "grant": selfGrantView(account, g, admin), "used": used, "remaining": max(0, g.Limit-used),
+		"expired": source.Grant.expired(), "grant": selfGrantView(account, g, admin), "used": used, "remaining": remaining, "unlimited": valid && g.Limit == 0,
 		"reserved_first": source.ReservedFirst, "reserved_last": source.ReservedLast, "templates": opts,
 		"version": source.Version, "reason": reason}
 }
@@ -160,6 +169,7 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 	slices.Sort(ids)
 	ids = append([]string{manualSelfSource}, ids...)
 	available := map[string]bool{}
+	free := map[string]bool{}
 	for _, id := range ids {
 		src := rec.source(id)
 		view := selfSourceView(cur.Catalog, account, src, admin, counts[id])
@@ -171,6 +181,9 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 			view["billing"] = billing
 		}
 		available[id] = view["valid"].(bool)
+		if available[id] && view["remaining"].(int) > 0 {
+			free[id] = true
+		}
 		sources = append(sources, view)
 	}
 	rules := []map[string]any{}
@@ -223,6 +236,12 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		row := map[string]any{"id": v.ID, "source": source.handle(account), "name": v.Name, "port": v.Port, "disabled": v.Disabled,
 			"template": template, "destination": destination, "destination_mode": "fixed", "readonly": readOnly,
 			"usage": usage[v.ID], "reasons": reasons, "limits": v.Limits, "up": v.UpMbps, "down": v.DownMbps, "proxy": "inherit"}
+		families := selfEffectiveFamilies(v, t)
+		row["listen_family"], row["target_family"] = v.ListenFamily, v.TargetFamily
+		row["listen_family_effective"], row["target_family_effective"] = families.Listen, families.Target
+		transferable := len(free) > 0 && selfCanMove(v) && stops.Stopped[v.ID] == ""
+		row["can_move"] = transferable && (len(free) > 1 || !free[source.ID])
+		row["can_copy"] = transferable && available[source.ID] && (!v.Disabled || slices.Equal(selfReasonList(v), []string{"user"}))
 		if r := v.Self; r != nil {
 			if admin && r.Managed {
 				row["managed"] = selfManagedLimits(v)

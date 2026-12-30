@@ -14,6 +14,7 @@ type selfGrant struct {
 	DestinationMode   string              `json:"destination_mode,omitempty"`
 	Manual            bool                `json:"manual,omitempty"`
 	Auto              bool                `json:"auto,omitempty"`
+	Random            bool                `json:"random,omitempty"`
 	Protocols         []string            `json:"protocols,omitempty"`
 	TargetGroup       string              `json:"target_access_group,omitempty"`
 	AddressMode       string              `json:"address_mode,omitempty"`
@@ -74,6 +75,10 @@ type selfCommand struct {
 	Targets         *selfTargets      `json:"targets,omitempty"`
 	Port            int               `json:"port,omitempty"`
 	Auto            bool              `json:"auto,omitempty"`
+	Random          bool              `json:"random,omitempty"`
+	Ticket          string            `json:"ticket,omitempty"`
+	ListenFamily    *string           `json:"listen_family,omitempty"`
+	TargetFamily    *string           `json:"target_family,omitempty"`
 	Protocol        string            `json:"protocol,omitempty"`
 	Proxy           string            `json:"proxy,omitempty"`
 	Grant           *selfGrant        `json:"grant,omitempty"`

@@ -22,6 +22,7 @@ function render(data) {
     ${button('self-refresh','刷新','refresh','small')}
     ${!waiting(data)&&available.some(s=>s.valid&&s.remaining>0)&&button('self-create','新建规则','add','small primary')}</div></div>
     ${feedback(data)}
+    ${available.filter(s=>s.valid).length>1&&notice(t('多份授权可按模板、协议和端口匹配。每条规则只使用一份授权，迁移前请核对新来源。'))}
     ${!enabled&&notice(t('自助授权未开通或已失效。仍可停用或删除本人可管理的规则。'))}
     <div class="self-sources">${available.map(src=>sourceCard(src))}</div>
     <small data-i18n>停用仍占规则名额。节点确认只表示监听已生效，请另外验证目标可达性。</small>
@@ -68,6 +69,7 @@ const actions = {
   'self-refresh':mount,'self-create':()=>openRule(current,null,save),
   'self-edit':id=>openRule(current,id,save),
   'self-copy':id=>openRule(current,id,save,{copy:true}),
+  'self-move':id=>openRule(current,id,save,{move:true}),
   'self-stop':id=>confirmRule(current,'stop',id,save),
   'self-start':id=>confirmRule(current,'start',id,save),
   'self-restart':id=>confirmRule(current,'restart',id,save),

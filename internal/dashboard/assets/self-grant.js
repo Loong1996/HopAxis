@@ -49,14 +49,17 @@ export function grantFields(g={}, catalog={}, prefix='', product=false) {
   return html`<section class="self-grant" data-self-prefix="${prefix}">
     <div class="fields">
       ${enumSelect('目标模式',key('destination_mode'),modes,g.destination_mode||'fixed')}
-      ${number('规则上限（含已停用）',key('limit'),g.limit||1,5000)}
+      ${number('规则上限（含已停用）',key('limit'),g.templates?.length?g.limit??1:1,5000,0)}
       ${number('起始端口',key('first'),g.first||'',65535)}
       ${number('结束端口',key('last'),g.last||'',65535)}
     </div>
+    <small data-i18n>规则上限填 0 表示本授权不限条数，仍受账户、端口池和系统容量限制。</small>
     <div class="self-checks">
       ${check('允许手动选择入口端口',key('manual'),g.manual||!g.destination_mode)}
       ${check('允许自动分配入口端口',key('auto'),g.auto)}
+      ${check('允许随机选号与换号',key('random'),g.random)}
     </div>
+    <small data-i18n>自动取首个空闲端口，编辑时优先保号。只勾随机即可禁止手填和自动取首个。</small>
     <h3 data-i18n>可用协议</h3>
     <div class="self-checks">${protocols.map(([value,label])=>check(label,key('allow_'+value),!g.protocols?.length||g.protocols.includes(value)))}</div>
     <div data-self-custom>
@@ -139,10 +142,10 @@ export function readGrant(form,prefix='',product=false) {
   const mode = text('destination_mode')
   const grant = {destination_mode:mode,first:+text('first'),last:+text('last'),limit:+text('limit'),
     templates:options('templates'),destinations:mode==='custom'?[]:options('destinations'),
-    manual:pick('manual'),auto:pick('auto'),allow_proxy:pick('allow_proxy'),allow_test:pick('allow_test'),
+    manual:pick('manual'),auto:pick('auto'),random:pick('random'),allow_proxy:pick('allow_proxy'),allow_test:pick('allow_test'),
     allow_looking_glass:pick('allow_looking_glass'),protocols:protocols.map(([k])=>k).filter(k=>pick('allow_'+k))}
   if(!grant.templates.length)throw new Error(t('请至少选择一个线路模板。'))
-  if(!grant.manual&&!grant.auto)throw new Error(t('请至少选择一种入口端口分配方式。'))
+  if(!grant.manual&&!grant.auto&&!grant.random)throw new Error(t('请至少选择一种入口端口分配方式。'))
   if(!grant.protocols.length)throw new Error(t('请至少授权一种协议。'))
   if(mode!=='custom'&&!grant.destinations.length)throw new Error(t('本模式需要至少一项固定落地。'))
   if(mode!=='fixed')Object.assign(grant,{address_mode:text('address_mode'),target_ports:text('target_ports'),

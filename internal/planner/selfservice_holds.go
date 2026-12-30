@@ -7,6 +7,11 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
+// Count materialized (entry, port) tuples, including other active and pending
+// entitlements. Allow full-width segments on multiple independent entries
+// while bounding planner memory for large fan-outs.
+const maxSelfHoldSlots = 4 * 65535
+
 // The source may hold whole ports with no Service rows yet. Exact local
 // and advertised tuples must keep matching even on unrelated catalog edits.
 // A used part of a reservation is represented by its actual listener; the
@@ -54,7 +59,7 @@ func (inv *inventory) selfHoldRequests(holds map[string]spec.SelfPortHold) ([]re
 		for entry, slots := range h.Ports {
 			n := inv.nodes[entry]
 			total += len(slots)
-			if n == nil || len(slots) != h.Last-h.First+1 || total > 65536 {
+			if n == nil || len(slots) != h.Last-h.First+1 || total > maxSelfHoldSlots {
 				return nil, errors.New("保留端口超过上限或仍被移除的入口占用")
 			}
 			for i, ep := range slots {
@@ -83,7 +88,7 @@ func (inv *inventory) selfHoldRequests(holds map[string]spec.SelfPortHold) ([]re
 // materialized endpoint here, before any catalog or host can change.
 func SelfPortReservation(c spec.Catalog, previous spec.Plan, templates []string, owner, source string, first, last, count, preferred int) (spec.SelfPortHold, error) {
 	var result spec.SelfPortHold
-	if count < 1 || count > 4096 || last-first+1 < count {
+	if first < 1 || last > 65535 || first > last || count < 1 || last-first+1 < count {
 		return result, errors.New("连续保留端口数量超出可用区间")
 	}
 	seen := map[string]bool{}
@@ -99,7 +104,15 @@ func SelfPortReservation(c spec.Catalog, previous spec.Plan, templates []string,
 			}
 		}
 	}
-	if len(t.Paths)*count > 65536 {
+	slots := len(t.Paths) * count
+	for id, existing := range previous.SelfHolds {
+		if id != source {
+			for _, entries := range existing.Ports {
+				slots += len(entries)
+			}
+		}
+	}
+	if slots > maxSelfHoldSlots {
 		return result, errors.New("预留入口元组达到上限")
 	}
 	// Ignore only the existing listeners of this exact entitlement when

@@ -134,8 +134,8 @@ func selfFields(cmd selfCommand, fields map[string]json.RawMessage) error {
 	case "disable", "stop_all", "delete_all", "revoke":
 	case "delete", "start", "stop", "restart":
 		allowed = append(allowed, "id")
-	case "create", "copy", "update":
-		allowed = append(allowed, "id", "name", "source", "template", "protocol", "proxy", "port", "auto", "managed", "destination_mode")
+	case "create", "copy", "update", "move":
+		allowed = append(allowed, "id", "name", "source", "template", "protocol", "proxy", "port", "auto", "random", "ticket", "listen_family", "target_family", "managed", "destination_mode")
 		switch cmd.DestinationMode {
 		case "fixed", "":
 			allowed = append(allowed, "destination")

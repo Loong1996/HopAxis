@@ -17,11 +17,13 @@ import (
 
 type selfReceipt struct {
 	Digest, ID, Job string
+	Families        *selfFamilies     `json:",omitempty"`
 	Rows            []selfBatchResult `json:",omitempty"`
 	Response        json.RawMessage   `json:",omitempty"`
 }
 type selfManaged = spec.SelfManagedLimits
 type selfScope struct {
+	review      *selfPortReview
 	targetGroup func(spec.Service) error
 	protected   []string
 	denied      []string
@@ -343,7 +345,7 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 			selfPause(v, reason, true)
 		}
 		return c, id, nil
-	case "create", "copy", "start", "restart", "update":
+	case "create", "copy", "start", "restart", "update", "move":
 	default:
 		return c, id, problem(400, "不支持的操作")
 	}
@@ -354,21 +356,45 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 	if !src.usable(c) {
 		return c, id, problem(403, "自助授权不可用或已到期，请联系管理员")
 	}
-	if index >= 0 && selfSourceID(prior) != src.ID {
-		return c, id, problem(403, "现有规则不能切换计费来源")
+	moving := cmd.Action == "move"
+	cross := index >= 0 && selfSourceID(prior) != src.ID
+	if moving && !cross {
+		return c, id, problem(400, "请指定另一份有效授权")
+	}
+	if cross {
+		if (!moving && cmd.Action != "copy") || admin || !selfCanMove(prior) || cmd.Managed != nil {
+			return c, id, problem(403, "当前规则不允许切换授权")
+		}
+		if scope.review == nil {
+			return c, id, problem(409, "跨授权操作需先预览并确认")
+		}
+		if cmd.Action == "copy" && !rec.source(selfSourceID(prior)).usable(c) {
+			return c, id, problem(403, "原授权已失效，请使用迁移")
+		}
 	}
 	g := src.Grant
-	if newRule {
-		if counts[src.ID] >= g.Limit {
+	if newRule || moving {
+		if g.Limit != 0 && counts[src.ID] >= g.Limit {
 			return c, id, problem(409, "本授权规则数量已达上限")
 		}
 		id = "ss-" + identity.Random()
-		index = len(c.Services)
-		c.Services = append(c.Services, spec.Service{ID: id, Owner: "selfservice-" + cmd.Account})
+		if newRule {
+			index = len(c.Services)
+			c.Services = append(c.Services, spec.Service{})
+		}
+		c.Services[index] = spec.Service{ID: id, Owner: "selfservice-" + cmd.Account}
 	}
 	v := &c.Services[index]
 	rule := selfCloneRule(*v)
 	rule.Source = src.ID
+	if moving {
+		rule.Created = selfCloneRule(prior).Created
+		// Retire only the former grant's holds. A customer pause survives.
+		if slices.Contains(selfReasonList(prior), "user") {
+			rule.Stops = []string{"user"}
+			v.Disabled = true
+		}
+	}
 	if newRule {
 		rule.Created = time.Now().UTC()
 		rule.Managed = admin && cmd.Managed != nil
@@ -436,6 +462,9 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 		return c, id, problem(403, "线路模板超出本授权范围")
 	}
 	t := selfTemplateByID(c, v.TemplateID)
+	if err := cmd.setFamilies(v, prior, t); err != nil {
+		return c, id, err
+	}
 	protocols := g.protocols(t)
 	proto := cmd.Protocol
 	if proto == "" && len(protocols) == 1 {
@@ -455,25 +484,15 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 	if e := cmd.configureTarget(v, g, scope, admin); e != nil {
 		return c, id, e
 	}
-	if cmd.Auto {
-		if !g.Auto || cmd.Port != 0 {
-			return c, id, problem(403, "自动分配需要单独授权，不能同时指定入口端口")
-		}
-		ports, e := planner.SelfCandidatePorts(cur.Catalog, cur.Plan, t, proto, g.First, g.Last, id, src.ID)
-		ports = src.filterPorts(ports)
-		if e != nil || len(ports) == 0 {
-			return c, id, problem(409, "没有全部入口共同可用的端口，请联系管理员核对端口池和映射")
-		}
-		v.Port = ports[0]
-		if !newRule && slices.Contains(ports, prior.Port) {
-			v.Port = prior.Port
-		}
-	} else {
-		if !g.manual() && (newRule || cmd.Port != prior.Port) {
-			return c, id, problem(403, "本资源只允许自动分配端口")
-		}
-		v.Port = cmd.Port
+	skip, oldPort := cmd.ID, prior.Port
+	if newRule {
+		skip, oldPort = "", 0
 	}
+	port, e := cmd.pickPort(cur, src, t, proto, skip, oldPort, scope.review)
+	if e != nil {
+		return c, id, e
+	}
+	v.Port = port
 	if !selfAllowed(g, *v) || src.ReservedFirst > 0 && (v.Port < src.ReservedFirst || v.Port > src.ReservedLast) {
 		return c, id, problem(403, "模板、落地或入口端口超出授权范围")
 	}
@@ -528,7 +547,7 @@ func selfReplay(tx *sql.Tx, cmd selfCommand, admin bool) (any, error) {
 	if len(rec.Rows) > 0 {
 		return selfBatchReply(rec.Rows, job.Status), nil
 	}
-	return map[string]string{"status": job.Status, "id": rec.ID}, nil
+	return rec.reply(job.Status), nil
 }
 func selfReceiptKey(cmd selfCommand, admin bool) string {
 	who := "portal/"
@@ -611,6 +630,10 @@ func (s *Server) selfExecute(tx *sql.Tx, r *http.Request, cmd selfCommand, admin
 	if err != nil {
 		return nil, err
 	}
+	scope.review, err = cmd.portReview(tx, r, admin)
+	if err != nil {
+		return nil, err
+	}
 	c, id, err := cmd.change(cur, rec, admin, scope)
 	if err != nil {
 		return nil, err
@@ -622,7 +645,11 @@ func (s *Server) selfExecute(tx *sql.Tx, r *http.Request, cmd selfCommand, admin
 	if admin {
 		actor = "selfservice:admin:" + cmd.Account
 	}
-	return selfDeploy(tx, actor, cmd, cur, rec, c, id, admin)
+	result, err := selfDeploy(tx, actor, cmd, cur, rec, c, id, admin)
+	if err != nil {
+		return nil, err
+	}
+	return result, scope.review.finish(tx, cmd, admin, result)
 }
 
 func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec selfRecord, c spec.Catalog, id string, admin bool) (any, error) {
@@ -649,6 +676,11 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 			break
 		}
 	}
+	if changed.ID != "" {
+		if err := checkSelfSelection(tx, cmd, rec, cur, changed); err != nil {
+			return nil, err
+		}
+	}
 	if changed.ID != "" && !changed.Disabled {
 		if err := checkAccountEntries(tx, cmd.Account, id, plan); err != nil {
 			return nil, err
@@ -670,8 +702,15 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 	if err != nil {
 		return nil, problem(409, "节点离线、缺少安全能力或正在维护，请联系管理员")
 	}
+	families := selfEffectiveFamilies(changed, selfTemplateByID(c, changed.TemplateID))
 	if cmd.Preview {
-		return map[string]any{"status": "preview", "port": changed.Port, "count": 1, "disabled": changed.Disabled}, nil
+		return map[string]any{
+			"listen_family": families.Listen, "target_family": families.Target,
+			"status": "preview", "count": 1, "disabled": changed.Disabled,
+			"port": changed.Port, "public_ports": selfReviewPorts(plan, id),
+			"source": rec.source(selfSourceID(changed)).handle(cmd.Account),
+			"up":     changed.UpMbps, "down": changed.DownMbps,
+		}, nil
 	}
 	j := spec.Job{ID: identity.Random(), Actor: actor, Changes: plan.Changes, Nodes: nodes, Status: "pending", CreatedAt: time.Now().UTC()}
 	row, err := tx.Exec("INSERT INTO jobs(id,body) VALUES(?,?)", j.ID, "{}")
@@ -683,7 +722,11 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 	}
 	next := snapshot{Revision: j.Revision, Catalog: c, Plan: plan}
 	d := deployment{Job: j, Previous: cur, Next: next}
-	if err = audit(tx, actor, "selfservice_"+cmd.Action, selfAuditObject(cmd.Account, id, j.ID, cur.Catalog, c)); err != nil {
+	object := selfAuditObject(cmd.Account, id, j.ID, cur.Catalog, c)
+	if cmd.Action == "move" {
+		object += " from=" + selfAuditObject(cmd.Account, cmd.ID, j.ID, cur.Catalog, c)
+	}
+	if err = audit(tx, actor, "selfservice_"+cmd.Action, object); err != nil {
 		return nil, err
 	}
 	if err = d.advance(tx); err != nil {
@@ -695,7 +738,10 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 			owned[v.ID] = true
 		}
 	}
-	if cmd.Action == "create" || cmd.Action == "copy" {
+	if cmd.Action == "move" {
+		rec.moveGroups(cur, cmd, id)
+	}
+	if cmd.Action == "create" || cmd.Action == "copy" || cmd.Action == "move" {
 		owned[id] = true
 	}
 	var batch []selfBatchResult
@@ -726,10 +772,14 @@ func selfDeploy(tx *sql.Tx, actor string, cmd selfCommand, cur snapshot, rec sel
 	}
 	rec.Job = j.ID
 	rec.Version++
+	receipt := selfReceipt{ID: id, Job: j.ID, Rows: batch, Digest: selfServiceRequestHash(cmd)}
+	if changed.ID != "" {
+		receipt.Families = &families
+	}
 	if cmd.Key != "" {
-		if err := persist.Save(tx, selfReceiptKey(cmd, admin), selfReceipt{ID: id, Job: j.ID, Rows: batch, Digest: selfServiceRequestHash(cmd)}); err != nil {
+		if err := persist.Save(tx, selfReceiptKey(cmd, admin), receipt); err != nil {
 			return nil, err
 		}
 	}
-	return map[string]string{"status": d.Job.Status, "id": id}, persist.Save(tx, "selfservice/"+cmd.Account, rec)
+	return receipt.reply(d.Job.Status), persist.Save(tx, "selfservice/"+cmd.Account, rec)
 }

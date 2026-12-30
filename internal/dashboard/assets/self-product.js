@@ -1,4 +1,5 @@
 import {html,$,input,notice,size} from './ui.js'
+import {wizardFields,bindWizard} from './self-product-wizard.js'
 import {ui} from './state.js'
 import {t} from './i18n.js'
 import {grantFields,bindGrant,readGrant,modes,enumSelect} from './self-grant.js'
@@ -7,10 +8,11 @@ export function selfProductFields(plan={}) {
   const data = plan.body || plan
   const self = data.selfservice
   return html`<div class="self-product">
+    ${!data.id&&wizardFields(ui.state?.catalog)}
     ${enumSelect('套餐类型','self_product_type',[['fixed','固定线路订阅'],['selfservice','自助转发权益']],self?'selfservice':'fixed')}
     <fieldset class="self-product-scope" ${!self?'hidden disabled':''}>
       ${notice(t('购买后获得自助名额。用户创建规则时才开放入口，套餐总速率与流量由各入口共享。'))}
-      ${input('连续保留端口数','self_product_reserve',self?.reserve||0,html`type="number" min="0" max="4096" step="1" required`,
+      ${input('连续保留端口数','self_product_reserve',self?.reserve||0,html`type="number" min="0" max="65535" step="1" required`,
       '0 表示不承诺端口段。非零时在全部入口同时预留。')}
       ${grantFields(self?.grant,ui.state?.catalog,'sp_',true)}
     </fieldset>
@@ -32,14 +34,18 @@ export function bindSelfProduct(form=$('#sheet form')) {
     }
     if(enabled)resync()
   }
+  bindWizard(form,ui.state?.catalog)
   mode.addEventListener('change',update)
   update()
 }
 
 export function readSelfProduct(form) {
   const d = form instanceof FormData ? form : new FormData(form)
+  if(d.has('quick_template'))throw new Error(t('请先应用或收起快捷向导。'))
   if(d.get('self_product_type')!=='selfservice')return undefined
-  return {grant:readGrant(d,'sp_',true),reserve:Number(d.get('self_product_reserve'))}
+  const grant=readGrant(d,'sp_',true),reserve=Number(d.get('self_product_reserve'))
+  if(reserve>grant.last-grant.first+1)throw new Error(t('连续保留端口数超出入口范围。'))
+  return {grant,reserve}
 }
 
 export function selfProductSummary(plan) {
@@ -56,8 +62,8 @@ export function selfProductSummary(plan) {
     grant.allow_looking_glass&&t('允许使用另行授权的网络测试台')].filter(Boolean)
   return html`<div class="self-product-summary">
     <b>${t('自助转发权益')}</b> · ${t(mode)} · <span data-i18n-skip>${resources.join(' / ')}</span>
-    <p>${t('规则名额')} ${grant.limit} · ${t('入口端口')} ${grant.first}–${grant.last} ·
-       ${[grant.manual&&t('手动'),grant.auto&&t('自动')].filter(Boolean).join(' / ')}
+    <p>${t('规则名额')} ${grant.limit||t('不限')} · ${t('入口端口')} ${grant.first}–${grant.last} ·
+       ${[grant.manual&&t('手动'),grant.auto&&t('自动'),grant.random&&t('随机')].filter(Boolean).join(' / ')}
        · ${t('连续保留端口数')} ${product.reserve||0} · ${protocols(grant.protocols)}</p>
     ${grant.destination_mode!=='fixed'&&html`<p>${t('目标端口范围')} ${grant.target_ports}
        · ${grant.address_mode==='group'?t('仅限授权规则组内的公网 IP'):grant.address_mode==='public'?t('安全策略允许的公网 IP'):(grant.addresses||[]).join(', ')}

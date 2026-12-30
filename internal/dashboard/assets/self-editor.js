@@ -4,6 +4,8 @@ import {request} from './localized-request.js'
 import {t} from './i18n.js'
 import {modes, strategies, protocols,enumSelect} from './self-grant.js'
 
+import {familyFields,bindFamilies,familyDraft} from './self-family.js'
+import {matchSources,reviewRule} from './self-selection.js'
 import {quotaDetails} from './self-usage.js'
 import {meterStatus} from './self-metered.js'
 const names = {manual:'手动授权', subscription:'订阅权益', metered:'按量资源'}
@@ -23,12 +25,12 @@ export function sourceCard(src,admin=false) {
   const g = src.grant
   return html`<section class="self-source">
     <div class="between"><h4 data-i18n-skip>${sourceName(src)}</h4>
-     <span class="self-count">${src.valid?html`${t('剩余名额')} ${src.remaining} / ${g.limit}`:t(src.expired?'已到期':'暂不可用')}</span>
+     <span class="self-count">${src.valid?html`${t('剩余名额')} ${src.unlimited?t('不限'):src.remaining+' / '+g.limit}`:t(src.expired?'已到期':'暂不可用')}</span>
     </div>
     ${!src.valid&&src.reason&&html`<small>${t(unavailable[src.reason]||'暂不可用')}</small>`}
     ${src.valid && html`<div class="self-window"><span data-i18n>入口端口</span>
       <b>${src.reserved_first||g.first}–${src.reserved_last||g.last}</b>
-      <span>${[grantManual(g)&&t('手动'),g.auto&&t('自动')].filter(Boolean).join(' / ')}</span>
+      <span>${[grantManual(g)&&t('手动'),g.auto&&t('自动'),g.random&&t('随机')].filter(Boolean).join(' / ')}</span>
       <span>${src.reserved_first?t('已预留'):t('按实时空闲分配')}</span></div>
      <div class="self-description">
        <span data-i18n-skip>${src.templates.map(v=>v.label).join(' · ')}</span>
@@ -71,22 +73,42 @@ function targetRow(value={},i=0) {
 
 // Destination branches are separate controls. Hidden controls are disabled,
 // so stale input from a previous grant cannot be serialized.
-export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
+export function openRule(data,id,save,{admin=false,copy=false,move=false,sourceID}={}) {
   const prior = data.rules.find(r=>r.id===id)
   const managed = prior?.managed
   const caps = managed?.limits || {}
   const creating = !prior || copy
-  const sources = data.sources.filter(s=>s.valid && (prior?s.id===prior.source:s.remaining>0))
+  if((move||copy||id)&&(!prior||prior.readonly&&!admin))throw new Error(t('规则已经变化，请刷新。'))
+  const sources = data.sources.filter(s=>s.valid && (move?s.id!==prior.source&&s.remaining>0:creating?s.remaining>0:s.id===prior.source))
   if(!sources.length)throw new Error(t('没有可用的授权名额，请先核对权限。'))
-  const initial = sources.find(s=>s.id===sourceID) || sources[0]
+  const initial = sources.find(s=>s.id===(sourceID||prior?.source)) || sources[0]
   const refs = new Map(sources.map(s=>[s.id,s]))
   const key = makeID('ss')
   let targets = prior?.targets?.items || [{host:prior?.target_host,port:prior?.target_port},{}]
   const choose = key => ({fixed:'固定落地',custom:'自定义落地',multi:'多个目标'}[key])
   const allowedModes = g => [grantMode(g)!=='custom'&&'fixed',grantMode(g)!=='fixed'&&'custom',
     grantMode(g)!=='fixed'&&g.max_targets>1&&'multi'].filter(Boolean).map(k=>[k,t(choose(k))])
-  open({title:admin&&creating?'为账户代建只读规则':copy?'复制规则':prior?'修改转发规则':'新建转发规则',
-    apply:copy?'创建副本':prior?'保存修改':'创建并启用',wide:true,body:html`
+  const apply=move?'核对迁移':copy?'创建副本':prior?'保存修改':'创建并启用'
+  let previewNext=false
+  function readDraft(d) {
+    const mode = d.get('destination_mode')
+    const auto = d.get('allocation')==='auto', random=d.get('allocation')==='random'
+    const payload={...familyDraft(d),action:move?'move':copy?'copy':prior?'update':'create',key,id:prior?.id,name:d.get('name').trim(),
+      source:d.get('source'),template:d.get('template'),protocol:d.get('protocol'),destination_mode:mode,
+      auto,random,port:auto||random?undefined:Number(d.get('port')),proxy:d.get('proxy')||undefined}
+    if(mode==='fixed')payload.destination=d.get('destination')
+    else if(mode==='custom'){
+      payload.target_host=d.get('target_host').trim()
+      payload.target_port=Number(d.get('target_port'))
+    }else{
+      const host=d.getAll('target_host'),ports=d.getAll('target_port')
+      payload.targets={version:1,strategy:d.get('strategy'),items:host.map((h,i)=>({host:h.trim(),port:Number(ports[i])}))}
+    }
+    return payload
+  }
+  const mustReview=()=>move||field('allocation').value==='random'||copy&&field('source').value!==prior.source
+  open({title:move?'迁移授权':admin&&creating?'为账户代建只读规则':copy?'复制规则':prior?'修改转发规则':'新建转发规则',
+    apply,wide:true,body:html`
     <div class="self-editor">
       ${admin&&creating&&notice(t('代建规则归用户所有。用户可查看用量，不能修改、启停、复制或删除。'))}
       <div class="fields">
@@ -97,6 +119,8 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
         ${enumSelect('入口分配','allocation',[['manual','手动'],['auto','自动']],prior&&!copy?'manual':'auto')}
         ${number(['入口端口','port'],copy?'':prior?.port||'')}
       </div>
+      ${familyFields()}
+      ${sources.length>1&&html`<div data-self-match></div>`}
       <div data-self-usage></div><small data-self-free role="status"></small>
       ${select('落地模式','destination_mode',allowedModes(initial.grant),prior?.destination_mode)}
       ${select('固定落地','destination',choices(initial.grant.destinations),prior?.destination)}
@@ -129,34 +153,39 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
        ${input('规则到期时间（选填）','managed_until',caps.expires_at,html`placeholder="2027-12-31T23:59:59+08:00"`)}
        <small data-i18n>单条规则的限制与授权同时生效，取更严格的一项。留空的到期时间沿用授权。</small>
       </details>`}
-      ${notice(t(prior?.disabled&&!copy?'保存后仍处于停用状态，请另行启用。':'变更可能中断现有连接。节点确认监听后才展示入口，目标可达性须另行验证。'))}
+      ${move?notice(t('请核对新授权的模板、协议、目标和计费。原授权失效导致的停用可在确认后解除，本人暂停仍保留。'),'warn'):notice(t(prior?.disabled&&!copy?'保存后仍处于停用状态，请另行启用。':'变更可能中断现有连接。节点确认监听后才展示入口，目标可达性须另行验证。'))}
+      <button class="btn small" type="button" data-self-preview>${t('预览入口与授权')}</button>
     </div>`,
-    confirm:(d,form)=>{
-      const mode = d.get('destination_mode')
-      const auto = d.get('allocation')==='auto'
-      const payload={action:copy?'copy':prior?'update':'create',key,id:prior?.id,name:d.get('name').trim(),
-        source:d.get('source'),template:d.get('template'),protocol:d.get('protocol'),destination_mode:mode,
-        auto,port:auto?undefined:Number(d.get('port')),proxy:d.get('proxy')||undefined}
-      if(mode==='fixed')payload.destination=d.get('destination')
-      else if(mode==='custom'){
-        payload.target_host=d.get('target_host').trim()
-        payload.target_port=Number(d.get('target_port'))
-      }else{
-        const host=d.getAll('target_host'),ports=d.getAll('target_port')
-        payload.targets={version:1,strategy:d.get('strategy'),items:host.map((h,i)=>({host:h.trim(),port:Number(ports[i])}))}
-      }
+    confirm:d=>{
+      const payload=readDraft(d)
       if(admin&&d.has('managed_quota')){
         const limits={expires_at:d.get('managed_until').trim(),max_ips:Number(d.get('managed_ips')),max_connections:Number(d.get('managed_connections'))}
         if(Number(d.get('managed_quota')))Object.assign(limits,{quota_bytes:Number(d.get('managed_quota')),direction:d.get('managed_direction'),
           multiplier_milli:Number(d.get('managed_multiplier')),reset:d.get('managed_reset'),reset_day:d.get('managed_reset')==='monthly'?Number(d.get('managed_day')):0})
         payload.managed={up:Number(d.get('managed_up')),down:Number(d.get('managed_down')),limits}
       }
+      if(previewNext||mustReview())return reviewRule(data,payload,save,admin,sourceName)
       return save(data,payload)
     }
   })
   const box=$('#sheet .self-editor')
   const field=k=>$('[name="'+k+'"]',box)
+  const form=box.closest('form')
+  const syncFamilies=bindFamilies(box,prior)
   const selected=()=>refs.get(field('source').value)
+  $('[data-self-preview]',box).onclick=()=>{
+    previewNext=true
+    try{form.requestSubmit()}finally{previewNext=false}
+  }
+  function matches() {
+    const panel=$('[data-self-match]',box)
+    if(!panel)return
+    const list=matchSources(sources,readDraft(new FormData(form)))
+    panel.innerHTML=html`<small>${t('按模板、协议和端口初筛，预留段优先，再按到期时间排序。请选择一份并预览复核。')}</small>
+      <div class="self-checks">${list.length?list.map(s=>html`<button class="btn small ${s===selected()?'primary':''}" type="button"
+        data-self-pick="${s.id}" aria-pressed="${s===selected()}">
+        ${sourceName(s)} · ${s.reserved_first||s.grant.first}–${s.reserved_last||s.grant.last} · ${s.grant.expires_at?stamp(s.grant.expires_at):t('长期有效')}</button>`):t('无匹配授权，请调整模板、协议或端口。')}</div>`
+  }
   function show(el,enabled){
     el.hidden=!enabled
     for(const input of $$('input,select',el))input.disabled=!enabled
@@ -171,6 +200,7 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
     const message=$('[data-self-free]',box)
     const query=new URLSearchParams({account:data.account,availability:'1',source,template,protocol})
     if(!creating)query.set('id',id)
+    if(move)query.set('move','1')
     const address=(admin?'/selfservice?':'/portal/selfservice?')+query.toString()
     if(previous===address)return
     previous=address
@@ -185,9 +215,12 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
   function redraw() {
     const src=selected(),g=src.grant
     const template=src.templates.find(o=>o.id===field('template').value)
+    syncFamilies(template)
     if(template)void available(src.id,template.id,field('protocol').value)
-    const auto=field('allocation').value==='auto'
-    show(field('port').closest('label'),!auto)
+    show(field('port').closest('label'),field('allocation').value==='manual')
+    $('[data-self-preview]',box).hidden=mustReview()
+    const submit=$('button[type=submit]',form),nextLabel=t(mustReview()?'预览入口与授权':apply)
+    if(submit.textContent!==nextLabel)submit.textContent=nextLabel
     field('port').readOnly=!grantManual(g)
     field('port').min=src.reserved_first||g.first
     field('port').max=src.reserved_last||g.last
@@ -208,11 +241,12 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
     const effective=field('proxy').value==='inherit'?template?.proxy_default:field('proxy').value
     $('[data-self-effective]',box).textContent=t('实际发送')+' · '+(effective==='off'?t('关闭'):effective)
     $('[data-self-usage]',box).innerHTML=viewLabels(src,field('template').value)
+    matches()
   }
-  function updateTemplate(reset){
+  function updateTemplate(reset,protocol=prior?.protocol){
     const src=selected(),template=src.templates.find(o=>o.id===field('template').value)
     const choices=protocols.filter(([v])=>template?.protocols.includes(v))
-    refresh('protocol',choices,reset?choices[0]?.[0]:prior?.protocol)
+    refresh('protocol',choices,reset?choices[0]?.[0]:protocol)
     if(reset){
       field('proxy').value='inherit'
       for(const input of $$('[name=target_host],[name=target_port]',box))input.value=''
@@ -220,18 +254,26 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
     }
     redraw()
   }
-  function updateSource(reset){
+  function updateSource(reset,matched=false){
     const src=selected(),g=src.grant
-    refresh('template',choices(src.templates),reset?'':prior?.template)
-    refresh('destination',choices(g.destinations),reset?'':prior?.destination)
-    refresh('destination_mode',allowedModes(g),reset?'':prior?.destination_mode)
+    const previous=k=>reset?field(k).value:prior?.[k]
+    const protocol=previous('protocol')
+    refresh('template',choices(src.templates),previous('template'))
+    refresh('destination',choices(g.destinations),previous('destination'))
+    refresh('destination_mode',allowedModes(g),previous('destination_mode'))
     const alloc=[]
-    if(grantManual(g)||!creating)alloc.push(['manual',grantManual(g)?t('手动'):t('保留原端口')])
+    if(grantManual(g)||!creating&&!move)alloc.push(['manual',grantManual(g)?t('手动'):t('保留原端口')])
     if(g.auto)alloc.push(['auto',t('自动')])
-    refresh('allocation',alloc,creating&&g.auto?'auto':'manual')
-    if(reset)field('port').value=''
-    field('source').closest('label').hidden=sources.length<2
-    updateTemplate(reset)
+    if(g.random)alloc.push(['random',t(prior&&!copy?'随机换号':'随机')])
+    const preferred=matched?field('allocation').value:!creating&&!move?'manual':g.auto?'auto':g.random?'random':'manual'
+    refresh('allocation',alloc,preferred)
+    if(g.random)field('allocation').closest('label').hidden=false
+    if(reset&&!matched) {
+      field('port').value=move?prior.port:''
+      field('proxy').value='inherit'
+    }
+    field('source').closest('label').hidden=sources.length<2&&!move
+    updateTemplate(false,protocol)
   }
   // A validation error belongs to the last submitted destination. Clear it
   // when the customer edits that draft. The server still validates every
@@ -243,13 +285,23 @@ export function openRule(data,id,save,{admin=false,copy=false,sourceID}={}) {
       alert.textContent=''
     }
   }
-  box.addEventListener('input',changedDraft)
+  box.addEventListener('input',e=>{
+    changedDraft()
+    if(e.target.name==='port'||e.target.name==='target_port')matches()
+  })
   box.addEventListener('change',event=>{
     if(event.target.name==='source')updateSource(true)
     else if(event.target.name==='template')updateTemplate(true)
-    else redraw()
+    else if(event.target.tagName==='SELECT')redraw()
   })
   box.addEventListener('click',event=>{
+    const pick=event.target.closest('[data-self-pick]')
+    if(pick){
+      field('source').value=pick.dataset.selfPick
+      changedDraft()
+      updateSource(true,true)
+      return
+    }
     const add=event.target.closest('[data-self-add]'),remove=event.target.closest('[data-self-remove]')
     if(add && $$('.self-target-row',box).length<selected().grant.max_targets)
       $('[data-self-targets]',box).insertAdjacentHTML('beforeend',String(targetRow()))

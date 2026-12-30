@@ -108,7 +108,7 @@ func selfProductBinding(c spec.Catalog, p commercePlan) (string, error) {
 	if e := g.validate(c); e != nil {
 		return "", e
 	}
-	if p.Self.Reserve < 0 || p.Self.Reserve > min(4096, g.Last-g.First+1) {
+	if p.Self.Reserve < 0 || p.Self.Reserve > g.Last-g.First+1 {
 		return "", problem(422, "连续保留端口数超出范围，填写 0 表示不预留")
 	}
 	for _, opt := range g.Templates {
@@ -141,7 +141,7 @@ func selfProductView(_ *sql.Tx, p commercePlan, _ string) (any, error) {
 	}
 	return map[string]any{"destination_mode": g.mode(), "templates": templates, "protocols": g.Protocols,
 		"restrictions": restrictions,
-		"first":        g.First, "last": g.Last, "manual": g.manual(), "auto": g.Auto, "limit": g.Limit,
+		"first":        g.First, "last": g.Last, "manual": g.manual(), "auto": g.Auto, "random": g.Random, "limit": g.Limit,
 		"reserve": p.Self.Reserve, "address_mode": g.AddressMode, "addresses": g.Addresses, "target_ports": g.TargetPorts,
 		"domains": g.Domains, "max_targets": max(1, g.MaxTargets), "allow_proxy": g.AllowProxy, "allow_test": g.AllowTest,
 		"allow_looking_glass": g.AllowLookingGlass, "up": p.Up, "down": p.Down, "limits": p.Limits}, nil

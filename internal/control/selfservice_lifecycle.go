@@ -59,7 +59,7 @@ func (s *Server) selfGrantWrite(r *http.Request, cmd selfCommand) (any, error) {
 			if e := checkSelfNodes(tx, cur.Catalog, policy); e != nil {
 				return e
 			}
-			if count > policy.Limit {
+			if policy.Limit != 0 && count > policy.Limit {
 				return problem(409, "现有规则超出新限额，请先回收")
 			}
 			for _, route := range cur.Plan.Routes {

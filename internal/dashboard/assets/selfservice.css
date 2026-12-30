@@ -2,6 +2,15 @@
   min-width:0;max-width:100%;overflow-wrap:anywhere;
 }
 .self-product-scope {padding:0;margin:0;border:0}
+.self-wizard-fields {display:grid;gap:12px;min-width:0;border:0;padding:10px 0 0;margin:0}
+.self-wizard-fields .fields,.self-wizard-fields .field,.self-wizard-fields h3,.self-review h3 {margin:0}
+.self-wizard-fields input,.self-wizard-fields select {min-width:0;max-width:100%}
+.self-wizard-fields .self-reasons:empty,[data-self-filled]:empty {display:none}
+.self-review,[data-self-match] {display:grid;gap:10px;overflow-wrap:anywhere;min-width:0}
+.self-review .self-window {padding:12px 15px;margin:0;border-radius:12px;background:var(--picked)}
+.self-review .self-window b {font-size:22px;color:var(--accent-ink)}
+.self-review .self-window .btn {margin-inline-start:auto}
+[data-self-match] .btn {white-space:normal;overflow-wrap:anywhere;max-width:100%;height:auto;text-align:start}
 .self-product-summary {line-height:1.7;overflow-wrap:anywhere}
 .self-product-summary p {margin:.3em 0}
 .self-grant,.self-editor,.self-grant [data-self-custom] {display:grid;gap:14px}
@@ -57,7 +66,7 @@
   .self-target-row {grid-template-columns:minmax(0,1fr) minmax(95px,.5fr);gap:7px;padding:10px 0;border-bottom:var(--line)}
   .self-target-row small {grid-column:1/-1}
   .self-target-row button {justify-self:start}
-  .self-grant .fields,.self-editor .fields {grid-template-columns:minmax(0,1fr)}
+  .self-grant .fields,.self-editor .fields,.self-wizard-fields .fields {grid-template-columns:minmax(0,1fr)}
   .self-editor input,.self-editor select,.self-grant input,.self-grant select {font-size:16px}
   .self-path {gap:9px;padding:10px}
   .self-heading,.self-checks {gap:8px}

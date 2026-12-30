@@ -69,7 +69,7 @@ func (g selfGrant) mode() string {
 }
 func (g selfGrant) manual() bool { return g.Manual || g.DestinationMode == "" }
 func (g selfGrant) extended() bool {
-	return g.DestinationMode != "" || g.Auto || len(g.Protocols)+len(g.Restrictions) > 0 || g.ExpiresAt != "" ||
+	return g.DestinationMode != "" || g.Auto || g.Random || len(g.Protocols)+len(g.Restrictions) > 0 || g.ExpiresAt != "" ||
 		g.AllowProxy || g.AllowTest || g.AllowLookingGlass || g.Limits != nil || g.Up != 0 || g.Down != 0
 }
 func (g selfGrant) expired() bool {
@@ -220,8 +220,8 @@ func (g selfGrant) policy(template string) (*spec.SelfDialPolicy, error) {
 }
 
 func (g selfGrant) validate(c spec.Catalog) error {
-	if g.Limit < 1 || g.Limit > 5000 || g.First < 1 || g.First > g.Last || g.Last > 65535 || len(g.Templates) == 0 || len(g.Templates) > 128 ||
-		len(g.Destinations) > 512 || !g.manual() && !g.Auto {
+	if g.Limit < 0 || g.Limit > 5000 || g.First < 1 || g.First > g.Last || g.Last > 65535 || len(g.Templates) == 0 || len(g.Templates) > 128 ||
+		len(g.Destinations) > 512 || !g.manual() && !g.Auto && !g.Random || g.Random && g.DestinationMode == "" {
 		return problem(422, "请核对规则上限、可用模板、入口端口范围和选号方式")
 	}
 	if g.mode() != "fixed" && g.mode() != "custom" && g.mode() != "both" || g.mode() == "custom" && len(g.Destinations) > 0 ||

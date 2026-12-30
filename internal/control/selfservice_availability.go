@@ -25,7 +25,7 @@ func selfAvailable(cur snapshot, account string, rec selfRecord, admin bool, q u
 	}
 	skip := q.Get("id")
 	if skip != "" && !slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool {
-		return rec.owns(account, v) && v.ID == skip && selfSourceID(v) == src.ID && (admin || v.Self == nil || !v.Self.Managed)
+		return rec.owns(account, v) && v.ID == skip && (selfSourceID(v) == src.ID && (admin || v.Self == nil || !v.Self.Managed) || !admin && q.Get("move") == "1" && selfCanMove(v))
 	}) {
 		return nil, problem(404, "未找到规则")
 	}

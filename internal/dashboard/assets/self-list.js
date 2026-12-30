@@ -4,6 +4,7 @@ import {t} from './i18n.js'
 import {request} from './localized-request.js'
 import {targetLabel,sourceName} from './self-editor.js'
 
+import {familyName} from './self-family.js'
 import {quotaDetails} from './self-usage.js'
 const reasons={user:'本人暂停',admin:'管理员停用',revoked:'授权已撤回',grant:'授权不可用',expired:'授权已过期',
   rule_quota:'这条规则的共享额度已用尽',grant_quota:'这份授权的共享额度已用尽',account_quota:'账户总额度已用尽',
@@ -46,6 +47,7 @@ export function rowCard(rule,src,admin,busy,selector='') {
         ${rule.protocol==='tcp'&&html`<span>PROXY · ${effective}</span>`}</div>
     </div>
     <div class="self-label">${rule.groups?.map(group=>html`<small class="self-folder" data-i18n-skip>${group}</small>`)}<span data-i18n-skip>${sourceName(src)}</span><span data-i18n-skip>${label}</span></div>
+    ${(rule.listen_family_effective||rule.target_family_effective)&&html`<small>${t('入口监听')} · ${familyName(rule.listen_family_effective)} → ${t('目标连接')} · ${familyName(rule.target_family_effective)}</small>`}
     <div class="self-rule-usage">
       <small>${t('入口用量')} · ↑ ${size(rule.usage.rx)} · ↓ ${size(rule.usage.tx)} ${rule.usage.incomplete&&t('采样不完整')}</small>
       ${live&&html`<small data-live-usage></small>`}
@@ -65,7 +67,8 @@ export function rowCard(rule,src,admin,busy,selector='') {
     ${live&&src.grant?.allow_test&&!rule.disabled&&!!$('#portal-nav [data-id=network-tests]')&&html`<div class="actions">${button('network-rule','自测与历史','pulse','small',rule.id)}</div>`}
     ${!busy&&canEdit&&html`<div class="self-controls actions">
       ${mutable&&button(action('edit'),'修改','edit','small',rule.id)}
-      ${!admin&&mutable&&src.remaining>0&&button(action('copy'),'复制规则','copy','small plain',rule.id)}
+      ${!admin&&rule.can_move&&button(action('move'),'迁移授权','routes','small',rule.id)}
+      ${!admin&&mutable&&rule.can_copy&&button(action('copy'),'复制规则','copy','small plain',rule.id)}
       ${!rule.disabled&&button(action('stop'),'停用','pause','small',rule.id)}
       ${mutable&&rule.disabled&&(admin||rule.reasons?.every(r=>r==='user'))&&button(action('start'),'启用','play','small',rule.id)}
       ${mutable&&!rule.disabled&&button(action('restart'),'重启','refresh','small plain',rule.id)}

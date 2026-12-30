@@ -226,7 +226,21 @@ func applySelfDestinations(c spec.Catalog, plan *spec.Plan) error {
 // SelfCandidatePorts intersects all entry pools and advertised addresses.
 // The full planner still owns admission, including automatic transit ports.
 func SelfCandidatePorts(c spec.Catalog, plan spec.Plan, t spec.Template, protocol string, first, last int, skip, source string) ([]int, error) {
-	if first < 1 || last > 65535 || first > last || !validProtocol(protocol) {
+	return selfEntryPorts(c, plan, t, protocol, first, last, skip, source, 0)
+}
+
+// SelfManualPort checks a fixed local port. Unlike automatic allocation,
+// a fixed port can be valid on a node with no automatic pool configured.
+func SelfManualPort(c spec.Catalog, plan spec.Plan, t spec.Template, protocol string, first, last int, skip, source string, port int) bool {
+	if port < first || port > last || port == 0 {
+		return false
+	}
+	ports, err := selfEntryPorts(c, plan, t, protocol, first, last, skip, source, port)
+	return err == nil && len(ports) == 1
+}
+
+func selfEntryPorts(c spec.Catalog, plan spec.Plan, t spec.Template, protocol string, first, last int, skip, source string, fixed int) ([]int, error) {
+	if first < 1 || last > 65535 || first > last || !validProtocol(protocol) || t.Protocol != "" && t.Protocol != "both" && protocol != t.Protocol {
 		return nil, errors.New("入口范围或协议无效")
 	}
 	nodes := map[string]*node{}
@@ -304,16 +318,23 @@ func SelfCandidatePorts(c spec.Catalog, plan spec.Plan, t spec.Template, protoco
 			}
 		}
 	}
-	var ports []int
-	for port := group.common(first); port != 0 && port <= last; port = group.common(port + 1) {
-		fit := true
+	fits := func(port int) bool {
 		for _, n := range group.nodes {
 			if ext := n.external(port); n.invalid(port) != "" || ext < first || ext > last {
-				fit = false
-				break
+				return false
 			}
 		}
-		if fit && a.fits(group, port) == nil {
+		return a.fits(group, port) == nil
+	}
+	if fixed != 0 {
+		if fits(fixed) {
+			return []int{fixed}, nil
+		}
+		return nil, nil
+	}
+	var ports []int
+	for port := group.common(first); port != 0 && port <= last; port = group.common(port + 1) {
+		if fits(port) {
 			ports = append(ports, port)
 		}
 	}
