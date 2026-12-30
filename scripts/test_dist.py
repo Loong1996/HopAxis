@@ -44,14 +44,18 @@ def package(work):
     # upstream archives, Docker socket, or access to the checkout's dist/.
     source = work / "project"
     for name in ("install.sh", "compose.yaml", "README.md", "deploy/docker/load-image.sh",
-                 "internal/geodata/README.md", "scripts/build_geodata.py", "scripts/build_province_map.py",
-                 "internal/plugins/catalog/ingress.json", "go.mod", "go.sum", "scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
+                 "internal/geodata/README.md", "internal/geodata/labels.json", "scripts/build_map_labels.py",
+                 "scripts/build_market_offline.sh", "scripts/build_geodata.py", "scripts/build_province_map.py",
+                 "go.mod", "go.sum", "scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
                  "scripts/package_live2d.py", "scripts/live2d_bridge.js", "scripts/package.sh", "scripts/fetch-drivers.sh", "scripts/hopaxis-manage.sh", "scripts/hopaxis-manage-linux.py",
                  "scripts/join-node.sh", "scripts/setup-updates.sh", "scripts/install-panel-docker.sh",
                  "deploy/systemd/hopaxis-node.service", "deploy/systemd/hopaxis-controller.service",
                  "docs/api.md", f"docs/releases/{VERSION}.md"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, source / name)
+    # Build the real embedded market against the already verified, local Go cache.
+    for pkg in ("plugins", "market", "spec"):
+        shutil.copytree(ROOT / "internal" / pkg, source / "internal" / pkg)
     for folder in ("licenses", "sdk", "plugins", "bin", "modules", "themes"):
         (source / folder).mkdir()
     for arch in MACHINES:
@@ -88,9 +92,11 @@ printf '%s %s' "$platform" "$tag" > "$dest"
 """)
     for cmd in ("docker", "curl"):
         (commands / cmd).chmod(0o700)
+    go_bin = Path(shutil.which("go")).parent
     run("/bin/sh", "scripts/package.sh", VERSION, cwd=source,
-        env={"PATH": f"{commands}:/usr/bin:/bin", "HOPAXIS_VERIFIED_DRIVERS": str(source),
-             "HOME": str(work), "TMPDIR": str(work)})
+        env=dict(GO_ENV, PATH=f"{commands}:{go_bin}:/usr/bin:/bin", HOPAXIS_VERIFIED_DRIVERS=str(source),
+                 GOMODCACHE=run("go", "env", "GOMODCACHE"), GOCACHE=run("go", "env", "GOCACHE"),
+                 HOME=str(work), TMPDIR=str(work)))
     return source / "dist"
 
 
@@ -158,6 +164,25 @@ class Distribution(unittest.TestCase):
         for name in ("", "../signing.key", "server.key", "notes.md"):
             self.assertEqual(self.request(name)[0], 404)
         self.assertEqual(self.request(SUMS + ".sig"), (200, (self.release / (SUMS + ".sig")).read_bytes()))
+
+    def test_market_archives(self):
+        import tarfile
+        import zipfile
+        names = ["HopAxis-market.zip", "HopAxis-market.tgz"]
+        with tarfile.open(self.dist / "hopaxis-offline-linux.tar.gz") as package:
+            for name in names:
+                raw = (self.dist / name).read_bytes()
+                self.assertEqual(package.extractfile("hopaxis/" + name).read(), raw)
+                self.assertEqual(self.request(name), (200, raw))
+        with zipfile.ZipFile(self.dist / names[0]) as z, tarfile.open(self.dist / names[1]) as tgz:
+            self.assertEqual(sorted(z.namelist()), sorted(tgz.getnames()))
+            self.assertIn("market.json", z.namelist())
+            sums = {f: h for h, f in (line.split() for line in z.read(SUMS).decode().splitlines())}
+            self.assertEqual(set(sums), set(z.namelist()) - {SUMS})
+            for name in z.namelist():
+                self.assertEqual(z.read(name), tgz.extractfile(name).read())
+                if name != SUMS:
+                    self.assertEqual(sums[name], sandbox.digest(z.read(name)))
 
     def test_prepare_is_atomic(self):
         dest = self.work / "reject"

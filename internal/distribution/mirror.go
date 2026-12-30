@@ -23,7 +23,7 @@ import (
 )
 
 var versionName = regexp.MustCompile(`^(dev|v2\.[0-9]{1,4}\.[0-9]{1,4})$`)
-var assetName = regexp.MustCompile(`^(hopaxis-linux-(amd64|arm64|armv7)|hopaxis-drivers\.json|hopaxis-(docker|drivers)-linux-(amd64|arm64|armv7)\.tar\.gz|hopaxis-(offline|dev)-linux\.tar\.gz|hopaxis-dev-source\.tar\.gz|hopaxis-(controller|node)\.service|hopaxis-sdk\.zip|hopaxis-manage\.sh|hopaxis-manage-linux\.py|join-node\.sh|setup-updates\.sh|install-panel-docker\.sh|install\.sh|fetch-drivers\.sh|load-image\.sh|compose\.yaml|HopAxis-(unsigned|debug)\.(apk|ipa)|HopAxis-android\.apk|(?:luci-app-hopaxis|hopaxis-node)_[A-Za-z0-9_+.~-]+\.ipk|TRY\.md|VALIDATION\.md)$`)
+var assetName = regexp.MustCompile(`^(hopaxis-linux-(amd64|arm64|armv7)|hopaxis-drivers\.json|hopaxis-(docker|drivers)-linux-(amd64|arm64|armv7)\.tar\.gz|hopaxis-(offline|dev)-linux\.tar\.gz|hopaxis-dev-source\.tar\.gz|hopaxis-(controller|node)\.service|hopaxis-sdk\.zip|HopAxis-market\.(zip|tgz)|hopaxis-manage\.sh|hopaxis-manage-linux\.py|join-node\.sh|setup-updates\.sh|install-panel-docker\.sh|install\.sh|fetch-drivers\.sh|load-image\.sh|compose\.yaml|HopAxis-(unsigned|debug)\.(apk|ipa)|HopAxis-android\.apk|(?:luci-app-hopaxis|hopaxis-node)_[A-Za-z0-9_+.~-]+\.ipk|TRY\.md|VALIDATION\.md)$`)
 
 func Run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {

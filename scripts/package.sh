@@ -56,6 +56,8 @@ fi
 python3 -B scripts/openwrt.py --version "$opkg" --out "$work/packages" \
   --arch amd64=x86_64 --arch arm64=aarch64_generic --arch armv7=arm_cortex-a9_vfpv3-d16
 cp "$work/packages/"*.ipk "$out/"
+# Archive the exact same verified catalog used by the administration UI.
+sh scripts/build_market_offline.sh "$out"
 if [ -n "${HOPAXIS_VERIFIED_MOBILE:-}" ]; then
   for asset in HopAxis-unsigned.apk HopAxis-unsigned.ipa HopAxis-android.apk HopAxis-debug.apk; do
     if [ "$version" != dev ] && [ "$asset" = HopAxis-debug.apk ]; then continue; fi
@@ -88,24 +90,24 @@ for arch in amd64 arm64 armv7; do
 done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
-cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+cp -R "$work/licenses" "$out/HopAxis-market.zip" "$out/HopAxis-market.tgz" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
 mkdir -p "$bundle/scripts" "$bundle/integrations/forwardxwg"
 cp scripts/build-forwardxwg.sh scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
 cp integrations/forwardxwg/adapter.go.in "$bundle/integrations/forwardxwg/"
 cp go.mod go.sum "$bundle/"
 mkdir -p "$bundle/internal/plugins" "$bundle/internal/geodata"
 cp -R internal/plugins/catalog "$bundle/internal/plugins/"
-cp internal/geodata/README.md "$bundle/internal/geodata/"
-cp scripts/build_geodata.py scripts/build_province_map.py "$bundle/scripts/"
+cp internal/geodata/README.md internal/geodata/labels.json "$bundle/internal/geodata/"
+cp scripts/build_geodata.py scripts/build_province_map.py scripts/build_map_labels.py "$bundle/scripts/"
 find "$bundle/sdk" -type d \( -name __pycache__ -o -name node_modules \) -prune -exec rm -rf '{}' ';'
 for arch in amd64 arm64 armv7; do
   mkdir -p "$bundle/drivers/$arch"
   cp "$work/$arch/realm" "$work/$arch/gost" "$work/$arch/"LICENSE.* "$bundle/drivers/$arch/"
 done
 (cd "$bundle" && if command -v sha256sum >/dev/null; then
-  sha256sum *.service *.sh hopaxis-manage-linux.py hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  sha256sum *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 else
-  shasum -a 256 *.service *.sh hopaxis-manage-linux.py hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  shasum -a 256 *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 fi)
 tar -czf "$out/$archive" -C "$work/archive" hopaxis
 python3 - "$out" <<'PY'

@@ -118,7 +118,7 @@ go run ./modules/pack -key "$work/ops.key" -source ops -revision 1 \
 
 ### 随版离线包
 
-「应用市场 → 随版离线包」可直接下载 ZIP 或 TGZ，内容包括随版签名市场（维护工时登记和海港主题）、全部随附插件、内置 BBR 清单、中文说明及校验表。发布机也可在仓库根目录运行 `scripts/build_market_offline.sh <空输出目录>`。生成 `HopAxis-market.zip`、`HopAxis-market.tgz`，终端打印各自 SHA-256，不覆盖现存产物。
+v2.4.0 起，正式发布页、Linux 离线整包和本机「应用市场 → 随版离线包」都提供相同的 ZIP 和 TGZ，内容包括随版签名市场（维护工时登记和海港主题）、全部随附插件、内置 BBR 清单、中文说明及校验表。发布机也可在仓库根目录运行 `scripts/build_market_offline.sh <空输出目录>`。生成 `HopAxis-market.zip`、`HopAxis-market.tgz`，终端打印各自 SHA-256，不覆盖现存产物。
 
 请通过独立可信的发布渠道核对整个归档的摘要，再解压并核对 `SHA256SUMS`。市场选择 `example` 导入 `market.json`。随附插件选择 `hopaxis-store` 并指定单份清单和对应摘要，控制器还会比对内置原文。BBR 只从本机商店安装，包中原文用于比对。业务记录、插件授权、来源配置、私钥及第三方运行时均不随包分发。
 
