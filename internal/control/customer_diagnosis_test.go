@@ -38,6 +38,12 @@ func customerHealthTick(t *testing.T, f *inventorySite, id string, report *spec.
 
 func TestCustomerDiagnosisScopedLifecycle(t *testing.T) {
 	f := selfBatchSite(t)
+	// Only individually approved customer targets may be tested.
+	g := testCustomerGrant()
+	g.Addresses = []string{"45.244.171.3"}
+	grant := selfCommandAt(t, f, "grant")
+	grant.Grant = &g
+	inventoryPost(t, f.admin, "/selfservice", grant, 200)
 	id := productCreate(t, f, manualSelfSource, 21000)
 	cur, _ := selfCurrent(t, f)
 	manifest := spec.HealthManifest{State: "disabled"}

@@ -389,6 +389,9 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		if count > 0 {
 			return problem(429, "请在上次测试发起 10 秒后再试")
 		}
+		if isSpeed(in.Kind) && s.carrier.active != nil {
+			return problem(409, "请等待现有承载任务完成")
+		}
 		if isSpeed(in.Kind) && ((req.Revision != nil && cur.Revision != *req.Revision) || req.Revision == nil && req.speedInput != (speedInput{})) {
 			return problem(409, "请刷新后确认当前配置版本与测速路径")
 		}

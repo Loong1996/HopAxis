@@ -47,7 +47,7 @@ def check(args):
         grant={'action':'grant','account':uid,'version':first['version'],'revision':first['revision'],
                'grant':{'first':20001,'last':20099,'limit':2,'manual':True,'auto':True,'protocols':['tcp'],
                         'destination_mode':'custom','address_mode':'allow','addresses':[block+'3',block+'4'],
-                        'domains':['customer.test'],'target_ports':'443,8446','allow_test':True,
+                        'domains':['a.customer.test'],'target_ports':'443,8446','allow_test':True,
                         'templates':[{'id':'hidden-route','label':'自管线路'}]}}
         admin('selfservice',grant)
         def change(remote,id=None):

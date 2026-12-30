@@ -13,15 +13,16 @@ import (
 // Heartbeats never block on a running test. Results live until acknowledgement
 // or expiry, and replaying the same command cannot start a second transfer.
 type observation struct {
-	exits  exitSampler
-	trace  observe.TraceRunner
-	sample observe.Sampler
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	result chan spec.ProbeResult
-	wake   chan struct{}
-	latest *spec.ProbeResult
-	id     string
+	exits   exitSampler
+	trace   observe.TraceRunner
+	sample  observe.Sampler
+	cancel  context.CancelFunc
+	renewal *time.Timer
+	wg      sync.WaitGroup
+	result  chan spec.ProbeResult
+	wake    chan struct{}
+	latest  *spec.ProbeResult
+	id      string
 }
 
 // Only the management loop reads or replaces wake. A worker captures the
@@ -32,6 +33,9 @@ func (o *observation) close() {
 	if o.cancel != nil {
 		o.cancel()
 	}
+	if o.renewal != nil {
+		o.renewal.Stop()
+	}
 	o.exits.stop()
 	o.wg.Wait()
 }
@@ -40,6 +44,9 @@ func (n *Node) observeReport(r *spec.Report) {
 	o := &n.observer
 	sample := *o.sample.ReadSince(n.o.Driver.DataDir, n.resourcePeriod(time.Now()))
 	sample.Speed = slices.Contains(n.features, spec.SpeedFeature)
+	if sample.Speed && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
+		r.Status.Drivers = append(r.Status.Drivers, spec.LongSpeedFeature)
+	}
 	if sample.Speed || slices.Contains(n.features, spec.TraceFeature) {
 		sample.AppliedGeneration = n.applied.Generation
 	}
@@ -73,6 +80,14 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 		o.latest = nil
 	}
 	task := reply.Probe
+	if o.renewal != nil {
+		if reply.Target != nil || task == nil || task.ID != o.id || !task.ExtendedSpeed() {
+			o.renewal.Stop()
+			o.renewal = nil
+		} else {
+			o.renewal.Reset(8 * time.Second)
+		}
+	}
 	if reply.Target != nil || task == nil || task.ID != o.id {
 		if o.cancel != nil {
 			o.cancel()
@@ -102,9 +117,17 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 		}
 	}
 	o.result = result
-	timeout := min(time.Until(task.Expires), 28*time.Second)
+	limit := 28 * time.Second
+	if task.ExtendedSpeed() {
+		limit = task.Speed.Profile.Lease(limit)
+	}
+	timeout := min(time.Until(task.Expires), limit)
 	child, cancel := context.WithTimeout(ctx, timeout)
 	o.cancel = cancel
+	if task.ExtendedSpeed() {
+		// A lost management connection cannot keep a long test running.
+		o.renewal = time.AfterFunc(8*time.Second, cancel)
+	}
 	applied := n.applied
 	allowSpeed := slices.Contains(n.features, spec.SpeedFeature)
 	blocked := task.Speed != nil && slices.Contains(n.blockedRelays, task.Speed.NextListener)

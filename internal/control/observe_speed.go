@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -29,10 +32,11 @@ type speedEdge struct {
 
 type speedSummary struct {
 	speedInput
-	Live  bool        `json:"live"`
-	Bytes int         `json:"bytes_per_direction"`
-	Mbps  float64     `json:"mbps"`
-	Path  []speedEdge `json:"path"`
+	Cancelled bool        `json:"cancelled,omitempty"`
+	Live      bool        `json:"live"`
+	Bytes     int         `json:"bytes_per_direction"`
+	Mbps      float64     `json:"mbps"`
+	Path      []speedEdge `json:"path"`
 }
 
 // V1 participants must also acknowledge the same assignment at dispatch.
@@ -149,6 +153,9 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 	if e != nil {
 		return problem(400, e.Error())
 	}
+	if options.Load.Extended() {
+		run.Summary.Expires = run.Summary.Created.Add(options.Load.Lease(30 * time.Second))
+	}
 	route, e = selectedSpeedRoute(route, options, ids)
 	if e != nil {
 		return e
@@ -194,6 +201,9 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 		}
 		if speedPaused(st, in.ServiceID) {
 			return problem(409, "线路因额度或期限暂停，已取消测速")
+		}
+		if options.Load.Extended() && (!st.Resources.Speed || !slices.Contains(st.Drivers, spec.LongSpeedFeature)) {
+			return problem(409, "超过 5 秒需升级全部测速节点，或缩短每方向时长")
 		}
 		if chain && !st.Resources.Chain {
 			return problem(409, "请先升级所有参与节点以支持整链测速")
@@ -277,6 +287,7 @@ func (run *probeRun) speedDispatch(i int, r spec.Report, reply *spec.Reply) bool
 	return reply.Target == nil && st.Error == "" && !st.Diverged && st.Resources != nil &&
 		r.Applied == v.Generation && r.Operation == v.Operation &&
 		(c.Speed == nil || st.Resources.Speed && st.Resources.AppliedGeneration == v.Generation && st.Revision == v.Revision) &&
+		(!c.ExtendedSpeed() || slices.Contains(st.Drivers, spec.LongSpeedFeature)) &&
 		(!c.Receive || st.Resources.ProbePort == c.Port) && !speedPaused(st, run.Summary.ServiceID) &&
 		(!strings.HasSuffix(c.Kind, "-chain-rate") || st.Resources.Chain) &&
 		(c.Speed == nil || !slices.Contains(reply.BlockedRelays, c.Speed.NextListener))
@@ -305,12 +316,13 @@ func validSpeedResult(c spec.ProbeCommand, prev, x spec.ProbeResult) bool {
 		return false
 	}
 	udp := strings.HasPrefix(c.Kind, "udp-")
+	limit := c.Speed.Profile.Lease(30 * time.Second)
 	valid := func(old, v *spec.Throughput) bool {
 		if v == nil {
 			return old == nil || x.Status == "failed"
 		}
 		if len(v.Samples) == 0 || len(v.Samples) > spec.MaxSpeedSamples || v.Bytes <= 0 || v.Bytes > int64(volume) ||
-			v.Seconds <= 0 || v.Seconds > 30 || v.Mbps <= 0 || v.Loss < 0 || v.Loss > 100 || v.Jitter < 0 || v.Jitter > 30000 ||
+			v.Seconds <= 0 || v.Seconds > limit.Seconds() || v.Mbps <= 0 || v.Loss < 0 || v.Loss > 100 || v.Jitter < 0 || v.Jitter > 30000 ||
 			math.Abs(v.Mbps-float64(v.Bytes)*8/v.Seconds/1e6) > 0.000001 {
 			return false
 		}
@@ -319,7 +331,7 @@ func validSpeedResult(c spec.ProbeCommand, prev, x spec.ProbeResult) bool {
 		}
 		var last spec.SpeedSample
 		for _, p := range v.Samples {
-			if p.ElapsedUS <= last.ElapsedUS || p.ElapsedUS > 30000000 || p.Bytes <= last.Bytes || udp && p.Bytes%spec.SpeedPacketSize != 0 {
+			if p.ElapsedUS <= last.ElapsedUS || p.ElapsedUS > limit.Microseconds() || p.Bytes <= last.Bytes || udp && p.Bytes%spec.SpeedPacketSize != 0 {
 				return false
 			}
 			last = p
@@ -333,4 +345,48 @@ func validSpeedResult(c spec.ProbeCommand, prev, x spec.ProbeResult) bool {
 		return x.Status != "done" || math.Abs(v.Loss-100*float64(int64(volume)-v.Bytes)/float64(volume)) <= 0.000001
 	}
 	return valid(prev.Upload, x.Upload) && valid(prev.Download, x.Download)
+}
+
+func init() {
+	register(module{App: "observe", Routes: func(s *Server, m *http.ServeMux) {
+		s.adminRoute(m, "POST /observe/speed/stop", s.stopSpeed)
+	}})
+}
+
+func (s *Server) stopSpeed(r *http.Request) (any, error) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if r.URL.RawQuery != "" || in.ID == "" || len(in.ID) > 96 {
+		return nil, problem(400, "请指定单次测速编号")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var stopped bool
+	err := s.db.Update(func(tx *sql.Tx) error {
+		run, e := expireProbe(tx, time.Now().UTC())
+		if e != nil {
+			return e
+		}
+		if run.Summary.ID != in.ID || run.Summary.Speed == nil || !isSpeed(run.Summary.Kind) {
+			return nil
+		}
+		run.Summary.Speed.Cancelled = true
+		run.settle("管理员已停止本次测速")
+		if e = run.persist(tx); e != nil {
+			return e
+		}
+		for _, step := range run.Summary.Steps {
+			persist.Notify(tx, "task", step.Node)
+		}
+		stopped = true
+		return audit(tx, "admin", "observe_speed_stop", in.ID)
+	})
+	if err == nil && !stopped {
+		return nil, problem(409, "测速已结束或任务已变更")
+	}
+	return map[string]bool{"cancelled": stopped}, err
 }

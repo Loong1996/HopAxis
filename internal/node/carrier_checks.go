@@ -74,14 +74,15 @@ func (n *Node) carrierReply(ctx context.Context, r spec.Reply) {
 	h.close()
 	h.id = c.ID
 	ttl := time.Until(c.Expires)
-	child, cancel := context.WithTimeout(ctx, min(ttl, 48*time.Second))
+	limit := c.Profile.Lease(48 * time.Second)
+	child, cancel := context.WithTimeout(ctx, min(ttl, limit))
 	h.cancel = cancel
 	reject := func(code string) {
 		cancel()
 		h.latest = &spec.CarrierResult{ID: c.ID, Phase: "failed", Code: code}
 		n.communication.quick = true
 	}
-	if ttl <= 0 || ttl > 48*time.Second || len(c.ID) > 48 || c.Start || n.driver == nil {
+	if ttl <= 0 || ttl > limit || len(c.ID) > 48 || c.Start || n.driver == nil {
 		reject("expired")
 		return
 	}

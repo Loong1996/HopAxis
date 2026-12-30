@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ func TestSpeedBudgets(t *testing.T) {
 			t.Errorf("%s volume=%d bps=%d err=%v", tt.kind, volume, bps, e)
 		}
 	}
-	for _, p := range []spec.SpeedProfile{{}, {Mbps: 1, Seconds: 6}, {Mbps: 0.9, Seconds: 2}, {Mbps: 10.01, Seconds: 2}, {Mbps: math.NaN(), Seconds: 2}, {Mbps: 501, Seconds: 1}, {Mbps: 500, Seconds: 3}} {
+	for _, p := range []spec.SpeedProfile{{}, {Mbps: 1, Seconds: 31}, {Mbps: 0.9, Seconds: 2}, {Mbps: 10.01, Seconds: 2}, {Mbps: math.NaN(), Seconds: 2}, {Mbps: 501, Seconds: 1}, {Mbps: 500, Seconds: 3}} {
 		if _, _, err := p.Budget("tcp-rate"); err == nil {
 			t.Fatalf("accepted %+v", p)
 		}
@@ -84,7 +85,16 @@ func TestSpeedAuthorizedBranches(t *testing.T) {
 	check(false)
 }
 
-func TestSpeedLiveLoopback(t *testing.T) {
+func TestSpeedLiveLoopback(t *testing.T) { speedLoopback(t, 1) }
+
+func TestSpeedLongLoopback(t *testing.T) {
+	if os.Getenv("HOPAXIS_TEST_LONG_SPEED") != "1" {
+		t.Skip("set HOPAXIS_TEST_LONG_SPEED=1 for two 60-second loopback tests")
+	}
+	speedLoopback(t, 30)
+}
+
+func speedLoopback(t *testing.T, seconds int) {
 	for _, kind := range []string{"tcp-rate", "udp-rate"} {
 		t.Run(kind, func(t *testing.T) {
 			var port int
@@ -104,14 +114,15 @@ func TestSpeedLiveLoopback(t *testing.T) {
 				ln.Close()
 			}
 			t.Setenv("HOPAXIS_OBSERVE_PORT", strconv.Itoa(port))
-			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+			life := time.Duration(2*seconds+10) * time.Second
+			ctx, cancel := context.WithTimeout(t.Context(), life)
 			defer cancel()
-			p := &spec.SpeedProfile{Mbps: 6.1, Seconds: 1}
+			p := &spec.SpeedProfile{Mbps: 6.1, Seconds: seconds}
 			volume, _, _ := p.Budget(kind)
-			cmd := spec.ProbeCommand{ID: "dst", ListenerID: "dest", Kind: kind, Port: port, Receive: true, Peer: "127.0.0.1", Secret: strings.Repeat("a", 40), Expires: time.Now().Add(7 * time.Second), Speed: &spec.SpeedBinding{Generation: 1, Operation: "op", Profile: p}}
+			cmd := spec.ProbeCommand{ID: "dst", ListenerID: "dest", Kind: kind, Port: port, Receive: true, Peer: "127.0.0.1", Secret: strings.Repeat("a", 40), Expires: time.Now().Add(life), Speed: &spec.SpeedBinding{Generation: 1, Operation: "op", Profile: p}}
 			dst := spec.Listener{ID: "dest", NodeID: "y", Role: "transit", Bind: "127.0.0.1", Allow: []string{"127.0.0.1/32"}}
 			start := func(c spec.ProbeCommand, l spec.Listener) <-chan spec.ProbeResult {
-				results := make(chan spec.ProbeResult, 32)
+				results := make(chan spec.ProbeResult, spec.MaxSpeedSamples+4)
 				go func() {
 					defer close(results)
 					Run(ctx, c, l.NodeID, []spec.Listener{l}, func(x spec.ProbeResult) { results <- x })
@@ -145,6 +156,9 @@ func TestSpeedLiveLoopback(t *testing.T) {
 					}
 					if r.Status == "done" {
 						done = true
+						if seconds > 5 && (len(last) < seconds*2 || v.Seconds < float64(seconds)-1) {
+							t.Fatal("incomplete long direction", len(last), v.Seconds)
+						}
 						if len(last) < 3 || v.Mbps <= 0 || v.Jitter < 0 || v.Loss >= 100 || (kind == "tcp-rate" && v.Bytes != int64(volume)) {
 							t.Fatal(v)
 						}

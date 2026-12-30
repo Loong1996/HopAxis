@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"errors"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -81,6 +82,24 @@ func healthEnqueue(tx *sql.Tx, s *Server, jobs map[string][]healthJob) error {
 	return nil
 }
 
+// Fixed destinations come from the operator catalog. Custom destinations
+// require both the current grant and the policy committed with the rule.
+// A changed address set must be deployed before a name can be checked.
+func diagnosisDestination(rec selfRecord, v spec.Service, target string) bool {
+	if v.DestinationID != "" {
+		ap, err := netip.ParseAddrPort(target)
+		return err == nil && ap.Port() != 0 && spec.HealthIP(ap.Addr().String())
+	}
+	if v.Self == nil || !v.Self.Policy.DiagnosisTarget(target) {
+		return false
+	}
+	p, err := rec.source(selfSourceID(v)).Grant.policy(v.TemplateID)
+	if err != nil || !p.DiagnosisTarget(target) {
+		return false
+	}
+	return slices.Equal(p.Ranges, v.Self.Policy.Ranges) && slices.Equal(p.Narrow, v.Self.Policy.Narrow)
+}
+
 func (s *Server) prepareDiagnosis(tx *sql.Tx, cur snapshot, account string, v spec.Service, binding string) (customerDiagnosis, error) {
 	now := time.Now().Unix()
 	d := customerDiagnosis{ID: identity.Random(), Account: account, Service: v.ID, Binding: binding, At: now, Expires: now + 90}
@@ -108,6 +127,10 @@ func (s *Server) prepareDiagnosis(tx *sql.Tx, cur snapshot, account string, v sp
 	if e != nil {
 		return d, e
 	}
+	rec, e := selfLoad(tx, account)
+	if e != nil {
+		return d, e
+	}
 	jobs := map[string][]healthJob{}
 	seen := map[[4]string]bool{}
 	add := func(step diagnosisStep, l spec.Listener, next, target string, excluded bool) error {
@@ -124,6 +147,8 @@ func (s *Server) prepareDiagnosis(tx *sql.Tx, cur snapshot, account string, v sp
 		st := nodes[l.NodeID]
 		binding := spec.HealthBinding{Listener: l.ID, Service: v.ID, Next: next, Role: step.Role}
 		switch {
+		case step.Role == "final" && !diagnosisDestination(rec, v, target):
+			step.State, step.Code = "unavailable", "target_grant"
 		case excluded:
 			step.State, step.Code = "unavailable", "paused"
 		case !st.Online || st.Diverged:
@@ -228,6 +253,15 @@ func admitDiagnosis(s *Server, tx *sql.Tx, node string, j healthJob, _ *healthBo
 	}
 	if b.Role == "final" && v.Target != j.Task.Endpoint.Target && (v.Targets == nil || !slices.Contains(v.Targets.Addresses, j.Task.Endpoint.Target)) {
 		return false, nil
+	}
+	if b.Role == "final" {
+		rec, e := selfLoad(tx, j.Account)
+		if e != nil {
+			return false, e
+		}
+		if !diagnosisDestination(rec, v, j.Task.Endpoint.Target) {
+			return false, nil
+		}
 	}
 	if b.Role == "entry" {
 		visible, e := publishedRoutes(tx, cur)

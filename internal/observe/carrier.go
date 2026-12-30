@@ -31,7 +31,7 @@ func CarrierTransfer(ctx context.Context, node string, path spec.CarrierPath, cm
 	}
 	primary := path.Nodes[0]
 	c := spec.ProbeCommand{ID: cmd.ID, Kind: cmd.Kind(), Secret: cmd.Secret, Receive: at == last, Port: primary.Port, Expires: cmd.Expires, Speed: &spec.SpeedBinding{Profile: &cmd.Profile}}
-	if cap := time.Now().Add(29 * time.Second); cap.Before(c.Expires) {
+	if cap := time.Now().Add(cmd.Profile.Lease(29 * time.Second)); cap.Before(c.Expires) {
 		c.Expires = cap
 	}
 	local := spec.Listener{Bind: "127.0.0.1"}

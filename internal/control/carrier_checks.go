@@ -79,9 +79,14 @@ func init() {
 		s.adminRoute(m, "POST /observe/carriers", s.carrierAction)
 	}})
 }
-func (s *Server) carrierRead(_ *http.Request) (any, error) {
+func (s *Server) carrierRead(r *http.Request) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if f := s.carrier.active; f != nil && r != nil && r.URL.Query().Get("live") == f.summary.ID {
+		snapshot := f.summary
+		snapshot.Steps = slices.Clone(snapshot.Steps)
+		return carrierView{Active: &snapshot}, nil
+	}
 	c, e := newCarrierCatalog(s.db)
 	if e != nil {
 		return nil, e
@@ -348,6 +353,25 @@ func (s *Server) carrierTick(now time.Time) {
 			var revision int64
 			if s.db.QueryRow("SELECT revision FROM versions ORDER BY revision DESC LIMIT 1").Scan(&revision) != nil || revision != f.summary.Revision {
 				fail = "changed"
+			}
+		}
+		// Store only validated summary data. An interrupted controller can
+		// recover the partial curve but must never reissue temporary secrets.
+		if fail == "" && f.summary.Profile.Extended() && (f.summary.Upload != nil || f.summary.Download != nil) && now.Sub(f.checkpoint) >= 4*time.Second {
+			if err := s.db.Update(func(tx *sql.Tx) error {
+				book, e := loadCarriers(tx)
+				if e != nil {
+					return e
+				}
+				if book.Pending == nil || book.Pending.ID != f.summary.ID {
+					return problem(409, "测速任务已变化")
+				}
+				book.Pending = &f.summary
+				return book.save(tx)
+			}); err != nil {
+				fail = "interrupted"
+			} else {
+				f.checkpoint = now
 			}
 		}
 		if fail != "" {

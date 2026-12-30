@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -83,6 +84,7 @@ func (s *Server) customerNetworkRoutes(mux *http.ServeMux) {
 }
 func (s *Server) customerNetworkRequest(r *http.Request) (any, error) {
 	var cmd customerTestRequest
+	var view string
 	if r.Method == "POST" {
 		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if typ != "application/json" {
@@ -101,13 +103,23 @@ func (s *Server) customerNetworkRequest(r *http.Request) (any, error) {
 			return nil, problem(400, "请核对检测编号与操作字段")
 		}
 	} else {
-		for k, v := range r.URL.Query() {
-			if (k != "account" && k != "service") || len(v) != 1 {
+		params, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return nil, problem(400, "请核对查询条件")
+		}
+		view = params.Get("view")
+		for k, v := range params {
+			if len(v) != 1 || v[0] == "" || k != "account" && k != "view" && k != "service" && k != "station" {
 				return nil, problem(400, "请核对查询条件")
 			}
 		}
-		cmd.Account = r.URL.Query().Get("account")
-		cmd.Service = r.URL.Query().Get("service")
+		cmd.Account = params.Get("account")
+		cmd.Service = params.Get("service")
+		cmd.Station = params.Get("station")
+		if len(cmd.Station) > 100 || (view == "" && cmd.Station != "") || (view == "client" && len(params) != 2) ||
+			(view == "inspect" && (cmd.Service == "") == (cmd.Station == "")) || view != "" && view != "client" && view != "inspect" {
+			return nil, problem(400, "请核对查询条件")
+		}
 	}
 	if cmd.Account == "" || len(cmd.Account) > 128 || len(cmd.Service) > 100 {
 		return nil, problem(400, "请核对当前账户与规则")
@@ -124,7 +136,11 @@ func (s *Server) customerNetworkRequest(r *http.Request) (any, error) {
 			return problem(401, "登录状态已变更")
 		}
 		if r.Method == "GET" {
-			if cmd.Service != "" {
+			if view == "client" {
+				response = customerPeer(account, r.RemoteAddr)
+			} else if view == "inspect" {
+				response, e = s.customerInspection(tx, cmd)
+			} else if cmd.Service != "" {
 				response, e = s.customerRuleHistory(tx, account, cmd.Service)
 			} else {
 				response, e = s.customerNetworkList(tx, account)
@@ -175,7 +191,7 @@ func (s *Server) customerNetworkList(tx *sql.Tx, account string) (any, error) {
 			valid = rec.Pending == nil && src.Grant.AllowTest && src.usable(cur.Catalog)
 			eligible[src.ID] = valid
 		}
-		if !valid || !selfAllowed(src.Grant, v) {
+		if !valid || !selfRuleAllowed(cur.Catalog, src.Grant, v) || selfIndependentExpired(v) {
 			continue
 		}
 		rows = append(rows, customerRuleTest{ID: v.ID, Name: v.Name, Paused: !enabled || v.Disabled || targetExpired(v)})

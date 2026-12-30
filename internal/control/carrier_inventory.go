@@ -11,6 +11,7 @@ import (
 )
 
 type carrierBranch struct {
+	LongSpeed         bool             `json:"long_speed"`
 	ScheduledProtocol string           `json:"scheduled_protocol,omitempty"`
 	ID                string           `json:"id"`
 	Name              string           `json:"name"`
@@ -172,7 +173,7 @@ func (b *carrierBranch) reject(note string) {
 }
 func (c *carrierCatalog) branch(t spec.Template, nodes []string) carrierBranch {
 	id := memberHash([]any{t.ID, nodes})
-	b := carrierBranch{ID: id, Name: t.Name, Runtime: true, Approved: true}
+	b := carrierBranch{LongSpeed: true, ID: id, Name: t.Name, Runtime: true, Approved: true}
 	if b.Name == "" {
 		b.Name = t.ID
 	}
@@ -218,6 +219,7 @@ func (c *carrierCatalog) branch(t spec.Template, nodes []string) carrierBranch {
 	for i, node := range nodes {
 		n, exists := c.nodes[node]
 		st := c.online[node]
+		b.LongSpeed = b.LongSpeed && slices.Contains(st.Drivers, spec.LongSpeedFeature)
 		if !exists || !st.Enrolled || !st.Online || st.Diverged || st.Error != "" {
 			b.reject("offline")
 		}

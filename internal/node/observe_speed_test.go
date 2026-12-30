@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,7 +40,11 @@ func TestObserveSpeedNegotiationAndCancellation(t *testing.T) {
 		}
 		return spec.Report{}
 	}
-	legacy, _ := json.Marshal(report().Status.Resources)
+	before := report()
+	if slices.Contains(before.Status.Drivers, spec.LongSpeedFeature) {
+		t.Fatal("advertised long speed before negotiation")
+	}
+	legacy, _ := json.Marshal(before.Status.Resources)
 	if strings.Contains(string(legacy), "speed_v2") {
 		t.Fatal("new fields reached legacy controller")
 	}
@@ -50,6 +55,9 @@ func TestObserveSpeedNegotiationAndCancellation(t *testing.T) {
 	}
 	n.observer.wg.Wait()
 	n.features = []string{spec.SpeedFeature}
+	if !slices.Contains(report().Status.Drivers, spec.LongSpeedFeature) {
+		t.Fatal("missing long speed capability")
+	}
 	if st := report().Status.Resources; !st.Speed || st.AppliedGeneration != 3 {
 		t.Fatal(st)
 	}
@@ -83,4 +91,26 @@ func TestObserveSpeedNegotiationAndCancellation(t *testing.T) {
 	if r := report(); r.Probe != nil || n.observer.wakeup() != nil {
 		t.Fatal("cancelled command replayed")
 	}
+	task.ID = "long"
+	task.Speed.Profile = &spec.SpeedProfile{Seconds: 30, Mbps: 2}
+	task.Expires = time.Now().Add(79 * time.Second)
+	n.observeReply(t.Context(), spec.Reply{Probe: &task})
+	if r := wait(); r.Probe == nil || r.Probe.Status != "ready" {
+		t.Fatal("long receiver failed", r.Probe)
+	}
+	if n.observer.renewal == nil {
+		t.Fatal("long receiver missing watchdog")
+	}
+	n.observeReply(t.Context(), spec.Reply{Probe: &task})
+	// Shorten only this test's renewal timer to simulate management loss.
+	n.observer.renewal.Reset(10 * time.Millisecond)
+	if r := wait(); r.Probe == nil || r.Probe.Status != "failed" {
+		t.Fatal("long receiver did not stop", r.Probe)
+	}
+	n.observer.wg.Wait()
+	retry, e = net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if e != nil {
+		t.Fatal("lost management lease retained port", e)
+	}
+	retry.Close()
 }

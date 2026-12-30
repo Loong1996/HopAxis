@@ -47,6 +47,7 @@ export function speedPlan(route,kind,hop){
   })
   const collisions=edges.filter(e=>ui.state.plan.listeners.some(l=>l.node_id===e.to&&l.port===e.port))
   const live=participants.every(id=>node(id).resources?.speed_v2)
+  const maxSeconds=live&&participants.every(id=>node(id).drivers?.includes('observe-speed-30-v1'))?30:5
   const canSelect=live||settings.relay===0&&branch===exits[0]
   const eligible=participants.length<2?'这条路径没有相邻的自管节点。':
     ids.some(id=>!byID.has(id)||byID.get(id).external_profile||byID.get(id).driver==='external')?'此路径缺少有效监听或使用本机传输服务。':
@@ -57,10 +58,10 @@ export function speedPlan(route,kind,hop){
     !canSelect?'测试备用路径或出口需要升级全部参与节点。旧节点仅支持主路径和固定负载。':''
   const custom=live&&settings.load==='custom'
   const mbps=custom?Number(profile[udp?'udp':'tcp']):udp?9.6:100
-  const seconds=settings.seconds, max=udp?50:500
+  const seconds=Math.min(settings.seconds,maxSeconds), max=udp?50:500
   let bytes=custom?Math.round(mbps*10)*12500*seconds:udp?1200000:8*1024*1024
   if(udp)bytes-=bytes%1200
-  const error=eligible||(!Number.isFinite(mbps)||mbps<1||mbps>max||Math.round(mbps*10)!==mbps*10?
+  const error=eligible||(custom&&(!Number.isInteger(seconds)||seconds<1||settings.seconds>maxSeconds)?'当前路径仅支持每方向 1–'+maxSeconds+' 秒，请重新选择。':!Number.isFinite(mbps)||mbps<1||mbps>max||Math.round(mbps*10)!==mbps*10?
     '请输入 1–'+max+' Mbit/s，最多一位小数。':bytes>128*1024*1024?'每方向最多 128 MiB，请降低速率或缩短时长。':'')
   const request={revision:ui.state.revision}
   if(settings.relay)request.relay_path=settings.relay
@@ -70,7 +71,7 @@ export function speedPlan(route,kind,hop){
   const choices=exits.map((e,i)=>[e.node_id,(i?'出口 '+(i+1):'主出口')+' · '+label(e.node_id)])
   const budget=error?'':(custom?'每方向目标 '+seconds+' 秒':'固定负载')+' · '+mbps+' Mbit/s · 每方向 '+size(bytes)+
     (udp?'（'+(bytes/1200).toLocaleString('zh-CN')+' 包）':'')+' · '+edges.length+' 段双向合计 '+size(bytes*edges.length*2)
-  return {hops,edges,relays,choices,participants,error,live,custom,udp,max,budget,request}
+  return {hops,edges,relays,choices,participants,error,live,custom,udp,max,maxSeconds,budget,request}
 }
 
 export function speedSelectors(p,choose){
@@ -84,7 +85,8 @@ export function speedControls(p,choose){
       ${choose('测试负载','load',[['default','默认负载'],['custom','自定义速率和时长']],settings.load)}
       ${p.custom&&html`<label><span>${p.udp?'UDP':'TCP'} 速率上限（Mbit/s）</span>
         <input data-observe="mbps" type="number" min="1" max="${p.max}" step="0.1" required inputmode="decimal" value="${profile[p.udp?'udp':'tcp']}" aria-describedby="observe-budget"></label>
-        ${choose('每方向目标时长','seconds',[1,2,3,4,5].map(s=>[String(s),s+' 秒']),String(settings.seconds))}`}
+        ${choose('每方向目标时长','seconds',Array.from({length:p.maxSeconds},(_,i)=>[String(i+1),(i+1)+' 秒']),String(settings.seconds))}`}
+    ${p.custom&&html`<small>每方向最多 ${p.maxSeconds} 秒，限 128 MiB。${p.maxSeconds===5?'长时测速需要升级全部参与节点。':''}</small>`}
     </div>`:html`<small>旧版节点仅支持默认负载，完成后显示汇总。升级全部参与节点后可调速并查看实时曲线。</small>`}
     <div id="observe-budget" aria-live="polite">${speedBudget(p)}</div>
   </div>`
@@ -116,7 +118,7 @@ function intervals(samples=[]){
   })
 }
 
-function speedCurve(up,down){
+export function speedCurve(up,down){
   const series=[['upload',intervals(up?.samples)],['download',intervals(down?.samples)]]
   const points=series.flatMap(([,items])=>items)
   if(!points.length)return ''
@@ -145,12 +147,13 @@ export function speedReport(row){
   const down=row.steps.at(-1)?.result.download
   const hasData=!!(up||down)
   const progressing=row.steps.some(s=>s.result.status==='running')
-  const phase=failed?'测速未完成':row.finished?'测速完成':down?'正在下载':progressing?'已收到上传样本':row.steps.some(s=>s.result.status==='ready')?'等待连接':'等待节点就绪'
+  const phase=speed?.cancelled?'测速已取消':failed?'测速未完成':row.finished?'测速完成':down?'正在下载':progressing?'已收到上传样本':row.steps.some(s=>s.result.status==='ready')?'等待连接':'等待节点就绪'
   const direction=(dir,data)=>html`<div class="observe-${dir}"><small>${seriesName[dir]} · ${row.finished&&!failed?'平均':'已接收平均'}</small>
     <strong>${data?rounded(data.mbps):'—'} <small>Mbit/s</small></strong></div>`
   return html`<div class="observe-speed" data-finished="${String(row.finished)}">
     <div class="between"><div class="inline">${status(phase,failed?'bad':row.finished?'ok':'muted')}
       ${speed&&html`<small>${speed.relay_path?'备用路径 '+speed.relay_path:'主路径'}${speed.exit?' · 出口 '+label(speed.exit):''} · ${speed.mbps} Mbit/s · 每方向 ${size(speed.bytes_per_direction)}</small>`}</div>
+      ${!row.finished&&speed&&!ui.state.staff&&button('observe-stop','停止测速','pause','small red',row.id)}
       ${row.finished&&!ui.state.staff&&button('observe-export','导出 JSON','backup','small plain',row.id)}</div>
     ${(hasData||speed?.live)&&html`<div class="observe-duplex">${direction('upload',up)}${direction('download',down)}</div>`}
     ${speed?.live?speedCurve(up,down):html`<small>旧版测试仅提供汇总结果，未采集实时曲线。</small>`}
@@ -164,7 +167,7 @@ export function exportSpeed(row){
   // listener credentials, per-step command IDs or other tests are exported.
   const {id,revision,service_id,entry,kind,hop,created,expires,finished,speed,steps}=row
   const data={format:'hopaxis-speed-v2',id,revision,service_id,entry,kind,hop,created,expires,finished,
-    path:speed?.path??null,exit:speed?.exit??null,relay_path:speed?.relay_path??0,
+    cancelled:!!speed?.cancelled,path:speed?.path??null,exit:speed?.exit??null,relay_path:speed?.relay_path??0,
     load:speed?{mbps:speed.mbps,seconds:speed.load?.seconds??null,bytes_per_direction:speed.bytes_per_direction}:null,
     steps:steps.map(({node,target,receiver,relay,result})=>({
       node,target,role:relay?'relay':receiver?'receiver':'sender',status:result.status,error:result.error,

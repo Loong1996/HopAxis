@@ -16,10 +16,11 @@ type carrierRuntime struct {
 	next   int64
 }
 type carrierFlight struct {
-	summary   carrierSummary
-	commands  map[string]spec.CarrierCommand
-	last      map[string]time.Time
-	triggered bool
+	summary    carrierSummary
+	commands   map[string]spec.CarrierCommand
+	last       map[string]time.Time
+	triggered  bool
+	checkpoint time.Time
 }
 type carrierReview struct {
 	Session, Token string
@@ -58,14 +59,23 @@ func (q carrierRequest) summary(branch carrierBranch, now time.Time) (carrierSum
 	}
 	sample := spec.CarrierCommand{Mode: q.Mode, Protocol: q.Protocol, Profile: q.Profile}
 	amount, _, e := sample.Budget()
-	if e != nil || branch.Path.Protocol != "both" && branch.Path.Protocol != q.Protocol {
+	if e != nil {
+		if e == spec.ErrCarrierPermit {
+			return carrierSummary{}, problem(422, "请核对承载协议和模式，TCP 不超过 100 Mbit/s，UDP 不超过 50 Mbit/s")
+		}
+		return carrierSummary{}, problem(422, e.Error())
+	}
+	if q.Profile.Extended() && !branch.LongSpeed {
+		return carrierSummary{}, problem(409, "超过 5 秒需升级全部承载节点")
+	}
+	if branch.Path.Protocol != "both" && branch.Path.Protocol != q.Protocol {
 		return carrierSummary{}, problem(422, "请核对承载协议、速率与时长，TCP 不超过 100 Mbit/s，UDP 不超过 50 Mbit/s")
 	}
 	if q.Mode == "probe" {
 		amount = 0
 	}
 	summary := carrierSummary{ID: identity.Random(), Branch: branch.ID, Signature: branch.Signature, Revision: q.Revision, Mode: q.Mode, Protocol: q.Protocol,
-		Transport: branch.Transport, Profile: q.Profile, Bytes: amount, Created: now, Expires: now.Add(38 * time.Second), Status: "preparing"}
+		Transport: branch.Transport, Profile: q.Profile, Bytes: amount, Created: now, Expires: now.Add(q.Profile.Lease(38 * time.Second)), Status: "preparing"}
 	for _, n := range branch.Path.Nodes {
 		summary.Steps = append(summary.Steps, carrierStep{Node: n.ID, Phase: "pending"})
 	}
@@ -274,7 +284,7 @@ func (s *Server) carrierExchange(r spec.Report, reply *spec.Reply, peer string, 
 		return
 	}
 	abort := func(reason string) { _ = s.finishCarrier(reason, now) }
-	if !capable || r.Applied != c.Generation || r.Operation != c.Operation || reply.Target != nil || r.Status.Error != "" || reply.Probe != nil ||
+	if !capable || c.Profile.Extended() && !slices.Contains(r.Status.Drivers, spec.LongSpeedFeature) || r.Applied != c.Generation || r.Operation != c.Operation || reply.Target != nil || r.Status.Error != "" || reply.Probe != nil ||
 		reply.Maintenance != nil || reply.Kernels != nil || reply.HealthChecks != nil && reply.HealthChecks.Task != nil || reply.Plugin != nil && reply.Plugin.Command != nil {
 		abort("changed")
 		return

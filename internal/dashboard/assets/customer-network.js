@@ -1,7 +1,7 @@
 import {html,$,button,notice,empty,stamp,status,makeID} from './ui.js'
 import {ui} from './state.js'
 import {request} from './localized-request.js'
-import {open,close} from './sheet.js'
+import {open,close,copyField} from './sheet.js'
 import {t} from './i18n.js'
 import {english} from './i18n-en.js'
 import {mountStations,stationCommands} from './customer-stations.js'
@@ -24,10 +24,61 @@ Object.assign(english,{
  '等待下发':'Waiting to dispatch','检测记录':'Check history','暂停中':'Paused',
 })
 const resource='/portal/network-tests'
+const scopeName={station:'测试主机',rule:'本人规则'}
+const conclusions={ok:'通过',warn:'需核对',unknown:'未确认'}
+async function inspect(scope,id){
+  const root=$('#network-tests')
+  if(!root||!id||ui.supportTab)return
+  const account=root.dataset.account,serial=++requestID
+  const params=new URLSearchParams({account,view:'inspect',[scope==='rule'?'service':'station']:id})
+  const report=await request(resource+'?'+params)
+  if(!root.isConnected||requestID!==serial||root.dataset.account!==report.account||report.scope!==scope)return
+  const heading=scopeName[scope]+' · '+report.name
+  const at=new Date(report.at*1000).toISOString()
+  const text=[heading,at,...report.checks.map(c=>'['+conclusions[c.state]+'] '+c.title+' · '+c.detail)].join('\n')
+  open({title:'配置体检',wide:true,body:html`<div class="network-tests" id="network-inspection">
+    <div class="between"><strong data-i18n-skip>${heading}</strong><small>${stamp(report.at*1000)}</small></div>
+    ${notice('根据当前授权、配置和最近上报检查，不会向目标发起连接。')}
+    ${report.checks.map(c=>html`<article class="probe-card">
+      <div class="between"><strong>${c.title}</strong>${status(conclusions[c.state],c.state==='ok'?'ok':c.state==='warn'?'warn':'muted')}</div>
+      <small>${c.detail}</small>
+    </article>`)}
+    ${copyField('customer-network-report','复制体检报告',text)}
+    <small>报告只含对象名称和体检结论。转发前请核对名称是否包含个人信息。</small>
+  </div>`})
+}
+async function sampleClient(host,count){
+  const box=$('#network-peer',host)
+  if(!host?.isConnected||!box)return
+  const account=host.dataset.account,seq=Symbol()
+  box.networkSample=seq
+  const samples=[]
+  for(let i=0;i<count;i++){
+    const start=performance.now()
+    const peer=await request(resource+'?view=client&account='+encodeURIComponent(account))
+    if(!host.isConnected||box.networkSample!==seq||peer.account!==account)return
+    samples.push({address:peer.address,ms:Math.round(performance.now()-start)})
+    const times=samples.map(x=>x.ms)
+    box.innerHTML=html`<article class="probe-card">
+      <div class="between"><strong>我的网络</strong>${i+1===count?button('net-sample','采集 3 次','pulse','small'):status('采集中','muted')}</div>
+      <div>面板看到的连接地址 · <code translate="no">${peer.address||'无法识别'}</code> ${peer.family}</div>
+      <small>通过代理访问时，地址可能属于代理。此地址不会自动获得测速权限。</small>
+      <div>浏览器到面板 · ${times.join(' / ')} ms</div>
+      <small>${samples.length>1?'平均 '+Math.round(times.reduce((a,b)=>a+b,0)/times.length)+' ms · 极差 '+(Math.max(...times)-Math.min(...times))+' ms · ':''}包含服务器响应时间，仅保留在本页。</small>
+      ${samples.some(x=>x.address!==peer.address)&&notice('采样期间连接地址发生变化，请核对代理或出口。','warn')}
+    </article>`
+  }
+}
+async function refreshClient(host,count){
+  try{await sampleClient(host,count)}
+  catch(e){
+    if(host?.isConnected)$('#network-peer',host).innerHTML=html`${notice(e.message,'warn')}${button('net-sample','重新采集','refresh','small')}`
+  }
+}
 let dialog,requestID=0,timer
 const active=state=>['queued','issued','running'].includes(state)
 const method={listener:'已部署监听',ping:'Ping · ',tcping:'TCPing'}
-const code=step=>step.code?healthResult(step):t('等待下发')
+const code=step=>step.code==='target_grant'?'缺少精确目标许可，已跳过':step.code?healthResult(step):t('等待下发')
 const rowLabel=s=>(s.role==='entry'?t('入口状态')+' '+s.entry:
   t('入口')+' '+s.entry+' · '+(s.branch?t('出口分支')+' '+s.branch+' · ':'')+
   (s.role==='link'?t('转发段')+' '+s.index:t('目标连接')+' '+s.target))
@@ -122,6 +173,7 @@ function ruleList(list){
     ${list.rules.length?html`<div class="probe-grid">${list.rules.map(row=>html`<article class="probe-card">
       <div class="between"><strong data-i18n-skip>${row.name}</strong>
       ${row.paused?status(t('暂停中'),'muted'):button('network-rule','自测与历史','pulse','small',row.id)}</div>
+      <div>${button('net-inspect-rule','配置体检','rows','small plain',row.id)}</div>
     </article>`)}</div>`:empty('pulse','尚无自测记录','当前没有获准自测的规则。管理员需单独开启规则自测。')}
   </section>`
 }
@@ -129,8 +181,10 @@ async function mount(data,refresh,host){
   const account=data.accounts[0].id
   const list=await request(resource+'?account='+encodeURIComponent(account))
   if(!host.isConnected||list.account!==account||host.dataset.account!==account)return
-  host.innerHTML=html`${ruleList(list)}<section id="net-stations"></section>`
+  host.innerHTML=html`<section id="network-peer" aria-live="polite"></section>${ruleList(list)}<section id="net-stations"></section>`
   mountStations(list,host)
+  await refreshClient(host,1)
 }
 export default {id:'network-tests',label:'网络测试',visible:data=>data.apps?.observe===true&&!data.support,
-  view,mount,actions:{...stationCommands,'network-rule':openCheck,'net-diagnose':runCheck,'net-ticket':ticket}}
+  view,mount,actions:{...stationCommands,'net-sample':()=>refreshClient($('#network-tests'),3),
+    'net-inspect-rule':id=>inspect('rule',id),'net-inspect-station':id=>inspect('station',id),'network-rule':openCheck,'net-diagnose':runCheck,'net-ticket':ticket}}

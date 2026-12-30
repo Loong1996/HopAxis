@@ -14,10 +14,13 @@ import (
 const stationAccessKey = "network-tests/grants/v1"
 
 type stationGrant struct {
-	Alias    string          `json:"alias"`
-	Accounts []string        `json:"accounts"`
-	Targets  []string        `json:"targets"`
-	Clients  []stationClient `json:"clients,omitempty"`
+	// Domains map a hash of one local station permit to a reviewed exact
+	// name. The Node receives only the already pinned literal IP.
+	Domains  map[string]string `json:"domains,omitempty"`
+	Alias    string            `json:"alias"`
+	Accounts []string          `json:"accounts"`
+	Targets  []string          `json:"targets"`
+	Clients  []stationClient   `json:"clients,omitempty"`
 }
 type stationClient struct {
 	Account string `json:"account"`
@@ -145,6 +148,14 @@ func (s *Server) stationApprove(tx *sql.Tx, node, local string, g stationGrant) 
 		}) {
 			return stationApproval{}, deny
 		}
+	}
+	names := map[string]bool{}
+	for target, name := range g.Domains {
+		canonical, err := spec.SelfDomain(name)
+		if err != nil || canonical != name || names[name] || !slices.Contains(g.Targets, target) || spec.SelfHostProtected(hosts, name) {
+			return stationApproval{}, problem(422, "请为已勾选的目标填写唯一、完整的小写自管域名")
+		}
+		names[name] = true
 	}
 	for i, c := range g.Clients {
 		if !slices.Contains(g.Accounts, c.Account) || slices.ContainsFunc(g.Clients[:i], func(v stationClient) bool { return v.Permit == c.Permit }) ||

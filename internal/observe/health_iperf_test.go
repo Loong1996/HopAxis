@@ -20,7 +20,7 @@ func TestHealthIperfProfile(t *testing.T) {
 	if !ok || params.Rate != 6000000 || params.Length != 16384 || params.Seconds != 2 {
 		t.Fatal(params)
 	}
-	for _, issue := range []string{`"udp":true`, `"reverse":true`, `"bidirectional":true`, `"parallel":2`, `"bandwidth":6000001`, `"time":6`, `"time":0`, `"num":1`, `"blockcount":1`, `"omit":2`, `"len":-1`, `"len":900000`, `"extra_data":"secret"`} {
+	for _, issue := range []string{`"udp":true`, `"reverse":true`, `"bidirectional":true`, `"parallel":2`, `"bandwidth":6000001`, `"time":6`, `"time":0`, `"num":1`, `"blockcount":1`, `"omit":2`, `"len":-1`, `"len":900000`, `"extra_data":"secret"`, `"time":2`, `"TIME":2`, `"omit":null`} {
 		if _, allowed := iperfParameters([]byte(valid[:len(valid)-1]+","+issue+"}"), p); allowed {
 			t.Fatal("unsafe profile", issue)
 		}
@@ -28,6 +28,10 @@ func TestHealthIperfProfile(t *testing.T) {
 	p.MiB = 1
 	if _, ok := iperfParameters([]byte(valid), p); ok {
 		t.Fatal("byte budget overrun")
+	}
+	var limited iperfCapture
+	if _, err := io.Copy(&limited, io.LimitReader(bytes.NewReader(make([]byte, 70<<10)), 70<<10)); err == nil || !limited.overflow || limited.buffer.Len() > 64<<10 {
+		t.Fatal("iperf output exceeded hard cap")
 	}
 	var raw iperfCapture
 	raw.Write([]byte(`{"end":{"sum_received":{"bytes":1048577,"seconds":1}}}`))

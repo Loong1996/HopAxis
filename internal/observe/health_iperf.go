@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +47,7 @@ func runIperf(ctx context.Context, run healthRun) spec.HealthResult {
 	if run.progress != nil {
 		run.progress(spec.HealthResult{State: "running", Code: "listening"})
 	}
-	return iperfSession(ctx, ln, *p, bin)
+	return iperfSession(ctx, ln, *p, bin, runTraceCommand, run.progress)
 }
 
 type iperfProfile struct {
@@ -65,10 +66,32 @@ type iperfProfile struct {
 func iperfParameters(raw []byte, p spec.HealthIperf) (iperfProfile, bool) {
 	// Re-encode only the supported profile. Even duplicate keys, oversized
 	// integers or unsupported flags cannot reach the receiver unchanged.
+	if len(raw) > 2048 {
+		return iperfProfile{}, false
+	}
+	// Exact JSON names only. The standard struct decoder also accepts
+	// case-insensitive aliases and duplicate keys, which are ambiguous here.
+	fields := json.NewDecoder(bytes.NewReader(raw))
+	if first, err := fields.Token(); err != nil || first != json.Delim('{') {
+		return iperfProfile{}, false
+	}
+	seen := map[string]bool{}
+	for fields.More() {
+		token, err := fields.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || seen[name] || name != strings.ToLower(name) {
+			return iperfProfile{}, false
+		}
+		seen[name] = true
+		var value json.RawMessage
+		if fields.Decode(&value) != nil || string(value) == "null" {
+			return iperfProfile{}, false
+		}
+	}
 	var v iperfProfile
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if len(raw) > 2048 || dec.Decode(&v) != nil || dec.Decode(new(any)) != io.EOF || !v.TCP || v.Parallel != 1 || v.Omit != 0 || v.Seconds < 1 || v.Seconds > 5 || v.Bytes != 0 || v.Blocks != 0 ||
+	if dec.Decode(&v) != nil || dec.Decode(new(any)) != io.EOF || !v.TCP || v.Parallel != 1 || v.Omit != 0 || v.Seconds < 1 || v.Seconds > 5 || v.Bytes != 0 || v.Blocks != 0 ||
 		v.Length < 1024 || v.Length > 128<<10 || v.Rate < 1000 || v.Rate > int64(p.Mbps)*1000000 || int64(v.Seconds)*v.Rate/8+int64(v.Length) > int64(p.MiB)<<20 {
 		return iperfProfile{}, false
 	}
@@ -137,16 +160,16 @@ func iperfControl(backend net.Conn, cookie [iperfCookieSize]byte, profile iperfP
 }
 
 type iperfCapture struct {
-	bytes.Buffer
+	buffer   bytes.Buffer
 	overflow bool
 }
 
 func (b *iperfCapture) Write(raw []byte) (int, error) {
-	if len(raw)+b.Len() > 64<<10 {
+	if len(raw)+b.buffer.Len() > 64<<10 {
 		b.overflow = true
 		return 0, io.ErrShortBuffer
 	}
-	return b.Buffer.Write(raw)
+	return b.buffer.Write(raw)
 }
 func (b *iperfCapture) result(p spec.HealthIperf) spec.HealthResult {
 	var parsed struct {
@@ -158,7 +181,7 @@ func (b *iperfCapture) result(p spec.HealthIperf) spec.HealthResult {
 		} `json:"end"`
 		Error string `json:"error"`
 	}
-	if b.overflow || json.Unmarshal(b.Bytes(), &parsed) != nil || parsed.Error != "" {
+	if b.overflow || json.Unmarshal(b.buffer.Bytes(), &parsed) != nil || parsed.Error != "" {
 		return healthFailure("process")
 	}
 	got := parsed.End.Received
@@ -198,7 +221,7 @@ func iperfData(ctx context.Context, out io.Writer, in io.Reader, p spec.HealthIp
 		}
 	}
 }
-func iperfSession(ctx context.Context, ln *net.TCPListener, p spec.HealthIperf, bin string) spec.HealthResult {
+func iperfSession(ctx context.Context, ln *net.TCPListener, p spec.HealthIperf, bin string, start func(*exec.Cmd) error, progress func(spec.HealthResult)) spec.HealthResult {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { cancel(); ln.Close(); wg.Wait() }()
@@ -244,7 +267,7 @@ func iperfSession(ctx context.Context, ln *net.TCPListener, p spec.HealthIperf, 
 	var capture iperfCapture
 	cmd.Stdout = &capture
 	done := make(chan error, 1)
-	wg.Go(func() { done <- runTraceCommand(cmd) })
+	wg.Go(func() { done <- start(cmd) })
 	var internal net.Conn
 	for range 100 {
 		select {
@@ -287,6 +310,9 @@ func iperfSession(ctx context.Context, ln *net.TCPListener, p spec.HealthIperf, 
 		return blocked()
 	}
 	data.SetDeadline(until)
+	if progress != nil {
+		progress(spec.HealthResult{State: "running", Code: "running"})
+	}
 	received, e := (&net.Dialer{}).DialContext(child, "tcp4", local)
 	if e != nil {
 		return healthFailure("process")

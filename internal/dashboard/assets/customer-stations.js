@@ -7,8 +7,8 @@ import {healthResult,healthState} from './health-labels.js'
 
 Object.assign(english,{
  '独立测试台':'Network test stations','没有单独获授权的测试主机。转发权限不会自动开放独立测试。':'No test host has been granted. Forwarding access does not enable independent tests.',
- '选择测试主机':'Test host','可用目标':'Approved targets','目标 IP':'Target IP','开始检测':'Run test','停止检测':'Stop test','检测方式':'Method',
- '仅输入下列单个已获批准的 IP，不接受域名、网段或端口列表。':'Enter one of the approved IPs below. Names, networks and port lists are not accepted.',
+ '选择测试主机':'Test host','可用目标':'Approved targets','目标 IP 或域名':'Target IP or name','开始检测':'Run test','停止检测':'Stop test','检测方式':'Method',
+ '仅使用下列获准的 IP 或域名。域名固定连接对应 IP，不查询 DNS。':'Use a listed IP or name. Names use pinned addresses without DNS lookups.',
  '请填写已批准的单个目标。':'Enter one approved target.','本机缺少检测工具':'Tool missing on this host',
  '近期检测':'Recent tests','等待检测上报':'Waiting for results','测试主机离线':'Test host offline',
  '逐跳结果已隐藏中间主机地址。':'Intermediate hop addresses have been removed.',
@@ -23,6 +23,10 @@ Object.assign(english,{
  '测试中':'Testing','测速已完成':'Speed test complete','执行失败':'Failed','单一客户端已占用此端口':'One client is already using this port',
 })
 const api='/portal/network-tests'
+function selectedTarget(station,name){
+  const address=Object.hasOwn(station.domains||{},name)?station.domains[name]:name
+  return station.targets.find(v=>v.address===address)
+}
 const labels={ping:'Ping',tcping:'TCPing',traceroute:'Traceroute',mtr:'MTR',iperf3:'iperf3'}
 const running=v=>v&&['queued','issued','running'].includes(v.result.state)
 const ms=n=>Number(n).toFixed(2)+' ms'
@@ -47,8 +51,9 @@ function speedCommand(p){
 }
 function speedResult(v,station){
   const r=v.result,p=station.clients?.find(c=>c.id===v.client)?.permit
-  const notes={conflict:'端口冲突',process:'进程退出异常',budget:'超出测速预算',limit:'超出测速预算',reachable:'测速已完成',listening:'已监听，等待客户端'}
+  const notes={running:'测试中',conflict:'端口冲突',process:'进程退出异常',budget:'超出测速预算',limit:'超出测速预算',reachable:'测速已完成',listening:'已监听，等待客户端'}
   return html`<p>${notes[r.code]?t(notes[r.code]):healthResult(r)}</p>
+    ${running(v)&&p&&html`<small>指定来源 ${p.client} → ${p.address} · TCP ${p.port} · 截止 ${stamp(v.expires*1000)}</small>`}
     ${r.bytes>0&&html`<strong>${size(r.bytes)} · ${r.duration_ms} ms · ${r.duration_ms?(r.bytes*8/r.duration_ms/1000).toFixed(2):'—'} Mbit/s</strong>`}
     ${running(v)&&r.code==='listening'&&p&&html`
       <code id="net-client-command" translate="no">${speedCommand(p)}</code>
@@ -63,7 +68,7 @@ function report(s,item){
   return html`<section class="probe-card" data-station-result="${item.id}">
     <div class="between"><div class="inline"><strong data-i18n-skip>${host.alias}</strong><span>${labels[item.method]}</span></div>${healthState(r.state)}</div>
     <div class="between">
-      <code data-i18n-skip>${item.target}${item.port?' · TCP '+item.port:''}</code>
+      <code data-i18n-skip>${item.target}${item.pinned?' → '+item.pinned:''}${item.port?' · TCP '+item.port:''}</code>
       <small>${stamp(item.at*1000)}</small>
     </div>
     ${item.method==='iperf3'?speedResult(item,host):
@@ -81,7 +86,8 @@ function mountView(s){
     s.box.innerHTML=html`<h3 data-i18n>独立测试台</h3>${notice(t('没有单独获授权的测试主机。转发权限不会自动开放独立测试。'))}`
     return
   }
-  const chosen=station.targets.find(v=>v.address===s.target)||station.targets[0]
+  const chosen=selectedTarget(station,s.target)||station.targets[0]
+  const target=selectedTarget(station,s.target)?s.target:chosen?.address
   const methods=chosen?.methods||[]
   const kind=methods.includes(s.method)?s.method:methods[0]
   const permit=station.clients?.find(v=>v.id===s.client)||station.clients?.[0]
@@ -91,11 +97,13 @@ function mountView(s){
     <div class="between"><h3 data-i18n>独立测试台</h3>${button('station-sync','刷新','refresh','small plain')}</div>
     ${!active&&html`<div class="probe-permission">
       ${select('选择测试主机','station_host',list.stations.map(v=>[v.id,v.alias]),station.id)}
+      ${button('net-inspect-station','主机体检','rows','small plain',station.id)}
       ${!station.online&&notice(t('测试主机离线'),'warn')}
-      ${chosen&&html`${notice(t('仅输入下列单个已获批准的 IP，不接受域名、网段或端口列表。'))}
+      ${chosen&&html`${notice(t('仅使用下列获准的 IP 或域名。域名固定连接对应 IP，不查询 DNS。'))}
       <div class="actions"><small data-i18n>可用目标</small>${station.targets.map(v=>button('station-pick',v.address,'target','small plain',v.address))}</div>
+      ${Object.entries(station.domains||{}).map(([name,address])=>html`<div class="between">${button('station-pick',name,'dns','small plain',name)}<small>→ ${address}</small></div>`)}
       <div class="fields">
-       ${input('目标 IP','station_address',chosen.address,html`maxlength="48" required autocapitalize="off" spellcheck="false"`)}
+       ${input('目标 IP 或域名','station_address',target,html`maxlength="253" required autocapitalize="off" spellcheck="false"`)}
        ${select('检测方式','station_method',methods.map(k=>[k,labels[k]]),kind)}
       </div>
       ${kind==='tcping'&&input('目标端口','station_port',chosen.port,'readonly')}
@@ -107,6 +115,11 @@ function mountView(s){
       ${select('获准客户端','station_iperf',station.clients.map(p=>[p.id,p.permit.client+' · TCP '+p.permit.port]),permit.id)}
       <p>${t('速率上限')} ${permit.permit.mbps} Mbit/s · ${t('字节上限')} ${permit.permit.mib} MiB · ${permit.permit.seconds} s</p>
       ${notice(t('仅允许绑定来源的一次 TCP 测速。会话到期、撤权或手动停止会自动关闭端口。'))}
+      <small>每小时最多申请 12 次，同一主机合计最多 24 次。取消或超时也计入次数。</small>
+      <details class="fold"><summary>查看客户端参数</summary>
+        <code translate="no">${speedCommand(permit.permit)}</code>
+        <small>只在获准客户端执行。申请固定端口后，等待页面显示已监听再运行，上传 2 秒。</small>
+      </details>
       ${station.online&&button('station-iperf','启动 iperf3','gauge','primary',permit.id)}
     </div>`}`}
     ${items.length>0&&html`<h3 data-i18n>近期检测</h3>${report(s,items[0])}
@@ -121,11 +134,18 @@ function mountView(s){
   bind('station_iperf',value=>{s.client=value})
   const address=$('[name=station_address]',s.box)
   if(address)address.onchange=()=>{
-    if(station.targets.some(v=>v.address===address.value)&&address.value!==chosen.address){s.target=address.value;mountView(s)}
+    if(selectedTarget(station,address.value)&&address.value!==target){s.target=address.value;mountView(s)}
   }
-  if(active)poll=setTimeout(()=>sync(s).catch(e=>{
-    if(s.box.isConnected&&session===s)s.box.innerHTML=notice(e.message,'warn')
-  }),1800)
+  if(active){
+    const retry=()=>sync(s).catch(e=>{
+      if(!s.box.isConnected||session!==s)return
+      if([401,403,404].includes(e.status)){s.box.innerHTML=notice(e.message,'warn');return}
+      const warning=$('[data-station-retry]',s.box)
+      if(!warning)s.box.insertAdjacentHTML('afterbegin',html`<div data-station-retry>${notice('连接中断，正在重试读取状态。不会重复申请端口。','warn')}</div>`)
+      poll=setTimeout(retry,2500)
+    })
+    poll=setTimeout(retry,active.method==='iperf3'?950:1800)
+  }
 }
 async function sync(s){
   if(!s||!s.box.isConnected||session!==s)return
@@ -154,7 +174,7 @@ export const stationCommands={
   'station-test':id=>{
     const s=session,host=s.list.stations.find(x=>x.id===id)
     const target=$('[name=station_address]',s.box).value,method=$('[name=station_method]',s.box).value
-    const endpoint=host?.targets.find(x=>x.address===target)
+    const endpoint=host&&selectedTarget(host,target)
     if(!endpoint?.methods.includes(method))throw new Error(t('请填写已批准的单个目标。'))
     return act({action:'station',station:id,method,target,port:method==='tcping'?endpoint.port:undefined})
   },
@@ -166,6 +186,6 @@ export const stationCommands={
   'station-copy':id=>{
     const item=session.list.tests.find(v=>v.id===id&&running(v))
     const client=session.list.stations.find(v=>v.id===item?.station)?.clients?.find(p=>p.id===item?.client)
-    if(client&&item.expires*1000>Date.now())return copy(speedCommand(client.permit))
+    if(client&&item.result.code==='listening'&&item.expires*1000>Date.now())return copy(speedCommand(client.permit))
   }
 }

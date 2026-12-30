@@ -160,8 +160,8 @@ func (p *SpeedProfile) Budget(kind string) (bytes, bytesPerSecond int, err error
 		}
 		return 8 << 20, 12500000, nil
 	}
-	if p.Seconds < 1 || p.Seconds > 5 || p.Mbps < 1 || p.Mbps > 500 || math.Round(p.Mbps*10) != p.Mbps*10 || udp && p.Mbps > 50 {
-		return 0, 0, errors.New("每方向限 1–5 秒，TCP 速率 1–500、UDP 速率 1–50 Mbit/s，最多一位小数")
+	if p.Seconds < 1 || p.Seconds > 30 || p.Mbps < 1 || p.Mbps > 500 || math.Round(p.Mbps*10) != p.Mbps*10 || udp && p.Mbps > 50 {
+		return 0, 0, errors.New("每方向限 1–30 秒，TCP 速率 1–500、UDP 速率 1–50 Mbit/s，最多一位小数")
 	}
 	bytesPerSecond = int(math.Round(p.Mbps*10)) * 12500
 	bytes = bytesPerSecond * p.Seconds

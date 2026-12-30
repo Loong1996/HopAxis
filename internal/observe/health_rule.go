@@ -27,6 +27,9 @@ func runRuleHealth(ctx context.Context, run healthRun) spec.HealthResult {
 		if l.ID != b.Listener || l.NodeID != run.node {
 			continue
 		}
+		if b.Role == "final" && l.SelfTargets != nil && !l.SelfTargets.DiagnosisTarget(task.Endpoint.Target) {
+			return denied
+		}
 		if !l.HealthEndpointAllowed(*b, task.Endpoint.Target) {
 			return denied
 		}

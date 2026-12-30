@@ -24,6 +24,7 @@ type customerStation struct {
 	ID          string               `json:"id"`
 	Alias       string               `json:"alias"`
 	Online      bool                 `json:"online"`
+	Domains     map[string]string    `json:"domains,omitempty"`
 	Targets     []spec.HealthStation `json:"targets"`
 	Clients     []stationSpeed       `json:"clients,omitempty"`
 	Trace       bool                 `json:"traceroute"`
@@ -35,6 +36,7 @@ type stationTest struct {
 	Station string            `json:"station"`
 	Method  string            `json:"method"`
 	Target  string            `json:"target,omitempty"`
+	Pinned  string            `json:"pinned,omitempty"`
 	Port    int               `json:"port,omitempty"`
 	At      int64             `json:"at"`
 	Expires int64             `json:"expires"`
@@ -81,9 +83,16 @@ func (s *Server) customerStations(tx *sql.Tx, cur snapshot, account string) ([]c
 			return nil, e
 		}
 		row := customerStation{ID: rule.handle(account, node.ID), Alias: rule.Grant.Alias, Online: st.Online && !st.Diverged && slices.Contains(st.Drivers, spec.HealthFeature),
-			node: node.ID, local: b.Manifest.Fingerprint(), Targets: []spec.HealthStation{}, Trace: b.Manifest.Trace, MTR: b.Manifest.MTR}
+			node: node.ID, Domains: map[string]string{}, local: b.Manifest.Fingerprint(), Targets: []spec.HealthStation{}, Trace: b.Manifest.Trace, MTR: b.Manifest.MTR}
 		for _, t := range b.Manifest.Policy.Stations {
 			if t.Validate() == nil && slices.Contains(rule.Grant.Targets, memberHash(t)) && !slices.Contains(protected, t.Address) {
+				name := rule.Grant.Domains[memberHash(t)]
+				if name != "" {
+					if canonical, err := spec.SelfDomain(name); err != nil || name != canonical || spec.SelfHostProtected(protected, name) {
+						continue
+					}
+					row.Domains[name] = t.Address
+				}
 				row.Targets = append(row.Targets, t)
 			}
 		}
@@ -99,6 +108,29 @@ func (s *Server) customerStations(tx *sql.Tx, cur snapshot, account string) ([]c
 	}
 	return result, nil
 }
+
+// Check the current projection for both history reads and idempotent
+// retries. Management protection can narrow a grant without editing it.
+func (s customerStation) authorizes(r stationRecord) bool {
+	if s.ID != r.Binding || s.node != r.Node || r.Test.Station != s.ID {
+		return false
+	}
+	if r.Test.Method == "iperf3" {
+		return slices.ContainsFunc(s.Clients, func(c stationSpeed) bool { return c.ID == r.Test.Client })
+	}
+	host := r.Test.Target
+	if r.Test.Pinned != "" {
+		if s.Domains[host] != r.Test.Pinned {
+			return false
+		}
+		host = r.Test.Pinned
+	}
+	if r.Test.Method == "tcping" {
+		host = net.JoinHostPort(host, strconv.Itoa(r.Test.Port))
+	}
+	return s.permits(spec.HealthEndpoint{Kind: r.Test.Method, Target: host})
+}
+
 func stationHistory(tx *sql.Tx, account string, stations []customerStation) ([]stationTest, error) {
 	out := []stationTest{}
 	if len(stations) == 0 {
@@ -119,7 +151,7 @@ func stationHistory(tx *sql.Tx, account string, stations []customerStation) ([]s
 			}
 			return nil, e
 		}
-		if r.Account != account || r.Binding != prev.Binding || r.Test.ID != prev.ID {
+		if r.Account != account || r.Binding != prev.Binding || r.Test.ID != prev.ID || !slices.ContainsFunc(stations, func(st customerStation) bool { return st.authorizes(r) }) {
 			continue
 		}
 		if stationPending(r.Test.Result.State) && r.Test.Expires <= time.Now().Unix() {
@@ -132,6 +164,34 @@ func stationHistory(tx *sql.Tx, account string, stations []customerStation) ([]s
 	}
 	return out, nil
 }
+
+// Keep a rolling window independent of portal reloads, toggling an
+// approval and the ordinary per-account check counter. Retries hit the
+// idempotency lookup before this point and consume no extra slot.
+func reserveIperf(tx *sql.Tx, account, node string, now int64) error {
+	for _, scope := range []struct {
+		key   string
+		limit int
+	}{
+		{"account/" + identity.Hash(account), 12},
+		{"node/" + identity.Hash(node), 24},
+	} {
+		key := "network-tests/iperf-window/" + scope.key
+		var recent []int64
+		if e := tgLoad(tx, key, &recent); e != nil {
+			return e
+		}
+		recent = slices.DeleteFunc(recent, func(at int64) bool { return at <= now-3600 })
+		if len(recent) >= scope.limit {
+			return problem(429, "最近一小时的测速申请已达上限，请稍后再试")
+		}
+		if e := persist.Save(tx, key, append(recent, now)); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func stationPending(state string) bool {
 	return state == "queued" || state == "issued" || state == "running"
 }
@@ -188,8 +248,14 @@ func (s *Server) customerStartStation(tx *sql.Tx, cmd customerTestRequest) (any,
 		if e = persist.Load(tx, diagnosisKey(ref.ID), &original); e != nil {
 			return nil, e
 		}
-		if original.Account != cmd.Account || original.Request != memberHash(cmd) {
+		if original.Account != cmd.Account || original.Test.ID != ref.ID || !station.authorizes(original) {
+			return nil, denied
+		}
+		if original.Request != memberHash(cmd) {
 			return nil, problem(409, "检测参数已更新，请重新提交")
+		}
+		if stationPending(original.Test.Result.State) && original.Test.Expires <= now {
+			original.Test.Result = spec.HealthResult{ID: original.Test.ID, State: "unavailable", Code: "expired"}
 		}
 		return original.Test, nil
 	}
@@ -208,12 +274,17 @@ func (s *Server) customerStartStation(tx *sql.Tx, cmd customerTestRequest) (any,
 	}
 	switch cmd.Action {
 	case "station":
-		if !spec.HealthIP(cmd.Target) || cmd.Method == "tcping" && (cmd.Port < 1 || cmd.Port > 65535) || cmd.Method != "tcping" && cmd.Port != 0 {
-			return nil, problem(422, "请填写已批准的单个公网 IP 和对应端口")
+		address := cmd.Target
+		if pin, ok := station.Domains[cmd.Target]; ok {
+			address = pin
+			out.Pinned = pin
 		}
-		value := cmd.Target
+		if !spec.HealthIP(address) || cmd.Method == "tcping" && (cmd.Port < 1 || cmd.Port > 65535) || cmd.Method != "tcping" && cmd.Port != 0 {
+			return nil, problem(422, "请填写已批准的单个公网 IP 或固定域名和对应端口")
+		}
+		value := address
 		if cmd.Method == "tcping" {
-			value = net.JoinHostPort(cmd.Target, strconv.Itoa(cmd.Port))
+			value = net.JoinHostPort(address, strconv.Itoa(cmd.Port))
 		}
 		j.Task.Endpoint = spec.HealthEndpoint{Kind: cmd.Method, Target: value}
 		if !station.permits(j.Task.Endpoint) {
@@ -266,6 +337,11 @@ func (s *Server) customerStartStation(tx *sql.Tx, cmd customerTestRequest) (any,
 	if now-b.StationAt < 10 || slices.ContainsFunc(b.Queue, func(v healthJob) bool { return v.Task.Scope == "station" || v.Task.Scope == "iperf3" }) || b.Active != nil && b.Active.Task.Scope != "service" {
 		return nil, problem(429, "该主机已有检测任务，请稍后再试")
 	}
+	if cmd.Action == "iperf3" {
+		if e := reserveIperf(tx, cmd.Account, station.node, now); e != nil {
+			return nil, e
+		}
+	}
 	b.StationAt = now
 	if e = b.save(tx, s, station.node); e != nil {
 		return nil, e
@@ -309,7 +385,7 @@ func admitStation(s *Server, tx *sql.Tx, node string, j healthJob, b *healthBook
 	return false, nil
 }
 func validStationResult(r spec.HealthResult, j healthJob) bool {
-	if r.ID != j.Task.ID || r.HTTP != 0 || r.Region != "" || r.DurationMS < 0 || r.DurationMS > 90000 || r.LatencyMS < 0 || r.LatencyMS > 60000 || len(r.Hops) > 12 {
+	if r.ID != j.Task.ID || r.DNS != "" || r.HTTP != 0 || r.Region != "" || r.DurationMS < 0 || r.DurationMS > 90000 || r.LatencyMS < 0 || r.LatencyMS > 60000 || len(r.Hops) > 12 {
 		return false
 	}
 	if j.Task.Scope == "iperf3" {
@@ -324,7 +400,7 @@ func validStationResult(r spec.HealthResult, j healthJob) bool {
 	}
 	switch r.State {
 	case "running":
-		if r.Code != "running" && r.Code != "listening" {
+		if r.Code != "running" && (r.Code != "listening" || j.Task.Scope != "iperf3") || len(r.Hops) > 0 || r.LatencyMS != 0 {
 			return false
 		}
 	case "ok":
@@ -373,7 +449,7 @@ func stationProgress(_ *Server, tx *sql.Tx, node string, j healthJob, r spec.Hea
 	} else if !validStationResult(r, j) {
 		r = spec.HealthResult{ID: j.Task.ID, State: "unavailable", Code: "invalid"}
 	}
-	if rec.Test.Result.State == "running" && r.State == "running" && rec.Test.Result.Code == r.Code {
+	if rec.Test.Result.State == "running" && r.State == "running" && (rec.Test.Result.Code == r.Code || j.Task.Scope == "iperf3" && rec.Test.Result.Code == "running") {
 		return nil
 	}
 	rec.Test.Result = r

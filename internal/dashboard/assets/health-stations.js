@@ -59,10 +59,13 @@ export function stationActions(node,refresh){
          ${input('客户可见名称','station_alias',g.alias||'',html`required maxlength="60"`)}
          <h3 data-i18n>允许下列账户使用</h3><div class="station-choices">${data.accounts.map(field)}</div>
          <h3 data-i18n>本机目标</h3>
-         ${data.targets.length?data.targets.map(v=>html`<label class="check">
+         ${data.targets.length?notice('可将已勾选的 IP 绑定到您管理的完整域名。该名称只连接本机批准的固定 IP，不进行 DNS 查询。'):''}
+         ${data.targets.length?data.targets.map((v,i)=>html`<div class="probe-permission"><label class="check">
            <input name="station_target" value="${v.id}" type="checkbox" ${targets.includes(v.id)?'checked':''}>
            <span data-i18n-skip>${v.target.address} ${v.target.port?' · TCP '+v.target.port:''} · ${v.target.methods.join(' / ')}</span>
-         </label>`):notice(t('尚无本机检测目标。请在 Node 的 network-tests.json 配置 stations。'))}
+         </label>
+           ${input('自管域名（可选）','station_domain_'+i,g.domains?.[v.id]||'',html`maxlength="253" spellcheck="false" autocapitalize="off"`)}
+         </div>`):notice(t('尚无本机检测目标。请在 Node 的 network-tests.json 配置 stations。'))}
          ${data.clients.length>0&&html`<h3 data-i18n>外部客户端测速</h3>${snapshot.manifest.iperf3?data.clients.map(client):notice(t('本机未安装受信的 iperf3'),'warn')}`}
          ${notice(t('仅向已勾选且拥有测试权益的账户开放。测速客户端还需匹配各自固定的来源地址。'))}
          ${check('只允许在受控且已授权的自管资产上执行。','station_confirm',false)}
@@ -70,7 +73,12 @@ export function stationActions(node,refresh){
       </div>`,confirm:valid?form=>{
         if(!form.has('station_confirm'))throw new Error(t('请确认已获授权，且所有地址都由您管理。'))
         const clients=data.clients.flatMap((v,i)=>form.get('station_client_'+i)?[{account:form.get('station_client_'+i),permit:v.id}]:[])
-        return perform({action:'save',node:data.node,local:data.local,grant:{accounts:form.getAll('station_account'),alias:form.get('station_alias').trim(),targets:form.getAll('station_target'),clients}})
+        const domains={}
+        data.targets.forEach((v,i)=>{
+          const domain=form.get('station_domain_'+i)?.trim().toLowerCase()
+          if(domain&&form.getAll('station_target').includes(v.id))domains[v.id]=domain
+        })
+        return perform({action:'save',node:data.node,local:data.local,grant:{domains,accounts:form.getAll('station_account'),alias:form.get('station_alias').trim(),targets:form.getAll('station_target'),clients}})
       }:null})
     $('#sheet [data-station-global]').onclick=()=>ask(data.enabled?'关闭全部测试台':'开启测试台',
       notice(t(data.enabled?'正在检测或排队的客户任务将被取消。原有转发和业务规则自测不受影响。':'开启后，仅同时满足各层授权的客户可发起检测。'),data.enabled?'warn':''),

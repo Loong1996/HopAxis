@@ -312,6 +312,14 @@ export const observeActions={
   'observe-path-calendar':()=>openCalendar({route:route(),kind:kind==='ping'?'ping':'tcp'}),
   'observe-mode':id=>{mode=id;redraw()},
   'observe-run':start,
+  'observe-stop':id=>{
+    if(ui.state.staff||!records.some(r=>r.id===id&&r.speed&&!r.finished))return
+    ask('停止测速',notice('停止本次双向传输，保留已收到的曲线与结果。','warn'),'确认停止',async()=>{
+      await request('/observe/speed/stop',{id})
+      close()
+      mountObserve()
+    })
+  },
   'observe-export':id=>exportSpeed(records.find(r=>r.id===id)),
   'observe-schedule':schedule,
   'observe-quality':id=>{

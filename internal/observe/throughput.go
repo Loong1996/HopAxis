@@ -177,7 +177,7 @@ func (d *datagrams) read() (byte, int, time.Duration, net.Addr, error) {
 		}
 		seq := int(binary.BigEndian.Uint32(b[1:5]))
 		delta := time.Duration(binary.BigEndian.Uint64(b[5:13]))
-		if seq < 0 || seq >= d.meter.volume/packetSize || delta < 0 || delta > 10*time.Second {
+		if seq < 0 || seq >= d.meter.volume/packetSize || delta < 0 || delta > 80*time.Second || !d.meter.extended && delta > 10*time.Second {
 			continue
 		}
 		return b[0], seq, delta, addr, nil

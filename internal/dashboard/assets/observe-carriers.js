@@ -1,5 +1,6 @@
 import {html,$,button,status,notice,title,select,input,check,details,empty,stamp,size,endpoint} from './ui.js'
 import {name} from './state.js'
+import {speedCurve} from './observe-speed.js'
 import {request} from './localized-request.js'
 import {open,close,ask,copyField,notify} from './sheet.js'
 import {t} from './i18n.js'
@@ -43,11 +44,14 @@ function result(row,embedded=false){
            ${row.protocol==='udp'&&html`<small>${t('丢包')} ${metric(v.loss_pct)}% · ${t('波动')} ${metric(v.jitter_ms,3)} ms</small>`}`}
       </section>`)}
     </div>
+    ${!embedded&&speedCurve(row.upload,row.download)}
+    <small>每方向目标 ${row.profile.seconds} s · ${row.profile.mbps} Mbit/s</small>
     <small>${t('双向实收')} ${size((row.upload?.bytes||0)+(row.download?.bytes||0))} · ${t('按接收端采样计算，峰值为相邻样本间平均值。')}</small>`}
     <details class="fold"><summary data-i18n>节点状态</summary>
       ${row.steps.map(x=>html`<div class="between"><span data-i18n-skip>${label(x.node)}</span>${stage(x.phase)}</div>`)}
     </details>
     <small data-i18n>未覆盖客户到入口、出口到业务目标、现有业务会话和客户限速。</small>
+    ${row.finished&&!embedded&&row.mode==='speed'&&button('carrier-export','导出 JSON','backup','small plain',row.id)}
     ${!row.finished&&html`<div>${button('carrier-stop','停止任务','pause','small red',row.id)}</div>`}
   </div>`
 }
@@ -98,17 +102,31 @@ function view(){
     <details class="fold" hidden><summary data-i18n>最近任务</summary><small data-i18n>近次结果仅适用于当前路径和本机许可。</small><div id="carrier-past"></div></details>
   </section>`
 }
-async function refresh(){
+async function refresh(live=''){
   clearTimeout(timer)
   const host=$('#carrier-tests'),seq=++serial
   if(!host)return
-  const data=await request(uri)
+  const retry=()=>{if(host.isConnected&&seq===serial)refresh(current?.active?.id).catch(e=>notify(e.message,true))}
+  let data
+  try{data=await request(uri+(live?'?live='+encodeURIComponent(live):''))}
+  catch(e){
+    if(host.isConnected&&seq===serial&&live&&![401,403,404].includes(e.status)){
+      timer=setTimeout(retry,2500)
+      return
+    }
+    throw e
+  }
   if(!host.isConnected||seq!==serial)return
-  current=data
-  draw(host)
+  if(live&&data.active?.id===live&&current?.active?.id===live){
+    current.active=data.active
+    $('#carrier-active',host).innerHTML=result(data.active)
+  }else{
+    current=data
+    draw(host)
+  }
   const search=$('[name=carrier_query]',host)
   search.oninput=()=>{query=search.value;draw(host)}
-  if(data.active)timer=setTimeout(()=>{if(host.isConnected)refresh().catch(e=>notify(e.message,true))},1200)
+  if(data.active)timer=setTimeout(retry,950)
 }
 const branch=id=>{
   const row=current?.branches.find(v=>v.id===id)
@@ -156,7 +174,7 @@ function choose(id,mode){
     ${select('协议','carrier_protocol',protocols(b),protocols(b)[0][0])}
     ${mode==='speed'&&html`<div class="fields">
       ${input('每方向速率（Mbit/s）','carrier_rate',5,html`type="number" min="1" max="100" step="0.1" required`)}
-      ${input('每方向时长（秒）','carrier_seconds',2,html`type="number" min="1" max="5" step="1" required`)}
+      ${input('每方向时长（秒）','carrier_seconds',3,html`type="number" min="1" max="${b.long_speed?30:5}" step="1" required`,b.long_speed?'支持 1–30 秒，每方向最多 128 MiB。30 秒时请设置为 35.7 Mbit/s 以下。':'当前路径限 1–5 秒，长时测速需升级全部参与节点。')}
     </div>`}
     ${notice(t('确认后只在当前分支执行。不会改选其他出口。'))}
     <p data-i18n>未覆盖客户到入口、出口到业务目标、现有业务会话和客户限速。</p>
@@ -179,6 +197,19 @@ function choose(id,mode){
   const proto=$('#sheet [name=carrier_protocol]'),rate=$('#sheet [name=carrier_rate]')
   if(rate){proto.onchange=()=>{rate.max=proto.value==='udp'?'50':'100'};proto.onchange()}
 }
+function exportCarrier(id){
+  const row=current?.history.find(x=>x.id===id&&x.finished&&x.mode==='speed')
+  if(!row)throw new Error('测速记录已更新，请刷新后重试')
+  const {branch,revision,protocol,transport,profile,bytes_per_direction,created,finished,status,steps,code,handshake_ms,upload,download}=row
+  const data={format:'hopaxis-carrier-speed-v1',id,branch,revision,protocol,transport,profile,bytes_per_direction,created,finished,status,steps,code,handshake_ms,upload,download}
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}))
+  link.download='hopaxis-carrier-'+id+'.json'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
 function stop(id){
   ask('停止任务',notice(t('停止并清理临时路径。已有业务规则不变。'),'warn'),'确认',()=>submit({action:'stop',id}))
 }
@@ -186,7 +217,7 @@ function disable(id){
   const data=packet('disable',branch(id))
   ask('停止检测计划',notice(t('此操作只关闭独立检测和计划，保留业务监听。'),'warn'),'确认',()=>submit(data))
 }
-export default {id:'carrier-tests',label:'隧道与承载测速',group:'运行与维护',icon:'route',view,mount:refresh,actions:{
-  'carrier-refresh':refresh,'carrier-permit':permission,'carrier-edit':edit,'carrier-disable':disable,
+export default {id:'carrier-tests',label:'隧道与承载测速',group:'运行与维护',icon:'route',view,mount:()=>refresh(),actions:{
+  'carrier-export':exportCarrier,'carrier-refresh':()=>refresh(),'carrier-permit':permission,'carrier-edit':edit,'carrier-disable':disable,
   'carrier-probe':id=>choose(id,'probe'),'carrier-speed':id=>choose(id,'speed'),'carrier-stop':stop,
 }}
