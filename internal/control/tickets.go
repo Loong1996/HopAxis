@@ -3,7 +3,6 @@ package control
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -20,16 +19,39 @@ type ticketMeta struct {
 	Resource                                     string `json:",omitempty"`
 	Diagnosis                                    string `json:",omitempty"`
 	Category, Priority, Plan, Assignee, Revision string
+	UserEvent                                    int `json:",omitempty"`
 	SeenAdmin, SeenUser, Rating                  int
 	Comment                                      string
+	RatedAt                                      int64          `json:",omitempty"`
+	History                                      []ticketRating `json:",omitempty"`
 	Notes                                        []ticketNote
 	Files                                        []ticketFile
+	// Keep private names and IDs out of the legacy public Files array.
+	InternalFiles []ticketFile `json:",omitempty"`
 }
+type ticketRating struct {
+	Rating  int    `json:"rating"`
+	Comment string `json:"comment"`
+	At      int64  `json:"at,omitempty"`
+}
+
+func (m *ticketMeta) archiveRating() {
+	if m.Rating == 0 {
+		return
+	}
+	m.History = append(m.History, ticketRating{m.Rating, m.Comment, m.RatedAt})
+	m.Rating, m.Comment, m.RatedAt = 0, "", 0
+}
+func ticketFinished(state string) bool { return state == "resolved" || state == "closed" }
+
 type ticketNote struct {
 	Text string `json:"text"`
 	At   int64  `json:"at"`
 }
 type ticketCommand struct {
+	// New optional fields must encode to nothing on pre-upgrade receipt replays.
+	Limits      *ticketLimits             `json:"limits,omitempty"`
+	Confirm     string                    `json:"confirm,omitempty"`
 	Preferences *ticketPush               `json:"preferences,omitempty"`
 	Resource    string                    `json:"resource,omitempty"`
 	Service     string                    `json:"service,omitempty"`
@@ -128,8 +150,11 @@ func (s *Server) ticketAPI(r *http.Request, admin bool) (any, error) {
 			return err
 		}
 		if r.Method == "GET" {
-			result, err = ticketList(tx, actor, policy.Enabled, r.URL.Query())
+			result, err = ticketList(tx, actor, policy, r.URL.Query())
 			return err
+		}
+		if cmd.Action != "attachments" && (cmd.Limits != nil || cmd.Enabled != nil) || cmd.Confirm != "" && cmd.Action != "delete" && cmd.Action != "bulk_delete" {
+			return problem(422, "请单独提交附件设置或删除确认")
 		}
 		if cmd.Action == "preferences" {
 			if cmd.Key != "" || cmd.ID != "" || cmd.File != nil || len(cmd.Files) > 0 {
@@ -176,6 +201,9 @@ func ticketInfo(tx *sql.Tx, id string) (ticketMeta, int, error) {
 func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
 	admin := actor == "admin"
 	if c.Action == "resources" {
+		if c.File != nil || len(c.Files) > 0 {
+			return nil, problem(422, "查询资源不能提交附件")
+		}
 		return ticketResourceView(tx, actor, c)
 	}
 	if c.Service != "" || c.Action != "create" && (c.Resource != "" || c.Diagnosis != "") || c.Resource != "" && c.Plan != "" {
@@ -187,27 +215,22 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		}
 		c.Files = append(c.Files, *c.File)
 	}
-	if len(c.Files) > 0 && c.Action != "create" && c.Action != "reply" {
-		return nil, problem(422, "仅新工单或公开回复可添加附件")
+	if len(c.Files) > 0 && c.Action != "create" && c.Action != "reply" && c.Action != "note" {
+		return nil, problem(422, "仅新工单、公开回复或内部备注可添加附件")
 	}
-	if c.Action == "bulk_close" || c.Action == "snippets" {
+	switch c.Action {
+	case "bulk_close", "bulk_resolve", "bulk_delete", "snippets", "attachments", "start", "resolve", "delete", "note", "assign":
 		if !admin {
-			return nil, problem(403, "需要管理员权限")
+			return nil, problem(403, "需要主管理员权限")
 		}
-		if c.Action == "snippets" {
-			return ticketSaveSnippets(tx, c)
-		}
-		return ticketBulkClose(tx, c.Tickets, policy)
 	}
-	if c.Action == "attachments" {
-		if !admin || c.Enabled == nil {
-			return nil, problem(403, "仅管理员可设置附件")
-		}
-		policy.Enabled = *c.Enabled
-		if err := persist.Save(tx, "ticket-files/v1", policy); err != nil {
-			return nil, err
-		}
-		return policy.Enabled, audit(tx, actor, "ticket_attachments", fmt.Sprint(policy.Enabled))
+	switch c.Action {
+	case "bulk_close", "bulk_resolve", "bulk_delete":
+		return ticketBatch(tx, c, policy)
+	case "snippets":
+		return ticketSaveSnippets(tx, c)
+	case "attachments":
+		return policy.configure(tx, c)
 	}
 	if c.Action == "create" {
 		if admin || c.ID != "" {
@@ -243,6 +266,10 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	if err != nil {
 		return nil, err
 	}
+	// Older releases left the previous score on an already reopened ticket.
+	if !ticketFinished(state) {
+		m.archiveRating()
+	}
 	key := "ticket/v1/" + c.ID
 	version := ticketVersion(c.ID, m, state, n)
 	if c.Action == "open" {
@@ -250,7 +277,8 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]any{"id": c.ID, "account": owner, "version": version, "messages": replies, "state": state, "rating": m.Rating, "comment": m.Comment, "attachments": policy.Enabled}
+		out := map[string]any{"id": c.ID, "account": owner, "version": version, "messages": replies, "state": state, "rating": m.Rating, "comment": m.Comment, "history": m.History, "rated_at": m.RatedAt}
+		policy.describe(out, admin)
 		out["category"], out["priority"] = m.Category, m.Priority
 		if m.Resource != "" {
 			out["resource"], err = authorizedTicketRef(tx, owner, m.Resource, m.Diagnosis, false)
@@ -259,11 +287,18 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 			}
 		}
 		if policy.Enabled {
-			out["files"] = m.Files
+			files := []ticketFile{}
+			for _, f := range m.fileIndex(admin) {
+				if f.visible(*policy, admin) {
+					files = append(files, f)
+				}
+			}
+			out["files"] = files
 		}
 		seen := &m.SeenUser
 		if admin {
 			seen = &m.SeenAdmin
+			m.attachmentUsage(out)
 			out["notes"] = m.Notes
 			out["assignee"] = m.Assignee
 		}
@@ -279,6 +314,9 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	if c.Action != "create" && c.Version != version {
 		return nil, problem(409, "工单已更新，请重新打开后操作")
 	}
+	if c.Action == "delete" {
+		return ticketDelete(tx, c, policy, owner, state, m)
+	}
 	publicChanged := c.Action == "assign" && (c.Category != m.Category || c.Priority != m.Priority)
 	if c.Action == "create" || c.Action == "assign" {
 		if !slices.Contains([]string{"general", "billing", "service", "account"}, c.Category) || !slices.Contains([]string{"low", "normal", "high"}, c.Priority) {
@@ -291,8 +329,8 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		if c.Action == "create" {
 			m.Plan, m.Resource, m.Diagnosis = c.Plan, c.Resource, c.Diagnosis
 		} else {
-			if state == "closed" {
-				return nil, problem(409, "工单已关闭")
+			if state == "closed" || state == "resolved" && c.Action == "reply" {
+				return nil, problem(409, "工单已结束，请先重开")
 			}
 			if _, err = commerceTickets(tx, actor, c.ID, "", c.Text, c.Action); err != nil {
 				return nil, err
@@ -311,21 +349,31 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 				return nil, err
 			}
 		}
-	case "reopen":
-		if state != "closed" || n >= 100 {
-			return nil, problem(409, "仅可重开未满 100 条消息的已关闭工单")
+	case "reopen", "start", "resolve":
+		next := "open"
+		if c.Action == "reopen" {
+			if !ticketFinished(state) || n >= 100 || m.Rating != 0 && len(m.History) >= 100 {
+				return nil, problem(409, "仅可重开消息和历史评价均未满 100 条的已解决或已关闭工单")
+			}
+			m.archiveRating()
+		} else {
+			if ticketFinished(state) || c.Action == "start" && state == "processing" {
+				return nil, problem(409, "当前工单阶段不支持此操作")
+			}
+			next = "processing"
+			if c.Action == "resolve" {
+				next = "resolved"
+			}
 		}
-		if _, err = tx.Exec("UPDATE commerce_tickets SET state=?,updated=? WHERE id=?", "open", time.Now().Unix(), c.ID); err != nil {
+		if _, err = tx.Exec("UPDATE commerce_tickets SET state=?,updated=? WHERE id=?", next, time.Now().Unix(), c.ID); err != nil {
 			return nil, err
 		}
-		m.SeenAdmin = n
-		if !admin && n > 0 {
-			m.SeenAdmin--
+		if admin {
+			m.SeenAdmin = n
+		} else {
+			m.SeenUser = n
 		}
 	case "assign":
-		if !admin {
-			return nil, problem(403, "需要管理员权限")
-		}
 		staff, err := ticketStaff(tx)
 		if err != nil {
 			return nil, err
@@ -335,32 +383,35 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		}
 		m.Assignee = c.Assignee
 	case "note":
-		if !admin {
-			return nil, problem(403, "需要管理员权限")
-		}
 		if !commerceText(c.Text, 1000) || len(m.Notes) >= 32 {
 			return nil, problem(422, "每张工单最多 32 条备注，每条 1–1000 字")
 		}
 		m.Notes = append(m.Notes, ticketNote{c.Text, time.Now().Unix()})
+		if len(c.Files) > 0 {
+			if err := ticketAttach(tx, c, policy, &m, owner, n); err != nil {
+				return nil, err
+			}
+		}
 	case "rate":
-		if admin || state != "closed" || m.Rating != 0 || c.Rating < 1 || c.Rating > 5 {
-			return nil, problem(409, "仅工单本人可在关闭后评价一次，分值为 1–5")
+		if admin || !ticketFinished(state) || m.Rating != 0 || c.Rating < 1 || c.Rating > 5 {
+			return nil, problem(409, "仅工单本人可在每轮解决或关闭后评价一次，分值为 1–5")
 		}
 		if c.Comment != "" && !commerceText(c.Comment, 500) {
 			return nil, problem(422, "评价文字最多 500 字，不能只含空白")
 		}
-		m.Rating, m.Comment = c.Rating, strings.TrimSpace(c.Comment)
+		m.Rating, m.Comment, m.RatedAt = c.Rating, strings.TrimSpace(c.Comment), time.Now().Unix()
 	default:
 		return nil, problem(400, "不支持的工单操作")
 	}
 	m.Revision = identity.Random()
-	if publicChanged || c.Action == "reopen" || c.Action == "close" {
+	if publicChanged || c.Action == "reopen" || c.Action == "start" || c.Action == "resolve" || c.Action == "close" {
 		if admin {
 			m.SeenUser = min(m.SeenUser, max(0, n-1))
+			m.UserEvent = n
 		} else {
 			m.SeenAdmin = min(m.SeenAdmin, max(0, n-1))
 		}
-		if publicChanged || c.Action == "reopen" {
+		if c.Action != "close" {
 			action := "update"
 			if !publicChanged {
 				action = c.Action

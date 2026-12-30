@@ -73,6 +73,28 @@ func canPushTicket(tx *sql.Tx, account, channel string) (bool, error) {
 	return generation != "" && generation == current.Generation[channel], e
 }
 func clearPendingTickets(tx *sql.Tx, account string, after ticketPush) error {
+	return cancelTicketNotices(tx, func(item *botLetter) bool {
+		return (account == "" || item.Account == account) && !after.allows(item.Channel)
+	})
+}
+
+// Read and rewrite the bounded outbox once per approved batch. The delivery
+// worker independently rechecks the reference before starting a delivery.
+func clearArchivedTickets(tx *sql.Tx, c ticketCommand) error {
+	deleted := map[string]bool{}
+	if c.Action == "delete" {
+		deleted[c.ID] = true
+	} else {
+		for _, t := range c.Tickets {
+			deleted[t.ID] = true
+		}
+	}
+	return cancelTicketNotices(tx, func(item *botLetter) bool {
+		return item.TicketID != "" && deleted[item.TicketID]
+	})
+}
+
+func cancelTicketNotices(tx *sql.Tx, match func(*botLetter) bool) error {
 	var q []botLetter
 	if e := ticketLoad(tx, botDeliveryKey, &q); e != nil {
 		return e
@@ -80,7 +102,7 @@ func clearPendingTickets(tx *sql.Tx, account string, after ticketPush) error {
 	changed := false
 	for i := range q {
 		item := &q[i]
-		if item.Ticket && item.Done == 0 && (account == "" || item.Account == account) && !after.allows(item.Channel) {
+		if item.Ticket && item.Done == 0 && match(item) {
 			item.Done = time.Now().Unix()
 			item.Text = ""
 			changed = true
@@ -163,7 +185,7 @@ func ticketPublicEvent(tx *sql.Tx, actor, owner, id, action, serial string) erro
 	event := ""
 	if actor == "admin" {
 		target = owner
-		event = map[string]string{"reply": "管理员已公开回复", "close": "工单已关闭", "reopen": "工单已重新打开", "update": "工单公开状态已更新"}[action]
+		event = map[string]string{"reply": "管理员已公开回复", "start": "工单处理中", "resolve": "工单已解决", "close": "工单已关闭", "reopen": "工单已重新打开", "update": "工单公开状态已更新"}[action]
 	} else if actor == owner {
 		event = map[string]string{"create": "客户新建了工单", "reply": "客户已回复", "reopen": "客户已重新打开工单", "close": "客户已关闭工单"}[action]
 	}

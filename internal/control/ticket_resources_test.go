@@ -237,3 +237,51 @@ func TestTicketPrivateNotifications(t *testing.T) {
 		t.Fatal("sent after opt-out or unlink")
 	}
 }
+
+// Delete a real thread before the outbox is drained. Even a valid,
+// opted-in chat must no longer receive the queued status messages.
+func TestTicketPurgeDropsQueuedEvents(t *testing.T) {
+	site := ticketMessagingSite(t)
+	f := ticketWorkflow{site.inventorySite, t}
+	opt := ticketCommand{Action: "preferences", Preferences: &ticketPush{Enabled: true, Telegram: true, Revision: 1}}
+	f.manage(opt, 200)
+	f.userPost(opt, 200)
+	_, id := f.create("confidential")
+	for _, action := range []string{"start", "resolve", "close"} {
+		f.manage(f.current(id, action), 200)
+	}
+	var q []botLetter
+	settlementCheck(t, persist.Load(f.db, botDeliveryKey, &q))
+	if len(q) != 4 || !strings.Contains(q[1].Text, "处理中") || !strings.Contains(q[2].Text, "已解决") {
+		t.Fatal("missing public stage events")
+	}
+	for _, item := range q {
+		if strings.Contains(item.Text, "confidential") || item.TicketID != id {
+			t.Fatal("invalid ticket event")
+		}
+	}
+	remove := f.current(id, "delete")
+	remove.Confirm = "永久删除"
+	f.manage(remove, 200)
+	settlementCheck(t, persist.Load(f.db, botDeliveryKey, &q))
+	for _, item := range q {
+		if item.Done == 0 || item.Text != "" {
+			t.Fatal("archive did not cancel all queued messages")
+		}
+	}
+	// A stale copy restored independently of the ticket is also blocked
+	// by the delivery-time ownership check.
+	q[0].Text = "stale"
+	q[0].Done = 0
+	settlementCheck(t, persist.Save(f.db, botDeliveryKey, q))
+	f.flushBotQueue(t.Context(), syntheticTicketTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("deleted ticket was delivered")
+		return nil, nil
+	}))
+	settlementCheck(t, persist.Load(f.db, botDeliveryKey, &q))
+	for _, item := range q {
+		if item.Done == 0 || item.Text != "" {
+			t.Fatal("deleted ticket left queued")
+		}
+	}
+}

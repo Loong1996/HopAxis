@@ -7,7 +7,8 @@ import { open, close, notify, ask } from './sheet.js'
 const categories={general:'一般咨询',service:'线路故障',billing:'订单与计费',account:'账户安全'}
 const references={subscription:'订阅',rule:'规则',port:'端口资源',route:'线路',tunnel:'隧道',group:'转发组',metered:'按量服务'}
 const priorities={normal:'普通',high:'紧急',low:'低'}
-const states={open:'待回复',answered:'已回复',closed:'已关闭'}
+const states={open:'待回复',processing:'处理中',answered:'已回复',resolved:'已解决',closed:'已关闭'}
+const finished=state=>state==='closed'||state==='resolved'
 const desks=new WeakMap(),sessions=new WeakMap()
 const when=at=>stamp(at*1000)
 const scope=()=>desks.get($('#ticket-desk'))
@@ -64,7 +65,9 @@ export async function mountTickets(data,refresh,admin=false){
  }
 }
 async function readList(s,filters,page){
- const result=await request(s.path+'?'+new URLSearchParams({...filters,account:s.account,page}))
+ const params={...filters,account:s.account,page}
+ if(params.before)params.before=String(new Date(params.before+'T00:00:00').getTime()/1000)
+ const result=await request(s.path+'?'+new URLSearchParams(params))
  if(!s.admin&&(result.account!==s.account||result.items.some(t=>t.account!==s.account)))throw mismatch()
  return result
 }
@@ -72,7 +75,7 @@ function controls(s,filters){
  const {box,admin}=s
  box.innerHTML=html`<div class="between"><h3 data-i18n>工单</h3>
   ${s.resource_refs&&button('ticket-push',admin?'工单推送设置':'工单通知偏好','bell','small')}
-  ${admin?html`<div class="actions">${button('ticket-library','管理快捷回复','edit','small')}${button('ticket-policy',s.attachments?'关闭附件':'开启附件','settings','small')}</div>`:
+  ${admin?html`<div class="actions">${button('ticket-library','管理快捷回复','edit','small')}${s.limits&&button('ticket-limits','附件配额','settings','small')}${button('ticket-policy',s.attachments?'关闭附件':'开启附件','settings','small')}</div>`:
    html`<div class="actions"><small data-draft=""></small>${button('biz-new-ticket','提交工单','add','small primary')}</div>`}</div>
   <div class="ticket-filters" role="search" aria-label="工单">
    ${input(admin?'主题、编号或邮箱':'主题或编号','q',filters.q,html`type="search" autocomplete="off" maxlength="100"`)}
@@ -80,12 +83,13 @@ function controls(s,filters){
    ${field('分类','category',{'':'全部',...categories},filters.category)}
    ${field('优先级','priority',{'':'全部',...priorities},filters.priority)}
    ${admin&&select('负责人','assignee',[['','全部'],['-','未指派'],...s.staff.map(name=>[name,name])],filters.assignee)}
+   ${admin&&s.limits&&input('更新早于','before',filters.before,html`type="date"`)}
    ${select('每页','limit',[['5','5 张'],['10','10 张'],['20','20 张']],String(s.limit))}
    ${button('ticket-search','搜索','search','small')}
    ${button('ticket-reset','清除筛选','close','plain small')}
   </div><div class="ticket-results"></div>`
  box.onchange=e=>{
-  if(e.target.matches('.ticket-filters select'))search(s,1)
+  if(e.target.matches('.ticket-filters select,.ticket-filters [name=before]'))search(s,1)
  }
  box.onkeydown=e=>{
   if(e.target.name==='q'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();search(s,1)}
@@ -153,13 +157,15 @@ const rowInfo=(s,t)=>html`<strong translate="no" dir="auto">${t.subject}</strong
 function render(s){
  const list=s.items
  const row=(t,pinned=false)=>html`<div class="biz-row"><div>
-   ${!pinned&&s.admin&&t.state!=='closed'&&html`<label class="check"><input name="selected" type="checkbox" value="${t.id}" aria-label="选择 ${t.subject}"><span data-i18n>选择</span></label>`}
+   ${!pinned&&s.admin&&(s.limits||t.state!=='closed')&&html`<label class="check"><input name="selected" type="checkbox" value="${t.id}" aria-label="选择 ${t.subject}"><span data-i18n>选择</span></label>`}
    <div data-ticket-info>${rowInfo(s,t)}</div>
    </div><div class="actions">${button('biz-ticket','查看','next','small',t.id)}
-    ${t.state!=='closed'&&button('ticket-quick','回复','edit','small',t.id)}</div></div>`
+    ${!finished(t.state)&&button('ticket-quick','回复','edit','small',t.id)}</div></div>`
  $('.ticket-results',s.box).innerHTML=html`<div class="between">
   <small role="status">${summary(s)}</small>
   <div class="actions">
+   ${s.admin&&s.limits&&list.some(t=>!finished(t.state))&&button('ticket-bulk-resolve','批量解决','done','small')}
+   ${s.admin&&s.limits&&list.some(t=>t.state==='closed')&&button('ticket-bulk-delete','批量删除','trash','small danger')}
    ${s.admin&&list.some(t=>t.state!=='closed')&&button('ticket-bulk','批量关闭','','small')}
    ${s.page>1&&button('ticket-page','上一页','back','small',s.page-1)}
    ${s.has_more&&button('ticket-page','下一页','next','small',s.page+1)}
@@ -170,13 +176,19 @@ function render(s){
  markDrafts(s)
 }
 const composers=new WeakMap()
-function editorFields(enabled){
+function filePicker(limits){
+ if(!limits)return html`<label class="field">附件（可选）
+   <input type="file" name="file" multiple accept=".txt,.log,.png,.jpg,.jpeg,.pdf">
+   <small data-i18n>PNG、JPEG、普通 PDF 或 UTF-8 txt/log。图片最多 419 万像素。每个最多 2 MiB，每次最多 3 个、共 4 MiB，每张工单最多 6 个、共 8 MiB。请先移除凭据。</small></label>`
+ return html`<label class="field">附件（可选）
+   <input type="file" name="file" multiple accept=".txt,.log,.png,.jpg,.jpeg,.webp,.gif,.pdf">
+   <small>PNG、JPEG、静态 WebP/GIF、普通 PDF 或 UTF-8 txt/log。图片最多 419 万像素。每个最多 2 MiB，每次最多 3 个、共 4 MiB，每张工单最多 ${limits.count} 个、共 ${limits.ticket_mib} MiB。请先移除凭据。</small></label>`
+}
+function editorFields({attachments,limits}){
  return html`<label class="field">内容<textarea name="text" maxlength="4000" required rows="5"></textarea></label>
   <div class="between"><small data-progress></small>${button('ticket-discard','放弃草稿','trash','plain small')}</div>
   <small data-i18n>文字草稿暂存于当前页面，重新加载或退出后清除。附件需重新选择。请勿粘贴支付密钥、密码或令牌。</small>
-  ${enabled&&html`<label class="field">附件（可选）
-   <input type="file" name="file" multiple accept=".txt,.log,.png,.jpg,.jpeg,.pdf">
-   <small data-i18n>PNG、JPEG、普通 PDF 或 UTF-8 txt/log。图片最多 419 万像素。每个最多 2 MiB，每次最多 3 个、共 4 MiB，每张工单最多 6 个、共 8 MiB。请先移除凭据。</small></label>`}
+  ${attachments&&filePicker(limits)}
   <div data-files aria-live="polite" hidden></div><div data-retry hidden></div>`
 }
 function bindComposer(s,id){
@@ -237,7 +249,7 @@ async function attach(files){
  if(files.length>3||files.reduce((n,f)=>n+f.size,0)>4*1024*1024)throw new Error(t('一次最多 3 个文件，合计最多 4 MiB。'))
  const uploads=[]
  for(const file of files){
-  if(!file.size||file.size>2*1024*1024||!/^([^.]+)\.(txt|log|png|jpe?g|pdf)$/i.test(file.name))throw new Error(t('请检查文件名、类型和大小。'))
+  if(!file.size||file.size>2*1024*1024||!/^([^.]+)\.(txt|log|png|jpe?g|webp|gif|pdf)$/i.test(file.name))throw new Error(t('请检查文件名、类型和大小。'))
   const bytes=new Uint8Array(await file.arrayBuffer())
   let value=''
   for(let i=0;i<bytes.length;i+=8192)value+=String.fromCharCode(...bytes.subarray(i,i+8192))
@@ -256,6 +268,8 @@ async function save(s,command,message){
  const result=await call(s,command)
  if(!live(s))return
  if(command.action==='reply'||command.action==='create')s.state.drafts.delete(command.id||'')
+ if(command.action==='delete')s.state.drafts.delete(command.id)
+ if(command.action==='bulk_delete')for(const ticket of command.tickets)s.state.drafts.delete(ticket.id)
  s.state.recent=result?.id
  close()
  notify(message)
@@ -340,7 +354,7 @@ export async function newTicket(send,selection){
   ${link&&html`<div data-ticket-diagnosis="${refs.selected}">
     <label class="check"><input type="checkbox" name="diagnosis" checked value="${link.diagnosis}"><span data-i18n>附上脱敏自测结果</span></label>
     ${notice(refs.summary)}</div>`}
-  ${editorFields(s.attachments)}`,confirm:(_,form)=>submitMessage(form,send)})
+  ${editorFields(s)}`,confirm:(_,form)=>submitMessage(form,send)})
  bindComposer(s,'')
 }
 function ticketLink(v){
@@ -398,23 +412,26 @@ export async function openTicket(id,quick=false){
  if(!live(s)||s.query!==query)return
  if(result.id!==id||result.account!==item.account||!s.admin&&result.account!==s.account)throw mismatch()
  // Update the snapshot without replacing the button that should regain focus.
+ const changed=item.version!==result.version
  Object.assign(item,{version:result.version,unread:false,state:result.state,category:result.category,priority:result.priority,
-  assignee:result.assignee,rating:result.rating})
+  assignee:result.assignee,rating:result.rating,file_bytes:result.file_bytes,file_count:result.file_count})
  $('[data-open-error]',s.box)?.remove()
  const row=$$('[data-do=biz-ticket]',s.box).find(el=>el.dataset.id===id).closest('.biz-row')
+ const selection=$('[name=selected]',row)
+ if(changed&&selection)selection.checked=false
  $('[data-ticket-info]',row).innerHTML=rowInfo(s,item)
- if(item.state==='closed'){
-  $('.check',row)?.remove()
+ if(finished(item.state)){
   $('[data-do=ticket-quick]',row)?.remove()
  }
  markDrafts(s)
  $('.ticket-results [role=status]',s.box).textContent=summary(s)
  s.current={id,version:result.version}
- const count=result.messages.length,active=result.state!=='closed',reply=active&&count<100,rate=!active&&!s.admin&&!result.rating
+ s.currentPolicy={attachments:result.attachments,limits:result.limits}
+ const count=result.messages.length,active=!finished(result.state),reply=active&&count<100,rate=!active&&!s.admin&&!result.rating
  const long=Array.from(item.subject).length>28
  open({title:long?'工单详情':item.subject,body:html`
   ${long&&html`<strong dir="auto" translate="no">${item.subject}</strong>`}
-  <small translate="no">编号 ${id} · ${count} 条消息</small>
+  <small translate="no">编号 ${id} · ${states[result.state]} · ${count} 条消息</small>
   <div class="actions">
    ${count>1&&button('ticket-last','最新消息','down','small')}
    ${reply&&button('ticket-write','写回复','edit','small')}
@@ -425,18 +442,25 @@ export async function openTicket(id,quick=false){
    ${result.files?.filter(f=>f.reply===i+1).map(f=>html`<div translate="no">${button('ticket-download','下载 '+f.name+' · '+size(f.size),'down','plain small',f.id)}</div>`)}
   </article>`)}</div>
   ${count>1&&button('ticket-first','首条消息','up','plain small')}
-  ${s.admin&&html`<div class="actions">${button('ticket-assign','分类与指派','people','small',id)}
-    ${button('ticket-note','添加内部备注','edit','small',id)}</div>
-   ${result.notes?.map(note=>html`<div class="ticket-note" translate="no"><small data-i18n>仅管理员可见 · ${when(note.at)}</small><p>${note.text}</p></div>`)}`}
+  ${s.admin&&html`${result.limits&&html`<small>全部附件 ${result.file_count} 件 · ${size(result.file_bytes)}（含内部备注）</small>`}<div class="actions">${button('ticket-assign','分类与指派','people','small',id)}
+    ${button('ticket-note','添加内部备注','edit','small',id)}
+    ${result.limits&&active&&result.state!=='processing'&&button('ticket-start','开始处理','play','small')}
+    ${result.limits&&active&&button('ticket-resolve','标为已解决','done','small')}
+    ${result.limits&&result.state==='closed'&&button('ticket-delete','永久删除','trash','small danger',id)}</div>
+   ${result.notes?.map((note,i)=>html`<div class="ticket-note" translate="no"><small data-i18n>仅管理员可见 · ${when(note.at)}</small><p>${note.text}</p>
+    ${result.files?.filter(f=>f.note===i+1).map(f=>html`<div>${button('ticket-download','下载 '+f.name+' · '+size(f.size),'down','plain small',f.id)}</div>`)}</div>`)}`}
   ${reply&&s.admin&&s.snippets.length>0&&snippets()}
-  ${reply&&editorFields(result.attachments)}
+  ${reply&&editorFields(result)}
   ${count>=100&&notice(html`<span data-i18n>消息已满，请新建工单继续跟进。</span>`)}
   ${!reply&&s.state.drafts.has(id)&&html`<label class="field">未发送草稿<textarea readonly rows="4">${s.state.drafts.get(id).text}</textarea></label>
     ${button('ticket-discard','放弃草稿','trash','plain small',id)}`}
+  ${result.history?.length>0&&html`<details class="fold"><summary>历史评价（${result.history.length}）</summary>
+    ${result.history.map(r=>html`<div translate="no">${details([['满意度',r.rating+' / 5'],['评价',r.comment||'未填写'],['时间',r.at?when(r.at):'旧版未记录']])}</div>`)}</details>`}
+  ${!active&&count<100&&(!result.rating||!(result.history?.length>=100))&&button('ticket-reopen','重开工单','refresh','small')}
   ${rate&&select('满意度','rating',[['','请选择'],['5','5 分 · 非常满意'],['4','4 分'],['3','3 分'],['2','2 分'],['1','1 分 · 不满意']],'',html`required`)}
   ${rate&&html`<label class="field">评价（可选）<textarea name="comment" maxlength="500" rows="3"></textarea></label>`}
   ${result.rating>0&&details([['满意度',result.rating+' / 5'],['评价',result.comment||'未填写']])}`,
-  secondary:active?button('ticket-close','关闭工单','done','small'):count<100&&button('ticket-reopen','重开工单','refresh','small'),
+  secondary:result.state!=='closed'&&button('ticket-close','关闭工单','done','small'),
   apply:reply?'发送回复':'提交评价',confirm:reply?(_,form)=>submitMessage(form):
    rate?d=>save(s,{...s.current,action:'rate',rating:Number(d.get('rating')),comment:d.get('comment').trim()},'评价已提交'):null})
  if(reply){
@@ -485,6 +509,47 @@ async function notificationSettings(){
    }})
  if(!supported&&!settings.enabled)$('#sheet [name=enabled]').disabled=true
 }
+function ticketLimits(s){
+ const limits=s.limits,version=s.limits_version
+ const number=(name,label,max)=>input(label,name,limits[name],html`required type="number" min="1" max="${max}" step="1"`)
+ open({title:'附件配额',apply:'保存设置',body:html`
+  ${check('开启工单附件','enabled',s.attachments,'关闭后暂停全部上传与下载，保留旧文件。')}
+  ${check('允许内部备注附件','notes',limits.notes,'仅主管理员可上传和下载，计入所属工单和账户。关闭后暂停备注附件上传和下载。')}
+  <div class="fields">
+   ${number('count','每单件数（1–20）',20)}
+   ${number('ticket_mib','每单 MiB（1–20）',20)}
+   ${number('account_mib','每账户 MiB（1–64）',64)}
+   ${number('site_mib','全站 MiB（1–128）',128)}
+  </div>
+  ${notice(html`全站已用 ${size(s.site_bytes)}。每个文件最多 2 MiB，每次最多 3 个、共 4 MiB。如需每单可用 20 MiB，请把件数设为至少 10。账户容量不得低于单工单容量，全站容量不得低于账户容量。下调配额不会删除已有文件，超限后仅可发送文字。`)}
+  `,confirm:d=>{
+   const values=Object.fromEntries(['count','ticket_mib','account_mib','site_mib'].map(k=>[k,Number(d.get(k))]))
+   return save(s,{action:'attachments',version,enabled:d.has('enabled'),limits:{...values,notes:d.has('notes')}},'已更新附件设置')
+  }})
+}
+function selectedTickets(s){
+ const selected=new Set($$('[name=selected]:checked',s.box).map(el=>el.value))
+ const items=s.items.filter(t=>selected.has(t.id))
+ if(!items.length)throw new Error(tr('请先勾选本页工单。'))
+ return items
+}
+const targets=items=>items.map(({id,version})=>({id,version}))
+function deleteTickets(s,id){
+ const items=id?[findItem(s,id)]:selectedTickets(s)
+ if(items.some(t=>t.state!=='closed'))throw new Error(tr('只能删除已关闭工单，请先核对阶段。'))
+ const command=id?{...s.current,action:'delete'}:{action:'bulk_delete',tickets:targets(items)}
+ open({push:!!id,danger:true,title:id?'永久删除工单':'批量删除工单',apply:'确认永久删除',
+  body:html`${notice(html`将永久删除下列 ${items.length} 张已关闭工单的消息、评价、备注和全部附件，预计释放 ${size(items.reduce((n,v)=>n+v.file_bytes,0))}。本操作无法撤销，关联服务不受影响。任一工单版本变化将取消整批删除。`,'warn')}
+   ${items.map(v=>html`<div class="biz-row"><div translate="no"><strong>${v.subject}</strong><p>${v.email} · ${v.id} · ${when(v.updated)}</p></div></div>`)}
+   ${input('核对后输入“永久删除”','confirm','',html`required autocomplete="off"`)}
+  `,confirm:d=>save(s,{...command,confirm:d.get('confirm')},'工单已永久删除')})
+}
+function changeBatch(s,resolve){
+ const items=selectedTickets(s)
+ if(items.some(t=>resolve?finished(t.state):t.state==='closed'))throw new Error(tr('请检查选中工单的阶段。'))
+ const tickets=targets(items),label=resolve?'解决':'关闭'
+ ask('批量'+label+'工单',notice('确认'+label+'所选 '+tickets.length+' 张工单？若有变化，整批操作将取消。'),'确认'+label,()=>save(s,{action:resolve?'bulk_resolve':'bulk_close',tickets},'已批量'+label+'工单'))
+}
 export const ticketActions={
  'ticket-push':notificationSettings,
  'ticket-add-snippet':()=>{
@@ -521,27 +586,40 @@ export const ticketActions={
  'ticket-search':()=>search(scope(),1),
  'ticket-page':page=>search(scope(),page),
  'ticket-library':()=>library(scope(),scope().snippets),
- 'ticket-bulk':()=>{
+ 'ticket-limits':()=>ticketLimits(scope()),
+ 'ticket-bulk':()=>changeBatch(scope(),false),
+ 'ticket-bulk-resolve':()=>changeBatch(scope(),true),
+ 'ticket-delete':id=>deleteTickets(scope(),id),
+ 'ticket-bulk-delete':()=>deleteTickets(scope()),
+ 'ticket-start':()=>{
   const s=scope()
-  const selected=new Set($$('[name=selected]:checked',s.box).map(el=>el.value))
-  const tickets=s.items.filter(t=>selected.has(t.id)).map(({id,version})=>({id,version}))
-  if(!tickets.length)throw new Error(tr('请先勾选要关闭的工单。'))
-  ask('批量关闭工单',notice('确认关闭所选 '+tickets.length+' 张工单？如有工单发生变化，本次不会关闭任何工单。'),'确认关闭',()=>save(s,{action:'bulk_close',tickets},'已批量关闭工单'))
+  ask('开始处理',notice('工单将标为处理中，双方可继续回复。'),'确认处理',()=>save(s,{...s.current,action:'start'},'工单处理中'),false)
+ },
+ 'ticket-resolve':()=>{
+  const s=scope()
+  ask('解决工单',notice('解决后暂停回复，用户可评价，也可重开继续跟进。'),'确认解决',()=>save(s,{...s.current,action:'resolve'},'工单已解决'),false)
  },
  'ticket-reopen':()=>{
   const s=scope()
-  ask('重开工单',notice(html`<span data-i18n>恢复为待回复状态，保留已有评价和回复。</span>`),'确认重开',()=>save(s,{...s.current,action:'reopen'},'工单已重开'),false)
+  ask('重开工单',notice(html`<span data-i18n>恢复为待回复状态，已有评价转入历史，下一次解决或关闭后可以重新评价。</span>`),'确认重开',()=>save(s,{...s.current,action:'reopen'},'工单已重开'),false)
  },
  'ticket-close':()=>{
   const s=scope()
   ask('关闭工单',notice(html`<span data-i18n>关闭后暂停回复，重开后可继续跟进。</span>`),'确认关闭',()=>save(s,{...s.current,action:'close'},'工单已关闭'))
  },
  'ticket-note':()=>{
-  const s=scope()
-  open({push:true,title:'添加内部备注',body:html`${notice(html`<span data-i18n>仅管理员可见，不会发送给用户。</span>`)}
-   <label class="field">备注<textarea name="note" rows="4" required maxlength="1000"></textarea></label>`,
-   apply:'保存备注',confirm:d=>save(s,{...s.current,action:'note',text:d.get('note')},'内部备注已保存')})
+  const s=scope(),{attachments,limits}=s.currentPolicy
+  const command={...s.current,action:'note',key:limits?makeID('note-'):undefined}
+  open({push:true,title:'添加内部备注',body:html`${notice(html`<span data-i18n>仅主管理员可见，不会发送给用户。备注和附件不会写入公开回复草稿。若发送结果未知，请保持原内容在此重试。</span>`)}
+   <label class="field">备注<textarea name="note" rows="4" required maxlength="1000"></textarea></label>
+   ${attachments&&limits?.notes&&html`${filePicker(limits)}${button('ticket-clear-note','清除所选附件','close','plain small')}`}`,
+   apply:'保存备注',confirm:async(d,form)=>{
+    const file=form.elements.file
+    const files=await attach(Array.from(file?.files||[]))
+    if(live(s)&&form.isConnected)await save(s,{...command,text:d.get('note'),files},'内部备注已保存')
+   }})
  },
+ 'ticket-clear-note':()=>{$('#sheet [name=file]').value=''},
  'ticket-assign':id=>{
   const s=scope(),item=findItem(s,id)
   open({push:true,title:'分类与指派',apply:'保存',body:html`${options(item)}
@@ -560,8 +638,10 @@ export const ticketActions={
  },
  'ticket-policy':()=>{
   const s=scope()
-  ask(s.attachments?'关闭工单附件':'开启工单附件',notice(html`<span data-i18n>支持 PNG、JPEG、普通 PDF 和 UTF-8 txt/log。单文件最多 2 MiB，单工单 8 MiB，单账户 16 MiB，全部账户合计 32 MiB。请勿打开不可信附件。关闭后也将暂停下载已上传的附件。</span>`),
+  if(!s.limits)return ask(s.attachments?'关闭工单附件':'开启工单附件',notice(html`<span data-i18n>支持 PNG、JPEG、普通 PDF 和 UTF-8 txt/log。单文件最多 2 MiB，单工单 8 MiB，单账户 16 MiB，全部账户合计 32 MiB。请勿打开不可信附件。关闭后也将暂停下载已上传的附件。</span>`),
    s.attachments?'关闭附件':'允许上传',()=>save(s,{action:'attachments',enabled:!s.attachments},'已更新附件设置'),s.attachments)
+  ask(s.attachments?'关闭工单附件':'开启工单附件',notice(html`<span data-i18n>支持 PNG、JPEG、静态 WebP/GIF、普通 PDF 和 UTF-8 txt/log。每个最多 2 MiB，每单 ${s.limits.count} 件、${s.limits.ticket_mib} MiB，每账户 ${s.limits.account_mib} MiB，全站 ${s.limits.site_mib} MiB。请勿打开不可信附件。关闭后也将暂停下载已上传的附件。</span>`),
+   s.attachments?'关闭附件':'允许上传',()=>save(s,{action:'attachments',version:s.limits_version,enabled:!s.attachments},'已更新附件设置'),s.attachments)
  },
  'ticket-download':async file_id=>{
   const s=scope()

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -19,16 +20,30 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
-type ticketPolicy struct {
-	Enabled bool
-	Bytes   int
-}
 type ticketFile struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Size  int    `json:"size"`
 	Reply int    `json:"reply"`
+	Note  int    `json:"note,omitempty"`
 }
+
+func (m ticketMeta) fileIndex(admin bool) []ticketFile {
+	if !admin || len(m.InternalFiles) == 0 {
+		return m.Files
+	}
+	return slices.Concat(m.Files, m.InternalFiles)
+}
+
+func (m ticketMeta) attachmentUsage(out map[string]any) {
+	total := 0
+	for _, file := range m.fileIndex(true) {
+		total += file.Size
+	}
+	out["file_bytes"] = total
+	out["file_count"] = len(m.Files) + len(m.InternalFiles)
+}
+
 type ticketUpload struct {
 	Name string     `json:"name"`
 	Data ticketData `json:"data"`
@@ -55,14 +70,16 @@ func (dst *ticketData) UnmarshalJSON(raw []byte) error {
 const ticketFileLimit = 2 << 20
 
 func ticketAttach(tx *sql.Tx, c ticketCommand, p *ticketPolicy, m *ticketMeta, owner string, n int) error {
-	if !p.Enabled {
+	limits := p.limits()
+	internal := c.Action == "note"
+	if !p.Enabled || internal && !limits.Notes {
 		return problem(403, "工单附件未开启")
 	}
-	if len(c.Files) > 3 || len(m.Files)+len(c.Files) > 6 {
-		return problem(413, "每次最多 3 个附件，每张工单最多 6 个")
+	if len(c.Files) > 3 || len(m.Files)+len(m.InternalFiles)+len(c.Files) > limits.Count {
+		return problem(413, "每次最多 3 个附件，请检查本工单剩余件数")
 	}
 	total, added := 0, 0
-	for _, f := range m.Files {
+	for _, f := range m.fileIndex(true) {
 		total += f.Size
 	}
 	for _, f := range c.Files {
@@ -71,27 +88,31 @@ func ticketAttach(tx *sql.Tx, c ticketCommand, p *ticketPolicy, m *ticketMeta, o
 		}
 		added += len(f.Data)
 	}
-	if added > 4<<20 || total+added > 8<<20 {
-		return problem(413, "每次附件合计最多 4 MiB，每张工单最多 8 MiB")
+	if added > 4<<20 || total+added > limits.Ticket<<20 {
+		return problem(413, "每次附件合计最多 4 MiB，请检查本工单剩余容量")
 	}
 	quota := "ticket-bytes/v1/" + owner
 	var used int
 	if err := ticketLoad(tx, quota, &used); err != nil {
 		return err
 	}
-	if used+added > 16<<20 || p.Bytes+added > 32<<20 {
+	if used < 0 || p.Bytes < 0 || used > (limits.Account<<20)-added || p.Bytes > (limits.Site<<20)-added {
 		return problem(413, "附件容量已满，请使用文字回复")
+	}
+	previousFiles := m.Files
+	if internal {
+		previousFiles = m.InternalFiles
 	}
 	for i, f := range c.Files {
 		if !validTicketFile(f) {
-			return problem(422, "文件名或格式不符合要求，请使用 PNG、JPEG、普通 PDF 或 UTF-8 txt/log")
+			return problem(422, "文件名或格式不符合要求，请使用 PNG、JPEG、静态 WebP/GIF、普通 PDF 或 UTF-8 txt/log")
 		}
 		for _, previous := range c.Files[:i] {
 			if strings.EqualFold(previous.Name, f.Name) || bytes.Equal(previous.Data, f.Data) {
 				return problem(422, "本次附件名称或内容重复，请移除重复文件")
 			}
 		}
-		for _, previous := range m.Files {
+		for _, previous := range previousFiles {
 			if previous.Size != len(f.Data) || !strings.EqualFold(previous.Name, f.Name) {
 				continue
 			}
@@ -109,7 +130,14 @@ func ticketAttach(tx *sql.Tx, c ticketCommand, p *ticketPolicy, m *ticketMeta, o
 		if err := persist.Save(tx, "ticket-file/v1/"+c.ID+"/"+id, f.Data); err != nil {
 			return err
 		}
-		m.Files = append(m.Files, ticketFile{id, f.Name, len(f.Data), n})
+		file := ticketFile{ID: id, Name: f.Name, Size: len(f.Data), Reply: n}
+		if internal {
+			file.Reply = 0
+			file.Note = len(m.Notes)
+			m.InternalFiles = append(m.InternalFiles, file)
+		} else {
+			m.Files = append(m.Files, file)
+		}
 	}
 	if err := persist.Save(tx, quota, used+added); err != nil {
 		return err
@@ -144,13 +172,17 @@ func validTicketFile(f ticketUpload) bool {
 			}
 		}
 		return true
+	case "webp":
+		return ticketWebP(data)
+	case "gif":
+		return ticketGIF(data)
 	case "png", "jpg", "jpeg":
 		config, decode := jpeg.DecodeConfig, jpeg.Decode
 		if strings.EqualFold(ext, "png") {
 			config, decode = png.DecodeConfig, png.Decode
 		}
 		cfg, err := config(bytes.NewReader(data))
-		if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 4<<20 {
+		if err != nil || !ticketImageSize(cfg) {
 			return false
 		}
 		if strings.EqualFold(ext, "png") {
@@ -201,17 +233,27 @@ func validTicketPDF(data []byte) bool {
 	return ticketPDFIndex.Match(xref) && ticketPDFRoot.Match(trailer) && bytes.Contains(data[:offset], []byte("endobj"))
 }
 
+func (f ticketFile) visible(p ticketPolicy, admin bool) bool {
+	if f.Note != 0 {
+		return p.Enabled && admin && p.limits().Notes && f.Note > 0 && f.Reply == 0
+	}
+	return p.Enabled && f.Reply > 0
+}
+
 func ticketDownload(tx *sql.Tx, c ticketCommand, p *ticketPolicy, m ticketMeta, actor string) (any, error) {
 	if !p.Enabled {
 		return nil, problem(403, "工单附件未开启")
 	}
-	for _, f := range m.Files {
-		if f.ID != c.FileID {
+	for _, f := range m.fileIndex(actor == "admin") {
+		if f.ID != c.FileID || !f.visible(*p, actor == "admin") {
 			continue
 		}
 		var data []byte
 		if err := persist.Load(tx, "ticket-file/v1/"+c.ID+"/"+f.ID, &data); err != nil {
 			return nil, err
+		}
+		if len(data) != f.Size || len(data) == 0 || len(data) > ticketFileLimit {
+			return nil, problem(409, "附件记录异常，暂停下载")
 		}
 		return ticketUpload{f.Name, data}, audit(tx, actor, "ticket_download", c.ID+"/"+f.ID)
 	}

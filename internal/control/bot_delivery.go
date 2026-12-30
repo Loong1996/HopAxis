@@ -27,7 +27,8 @@ const botDeliveryKey = "bots/delivery-v1"
 var ticketBotAllowed func(tx *sql.Tx, account, channel string) (bool, error)
 
 type botLetter struct {
-	Ticket                                  bool `json:",omitempty"`
+	TicketID                                string `json:",omitempty"`
+	Ticket                                  bool   `json:",omitempty"`
 	Key, Account, Channel, Generation, Text string
 	Created, Next, Done                     int64
 	Attempts                                int
@@ -164,7 +165,11 @@ func botQueue(tx *sql.Tx, key, account, channel, message string) error {
 	if len(keep) >= 2048 {
 		return problem(429, "机器人通知队列已满")
 	}
-	keep = append(keep, botLetter{Ticket: strings.HasPrefix(key, "ticket/"), Key: digest, Account: account, Channel: channel, Generation: gen, Text: message, Created: now, Next: now})
+	var ticketID string
+	if rest, ok := strings.CutPrefix(key, "ticket/"); ok {
+		ticketID, _, _ = strings.Cut(rest, "/")
+	}
+	keep = append(keep, botLetter{TicketID: ticketID, Ticket: strings.HasPrefix(key, "ticket/"), Key: digest, Account: account, Channel: channel, Generation: gen, Text: message, Created: now, Next: now})
 	return persist.Save(tx, botDeliveryKey, keep)
 }
 
@@ -280,6 +285,14 @@ func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
 						if e != nil {
 							return e
 						}
+					}
+					if allowed && l.TicketID != "" {
+						var owner string
+						err := tx.QueryRow("SELECT account FROM commerce_tickets WHERE id=?", l.TicketID).Scan(&owner)
+						if err != nil && !errors.Is(err, sql.ErrNoRows) {
+							return err
+						}
+						allowed = err == nil && (l.Account == "" || l.Account == owner)
 					}
 					if !allowed {
 						dest = ""

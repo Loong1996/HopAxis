@@ -35,7 +35,7 @@ func (p *mergePlan) tickets() error {
 		if e := rows.Scan(&t.ID, &t.Owner, &t.Subject, &t.State, &t.Updated); e != nil {
 			return e
 		}
-		if t.ID == "" || !commerceText(t.Subject, 100) || t.State != "open" && t.State != "answered" && t.State != "closed" {
+		if t.ID == "" || !commerceText(t.Subject, 100) || t.State != "open" && t.State != "answered" && t.State != "processing" && !ticketFinished(t.State) {
 			return problem(422, "来源工单主题或状态异常")
 		}
 		source = append(source, &t)
@@ -62,6 +62,7 @@ func (p *mergePlan) tickets() error {
 	if e := ticketLoad(p.tx, "ticket-files/v1", &policy); e != nil {
 		return e
 	}
+	limits := policy.limits()
 	used := map[string]int{}
 	for _, t := range source {
 		if len(t.Messages) == 0 {
@@ -84,8 +85,13 @@ func (p *mergePlan) tickets() error {
 		if e = tgLoad(p.src.db, "ticket/v1/"+t.ID, &meta); e != nil {
 			return e
 		}
-		if len(meta.Files) > 6 || len(meta.Notes) > 32 || meta.SeenUser < 0 || meta.SeenAdmin < 0 || meta.SeenUser > len(t.Messages) || meta.SeenAdmin > len(t.Messages) {
+		if len(meta.Files)+len(meta.InternalFiles) > limits.Count || len(meta.History) > 100 || meta.Rating < 0 || meta.Rating > 5 || len(meta.Notes) > 32 || meta.SeenUser < 0 || meta.SeenAdmin < 0 || meta.SeenUser > len(t.Messages) || meta.SeenAdmin > len(t.Messages) {
 			return problem(422, "工单附件、备注或已读游标异常")
+		}
+		for _, rating := range meta.History {
+			if rating.Rating < 1 || rating.Rating > 5 || rating.Comment != "" && !commerceText(rating.Comment, 500) {
+				return problem(422, "历史工单评价异常")
+			}
 		}
 		if meta.Category == "" {
 			meta.Category = "general"
@@ -156,17 +162,28 @@ func (p *mergePlan) tickets() error {
 			used[user] = n
 		}
 		total := 0
-		for i, attachment := range meta.Files {
+		ids := map[string]bool{}
+		for i, attachment := range meta.fileIndex(true) {
+			if ids[attachment.ID] {
+				return problem(422, "工单附件编号重复")
+			}
+			ids[attachment.ID] = true
+			public := i < len(meta.Files) && attachment.Note == 0 && attachment.Reply >= 1 && attachment.Reply <= len(t.Messages)
+			internal := i >= len(meta.Files) && attachment.Reply == 0 && attachment.Note >= 1 && attachment.Note <= len(meta.Notes)
 			var data []byte
 			if e = persist.Load(p.src.db, "ticket-file/v1/"+t.ID+"/"+attachment.ID, &data); e != nil {
 				return problem(422, "工单缺少所引用的附件")
 			}
 			total += len(data)
-			if attachment.ID == "" || attachment.Size != len(data) || attachment.Reply < 1 || attachment.Reply > len(t.Messages) || total > 8<<20 || !validTicketFile(ticketUpload{Name: attachment.Name, Data: data}) {
+			if attachment.ID == "" || attachment.Size != len(data) || (!public && !internal) || total > limits.Ticket<<20 || !validTicketFile(ticketUpload{Name: attachment.Name, Data: data}) {
 				return problem(422, "工单附件归属、大小或类型未通过安全检查")
 			}
 			id := p.stable("attachment", t.ID+"/"+attachment.ID)[:32]
-			meta.Files[i].ID = id
+			if public {
+				meta.Files[i].ID = id
+			} else {
+				meta.InternalFiles[i-len(meta.Files)].ID = id
+			}
 			fresh, e := p.once("attachment", t.ID+"/"+attachment.ID, id, []any{attachment, identity.Hash(string(data))}, false)
 			if e != nil {
 				return e
@@ -176,7 +193,7 @@ func (p *mergePlan) tickets() error {
 			}
 			used[user] += len(data)
 			policy.Bytes += len(data)
-			if used[user] > 16<<20 || policy.Bytes > 32<<20 {
+			if used[user] > limits.Account<<20 || policy.Bytes > limits.Site<<20 {
 				return problem(409, "合并后附件将超过账号或控制器容量")
 			}
 			p.report.AttachmentBytes += int64(len(data))

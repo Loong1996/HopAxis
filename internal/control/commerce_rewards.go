@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
 type commerceCode struct {
@@ -183,13 +184,19 @@ func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, 
 		if e != nil {
 			return nil, e
 		}
+		if state != "resolved" && before.Rating != 0 {
+			before.archiveRating()
+			if e = persist.Save(tx, "ticket/v1/"+id, before); e != nil {
+				return nil, e
+			}
+		}
 		if _, e = tx.Exec("UPDATE commerce_tickets SET state='closed',updated=? WHERE id=?", now, id); e != nil {
 			return nil, e
 		}
 		return nil, ticketPublicEvent(tx, actor, owner, id, action, before.Revision+"/"+strconv.Itoa(count))
 	}
-	if action != "reply" && action != "create" || state == "closed" || !commerceText(body, 4000) {
-		return nil, problem(422, "工单已关闭或回复内容无效")
+	if action != "reply" && action != "create" || ticketFinished(state) || !commerceText(body, 4000) {
+		return nil, problem(422, "工单已结束或回复内容无效")
 	}
 	state = "open"
 	if actor == "admin" {

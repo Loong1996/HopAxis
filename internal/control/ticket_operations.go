@@ -24,9 +24,13 @@ var ticketRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 // Never persist another copy of the message or the attachment bodies.
 func ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
 	if c.Key == "" {
-		return ticketChange(tx, actor, c, policy)
+		result, err := ticketChange(tx, actor, c, policy)
+		if err == nil && (c.Action == "delete" || c.Action == "bulk_delete") {
+			err = clearArchivedTickets(tx, c)
+		}
+		return result, err
 	}
-	if (c.Action != "create" && c.Action != "reply") || !ticketRequestKey.MatchString(c.Key) {
+	if (c.Action != "create" && c.Action != "reply" && c.Action != "note") || !ticketRequestKey.MatchString(c.Key) {
 		return nil, problem(422, "请检查工单提交标识")
 	}
 	key := "ticket-receipt/v1/" + actor + "/" + c.Key
@@ -45,6 +49,15 @@ func ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	if receipt.ID != "" {
 		if receipt.Digest != digest {
 			return nil, problem(409, "该提交标识已使用，请先核对已发送的工单或回复")
+		}
+		// A replay after an approved purge must never recreate a ticket.
+		var owner string
+		err = tx.QueryRow("SELECT account FROM commerce_tickets WHERE id=?", receipt.ID).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && actor != "admin" && actor != owner {
+			return nil, problem(410, "该工单已删除，不能重放原提交")
+		}
+		if err != nil {
+			return nil, err
 		}
 		return map[string]string{"id": receipt.ID}, nil
 	}
@@ -89,21 +102,32 @@ type ticketTarget struct {
 	Version string `json:"version"`
 }
 
-func ticketBulkClose(tx *sql.Tx, targets []ticketTarget, policy *ticketPolicy) (any, error) {
+func ticketBatch(tx *sql.Tx, c ticketCommand, policy *ticketPolicy) (any, error) {
+	targets := c.Tickets
+	action := strings.TrimPrefix(c.Action, "bulk_")
+	count := map[string]string{"resolve": "resolved", "close": "closed", "delete": "deleted"}[action]
+	if c.ID != "" || c.Version != "" || count == "" {
+		return nil, problem(422, "请按批量操作格式提交工单列表")
+	}
 	if len(targets) == 0 || len(targets) > 20 {
 		return nil, problem(422, "请选择 1–20 张工单")
 	}
+	result := map[string]int{count: len(targets)}
 	seen := map[string]bool{}
 	for _, target := range targets {
 		if target.ID == "" || seen[target.ID] {
 			return nil, problem(422, "工单编号缺失或重复")
 		}
 		seen[target.ID] = true
-		if _, err := ticketChange(tx, "admin", ticketCommand{Action: "close", ID: target.ID, Version: target.Version}, policy); err != nil {
+		before := policy.Bytes
+		if _, err := ticketChange(tx, "admin", ticketCommand{Action: action, ID: target.ID, Version: target.Version, Confirm: c.Confirm}, policy); err != nil {
 			return nil, err
 		}
+		if action == "delete" {
+			result["released_bytes"] += before - policy.Bytes
+		}
 	}
-	return map[string]int{"closed": len(targets)}, nil
+	return result, nil
 }
 
 const ticketSnippetsKey = "ticket-snippets/v1"

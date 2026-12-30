@@ -188,6 +188,9 @@ func TestTicketToolsIsolation(t *testing.T) {
 	call(a, post, reopen, 409)
 	call(admin, manage, ticketCommand{Action: "close", ID: created.ID, Version: read()}, 200)
 	rate.Version = read()
+	rate.Rating, rate.Comment = 4, "再次处理"
+	call(a, post, rate, 200)
+	rate.Version = read()
 	call(a, post, rate, 409)
 	if !bytes.Contains(call(admin, manage, open, 200), []byte("满意")) {
 		t.Fatal("reopening lost feedback")

@@ -136,9 +136,17 @@ func (b *customerInbox) observe(tx *sql.Tx, user string, cur snapshot, state map
 	tickets, _ := state["tickets"].([]map[string]any)
 	for _, r := range tickets {
 		at, _ := r["updated"].(int64)
-		if r["account"] == user && at >= b.Since && r["state"] == "answered" {
+		if r["account"] == user && at >= b.Since {
 			id, _ := r["id"].(string)
-			batch.emit(fmt.Sprintf("reply/%s/%d", id, at), "ticket", "工单收到回复", "工单 "+id[:min(12, len(id))]+" · 请前往工单查看。")
+			state, _ := r["state"].(string)
+			title := map[string]string{"answered": "工单收到回复", "processing": "工单处理中", "resolved": "工单已解决"}[state]
+			if title == "" || id == "" {
+				continue
+			}
+			if state == "answered" {
+				state = "reply"
+			}
+			batch.emit(fmt.Sprintf("%s/%s/%d", state, id, at), "ticket", title, "工单 "+id[:min(12, len(id))]+" · 请前往工单查看。")
 		}
 	}
 	changed := !maps.Equal(batch.active, b.Active)

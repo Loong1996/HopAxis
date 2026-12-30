@@ -120,7 +120,7 @@ func discordTickets(tx *sql.Tx, account string) (string, error) {
 		return "", err
 	}
 	defer rows.Close()
-	labels := map[string]string{"open": "待回复", "answered": "已回复", "closed": "已关闭"}
+	labels := map[string]string{"open": "待回复", "processing": "处理中", "answered": "已回复", "resolved": "已解决", "closed": "已关闭"}
 	lines := []string{"最近工单 · 更新时间（UTC）"}
 	for rows.Next() {
 		var id, owner, state string

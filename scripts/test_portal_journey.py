@@ -315,7 +315,10 @@ def self_service(page, admin, account, target, subscription_endpoint):
     action(page, "self-delete")
     submit(page, "删除规则")
     expect(box.locator("[data-do=self-create]")).to_be_visible(timeout=30000)
-    expect(box).to_contain_text("暂无规则")
+    # The fixed subscription remains available as a read-only ticket reference.
+    expect(box).not_to_contain_text("测试专用")
+    expect(box).to_contain_text("固定订阅 · 只读")
+    expect(box).to_contain_text(PLAN)
     fit(page)
 
 
@@ -339,10 +342,21 @@ def support(page, admin, plan, shot):
     fit(page)
     submit(page, "提交工单")
     expect(loc(".ticket-results")).to_contain_text(subject)
-    item, = api(admin, "commerce/tickets")["items"]
-    api(admin, "commerce/tickets", {"action": "reply", "id": item["id"], "version": item["version"],
-                                    "text": "请查看入口额度提醒"})
-    action(page, "refresh")
+    def advance(stage, action_name, **fields):
+        item, = api(admin, "commerce/tickets")["items"]
+        assert item["state"] == stage
+        api(admin, "commerce/tickets", {"action": action_name, "id": item["id"],
+                                         "version": item["version"], **fields})
+        action(page, "refresh")
+
+    expect(loc(".ticket-results")).to_contain_text("待回复")
+    advance("open", "start")
+    expect(loc(".ticket-results")).to_contain_text("处理中")
+    action(page, "biz-ticket")
+    expect(loc("#sheet .ticket-ref")).to_contain_text("订阅 · " + PLAN)
+    field(page, "text").fill("保留此草稿")
+    action(page, "back")
+    advance("processing", "reply", text="请查看入口额度提醒")
     expect(loc(".ticket-results")).to_contain_text("已回复")
     tab(page, "notices")
     inbox = loc("#customer-inbox")
@@ -362,6 +376,27 @@ def support(page, admin, plan, shot):
     action(page, "biz-ticket")
     expect(loc("#sheet .ticket-ref")).to_contain_text("订阅 · " + PLAN)
     expect(loc(".biz-thread")).to_contain_text("请查看入口额度提醒")
+    expect(field(page, "text")).to_have_value("保留此草稿")
+    fit(page)
+    action(page, "back")
+    advance("answered", "resolve")
+    expect(loc(".ticket-results")).to_contain_text("已解决")
+    action(page, "biz-ticket")
+    expect(loc("#sheet textarea[readonly]")).to_have_value("保留此草稿")
+    expect(field(page, "text")).to_have_count(0)
+    field(page, "rating").select_option("4")
+    field(page, "comment").fill("首次处理")
+    submit(page, subject)
+    expect(loc(".ticket-results")).to_contain_text("4 / 5")
+    action(page, "biz-ticket")
+    action(page, "ticket-reopen")
+    submit(page, "重开工单")
+    expect(loc(".ticket-results")).to_contain_text("待回复")
+    action(page, "biz-ticket")
+    expect(loc("#sheet .ticket-ref")).to_contain_text("订阅 · " + PLAN)
+    expect(field(page, "text")).to_have_value("保留此草稿")
+    loc("#sheet summary").filter(has_text="历史评价").click()
+    expect(loc("#sheet")).to_contain_text("首次处理")
     fit(page)
     action(page, "ticket-close")
     submit(page, "关闭工单")
@@ -468,7 +503,7 @@ def exercise(pw, engine, binary, screenshots):
         self_service(page, admin, account, target, endpoint)
         print("PASS", engine, "自助授权、创建、停启、删除与 TCP 回显", flush=True)
         support(page, admin, plan, shot)
-        print("PASS", engine, "工单重试、关联套餐、回复、站内消息已读、关闭评价、短屏返回", flush=True)
+        print("PASS", engine, "工单五阶段、套餐、草稿重试、站内消息、重开后再评价、短屏返回", flush=True)
         sessions(page, admin, endpoint, user_password)
         print("PASS", engine, "跨标签退出、换号、清除旧确认框、改密与重新登录", flush=True)
         assert not errors, errors
