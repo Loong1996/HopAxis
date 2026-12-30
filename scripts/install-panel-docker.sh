@@ -268,16 +268,7 @@ panel_main() {
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     for tool in curl stat flock sha256sum tar awk install; do command -v "$tool" >/dev/null || fail "缺少 $tool" "Missing $tool"; done
     check_dir "$dir"
-    # SHA256SUMS includes this script. The tag cannot embed its own
-    # manifest digest. The release is pinned in the source repository
-    # after publication. Offline and mirror installs never request it.
-    if [[ -z $pin && $version == v2.3.0 && $action == install && $check == 0 &&
-          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
-        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
-            --max-filesize 128 --retry 2 \
-            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
-            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
-    fi
+    if [[ -z $pin && $version == v2.3.0 ]]; then pin=de52ef54317b0ba1785a9cb72ac30bc181ba21f7364f5dee622f471389dc4b5e; fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action == install && $check == 0 ) ]]; then

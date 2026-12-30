@@ -1,6 +1,6 @@
 # 一条命令安装 Docker 管理面板
 
-本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验v2.3.0 正式容器，绑定本机 127.0.0.1:9810。
+本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验 v2.3.0 正式容器，绑定本机 127.0.0.1:9810。
 
 ## 使用正式镜像
 
@@ -33,6 +33,8 @@ ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-pan
 curl -fsSL https://repo.example.org/releases/v2.3.0/install-panel-docker.sh | bash -s -- install --language zh-CN --version v2.3.0 --sha256 "$TRUSTED_SUMS_SHA256" --mirror https://repo.example.org/releases --node-cache
 bash install-panel-docker.sh install --offline /srv/hopaxis/v2.3.0 --version v2.3.0 --sha256 "$TRUSTED_SUMS_SHA256" --node-cache
 ```
+
+v2.3.0 的 [SHA256SUMS](https://github.com/Loong1996/HopAxis/releases/download/v2.3.0/SHA256SUMS) 文件指纹为 `de52ef54317b0ba1785a9cb72ac30bc181ba21f7364f5dee622f471389dc4b5e`，可与[仓库保存的同版指纹](../scripts/release-pins/v2.3.0.sha256)核对。主分支引导脚本已经内置该值。发布页脚本的指纹仍以发布清单为准。
 
 使用镜像或离线包前，把从独立可信渠道核对的 `SHA256SUMS` 文件本身的 SHA-256 保存为 `TRUSTED_SUMS_SHA256`。镜像站准备 `v2.3.0/` 目录，使用同一批次的脚本、原始清单和对应架构的 Docker 镜像。版本标签中的脚本也包含在清单里，因此标签脚本在官方在线安装时从代码仓库读取本版独立指纹，主分支脚本在正式版验证后直接内置指纹。镜像和离线模式不会为此连接 GitHub。保留显式选择 v2.2.0 时的原指纹。
 
