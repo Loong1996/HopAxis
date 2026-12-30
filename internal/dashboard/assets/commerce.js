@@ -4,7 +4,8 @@ import {statementDialog} from './commerce-statements.js'
 import {commissionPanel,commissionActions,mountCommissions} from './commerce-commissions.js'
 import {descriptionFields,bindDescription,readDescription,previewDescription,descriptionTree} from './commerce-description.js'
 import {planPermissions,salesFields,bindSales,salesPolicy,meterFields,bindMeter,readLimits,previewEdit,syncActions} from './commerce-plan-sync.js'
-import {voucherActions} from './commerce-vouchers.js'
+import {grantTraffic} from './renewals-admin.js'
+import {voucherActions,discountLabel,usesLabel} from './commerce-vouchers.js'
 import {selfProductFields,bindSelfProduct,readSelfProduct,selfProductSummary} from './self-product.js'
 import {nextAccountActions} from './commerce-next.js'
 import {mountTickets} from './tickets.js'
@@ -41,7 +42,7 @@ function draw(){
   accounts:()=>html`<div class="between"><h3>${data.accounts.length} 个账户</h3>${button('biz-new','添加用户','add','primary')}</div>
     ${data.accounts.map(a=>row(html`${a.email}　${status(a.enabled?'可登录':'已禁用',a.enabled?'ok':'warn')}`,
       '余额 '+money(a.cents)+' · '+when(a.created),html`${a.enabled&&button('access-support','进入门户','eye','small plain',a.id)}${button('biz-adjust','调账','edit','small',a.id)}
-      ${button('biz-account','管理','next','small',a.id)}`))}
+      ${data.traffic_grants&&a.enabled&&data.subscriptions.some(s=>s.account===a.id&&s.expires>Date.now()/1000)&&button('biz-traffic','补流量','add','small',a.id)}${button('biz-account','管理','next','small',a.id)}`))}
     ${!data.accounts.length&&empty(tr('先添加用户，或在设置中开放注册。'))}`,
   plans:()=>html`<div class="between"><h3 data-i18n>销售方案</h3>${button('biz-offer','新建套餐','add','primary')}</div>
     ${data.plans.map(({body:p,id,enabled,valid,inventory})=>row(html`${p.name}　${status(!enabled?'已下架':!valid?'需复核':p.public?'公开':'需授权',valid&&enabled?'ok':'warn')}`,
@@ -54,8 +55,8 @@ function draw(){
   orders:()=>html`${subscriptions(data,true)}${orderRows(data,true)}`,
   billing:()=>html`<div class="between"><h3 data-i18n>兑换与抵扣</h3><div class="actions">${data.statement_export&&button('statement-open','导出 Excel 账单','backup')}${button('biz-issue','发放券码','add')}
      ${data.voucher_preview&&html`${button('voucher-list','券码记录','search')}${button('voucher-issue','批量发放券码','add','primary')}`}</div></div>
-   ${data.codes.map(c=>row(c.kind==='subscription'?'套餐兑换码':c.kind==='credit'?money(c.amount)+' 余额兑换码':'抵扣 '+c.amount/100+'%',
-    c.id.slice(0,8)+' · 剩余 '+c.remaining+' 次 · '+when(c.expires),c.expires>Date.now()/1000&&button('biz-invalid','撤销','close','small red',c.id)))}
+   ${data.codes.map(c=>row(c.kind==='subscription'?'套餐兑换码':c.kind==='credit'?money(c.amount)+' 余额兑换码':'抵扣 '+discountLabel(c),
+    c.id.slice(0,8)+' · '+usesLabel(c)+' · '+when(c.expires),c.expires>Date.now()/1000&&button('biz-invalid','撤销','close','small red',c.id)))}
    ${ledger(data,true)}`,
   tickets:()=>tickets(data,true),
   withdrawals:()=>html`${commissionPanel(data)}${data.commissions_enabled&&html`<h3 data-i18n>原有余额返佣</h3>`}${notice(html`<span data-i18n>这里只记录人工结算结果。请在线下完成付款并核对申请人后确认。</span>`)}${withdrawals(data,true)}`,
@@ -106,9 +107,9 @@ const actions={
   open({title:'用户中心设置',apply:'保存',body:html`
    ${data.commission_mode==='online_cny'&&notice(html`<span data-i18n>独立佣金按人民币在线套餐实付计入。下方原返佣比例仅在切回原有模式后用于新订单。</span>`)}
    ${check('开放注册','registration',c.registration,'可在账户安全策略中配置邮箱及人机验证。')}
-   ${data.apps?.tickets===false?notice(html`<span data-i18n>请先在应用中心启用工单支持</span>`):check('开放工单','tickets',c.tickets)}${input('邀请人返佣比例 (%)','rate',c.affiliate_bps/100,html`type="number" min="0" step="0.01" max="100" required`)}
+   ${data.apps?.tickets===false?notice(html`<span data-i18n>请先在应用中心启用工单支持</span>`):check('开放工单','tickets',c.tickets)}${check('允许使用和发放抵扣码','discounts',!c.discounts_disabled,'关闭后不影响余额码、套餐兑换码和已预占优惠。')}${input('邀请人返佣比例 (%)','rate',c.affiliate_bps/100,html`type="number" min="0" step="0.01" max="100" required`)}
    ${check('允许申请返佣提现','withdrawal',c.withdrawal,'实际付款由管理员线下完成。')}`,
-   confirm:d=>send({action:'settings',settings:{registration:d.has('registration'),tickets:d.has('tickets'),withdrawal:d.has('withdrawal'),affiliate_bps:cents(d.get('rate'))}},'设置已保存')})
+   confirm:d=>send({action:'settings',settings:{discounts_disabled:!d.has('discounts'),registration:d.has('registration'),tickets:d.has('tickets'),withdrawal:d.has('withdrawal'),affiliate_bps:cents(d.get('rate'))}},'设置已保存')})
  },
  'biz-new':()=>open({title:'添加用户',apply:'创建账户',body:html`${input('邮箱','email','',html`type="email" required`)}
   ${input('初始密码','password','',password,'12–72 字节，请安全交付。')}${input('邀请码（可选）','invite')}`,
@@ -123,11 +124,24 @@ const actions={
   const enabled=!data.grants.some(g=>g.account===account&&g.plan===id)
   ask(enabled?'授权购买':'撤销购买权限',notice(person(data,account)+' · '+product(data,id)+'。不会变更现有订阅。'),'确认',()=>send({action:'grant',account,id,enabled},'授权已更新'),!enabled)
  },
+ 'biz-traffic':ref=>grantTraffic(data,ref,mount),
  'biz-adjust':account=>{
-  const op=key()
-  open({title:'调整余额',body:html`${notice(person(data,account),'warn')}${amount('调账金额（元，扣款填负数）','amount','-1000000000')}${input('原因','text','',html`required maxlength="160"`)}`,apply:'核对',
-   confirm:d=>{const delta=cents(d.get('amount'))
-    ask('确认调账',notice(person(data,account)+' · '+money(delta)+' · '+d.get('text')),'确认入账',()=>send({action:'adjust',account,amount:delta,text:d.get('text'),key:op},'入账成功'))}})
+  const op=key(),a=data.accounts.find(v=>v.id===account)
+  open({title:'调整余额',body:html`${details([['账户',a.email],['当前余额',money(a.cents)]])}
+   ${select('调账方式','mode',[['adjust','增减差额（扣款填负数）'],['set_balance','设为目标余额（可为零）']])}
+   ${amount('调账金额（元）','amount','-1000000000')}${input('原因','text','',html`required maxlength="160"`)}`,apply:'核对',
+   confirm:d=>{
+    const action=d.get('mode'),value=cents(d.get('amount')),target=action==='adjust'?a.cents+value:value
+    if(!Number.isSafeInteger(target)||target<0||target>1e11||target===a.cents)throw new Error(tr('请核对金额，余额须在 0–10 亿元内且发生变化。'))
+    const change=action==='adjust'?{amount:value}:{target,expected_balance:a.cents,expected_seq:a.balance_seq}
+    ask('确认调账',details([['账户',a.email],['原余额',money(a.cents)],['变动金额',money(target-a.cents)],[action==='adjust'?'预计余额':'目标余额',money(target)],['原因',d.get('text')]]),'确认入账',()=>send({action,account,...change,text:d.get('text'),key:op},'入账成功'))
+   }})
+  const e=$('#sheet form').elements
+  e.mode.addEventListener('change',()=>{
+   const target=e.mode.value==='set_balance'
+   e.amount.min=target?'0':'-1000000000'
+   e.amount.closest('.field').querySelector('span').textContent=tr(target?'目标余额（元）':'调账金额（元）')
+  })
  },
  'biz-add-period':()=>{
   const list=$('#biz-periods')
@@ -160,6 +174,7 @@ const actions={
     ${input('附加周期（天）','period_days',period.days,html`required type="number" min="1" max="3650"`)}
     ${input('周期售价（元）','period_price',(period.price/100).toFixed(2),html`required type="number" min="0" step="0.01"`)}
     ${button('biz-remove-period','移除此周期','close','small plain')}</div>`)}</div>
+   ${input('在线直付等待时间（分钟）','payment_minutes',p.payment_minutes??'',html`type="number" min="0" max="10080" step="1" placeholder="30"`,'留空按 30 分钟，0 表示不自动关闭。未付订单会持续预占库存、端口和优惠，支付渠道的入口仍可能提前失效。')}
    ${input('每单最多购买期数','max_quantity',p.max_quantity||1,html`required type="number" min="1" max="3650"`,
      '默认仅购 1 期。按天销售可设 1 天一期。多期仅延长同一订阅，赠送和自动续费沿用上方默认周期。')}
    <div class="fields">
@@ -180,6 +195,7 @@ const actions={
     if(self){plan.selfservice=self;delete plan.template;delete plan.destination}
     if((edit?stockMode:d.get('stock_mode'))==='sold')plan.stock_mode='sold'
     else if(plan.stock>5000)throw new Error(tr('最大在用订阅数为 5000。'))
+    if(d.get('payment_minutes')!=='')plan.payment_minutes=Number(d.get('payment_minutes'))
     const prices=d.getAll('period_price')
     const periods=d.getAll('period_days').map((days,i)=>({days:+days,price:cents(prices[i])}))
     if(new Set([plan.days,...periods.map(p=>p.days)]).size!==periods.length+1)throw new Error(tr('各周期天数不能重复，包括默认周期。'))
@@ -243,7 +259,7 @@ const actions={
    '确认停用',()=>send({action:'stop',id,account,subscription_version:subscriptionVersion,key:op},'正在停用订阅'))
  },
  'biz-issue':()=>open({title:'发放券码',apply:'生成券码',body:html`
-  ${select('类型','kind',[['credit','余额兑换码'],['discount','套餐抵扣码']])}${amount('兑换金额（元）或抵扣比例 (%)')}
+  ${select('类型','kind',[['credit','余额兑换码'],...(!data.settings.discounts_disabled?[['discount','套餐抵扣码']]:[])])}${amount('兑换金额（元）或抵扣比例 (%)')}
   ${input('发放数量','qty',1,html`type="number" min="1" max="10000" required`,'同一券码每个账号只能使用一次。')}
   ${input('有效天数','days',30,html`type="number" min="1" max="3650" required`)}`,
   confirm:async d=>{

@@ -168,6 +168,15 @@ func TestGMPayCallback(t *testing.T) {
 		r.Reference != gmReference("tron", "123456", "TTestTronAddress001", "1.50007") {
 		t.Fatal(e, r)
 	}
+	versioned := maps.Clone(f)
+	versioned["callback_version"] = 2
+	if _, e = verify(signBody(versioned)); e != nil {
+		t.Fatal("signed explicit v2 callback rejected")
+	}
+	versioned["callback_version"] = 1
+	if _, e = verify(signBody(versioned)); e == nil {
+		t.Fatal("downgrade accepted")
+	}
 	for _, bad := range []string{valid + "{}", `{"pid":"1000",` + valid[1:], strings.Replace(valid, "10.5", "10.51", 1),
 		strings.Replace(valid, "10.5", `"10.5"`, 1), strings.Replace(valid, `"network":"tron",`, "", 1), strings.Replace(valid, "network", "Network", 1)} {
 		if _, e = verify(bad); e == nil {

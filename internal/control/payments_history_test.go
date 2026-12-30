@@ -179,6 +179,7 @@ func TestPaymentPrivilegedCommerceRoutes(t *testing.T) {
 		"GET /commerce/access", "POST /commerce/access", "POST /commerce/access/mail-test", "POST /commerce/support",
 		"GET /payments", "POST /payments/settings", "POST /payments/orders/internal-id-test/check", "POST /payments/orders/internal-id-test/retry",
 		"POST /payments/archive/preview", "POST /payments/archive/apply",
+		"POST /payments/merchants/alipay", "POST /payments/merchants/alipay/test",
 		"GET /commerce/codes", "POST /commerce/codes/issue", "POST /commerce/codes/revoke",
 		"POST /commerce/plans/fixture/preview", "POST /commerce/plans/fixture/apply", "GET /commerce/plans/fixture/batches",
 		"POST /commerce/plans/fixture/batches/1/preview", "POST /commerce/plans/fixture/batches/1/apply",
@@ -204,6 +205,7 @@ func TestPaymentPrivilegedCommerceRoutes(t *testing.T) {
 	withCustomer := func(r *http.Request) { scope(r); r.AddCookie(f.alice.cookie) }
 	for _, operation := range []string{
 		"GET /pay", "POST /pay", "POST /pay/preview", "POST /pay/orders/internal-id-test/cancel",
+		"POST /pay/orders/internal-id-test/check", "GET /pay/orders/internal-id-test/qr",
 		"GET /portal/commissions", "POST /portal/commissions", "POST /portal/action", "POST /portal/security/verify",
 		"POST /portal/codes/preview", "POST /portal/renewals", "POST /portal/statements/preview",
 		"POST /portal/statements/export", "POST /portal/tickets",

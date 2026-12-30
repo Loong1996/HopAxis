@@ -11,6 +11,7 @@ import (
 
 // Freeze the agreed units even if the administrator later replaces the tiers.
 type renewalGrant struct {
+	Note      string           `json:"note,omitempty"`
 	Bonus     *spec.BonusGrant `json:"bonus,omitempty"`
 	Validity  string           `json:"validity,omitempty"`
 	UnitBytes uint64           `json:"unit_bytes"`
@@ -51,8 +52,8 @@ func (r renewalRule) tiers() []renewalPack {
 }
 
 func (r *renewalRule) validatePacks(base uint64) error {
-	if len(r.Packs) > 12 || r.PackMaxQuantity < 0 || r.PackMaxQuantity > maxPackQuantity {
-		return problem(422, "最多设置 12 档流量包，每单最多购买 100 份")
+	if len(r.Packs) > 20 || r.PackMaxQuantity < 0 || r.PackMaxQuantity > maxPackQuantity {
+		return problem(422, "最多设置 20 档流量包，每单最多购买 100 份")
 	}
 	if len(r.Packs) > 0 {
 		first := r.Packs[0]

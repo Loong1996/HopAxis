@@ -66,7 +66,7 @@ func (g Gateway) paypalCheckout(ctx context.Context, o Order) (Checkout, error) 
 		return Checkout{}, e
 	}
 	scale, _ := Scale(g.Kind, o.currency())
-	purchase := map[string]any{"reference_id": o.ID, "invoice_id": o.ID,
+	purchase := map[string]any{"description": o.description(), "reference_id": o.ID, "invoice_id": o.ID,
 		"payee": map[string]string{"merchant_id": g.Merchant}, "amount": ppMoney{o.currency(), moneyFor(o.Cents, scale)}}
 	experience := map[string]string{"shipping_preference": "NO_SHIPPING", "user_action": "PAY_NOW", "return_url": g.Origin + "/pay?order=" + o.ID, "cancel_url": g.Origin + "/pay"}
 	payload, _ := json.Marshal(map[string]any{"intent": "CAPTURE", "purchase_units": []any{purchase}, "payment_source": map[string]any{"paypal": map[string]any{"experience_context": experience}}})
@@ -80,7 +80,7 @@ func (g Gateway) paypalCheckout(ctx context.Context, o Order) (Checkout, error) 
 	}
 	for _, link := range order.Links {
 		if (link.Rel == "payer-action" || link.Rel == "approve") && checkoutURL(link.Href, "www."+g.ppHost()) {
-			return Checkout{URL: link.Href, Reference: order.ID}, nil
+			return Checkout{URL: link.Href, Reference: order.ID, Expires: time.Now().Unix() + 3*3600}, nil
 		}
 	}
 	return Checkout{}, ErrInvalid

@@ -35,7 +35,11 @@ func (g Gateway) wechatRequest(ctx context.Context, method, path string, raw []b
 	req.Header.Set("Wechatpay-Serial", g.KeyID)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	result, h, e := g.send(ctx, req)
+	allow := 0
+	if method == http.MethodGet {
+		allow = 404
+	}
+	result, h, e := g.sendStatus(ctx, req, allow)
 	if e != nil {
 		return nil, e
 	}
@@ -47,10 +51,11 @@ func (g Gateway) wechatRequest(ctx context.Context, method, path string, raw []b
 
 func (g Gateway) wechatCheckout(ctx context.Context, o Order) (Checkout, error) {
 	path := "/v3/pay/transactions/native"
+	deadline := time.Now().Add(time.Duration(min(o.minutes(), 24*60)) * time.Minute).UTC()
 	body := map[string]any{
 		"appid": g.App, "mchid": g.Merchant, "description": o.description(), "out_trade_no": o.ID, "notify_url": g.hook(),
 		"amount":      map[string]any{"total": o.Cents, "currency": "CNY"},
-		"time_expire": time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339),
+		"time_expire": deadline.Format(time.RFC3339),
 	}
 	if o.Scene == "h5" {
 		if net.ParseIP(o.ClientIP) == nil {
@@ -85,7 +90,7 @@ func (g Gateway) wechatCheckout(ctx context.Context, o Order) (Checkout, error) 
 	if !strings.HasPrefix(res.Code, "weixin://wxpay/") || len(res.Code) > 1024 || res.URL != "" {
 		return Checkout{}, ErrInvalid
 	}
-	return Checkout{Reference: o.ID, QR: res.Code}, nil
+	return Checkout{Reference: o.ID, QR: res.Code, Expires: deadline.Unix()}, nil
 }
 
 func (g Gateway) queryWechat(ctx context.Context, o Order) (Receipt, error) {
@@ -93,6 +98,12 @@ func (g Gateway) queryWechat(ctx context.Context, o Order) (Receipt, error) {
 	body, err := g.wechatRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return Receipt{}, err
+	}
+	var missing struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &missing) == nil && missing.Code == "ORDER_NOT_EXIST" {
+		return Receipt{}, ErrPending
 	}
 	return g.readWechat(body)
 }

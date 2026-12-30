@@ -40,45 +40,25 @@ func paymentForOrder(tx *sql.Tx, orderID string) (string, error) {
 	return id, err
 }
 func discountedPrice(tx *sql.Tx, user string, p *onlinePurchase, reserve string) (int64, error) {
-	amount := p.Term.Subtotal
 	if p.CouponHash == "" {
-		return amount, nil
+		return p.Term.Subtotal, nil
 	}
-	var coupon string
-	var bps int64
-	e := tx.QueryRow("SELECT id,amount FROM commerce_codes WHERE digest=? AND kind=? AND remaining>0 AND expires>?", p.CouponHash, "discount", time.Now().Unix()).Scan(&coupon, &bps)
-	if e != nil || bps < 1 || bps > 10000 {
-		return 0, problem(409, "抵扣码无效、过期或已用完")
-	}
-	if e = activeVoucher(tx, coupon); e != nil {
+	price, rate, e := applyDiscount(tx, user, p.Plan.ID, p.CouponHash, p.Term.Subtotal, reserve)
+	if e != nil {
 		return 0, e
 	}
-	var used int
-	if e = tx.QueryRow("SELECT count(*) FROM commerce_code_uses WHERE coupon=? AND account=?", coupon, user).Scan(&used); e != nil {
-		return 0, e
+	// Legacy percentage reservations retain the frozen basis points. A fixed
+	// discount has no percentage, and reserveDirect verifies the exact cents.
+	if reserve != "" && rate != p.DiscountBPS {
+		return 0, problem(409, "抵扣条件已变更，请重新确认")
 	}
-	if used != 0 {
-		return 0, problem(409, "该账号已使用此券")
-	}
-	if reserve != "" {
-		if bps != p.DiscountBPS {
-			return 0, problem(409, "抵扣条件已变更，请重新确认")
-		}
-		row, err := tx.Exec("INSERT OR IGNORE INTO commerce_code_uses(coupon,account,ref) VALUES(?,?,?)", coupon, user, reserve)
-		if err != nil {
-			return 0, err
-		}
-		if n, _ := row.RowsAffected(); n != 1 {
-			return 0, problem(409, "该账号已使用此券")
-		}
-		if _, err = tx.Exec("UPDATE commerce_codes SET remaining=remaining-1 WHERE id=?", coupon); err != nil {
-			return 0, err
-		}
-	}
-	p.DiscountBPS = bps
-	return amount - amount*bps/10000, nil
+	p.DiscountBPS = rate
+	return price, nil
 }
 func releaseOrderCode(tx *sql.Tx, ref string) error {
+	if handled, e := releaseFlexibleCode(tx, ref); handled || e != nil {
+		return e
+	}
 	if _, e := tx.Exec("UPDATE commerce_codes SET remaining=remaining+1 WHERE id IN (SELECT coupon FROM commerce_code_uses WHERE ref=?)", ref); e != nil {
 		return e
 	}

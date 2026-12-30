@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Scale is the channel's checkout precision, not its bank payout precision.
@@ -32,7 +34,20 @@ func Scale(kind, currency string) (int, bool) {
 	}
 	return 0, false
 }
+func ValidProduct(s string) bool {
+	return utf8.ValidString(s) && len(s) <= 96 && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "&=<>") && strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) }) < 0
+}
+func (o Order) minutes() int {
+	if o.Minutes == 0 {
+		return 30
+	}
+	return o.Minutes
+}
+func (o Order) alipayTimeout() string { return strconv.Itoa(o.minutes()) + "m" }
 func (o Order) description() string {
+	if o.Product != "" {
+		return o.Product
+	}
 	if o.Subscription {
 		return "HopAxis subscription"
 	}

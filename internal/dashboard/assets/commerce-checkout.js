@@ -25,6 +25,7 @@ export async function onlinePayment(plan,input,owner,original){
      ['套餐',preview.name],
      ['业务',html`<span data-i18n>${preview.renewal?'续费':'新购'}</span>`],
      ['周期',html`${preview.term.period_days} <span data-i18n>${preview.term.period_days===1?'天':'天 ×'}</span>${preview.term.period_days===1?' ×':''} ${preview.term.quantity}`],
+     ['付款时限',preview.payment_minutes===0?'本地不自动关单，入口按商户时限失效':(preview.payment_minutes??30)+' 分钟'],
      ['原价','¥'+yuan(preview.term.subtotal)],
      ['抵扣','¥'+yuan(preview.discount_cents??0)]
     ])}

@@ -14,6 +14,8 @@ import (
 )
 
 type voucherRequest struct {
+	Fixed       bool     `json:"fixed,omitempty"`
+	PerAccount  *int     `json:"per_account,omitempty"`
 	Key         string   `json:"key"`
 	Name        string   `json:"name"`
 	Kind        string   `json:"kind"`
@@ -30,13 +32,16 @@ type voucherRequest struct {
 	Codes       []string `json:"codes"`
 }
 type voucherPolicy struct {
-	Batch    string        `json:"batch"`
-	Name     string        `json:"name"`
-	Starts   int64         `json:"starts"`
-	Plan     string        `json:"plan,omitempty"`
-	PlanName string        `json:"plan_name,omitempty"`
-	Version  int64         `json:"plan_version,omitempty"`
-	Term     *commerceTerm `json:"term,omitempty"`
+	Fixed      bool          `json:"fixed,omitempty"`
+	PerAccount *int          `json:"per_account,omitempty"`
+	Unlimited  bool          `json:"unlimited,omitempty"`
+	Batch      string        `json:"batch"`
+	Name       string        `json:"name"`
+	Starts     int64         `json:"starts"`
+	Plan       string        `json:"plan,omitempty"`
+	PlanName   string        `json:"plan_name,omitempty"`
+	Version    int64         `json:"plan_version,omitempty"`
+	Term       *commerceTerm `json:"term,omitempty"`
 }
 type voucherReceipt struct {
 	Policy   voucherPolicy `json:"policy"`
@@ -74,19 +79,38 @@ func (c commerceCode) status(config voucherPolicy, now int64) string {
 }
 func (in voucherRequest) policy(tx *sql.Tx, now time.Time) (voucherPolicy, error) {
 	var c voucherPolicy
-	if !commerceKey.MatchString(in.Key) || !selfName(in.Name) || in.Count < 1 || in.Count > 500 || in.Uses < 1 || in.Uses > 10_000 ||
+	if !commerceKey.MatchString(in.Key) || !selfName(in.Name) || in.Count < 1 || in.Count > 500 || in.Uses < 0 || in.Uses == 0 && in.Kind != "discount" || in.Uses > 10_000 ||
 		in.Starts < 0 || in.Starts >= in.Expires || in.Expires <= now.Unix() || in.Expires > now.AddDate(10, 0, 0).Unix() ||
 		len(in.Codes) != 0 && len(in.Codes) != in.Count {
 		return c, problem(422, "请核对批次名、1–500 个券码、有效期和每码使用次数")
 	}
 	c.Batch, c.Name, c.Starts = identity.Random(), in.Name, in.Starts
-	if in.Kind == "credit" || in.Kind == "discount" {
-		if in.Amount <= 0 || in.Amount > commerceMaxCents || in.Kind == "discount" && in.Amount > 10000 || in.Plan != "" || in.Days != 0 || in.PeriodDays != 0 || in.Quantity != 0 {
-			return c, problem(422, "余额码或抵扣码的额度无效，不能同时指定套餐")
+	if in.Kind != "discount" && (in.Fixed || in.PerAccount != nil) {
+		return c, problem(422, "只有抵扣码支持减免方式和每户限次")
+	}
+	if in.Kind == "discount" {
+		if e := discountEnabled(tx); e != nil {
+			return c, e
+		}
+		if in.Amount < 1 || in.Amount > commerceMaxCents || !in.Fixed && in.Amount > 10000 || in.Days != 0 || in.PeriodDays != 0 || in.Quantity != 0 || in.PerAccount != nil && (*in.PerAccount < 0 || *in.PerAccount > 10000) {
+			return c, problem(422, "请核对抵扣金额、比例和每户使用次数")
+		}
+		c.Fixed, c.Unlimited, c.PerAccount = in.Fixed, in.Uses == 0, in.PerAccount
+		if in.Plan == "" {
+			if in.PlanVersion != 0 {
+				return c, problem(422, "请核对指定套餐")
+			}
+			return c, nil
+		}
+		if !commerceKey.MatchString(in.Plan) {
+			return c, problem(422, "请核对指定套餐")
+		}
+	} else if in.Kind == "credit" {
+		if in.Amount <= 0 || in.Amount > commerceMaxCents || in.Plan != "" || in.PlanVersion != 0 || in.Days != 0 || in.PeriodDays != 0 || in.Quantity != 0 {
+			return c, problem(422, "余额码额度无效或同时指定了套餐")
 		}
 		return c, nil
-	}
-	if in.Kind != "subscription" || !commerceKey.MatchString(in.Plan) || in.Amount != 0 {
+	} else if in.Kind != "subscription" || !commerceKey.MatchString(in.Plan) || in.Amount != 0 {
 		return c, problem(422, "请选择兑换套餐")
 	}
 	plan, e := salePlan(tx, in.Plan)
@@ -99,6 +123,10 @@ func (in voucherRequest) policy(tx *sql.Tx, now time.Time) (voucherPolicy, error
 	}
 	if !enabled || in.PlanVersion != plan.Revision {
 		return c, problem(409, "套餐已更新或停用，请重新选择")
+	}
+	if in.Kind == "discount" {
+		c.Plan, c.PlanName, c.Version = plan.ID, plan.Name, plan.Revision
+		return c, nil
 	}
 	term := commerceTerm{PeriodDays: in.Days, Quantity: 1, Days: in.Days}
 	if in.Days != 0 {
@@ -165,7 +193,7 @@ func issueVouchers(tx *sql.Tx, in voucherRequest, now time.Time) (voucherReceipt
 			return out, e
 		}
 		id := identity.Random()
-		if _, e = tx.Exec("INSERT INTO commerce_codes VALUES(?,?,?,?,?,?,?)", id, hash, in.Kind, in.Amount, in.Uses, in.Expires, now.Unix()); e != nil {
+		if _, e = tx.Exec("INSERT INTO commerce_codes VALUES(?,?,?,?,?,?,?)", id, hash, in.Kind, in.Amount, max(1, in.Uses), in.Expires, now.Unix()); e != nil {
 			return out, e
 		}
 		if e = persist.Save(tx, "commerce/code-policy/"+id, spec); e != nil {
@@ -437,6 +465,7 @@ func (s *Server) commerceBotRedeem(tx *sql.Tx, user, raw, key string) (any, erro
 
 func init() {
 	register(module{App: "commerce", Routes: func(s *Server, mux *http.ServeMux) {
+		mux.HandleFunc("POST /api/v2/portal/codes/discount", s.discountPreview)
 		s.adminRoute(mux, "GET /commerce/codes", func(r *http.Request) (any, error) {
 			var out any
 			err := s.db.Update(func(tx *sql.Tx) error { var err error; out, err = voucherList(tx, r); return err })

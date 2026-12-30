@@ -1,4 +1,4 @@
-import {commissionPanel,commissionActions,mountCommissions} from './commerce-commissions.js'
+import {commissionPanel,commissionActions,mountCommissions,rememberInvite,readInvite,clearInvite} from './commerce-commissions.js'
 import {installWidgets} from './plugin-widgets-host.js'
 import {pageLinks} from './site-links.js'
 import {listingCopy} from './commerce-description.js'
@@ -34,7 +34,7 @@ const sessions=typeof BroadcastChannel==='function'?new BroadcastChannel('hopaxi
 const changed=html`<span data-i18n>登录状态已变更，请重新登录。</span>`
 const rolledBack='订单已回退，请核对余额。'
 const password=html`type="password" minlength="12" autocomplete="new-password" required`
-let dismissWidgets,onlineDraft,queuedTicket,inviteCode=''
+let dismissWidgets,onlineDraft,queuedTicket
 let data,registration=false,create=false,section='subs',timer,session=0,revision=0
 
 function header(signedIn=false){
@@ -71,7 +71,7 @@ function login(msg='',success=false,email){
    <h1>${create?'创建账户':'用户登录'}</h1>
    ${input('邮箱','email','',html`type="email" required autocomplete="username" autocapitalize="off" spellcheck="false"`)}
    ${input('密码','password','',create?password:html`type="password" autocomplete="current-password" required`,create?'12–72 字节':'')}
-   ${create&&input('邀请码（可选）','invite',inviteCode,html`autocomplete="off" maxlength="96"`)}
+   ${create&&input('邀请码（可选）','invite',readInvite(),html`autocomplete="off" maxlength="96"`,'邀请链接在本浏览器保存 30 天，提交前可修改或清空。')}
    ${loginExtras(create)}
    ${!create&&loginActions()}
    ${success&&html`<div class="notice" role="status" data-i18n>${msg}</div>`}
@@ -198,7 +198,7 @@ function draw(previous,quiet){
   dismissWidgets=data.widgets_revision&&!data.support?installWidgets('portal'):null
  }
  if(!previous){
-  inviteCode=''
+  if(!data.support)clearInvite()
   create=false
   root.toggleAttribute('data-support',!!data.support)
   root.innerHTML=html`${header(true)}${supportBanner(data)}
@@ -308,12 +308,16 @@ async function start(){
   if(location.hash.startsWith('#invite=')){
    const code=new URLSearchParams(location.hash.slice(1)).get('invite')
    history.replaceState(null,'','/portal')
-   if(registration&&/^[A-Za-z0-9_-]{12,96}$/.test(code)){inviteCode=code;create=true}
+   if(rememberInvite(code)&&registration)create=true
   }
   // The federation callback can also confirm a login with no existing cookie.
   if(await refresh()===undefined)return
   const afterLogin=()=>{sessions?.postMessage(null);return refresh()}
   callback(security,afterLogin)
+  if(security.signup){
+   const field=$('#sheet [name=invite]')
+   if(field&&!field.value)field.value=readInvite()
+  }
   loginOnce(afterLogin)
  }catch(e){
   if(version===session)unavailable(e)
@@ -402,23 +406,34 @@ const actions={
    if(!form.reportValidity())return
    const d=new FormData(form)
    return onlinePayment(plan,{plan:id,subscription_version:subscriptionVersion,account:owner.id,
-      ...(choose?selection(d):{}),coupon:d.get('coupon').trim(),request_id:op},owner,form)
+      ...(choose?selection(d):{}),coupon:(d.get('coupon')||'').trim(),request_id:op},owner,form)
   }:null
-  const funding=()=>html`<span data-i18n>抵扣前余额不足，可使用抵扣码或先兑换余额。</span>
+  const funding=()=>html`<span data-i18n>${data.settings.discounts_disabled?'可用余额不足，请先兑换余额或充值。':'抵扣前余额不足，可使用抵扣码或先兑换余额。'}</span>
    ${data.apps?.payments!==false&&html`<a class="btn small" href="/pay">充值</a>`}`
   accountSheet({title:'确认购买',secondary:allowDirect&&button('pay-plan','在线直付','card','small'),body:html`<h3 translate="no">${p.name}</h3><p>${planDetails(p)}</p>${selfProductSummary(p)}${listingCopy(plan.description)}
     ${details([['可用余额',money(balance)],...(sub?[['当前到期时间',when(sub.expires)]]:[])])}
-    ${sub&&notice(sub.expires?'从当前到期时间和现在中较晚的时间起续期，已用流量不清零。本期加量失效，独立赠量保留到各自截止日。':'重新购买后，入口可能改变。')}
+    ${sub&&notice(sub.expires?'从当前到期时间和现在中较晚的时间起续期，已用流量不清零。直接追加额度失效，独立计量批次保留到各自截止日。':'重新购买后，入口可能改变。')}
     <div id="portal-funding" role="status" ${p.price<=balance?'hidden':''}>${notice(funding(),'warn')}</div>
     ${choose&&html`<div class="fields">
       ${select('购买周期','period_days',periods.map(v=>[v.days,v.days+' 天 · '+money(v.price)]),p.days)}
       ${p.max_quantity>1&&input('购买数量（期）','quantity',1,html`type="number" min="1" max="${p.max_quantity}" step="1" required`)}
     </div><p id="buy-subtotal" role="status"></p>
     ${notice(html`<span data-i18n>多期共用一条订阅，不增加入口或流量额度。自动续费和赠送仍按默认周期执行。</span>`)}`}
-    ${input('抵扣码（可选）','coupon')}
+    ${!data.settings.discounts_disabled&&input('抵扣码（可选）','coupon','',html`autocomplete="off" spellcheck="false" maxlength="96"`,'输入后先核对实付金额，再确认扣款。')}
     ${notice(allowDirect?'可在线直付，或使用余额预扣折后金额。余额购买分配失败后返还。':'确认后将从账户余额预扣套餐费用，抵扣码生效时仅扣减折后金额。分配失败并回退后返还。')}`,
-    apply:'确认使用余额',confirm:(d,account)=>send({action:'purchase',account,id,plan_version:p.version,subscription_version:subscriptionVersion,
-      ...(choose?selection(d):{}),coupon:d.get('coupon').trim(),key:op},'订单已提交')})
+    apply:'确认使用余额',confirm:(d,account)=>{
+     const coupon=(d.get('coupon')||'').trim()
+     const cmd={action:'purchase',account,id,plan_version:p.version,subscription_version:subscriptionVersion,
+      ...(choose?selection(d):{}),coupon,key:op}
+     const buy=()=>send(cmd,'订单已提交')
+     if(!coupon)return buy()
+     const form=$('#sheet form')
+     return post('/portal/codes/discount',{plan:id,account,plan_version:p.version,subscription_version:subscriptionVersion,...(choose?selection(d):{}),coupon},quote=>{
+      if(!form.isConnected)return
+      open({push:true,title:'核对抵扣金额',body:html`${details([['账户',owner.email],['套餐',p.name],['原价',money(quote.subtotal)],['优惠',money(quote.discount)],['应付',money(quote.due)]])}
+       ${notice('优惠次数在提交订单时复核。下发失败并回退后，退回实付余额并释放次数。')}`,apply:'确认扣款',confirm:buy})
+     })
+    }})
   if(choose){
     const form=$('#sheet form'),summary=$('#buy-subtotal')
     const update=()=>{
@@ -459,6 +474,13 @@ document.addEventListener('click',e=>{
  const version=session
  guarded(async()=>{
   try{
+   if(btn.dataset.do==='google-signup'){
+    const field=$('#portal-login [name=invite]')
+    if(field&&field.value!==field.defaultValue){
+     if(!field.value.trim())clearInvite()
+     else if(!rememberInvite(field.value.trim()))throw new Error(t('邀请码无效'))
+    }
+   }
    const work=actions[btn.dataset.do](btn.dataset.id,btn)
    if(work?.then)btn.setAttribute('aria-busy','true')
    await work
@@ -479,7 +501,7 @@ document.addEventListener('submit',e=>{
   if(create){
    try{await request('/portal/register',d)}
    catch(error){if(version===session&&!d.verification_id)await challenge(e.target);throw error}
-   if(version===session){inviteCode='';create=false;login('注册成功，请登录。',true,d.email)}
+   if(version===session){clearInvite();create=false;login('注册成功，请登录。',true,d.email)}
    return
   }
   try{await request('/portal/login',d)}

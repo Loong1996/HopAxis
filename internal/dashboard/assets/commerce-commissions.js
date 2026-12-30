@@ -4,6 +4,33 @@ import {open,close,notify,ask,copyField} from './sheet.js'
 import {row,person,money,when,amount,cents,key,empty} from './commerce-view.js'
 import {t} from './i18n.js'
 
+const inviteKey='hopaxis.portal.invitation.v1'
+const inviteLifetime=30*86400000
+const validInvite=code=>typeof code==='string'&&/^[A-Za-z0-9_-]{12,96}$/.test(code)
+let temporaryInvite
+
+export function clearInvite(){
+ temporaryInvite=undefined
+ try{localStorage.removeItem(inviteKey)}catch{}
+}
+export function rememberInvite(code){
+ if(!validInvite(code))return false
+ temporaryInvite={code,at:Date.now()}
+ try{localStorage.setItem(inviteKey,JSON.stringify(temporaryInvite));temporaryInvite=undefined}catch{}
+ return true
+}
+export function readInvite(){
+ let item=temporaryInvite
+ if(!item)try{item=JSON.parse(localStorage.getItem(inviteKey))}catch{}
+ if(!item)return ''
+ const age=Date.now()-item.at
+ if(!Number.isSafeInteger(item.at)||age<0||age>=inviteLifetime||!validInvite(item.code)){
+  clearInvite()
+  return ''
+ }
+ return item.code
+}
+
 const names={earn:'计佣',confirm:'确认佣金',reverse:'按单冲正',transfer:'转入余额',withdraw:'申请提现',approve:'审核通过',reject:'驳回提现',paid:'登记线下打款'}
 const states={requested:'待审核',approved:'待线下打款',paid:'已登记打款',rejected:'已驳回',pending:'待确认',confirmed:'已确认',reversed:'已冲正'}
 const hosts=new WeakMap()
@@ -28,7 +55,8 @@ const caseButtons=(s,p)=>html`
   ${s.admin&&['requested','approved'].includes(p.state)&&button('commission-reject','驳回','close','small red',p.id)}
   ${p.evidence&&button('commission-evidence','查看凭证','eye','small',p.id)}`
 const invitations=s=>html`
- <div class="between"><h3 data-i18n>邀请链接与推广码</h3>${button('commission-invite','新增邀请码','add','small')}</div>
+ <div class="between"><h3 data-i18n>邀请链接与推广码</h3>${s.invite_count<s.invite_limit&&button('commission-invite','新增邀请码','add','small')}</div>
+ <p>有效附加邀请码 ${s.invite_count} / ${s.invite_limit}，撤销后释放名额。默认码单独保留。</p>
  ${row(html`<span data-i18n>默认邀请码</span>`,s.invite,button('commission-link','邀请链接','link','small',s.invite))}
  ${s.member.invites?.map(v=>row(v.label,html`<span translate="no">${v.code}</span> · ${when(v.created)}`,
   v.active?html`${button('commission-link','邀请链接','link','small',v.code)}${button('commission-revoke','撤销','close','small red',v.code)}`:status('已撤销','muted')))}`
@@ -43,7 +71,7 @@ function wallet(s){
   ${direct(p)&&details([['当前比例',percent(s.rate)],['计佣范围',html`<span data-i18n>${p.schedule==='first'?'仅首笔符合条件的订单':'含续费的每笔符合条件订单'}</span>`],['确认期（天）',p.delay_days],['最低提现',money(p.minimum)]])}
   ${direct(p)&&notice(html`<span data-i18n>仅按成功发放的人民币在线套餐实付计佣。包含实收手续费，排除充值、外币、余额订单、测试单和失败订单。</span>`)}
   <div class="actions">
-   ${s.admin&&button('commission-rate','个人比例','edit','small')}
+   ${s.admin&&button('commission-rate','个人比例','edit','small')}${s.admin&&button('commission-cap','邀请码上限','edit','small')}
    ${transfer&&button('commission-transfer','转入余额','card','small')}
    ${withdraw&&button('commission-withdraw','申请佣金提现','next','primary small')}
   </div>
@@ -113,6 +141,7 @@ function settings(s){
   <div class="fields">
     ${percentField('独立佣金默认比例 (%)',p.bps)}
     ${select('计佣范围','schedule',[['first','仅首单'],['repeat','持续计佣']],p.schedule)}
+    ${input('每户附加邀请码上限','limit',p.invite_limit??64,html`type="number" min="0" max="64" required`,'0 表示暂停新增。下调不撤销现有码，单独设置的账号优先。')}
     ${input('确认期（天）','delay',p.delay_days,integer,'0 表示发放成功后立即确认。')}
     ${input('最低提现（元）','minimum',(p.minimum/100).toFixed(2),html`type="number" min="0.01" step="0.01" required`)}
   </div>
@@ -120,8 +149,8 @@ function settings(s){
   ${check('允许申请佣金提现','withdraw',p.withdraw,'仅由管理员审核和登记线下打款。')}
   ${!s.key_ready&&notice(html`<span data-i18n>启用提现需要配置 32 字节的 HOPAXIS_COMMISSION_KEY_FILE 文件，权限为 0600 或更严。</span>`,'warn')}`,
   confirm:d=>{
-   const policy={mode:d.get('mode'),bps:cents(d.get('bps')),schedule:d.get('schedule'),delay_days:+d.get('delay'),minimum:cents(d.get('minimum')),transfer:d.has('transfer'),withdraw:d.has('withdraw'),revision:p.revision}
-   ask('确认计佣规则',html`${details([['计佣方式',stateText(policy)],['独立佣金默认比例',percent(policy.bps)],['确认期（天）',policy.delay_days],['最低提现',money(policy.minimum)]])}
+   const policy={invite_limit:+d.get('limit'),mode:d.get('mode'),bps:cents(d.get('bps')),schedule:d.get('schedule'),delay_days:+d.get('delay'),minimum:cents(d.get('minimum')),transfer:d.has('transfer'),withdraw:d.has('withdraw'),revision:p.revision}
+   ask('确认计佣规则',html`${details([['计佣方式',stateText(policy)],['独立佣金默认比例',percent(policy.bps)],['每户附加邀请码上限',policy.invite_limit],['确认期（天）',policy.delay_days],['最低提现',money(policy.minimum)]])}
     ${notice(html`<span data-i18n>历史返佣不会重新发放。</span>`)}`,'保存设置',()=>send(s,{...op,policy}),false)
   }})
 }
@@ -198,15 +227,42 @@ export const commissionActions={
  'commission-previous':()=>{const s=context();return read(s,s.account,s.pages.slice(0,-1))},
  'commission-policy':()=>settings(context()),
  'commission-rate':()=>memberRate(context()),
+ 'commission-cap':()=>{
+  const s=context(),m=s.member,cmd={...once('invite_limit'),account:s.account,revision:m.revision}
+  open({title:'邀请码上限',apply:'保存上限',body:html`
+   ${details([['推广账号',accountOf(s,s.account)],['有效附加码',s.invite_count],['默认上限',s.policy.invite_limit??64]])}
+   ${check('沿用默认上限','inherit',m.invite_limit==null)}
+   ${input('有效附加邀请码上限','limit',s.invite_limit,html`required type="number" min="0" max="64"`,'0 表示暂停新增。已生成的码继续有效。')}`,
+   confirm:d=>send(s,{...cmd,inherit:d.has('inherit'),invite_limit:d.has('inherit')?null:+d.get('limit')})})
+  const e=$('#sheet form').elements
+  e.inherit.onchange=()=>{e.limit.disabled=e.inherit.checked}
+  e.inherit.onchange()
+ },
  'commission-invite':()=>{
   const s=context(),cmd={...once('invite'),account:s.account,revision:s.member.revision}
   open({title:'新增邀请码',apply:'生成邀请码',body:input('邀请码名称','label','',html`required maxlength="56"`),
    confirm:d=>send(s,{...cmd,label:d.get('label')})})
  },
- 'commission-link':code=>{
-  const link=new URL('/portal',location.origin)
+ 'commission-link':async code=>{
+  const s=context(),link=new URL('/portal',location.origin)
   link.hash='invite='+encodeURIComponent(code)
-  open({title:'邀请链接',body:html`${copyField('referral-url','邀请链接',link.href)}${copyField('referral-code','邀请码',code)}`})
+  open({title:'邀请链接',body:html`${copyField('referral-url','邀请链接',link.href)}${copyField('referral-code','邀请码',code)}
+   <p>访客在此浏览器打开链接后，注册表单会记住邀请码 30 天，可自行修改或清空。</p>
+   <canvas id="invite-qr" width="216" height="216" hidden aria-label="邀请二维码"></canvas>
+   <a class="btn small" id="invite-save" hidden download="hopaxis-invite.png">下载二维码</a>`})
+  const canvas=$('#invite-qr'),save=$('#invite-save')
+  const {url,matrix}=await request('/portal/commissions/qr',{account:s.account,invite:code})
+  if(!canvas.isConnected||s!==current())return
+  if(url!==link.href)throw new Error('门户地址不一致，请核对后再分享。')
+  const scale=Math.max(3,Math.floor(240/matrix.length))
+  canvas.width=canvas.height=matrix.length*scale
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='white'
+  ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.fillStyle='black'
+  matrix.forEach((line,y)=>line.forEach((dark,x)=>{if(dark)ctx.fillRect(x*scale,y*scale,scale,scale)}))
+  save.href=canvas.toDataURL('image/png')
+  canvas.hidden=save.hidden=false
  },
  'commission-revoke':id=>{
   const s=context(),cmd={...once('revoke'),account:s.account,id,revision:s.member.revision}

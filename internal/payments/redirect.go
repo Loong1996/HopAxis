@@ -18,13 +18,16 @@ func (g Gateway) signedRedirect(o Order) (Checkout, error) {
 		if o.Scene == "wap" {
 			method, product = "alipay.trade.wap.pay", "QUICK_WAP_WAY"
 		}
-		for key, values := range g.alipayParams(method, map[string]string{"out_trade_no": o.ID, "total_amount": money(o.Cents), "subject": o.description(), "product_code": product, "seller_id": g.Merchant, "timeout_express": "30m"}) {
+		for key, values := range g.alipayParams(method, map[string]string{"out_trade_no": o.ID, "total_amount": money(o.Cents), "subject": o.description(), "product_code": product, "seller_id": g.Merchant, "timeout_express": o.alipayTimeout()}) {
 			p[key] = values
 		}
 	} else {
 		base = g.Endpoint + "/api/pay/submit"
 		p.Set("pid", g.Merchant)
 		p.Set("type", g.Method)
+		if g.CID != "" {
+			p.Set("cid", g.CID)
+		}
 		p.Set("out_trade_no", o.ID)
 		p.Set("money", money(o.Cents))
 		p.Set("name", o.description())
@@ -36,7 +39,11 @@ func (g Gateway) signedRedirect(o Order) (Checkout, error) {
 		return Checkout{}, e
 	}
 	p.Set("sign", sig)
-	return Checkout{URL: base + "?" + p.Encode(), Reference: o.ID}, nil
+	ttl := o.minutes() * 60
+	if g.Kind == "epay" {
+		ttl = min(ttl, 300)
+	}
+	return Checkout{URL: base + "?" + p.Encode(), Reference: o.ID, Expires: time.Now().Unix() + int64(ttl)}, nil
 }
 func (g Gateway) signedVerify(data []byte) (Receipt, error) {
 	v, err := url.ParseQuery(string(data))
@@ -62,7 +69,7 @@ func (g Gateway) signedVerify(data []byte) (Receipt, error) {
 		}
 		cents = amount(v.Get("total_amount"))
 	} else {
-		if v.Get("sign_type") != "RSA" || !fresh(v.Get("timestamp")) || v.Get("pid") != g.Merchant || v.Get("type") != g.Method {
+		if v.Get("sign_type") != "RSA" || !fresh(v.Get("timestamp")) || v.Get("pid") != g.Merchant || v.Get("type") != g.Method || !g.acceptCID(v) {
 			return Receipt{}, ErrInvalid
 		}
 		if status != "TRADE_SUCCESS" {

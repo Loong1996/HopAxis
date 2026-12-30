@@ -85,18 +85,23 @@ func renewalCheckMode(tx *sql.Tx, plan string) error {
 }
 
 type renewalQuote struct {
-	bonus      *spec.BonusGrant
-	carryBytes *uint64 // Remaining independent grants for a confirmed term extension
-	Version    string  `json:"version"`
-	Expires    int64   `json:"expires"`
-	PackBytes  *uint64 `json:"pack_bytes,omitempty"`
-	Quantity   *int    `json:"quantity,omitempty"`
+	adminGrant   *trafficGrantRequest
+	CycleExpires int64 `json:"cycle_expires,omitempty"`
+	bonus        *spec.BonusGrant
+	carryBytes   *uint64 // Remaining independent grants for a confirmed term extension
+	Version      string  `json:"version"`
+	Expires      int64   `json:"expires"`
+	PackBytes    *uint64 `json:"pack_bytes,omitempty"`
+	Quantity     *int    `json:"quantity,omitempty"`
 	// Only pack requests bind this here. Check-in already binds the version
 	// through commercePurchase, and automatic renewals keep their old digest.
 	subscriptionVersion string
 }
 
 func (q renewalQuote) digest(plan string) string {
+	if q.CycleExpires != 0 {
+		return paymentFingerprint([]any{"pack-cycle", plan, q.Version, q.Expires, q.PackBytes, q.Quantity, q.subscriptionVersion, q.CycleExpires})
+	}
 	if q.PackBytes != nil || q.Quantity != nil || q.subscriptionVersion != "" {
 		data, _ := json.Marshal([]any{plan, q.Version, q.Expires, q.PackBytes, q.Quantity, q.subscriptionVersion})
 		return identity.Hash("pack/" + string(data))
@@ -105,35 +110,17 @@ func (q renewalQuote) digest(plan string) string {
 }
 func renewalExpiry(expires int64) string { return time.Unix(expires, 0).UTC().Format(time.RFC3339) }
 
-// A byte grant must not be minted again on a Node's next UTC reset.
-// We can safely sell on a cyclic plan only in its final accounting period.
+// Only the legacy direct quota increment requires the final cycle.
 func packPeriod(l spec.ServiceLimits, now time.Time, expires int64) bool {
 	if expires <= now.Unix() || l.QuotaBytes == 0 {
 		return false
 	}
-	now = now.UTC()
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	var next time.Time
 	switch l.Reset {
-	case "", "never":
-		return true
-	case "daily":
-		next = day.AddDate(0, 0, 1)
-	case "weekly":
-		next = day.AddDate(0, 0, 7-(int(day.Weekday())+6)%7)
-	case "monthly":
-		month := day.AddDate(0, 0, 1-day.Day())
-		boundary := func(m time.Time) time.Time {
-			return m.AddDate(0, 0, min(max(l.ResetDay, 1), m.AddDate(0, 1, -1).Day())-1)
-		}
-		next = boundary(month)
-		if !next.After(now) {
-			next = boundary(month.AddDate(0, 1, 0))
-		}
+	case "", "never", "daily", "weekly", "monthly":
+		return packExpiry(l, expires, now) == expires
 	default:
 		return false
 	}
-	return expires <= next.Unix()
 }
 
 func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerceOrder, q renewalQuote, now time.Time) error {
@@ -143,7 +130,12 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 	}
 	r := b.Plans[p.ID]
 	var grant renewalGrant
-	if o.Kind == "checkin" {
+	if o.Kind == "admin_pack" {
+		if q.adminGrant == nil || q.adminGrant.Bytes == 0 || q.adminGrant.Bytes > maxPackQuota {
+			return problem(422, "补量字节数无效")
+		}
+		grant = renewalGrant{UnitBytes: q.adminGrant.Bytes, Quantity: 1, Note: q.adminGrant.Note}
+	} else if o.Kind == "checkin" {
 		bytes := r.checkinReward(o.Account, p.ID, now)
 		if r.Version == "" || r.Version != q.Version || bytes == 0 {
 			return problem(409, "签到赠流量已关闭或额度有变，请刷新")
@@ -176,6 +168,23 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 	}
 	if e = renewalCheckMode(tx, p.ID); e != nil {
 		return e
+	}
+	if o.Kind == "pack" || o.Kind == "admin_pack" {
+		deadline := packExpiry(p.Limits, q.Expires, now)
+		if q.CycleExpires != 0 && q.CycleExpires != deadline || q.CycleExpires == 0 && deadline < q.Expires {
+			return problem(409, "流量计量周期已变化，请重新确认本期截止时间")
+		}
+		if !packPeriod(p.Limits, now, q.Expires) {
+			cur, err := current(tx)
+			if err != nil {
+				return err
+			}
+			if err = allowDated(tx, cur, p, *svc); err != nil {
+				return err
+			}
+			grant.Validity = "cycle"
+			grant.Bonus = &spec.BonusGrant{ID: identity.Hash("grant/" + o.ID)[:24], Bytes: grant.UnitBytes * uint64(grant.Quantity), Expires: deadline}
+		}
 	}
 	if svc.Limits == nil || svc.Limits.ExpiresAt != renewalExpiry(q.Expires) || q.Expires <= now.Unix() || p.Limits.QuotaBytes == 0 || grant.Bonus == nil && !packPeriod(p.Limits, now, q.Expires) {
 		return problem(409, "仅支持到期前不会再次重置额度的有效订阅")
@@ -222,7 +231,7 @@ func commerceVerifyRenewal(tx *sql.Tx, p commercePlan, svc spec.Service, o comme
 // Follow successful term extensions only. A stopped or lapsed subscription
 // cannot transfer the old mandate to a later purchase of the same product.
 func commerceRenewalSettled(tx *sql.Tx, o commerceOrder) error {
-	if o.Kind == "pack" || o.Kind == "checkin" || o.Kind == "sync" || o.Kind == "bonus_expire" {
+	if o.Kind == "admin_pack" || o.Kind == "pack" || o.Kind == "checkin" || o.Kind == "sync" || o.Kind == "bonus_expire" {
 		return nil
 	}
 	b, e := loadRenewalBook(tx)

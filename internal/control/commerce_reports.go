@@ -154,6 +154,11 @@ func (s *Server) commerceHistory(r *http.Request, admin bool) (any, error) {
 				row["term"] = term
 			}
 			delete(row, "v")
+			if q.Get("type") == "orders" {
+				if err := showOrderGrant(tx, row, admin); err != nil {
+					return err
+				}
+			}
 		}
 		out["items"] = rows
 		return nil

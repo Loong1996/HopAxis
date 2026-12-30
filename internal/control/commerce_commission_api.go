@@ -69,9 +69,35 @@ func changeMember(tx *sql.Tx, actor string, c commissionCommand, now int64) (com
 		}
 		member.BPS = c.BPS
 		out.ID = c.Account
+	case "invite_limit":
+		if actor != "admin" || !validInviteLimit(c.InviteLimit) || c.Inherit == (c.InviteLimit != nil) {
+			return out, problem(422, "请选择沿用默认或填写 0–64 个邀请码")
+		}
+		member.InviteLimit = c.InviteLimit
+		out.ID = c.Account
 	case "invite":
-		if actor != c.Account || !commerceText(c.Label, 56) || len(member.Invites) >= 64 {
-			return out, problem(422, "请填写邀请码名称，每个账号最多保留 64 条记录")
+		policy, err := commissionTermsFor(tx)
+		if err != nil {
+			return out, err
+		}
+		used, limit := member.invitationQuota(policy)
+		if actor != c.Account || !commerceText(c.Label, 56) {
+			return out, problem(422, "请填写邀请码名称")
+		}
+		if used >= limit {
+			return out, problem(409, "已达有效邀请码上限，可先撤销不再使用的附加邀请码")
+		}
+		// Keep bounded history without exhausting active slots on revocation.
+		if len(member.Invites) >= 64 {
+			for i, v := range member.Invites {
+				if !v.Active {
+					if _, err = tx.Exec("DELETE FROM kv WHERE k=?", commissionAliasKey(v.Code)); err != nil {
+						return out, err
+					}
+					member.Invites = append(member.Invites[:i], member.Invites[i+1:]...)
+					break
+				}
+			}
 		}
 		code := "I-" + identity.Random()
 		alias := commissionAliasKey(code)
@@ -127,7 +153,7 @@ func commissionMutation(tx *sql.Tx, actor string, c commissionCommand, now int64
 	if !c.Confirm || !commerceKey.MatchString(c.Key) {
 		return nil, problem(400, "请核对本次佣金操作并提交请求编号")
 	}
-	if c.Recipient != "" && c.Action != "withdraw" || c.Proof != "" && c.Action != "paid" || c.Policy != nil && c.Action != "policy" || c.BPS != nil && c.Action != "rate" {
+	if c.InviteLimit != nil && c.Action != "invite_limit" || c.Recipient != "" && c.Action != "withdraw" || c.Proof != "" && c.Action != "paid" || c.Policy != nil && c.Action != "policy" || c.BPS != nil && c.Action != "rate" {
 		return nil, problem(400, "请分开确认不同操作")
 	}
 	key := identity.Hash("commission/" + actor + "/" + c.Key)
@@ -170,7 +196,7 @@ func commissionMutation(tx *sql.Tx, actor string, c commissionCommand, now int64
 				return nil, err
 			}
 			e = audit(tx, actor, "commission_policy", next.Mode+"/"+strconv.FormatInt(next.Revision, 10))
-		case "rate":
+		case "rate", "invite_limit":
 			out, e = changeMember(tx, actor, c, now)
 		case "approve", "paid", "reject":
 			out, e = payoutReview(tx, c, root, now)
@@ -283,6 +309,7 @@ func commissionState(tx *sql.Tx, actor string, r *http.Request) (any, error) {
 		if m.BPS != nil {
 			rate = *m.BPS
 		}
+		result["invite_count"], result["invite_limit"] = m.invitationQuota(policy)
 		if actor == "admin" {
 			m.Invites = nil
 		} else {
@@ -354,7 +381,7 @@ func (s *Server) commissionAPI(r *http.Request, admin bool, customer *commission
 			}
 			actor = id
 		}
-		if r.Method == "POST" && (c.Action == "reveal" || c.Action == "evidence" || c.Action == "withdraw" || c.Action == "transfer") && !s.portalAuth.allow("commission/"+actor, 30, time.Minute) {
+		if r.Method == "POST" && (c.Action == "reveal" || c.Action == "evidence" || c.Action == "withdraw" || c.Action == "transfer" || c.Action == "invite" || c.Action == "revoke") && !s.portalAuth.allow("commission/"+actor, 30, time.Minute) {
 			return problem(429, "操作过于频繁，请稍后再试")
 		}
 		now := time.Now().Unix()
@@ -380,6 +407,7 @@ func (s *Server) commissionMaturities() error {
 }
 func init() {
 	register(module{App: "commerce", Routes: func(s *Server, m *http.ServeMux) {
+		m.HandleFunc("POST /api/v2/portal/commissions/qr", s.inviteQR)
 		for _, verb := range []string{"GET", "POST"} {
 			s.adminRoute(m, verb+" /commerce/commissions", func(r *http.Request) (any, error) { return s.commissionAPI(r, true, nil) })
 			m.HandleFunc(verb+" /api/v2/portal/commissions", func(w http.ResponseWriter, r *http.Request) {

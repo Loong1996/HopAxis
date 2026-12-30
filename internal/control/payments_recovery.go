@@ -12,7 +12,12 @@ import (
 
 func (s *Server) expirePayments(now int64) error {
 	return s.db.Update(func(tx *sql.Tx) error {
-		rows, e := tx.Query("SELECT id FROM pay_orders WHERE state IN ('pending','creating') AND created<=? ORDER BY created,rowid LIMIT 64", now-1800)
+		// Advance across long-lived reservations, including never-close plans.
+		rt := &s.payRuntime
+		rt.mu.Lock()
+		after := rt.expiryCursor
+		rt.mu.Unlock()
+		rows, e := tx.Query("SELECT rowid,id FROM pay_orders WHERE rowid>? AND state IN ('pending','creating') AND created<=? ORDER BY rowid LIMIT 128", after, now-60)
 		if e != nil {
 			return e
 		}
@@ -20,7 +25,7 @@ func (s *Server) expirePayments(now int64) error {
 		var ids []string
 		for rows.Next() {
 			var id string
-			if e = rows.Scan(&id); e != nil {
+			if e = rows.Scan(&after, &id); e != nil {
 				return e
 			}
 			ids = append(ids, id)
@@ -33,18 +38,43 @@ func (s *Server) expirePayments(now int64) error {
 			if e != nil {
 				return e
 			}
-			if d.CheckingUntil > now {
+			if d.CheckingUntil > now || !d.due(row.Created, now) && !(row.State == "creating" && now-row.Created >= 1800) {
 				continue
 			}
 			if e = cancelLocal(tx, row, &d, "expired", "system"); e != nil {
 				return e
 			}
 		}
+		if len(ids) < 128 {
+			after = 0
+		}
+		rt.mu.Lock()
+		rt.expiryCursor = after
+		rt.mu.Unlock()
 		return nil
 	})
 }
 
 func (p *paymentServer) recoveryRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v2/pay/orders/{id}/check", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Account string `json:"account"`
+		}
+		if err := portalJSON(w, r, &in); err != nil {
+			write(w, nil, err)
+			return
+		}
+		user, err := commercePrincipal(p.db, r)
+		if err != nil || user == "" || in.Account != user {
+			write(w, nil, problem(401, "登录状态已变化"))
+			return
+		}
+		if !p.portalAuth.allow("pay-owner-check/"+user, 10, time.Minute) {
+			write(w, nil, problem(429, "查单过于频繁"))
+			return
+		}
+		write(w, nil, p.inquireAs(r.Context(), r.PathValue("id"), true, user))
+	})
 	p.adminRoute(mux, "POST /payments/orders/{id}/check", func(r *http.Request) (any, error) {
 		var empty *struct{}
 		if e := decode(r, &empty); e != nil || empty == nil {
@@ -86,6 +116,9 @@ func inRecoveryWindow(created, now int64) bool {
 // locks and SQL transactions. Both notifications and verified lookups use
 // settle, which revalidates the merchant, transaction and frozen amount.
 func (p *paymentServer) inquire(ctx context.Context, id string, manual bool) error {
+	return p.inquireAs(ctx, id, manual, "")
+}
+func (p *paymentServer) inquireAs(ctx context.Context, id string, manual bool, owner string) error {
 	rt := &p.payRuntime
 	if !rt.begin(id) {
 		return problem(429, "查单正在进行，请稍后刷新")
@@ -100,10 +133,13 @@ func (p *paymentServer) inquire(ctx context.Context, id string, manual bool) err
 		if e != nil {
 			return e
 		}
+		if owner != "" && (row.Account != owner || d.Archived) {
+			return sql.ErrNoRows
+		}
 		if row.Settled != 0 {
 			return nil
 		}
-		if !queryableChannel(row.Provider) || row.State == "creating" || !inRecoveryWindow(row.Created, now) {
+		if !queryableChannel(row.Provider) || row.State == "creating" || row.State == "historical" || !inRecoveryWindow(row.Created, now) {
 			return problem(409, "查单仅适用于支持该接口且仍在 7 日恢复期内的订单")
 		}
 		if d.CheckingUntil > now || d.LastProbe != 0 && now-d.LastProbe < 30 {
@@ -118,12 +154,12 @@ func (p *paymentServer) inquire(ctx context.Context, id string, manual bool) err
 				return nil
 			}
 		}
-		g, ok := p.gateways[row.Provider]
-		if !ok || g.Identity() != row.Merchant || g.Live != row.Live || d.Merchant != "" && d.Merchant != row.Merchant {
+		g, ok := p.providers()[row.Provider]
+		if !ok || !paymentCanQuery(g) || g.Identity() != row.Merchant || g.Live != row.Live || d.Merchant != "" && d.Merchant != row.Merchant {
 			return problem(409, "原商户或通道身份不匹配，未发送请求")
 		}
 		ref := row.Reference
-		if ref == "" && row.Provider != "paypal" {
+		if ref == "" && (row.Provider == "alipay" || row.Provider == "wechat" || row.Provider == "epay") {
 			ref = row.ID
 		}
 		if ref == "" {
@@ -139,7 +175,11 @@ func (p *paymentServer) inquire(ctx context.Context, id string, manual bool) err
 			return e
 		}
 		if manual {
-			return audit(tx, "admin", "payment_inquiry", id)
+			actor := "admin"
+			if owner != "" {
+				actor = "portal:" + owner
+			}
+			return audit(tx, actor, "payment_inquiry", id)
 		}
 		return nil
 	})

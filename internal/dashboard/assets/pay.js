@@ -36,7 +36,7 @@ function expireQuotes() {
     quote.innerHTML = html`<small data-i18n>收银台入口已关闭，如已支付请联系管理员核对。</small>`
     delete quote.dataset.quoteUntil
   }
-  if (Number.isFinite(wait)) expiryTimer=setTimeout(expireQuotes,wait)
+  if (Number.isFinite(wait)) expiryTimer=setTimeout(expireQuotes,Math.min(wait,2147483647))
 }
 
 // A hidden tab and a document entering the back/forward cache must not retain
@@ -173,7 +173,7 @@ async function load(version) {
             const preview=await request('/pay/preview',order)
             if(version!==generation||!form.isConnected)return
             quote=preview.quote
-            $('#pay-review',form).innerHTML=priceSummary(preview.price)
+            $('#pay-review',form).innerHTML=html`${priceSummary(preview.price)}<small>本地付款时限 ${preview.payment_minutes||30} 分钟，入口可能提前失效。</small>`
             $('button[type=submit]',form).textContent='确认创建付款单'
             information('请核对支付场景、手续费及实付金额。')
             return
@@ -248,6 +248,23 @@ async function copyQuote(button) {
 content.addEventListener('click',event=>{
   const copy=event.target.closest('[data-copy-quote]')
   if (copy) return copyQuote(copy)
+  const query=event.target.closest('[data-inquire]')
+  if(query){
+    const id=query.dataset.inquire
+    return run(async version=>{
+      await request('/pay/orders/'+id+'/check',{account})
+      if(version!==generation)return
+      chosen=id
+      await load(version)
+    })
+  }
+  if(event.target.closest('a,[data-confirm],summary')){
+    const order=state?.orders.find(o=>'order-'+o.id===event.target.closest('.pay-row')?.id)
+    if(order?.expires&&order.expires*1000<=Date.now()){
+      event.preventDefault()
+      return expireQuotes()
+    }
+  }
   if (event.target.closest('#pay-refresh')) run(load)
   const cancellation=event.target.closest('[data-cancel]')
   if(cancellation){
@@ -264,7 +281,7 @@ content.addEventListener('click',event=>{
   if (!btn) return
   const order=state?.orders.find(o=>o.id===btn.dataset.confirm)
   if (order && window.confirm(t('确认从已授权的 PayPal 订单扣款')+' '+(order.price?paidAmount(order.price):'¥'+yuan(order.cents))+'?')) {
-    if (!btn.isConnected) return
+    if (!btn.isConnected || order.expires && order.expires*1000<=Date.now()) return expireQuotes()
     run(async version=>{
       chosen=order.id
       await request('/pay/orders/'+chosen+'/confirm',{})

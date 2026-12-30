@@ -20,14 +20,15 @@ const (
 )
 
 type commissionPolicy struct {
-	Revision  int64  `json:"revision"`
-	Mode      string `json:"mode"`
-	BPS       int64  `json:"bps"`
-	Schedule  string `json:"schedule"`
-	DelayDays int    `json:"delay_days"`
-	Minimum   int64  `json:"minimum"`
-	Withdraw  bool   `json:"withdraw"`
-	Transfer  bool   `json:"transfer"`
+	InviteLimit *int   `json:"invite_limit,omitempty"`
+	Revision    int64  `json:"revision"`
+	Mode        string `json:"mode"`
+	BPS         int64  `json:"bps"`
+	Schedule    string `json:"schedule"`
+	DelayDays   int    `json:"delay_days"`
+	Minimum     int64  `json:"minimum"`
+	Withdraw    bool   `json:"withdraw"`
+	Transfer    bool   `json:"transfer"`
 }
 type commissionInvite struct {
 	Code    string `json:"code"`
@@ -36,9 +37,10 @@ type commissionInvite struct {
 	Created int64  `json:"created"`
 }
 type commissionMember struct {
-	Revision int64              `json:"revision"`
-	BPS      *int64             `json:"bps"`
-	Invites  []commissionInvite `json:"invites,omitempty"`
+	InviteLimit *int               `json:"invite_limit,omitempty"`
+	Revision    int64              `json:"revision"`
+	BPS         *int64             `json:"bps"`
+	Invites     []commissionInvite `json:"invites,omitempty"`
 }
 type commissionTerms struct {
 	Buyer, Sponsor               string
@@ -130,6 +132,9 @@ func commissionIndexOf(db persist.DB) (commissionIndex, error) {
 	return p, e
 }
 func (c commissionPolicy) validate() error {
+	if !validInviteLimit(c.InviteLimit) {
+		return problem(422, "每户附加邀请码上限须为 0–64")
+	}
 	if c.Mode != "legacy" && c.Mode != "online_cny" || c.Schedule != "first" && c.Schedule != "repeat" || c.BPS < 0 || c.BPS > 10000 || c.DelayDays < 0 || c.DelayDays > 365 || c.Minimum < 1 || c.Minimum > commerceMaxCents {
 		return problem(422, "请核对计佣方式、0–10000 基点、0–365 天确认期和最低提现额")
 	}

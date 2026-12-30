@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"bytes"
 	"github.com/Loong1996/HopAxis/v2/internal/payments"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 func TestPaymentsGMPayOrderToLedger(t *testing.T) {
@@ -136,12 +138,20 @@ func testGMPayLedger(t *testing.T, inline bool) {
 	}
 	if inline {
 		_, other := paymentBuyer(t, s, guest, "other@hopaxis.invalid")
+		qr := "GET /pay/orders/" + order.ID + "/qr"
+		image, resp := buyer.call(t, qr, "", 200)
+		expected, err := qrcode.Encode(address, qrcode.Medium, 256)
+		if err != nil || !bytes.Equal(image, expected) || resp.Header.Get("Content-Type") != "image/png" {
+			t.Fatal("address QR was not exact")
+		}
+		other.call(t, qr, "", 404)
 		raw, _ := other.call(t, "GET /pay", "", 200)
 		if strings.Contains(string(raw), address) || strings.Contains(string(raw), order.ID) {
 			t.Fatal("inline quote leaked")
 		}
 		admin.call(t, "POST /payments/settings", `{"enabled":["usdt_tron"],"inline":[],"min_cents":1,"max_cents":10000}`, 200)
 		verifyView(false, "pending")
+		buyer.call(t, qr, "", 404)
 	}
 	admin.call(t, "POST /payments/settings", `{"enabled":[],"min_cents":1,"max_cents":10000}`, 200)
 	verifyView(false, "pending")

@@ -17,7 +17,7 @@ const states = {
 export const yuan = cents=>(cents / 100).toFixed(2)
 // The label observer needs the source text to switch languages in place.
 // Rebuilding this select would discard the customer's unsubmitted form.
-export const titleFor = item => (item.network ? 'USDT · '+networks[item.network] : channels[item.kind || item.provider] || '支付渠道') + (item.live?'':' · 测试')
+export const titleFor = item => (item.network ? 'USDT · '+networks[item.network] : item.kind==='epay'&&item.button?channels[item.button]+' · 易支付':channels[item.kind || item.provider] || '支付渠道') + (item.live?'':' · 测试')
 export function parseCents(value) {
   const match = /^([0-9]{1,7})(?:\.([0-9]{1,2}))?$/.exec(String(value).trim())
   if (!match) throw new Error(tr('金额须为正数，最多保留两位小数。'))
@@ -34,13 +34,15 @@ export function orderRows(orders,admin=false) {
     ${row.subscription&&html`<small><span data-i18n>业务订单</span> ${row.subscription}</small>`}
     ${row.delivery&&html`<small data-i18n>${deliveries[row.delivery]||row.delivery}</small>`}
     ${row.failure&&html`<small data-i18n class="warn">${row.failure}</small>`}
+    ${row.close_at!=null&&row.status==='pending'&&html`<small>${row.close_at?'本地付款截止 '+stamp(row.close_at*1000):'本地不自动关单，未支付时请主动取消。'}</small>`}
+    ${!admin&&row.can_query&&html`<button type="button" class="btn small" data-inquire="${row.id}">向商户查单</button>`}
     ${!admin&&row.status==='pending'&&row.revision!=null&&html`<button type="button" class="btn small plain" data-cancel="${row.id}">取消本地订单</button>`}
     ${admin&&adminOrderActions(row)}
     ${admin && html`<small><span data-i18n>用户</span> ${row.account}${row.transaction && html` <span data-i18n>· 渠道流水</span> ${row.transaction}`}</small>`}
     ${row.settled && html`<small><span data-i18n>渠道确认时间</span> ${stamp(row.settled*1000)}</small>`}
     ${!admin && row.status==='pending' && row.usdt && (row.url || row.address) && html`<div data-quote-until="${row.expires}">
       <strong>${row.usdt} USDT</strong> · <small data-i18n>入口有效至</small> ${stamp(row.expires*1000)}
-      ${row.address && html`<p data-i18n>收款地址<br><code dir="ltr" translate="no">${row.address}</code></p>
+      ${row.address && html`${row.qr&&html`<details><summary>收款地址二维码</summary><img src="/api/v2/pay/orders/${row.id}/qr" width="256" height="256" alt="本订单 USDT 收款地址"><small>二维码仅含地址。请按本单网络填写精确数量。</small></details>`}<p data-i18n>收款地址<br><code dir="ltr" translate="no">${row.address}</code></p>
         <div class="inline">
           <button type="button" class="btn small" data-copy-quote="address" data-i18n>复制地址</button>
           <button type="button" class="btn small" data-copy-quote="usdt" data-i18n>复制数量</button>
@@ -48,10 +50,11 @@ export function orderRows(orders,admin=false) {
         </div>`}
       <p data-i18n>${row.address?inlineWarning:networkWarning}</p>
     </div>`}
-    ${!admin && row.status==='pending' && !row.address && html`<div class="inline">
+    ${!admin && row.status==='pending' && !row.address && html`<div class="inline" ${!row.usdt&&row.expires>0&&html`data-quote-until="${row.expires}"`}>
+      ${!row.usdt&&row.expires>0&&html`<small>入口有效至 ${stamp(row.expires*1000)}</small>`}
       ${row.url && row.url.startsWith('https://') && html`<a class="btn small" rel="noopener noreferrer" target="_blank" href="${row.url}">前往收银台</a>`}
       ${row.qr && html`<details><summary data-i18n>扫码支付</summary><img src="/api/v2/pay/orders/${row.id}/qr" alt="本订单付款码" width="256" height="256"></details>`}
-      ${row.provider==='paypal' && html`<button type="button" data-confirm="${row.id}" class="btn small"><span data-i18n>已授权，确认扣款</span> ${row.price?paidAmount(row.price):'¥'+yuan(row.cents)}</button>`}
+      ${row.provider==='paypal' && row.url && html`<button type="button" data-confirm="${row.id}" class="btn small"><span data-i18n>已授权，确认扣款</span> ${row.price?paidAmount(row.price):'¥'+yuan(row.cents)}</button>`}
       ${!row.url&&!row.qr&&html`<small data-i18n>收银台入口已关闭，如已支付请联系管理员核对。</small>`}
     </div>`}
   </article>`)}</div>`:html`<p data-i18n>暂无付款记录</p>`
@@ -60,7 +63,7 @@ export function orderRows(orders,admin=false) {
 
 function adminOrderActions(row){
  if(row.status==='historical'||row.delivery==='imported_review')return html`<small data-i18n>来源记录已隔离，请核对原商户与合并回执。</small>`
- const probe={imported:'已导入',checking:'查询中',confirmed:'已核验到账',unpaid:'未确认收款',mismatch:'核验不匹配',unavailable:'通道异常'}
+ const probe={capturing:'正在确认扣款',imported:'已导入',checking:'查询中',confirmed:'已核验到账',unpaid:'未确认收款',mismatch:'核验不匹配',unavailable:'通道异常'}
  return html`${row.probe&&html`<small><span data-i18n>${probe[row.probe]||row.probe}</span> ${row.last_probe?stamp(row.last_probe*1000):''}</small>`}
  <div class="actions">
   ${!row.archived&&(!row.live||!row.settled)&&row.status!=='creating'&&html`<label class="check"><input type="checkbox" data-archive="${row.id}"><span data-i18n>选择归档</span></label>`}
@@ -71,7 +74,7 @@ function adminOrderActions(row){
  </div>`
 }
 
-export const scenes={page:'电脑网站',wap:'手机网站',qr:'扫码支付',api:'API 下单',redirect:'网页跳转',native:'Native 扫码',h5:'H5 支付',hosted:'托管收银台'}
+export const scenes={page:'电脑网站',wap:'手机网站',qr:'当面付扫码',api:'API 下单',redirect:'网页跳转',native:'Native 扫码',h5:'H5 支付',hosted:'托管收银台'}
 export const deliveries={imported_review:'导入待复核',awaiting:'等待付款',paid:'已实收，等待发放',deploying:'已实收，正在下发',completed:'权益已发放',manual:'已实收，待人工处理',credited:'已充入余额',cancelled:'本地已取消',expired:'本地已过期',sandbox:'测试完成，未发放',error:'建单失败'}
 export function paidAmount(price) {
   const digits=price.precision||0

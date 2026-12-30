@@ -16,6 +16,7 @@ const stripeAPI = "https://api.stripe.com/v1"
 
 type stripeSession struct {
 	ID       string            `json:"id"`
+	Expires  int64             `json:"expires_at"`
 	URL      string            `json:"url"`
 	Live     *bool             `json:"livemode"`
 	Client   string            `json:"client_reference_id"`
@@ -66,7 +67,7 @@ func (g Gateway) stripeCheckout(ctx context.Context, o Order) (Checkout, error) 
 	if session.Live == nil || *session.Live != g.Live || session.Client != o.ID || session.Total != o.Cents || session.Currency != currency || !idPattern.MatchString(session.ID) || !checkoutURL(session.URL, "checkout.stripe.com") {
 		return Checkout{}, ErrInvalid
 	}
-	return Checkout{URL: session.URL, Reference: session.ID}, nil
+	return Checkout{URL: session.URL, Reference: session.ID, Expires: session.Expires}, nil
 }
 
 func (g Gateway) stripeVerify(ctx context.Context, h http.Header, data []byte) (Receipt, error) {

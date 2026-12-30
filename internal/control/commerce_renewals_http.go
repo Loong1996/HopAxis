@@ -27,6 +27,8 @@ type renewalCommand struct {
 }
 
 func (s *Server) renewalRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "GET /commerce/renewals/grant", s.trafficGrantAPI)
+	s.adminRoute(mux, "POST /commerce/renewals/grant", s.trafficGrantAPI)
 	s.adminRoute(mux, "GET /commerce/renewals", func(r *http.Request) (any, error) {
 		var result any
 		err := s.db.Update(func(tx *sql.Tx) error {
@@ -95,7 +97,7 @@ func (s *Server) renewalRoutes(mux *http.ServeMux) {
 				if !commerceKey.MatchString(cmd.Plan) {
 					return problem(422, "套餐标识无效")
 				}
-				if cmd.Action != "pack" && (cmd.PackBytes != nil || cmd.Quantity != nil) {
+				if cmd.Action != "pack" && (cmd.PackBytes != nil || cmd.Quantity != nil || cmd.CycleExpires != 0) {
 					return problem(422, "仅购买流量包可选择档位和份数")
 				}
 				switch cmd.Action {
@@ -294,9 +296,21 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 		if len(rule.CheckinTiers) > 0 {
 			rewardView = 0
 		}
-		if canAdd {
+		packAllowed := available && p.Limits.QuotaBytes > 0 && svc.Limits.QuotaBytes < maxPackQuota
+		var packBlocked string
+		if packAllowed && !packPeriod(p.Limits, now, until) && rule.PackBytes > 0 {
+			if e = allowDated(tx, cur, p, svc); e != nil {
+				var rejected *fail
+				if !errors.As(e, &rejected) {
+					return nil, e
+				}
+				packAllowed = false
+				packBlocked = rejected.msg
+			}
+		}
+		if packAllowed {
 			for _, pack := range rule.tiers() {
-				if n := rule.packLimit(pack, svc.Limits.QuotaBytes); n > 0 {
+				if n := rule.packLimit(pack, packReserved(*svc.Limits, now)); n > 0 {
 					options = append(options, option{pack, n})
 				}
 			}
@@ -306,15 +320,20 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 			"active": choice.Service == svc.ID && choice.Expires == until, "available": available,
 			"subscription_version": subscriptionVersion(svc.ID, until, stamp),
 			"quota":                svc.Limits.QuotaBytes, "added_bytes": added,
+			"cycle_expires": packExpiry(p.Limits, until, now), "pack_blocked": packBlocked,
 			"pack_options": options, "pack_allowed": len(options) > 0 && options[0].Bytes == rule.PackBytes,
 			"checkin_reward_bytes": rewardView, "checkin_active": reward > 0, "checkin_blocked": blocked, "shared": p.Self != nil,
 			"checkin_expires": rule.grantExpiry(p.Limits, until, now),
 			"checkin_allowed": checkinAllowed && reward > 0 && offer.Key != "" && reward <= maxPackQuota-svc.Limits.QuotaBytes,
 		})
 	}
-	history, e := bonusHistoryOf(tx, user, cur, now)
+	packs, e := bonusHistoryOf(tx, user, cur, now, true)
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"account": user, "subscriptions": result, "checkin": offer, "checkin_history": history}, nil
+	history, e := bonusHistoryOf(tx, user, cur, now, false)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"account": user, "subscriptions": result, "checkin": offer, "checkin_history": history, "pack_history": packs}, nil
 }

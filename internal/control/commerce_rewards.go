@@ -25,6 +25,11 @@ func commerceMakeCode(tx *sql.Tx, c commerceCode) (any, error) {
 	if c.Kind != "credit" && c.Kind != "discount" || c.Kind == "discount" && c.Amount > 10000 {
 		return nil, problem(422, "抵扣比例须为 1–10000 个基点")
 	}
+	if c.Kind == "discount" {
+		if e := discountEnabled(tx); e != nil {
+			return nil, e
+		}
+	}
 	raw := identity.Random()
 	id := identity.Random()
 	_, e := tx.Exec("INSERT INTO commerce_codes VALUES(?,?,?,?,?,?,?)", id, identity.Hash(raw), c.Kind, c.Amount, c.Remaining, c.Expires, time.Now().Unix())
@@ -34,6 +39,9 @@ func commerceMakeCode(tx *sql.Tx, c commerceCode) (any, error) {
 	return map[string]string{"id": id, "code": raw}, nil
 }
 func commerceUseCode(tx *sql.Tx, user, raw, kind, ref string) (int64, error) {
+	if kind == "discount" {
+		return 0, problem(422, "请在确认套餐和价格后使用抵扣码")
+	}
 	var id string
 	var amount int64
 	e := tx.QueryRow("SELECT id,amount FROM commerce_codes WHERE digest=? AND kind=? AND remaining>0 AND expires>?", identity.Hash(raw), kind, time.Now().Unix()).Scan(&id, &amount)

@@ -202,7 +202,7 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 		return o, err
 	}
 	actor := "portal:" + o.Account
-	if o.Kind == "gift" || o.Kind == "stop" || o.Kind == "sync" {
+	if o.Kind == "gift" || o.Kind == "stop" || o.Kind == "sync" || o.Kind == "admin_pack" {
 		actor = "admin"
 	} else if o.Kind == "renew" || o.Kind == "bonus_expire" {
 		actor = "system"
@@ -211,7 +211,10 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 	d := deployment{Job: j, Previous: cur, Next: snapshot{Revision: rev, Catalog: next, Plan: planned}}
 	if o.Kind != "stop" {
 		d.Deadline = now.Add(5 * time.Minute)
-		if (o.Kind == "pack" || o.Kind == "checkin" || o.Kind == "sync") && d.Deadline.Unix() >= oldUntil {
+		if q.bonus != nil && d.Deadline.Unix() >= q.bonus.Expires {
+			d.Deadline = time.Unix(q.bonus.Expires, 0).UTC()
+		}
+		if (o.Kind == "pack" || o.Kind == "admin_pack" || o.Kind == "checkin" || o.Kind == "sync") && d.Deadline.Unix() >= oldUntil {
 			d.Deadline = time.Unix(oldUntil, 0).UTC()
 		}
 	}

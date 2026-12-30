@@ -22,6 +22,27 @@ func (g Gateway) Query(ctx context.Context, o Order) (Receipt, error) {
 	var receipt Receipt
 	var err error
 	switch g.Kind {
+	case "stripe":
+		if !strings.HasPrefix(o.Reference, "cs_") {
+			return Receipt{}, ErrInvalid
+		}
+		if e := g.stripeMerchant(ctx); e != nil {
+			return Receipt{}, e
+		}
+		var s stripeSession
+		if e := g.do(ctx, "GET", stripeAPI+"/checkout/sessions/"+o.Reference, g.Secret, nil, "", "", &s); e != nil {
+			return Receipt{}, e
+		}
+		if s.ID != o.Reference || s.Live == nil || *s.Live != g.Live || s.Client != o.ID || s.Metadata["hopaxis_order"] != o.ID || s.Mode != "payment" || s.Currency != strings.ToLower(o.currency()) || s.Total != o.Cents {
+			return Receipt{}, ErrInvalid
+		}
+		if s.Paid != "paid" || s.Status != "complete" {
+			return Receipt{}, ErrPending
+		}
+		if !strings.HasPrefix(s.Payment, "pi_") {
+			return Receipt{}, ErrInvalid
+		}
+		receipt = Receipt{ID: o.ID, Transaction: s.Payment, Reference: s.ID, Currency: o.currency(), Cents: s.Total}
 	case "paypal":
 		token, e := g.ppToken(ctx)
 		if e != nil {
@@ -42,7 +63,14 @@ func (g Gateway) Query(ctx context.Context, o Order) (Receipt, error) {
 	case "epay":
 		receipt, err = g.queryEPay(ctx, o)
 	default:
-		return Receipt{}, ErrInvalid
+		if !g.Bridge || g.USDTNetwork() == "" {
+			return Receipt{}, ErrInvalid
+		}
+		raw, e := g.bridgeRequest(ctx, "receipt", o.ID)
+		if e != nil {
+			return Receipt{}, e
+		}
+		receipt, err = g.Verify(ctx, nil, raw)
 	}
 	if err != nil {
 		return Receipt{}, err
@@ -127,7 +155,7 @@ func (g Gateway) alipayCall(ctx context.Context, o Order, create bool) (aliRespo
 	business := map[string]string{"out_trade_no": o.ID}
 	if create {
 		method = "alipay.trade.precreate"
-		business["seller_id"], business["total_amount"], business["subject"], business["timeout_express"] = g.Merchant, money(o.Cents), o.description(), "30m"
+		business["seller_id"], business["total_amount"], business["subject"], business["timeout_express"] = g.Merchant, money(o.Cents), o.description(), o.alipayTimeout()
 	}
 	form := g.alipayParams(method, business)
 	if create {
@@ -167,10 +195,10 @@ func (g Gateway) alipayQR(ctx context.Context, o Order) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, err
 	}
-	if len(a.QR) > 1536 || !(checkoutURL(a.QR, "qr.alipay.com") || !g.Live && checkoutURL(a.QR, "qr.alipaydev.com")) {
+	if a.Amount != "" && amount(a.Amount) != o.Cents || len(a.QR) > 1536 || !(checkoutURL(a.QR, "qr.alipay.com") || !g.Live && checkoutURL(a.QR, "qr.alipaydev.com")) {
 		return Checkout{}, ErrInvalid
 	}
-	return Checkout{Reference: o.ID, QR: a.QR}, nil
+	return Checkout{Reference: o.ID, QR: a.QR, Expires: time.Now().Unix() + int64(o.minutes()*60)}, nil
 }
 func (g Gateway) queryAlipay(ctx context.Context, o Order) (Receipt, error) {
 	a, err := g.alipayCall(ctx, o, false)
@@ -183,6 +211,11 @@ func (g Gateway) queryAlipay(ctx context.Context, o Order) (Receipt, error) {
 	return Receipt{ID: a.Order, Cents: amount(a.Amount), Transaction: a.Trade, Reference: a.Order}, nil
 }
 
+func (g Gateway) acceptCID(v url.Values) bool {
+	// Native v2 gateways may omit the routing hint. A bridge must echo it.
+	return g.CID == "" || v.Get("cid") == g.CID || !g.Bridge && !v.Has("cid")
+}
+
 func (g Gateway) epayRequest(ctx context.Context, o Order, create bool) (url.Values, error) {
 	params := url.Values{"pid": {g.Merchant}, "out_trade_no": {o.ID}, "sign_type": {"RSA"}, "timestamp": {strconv.FormatInt(time.Now().Unix(), 10)}}
 	path := "/api/pay/query"
@@ -193,6 +226,9 @@ func (g Gateway) epayRequest(ctx context.Context, o Order, create bool) (url.Val
 		path = "/api/pay/create"
 		params.Set("method", "jump")
 		params.Set("type", g.Method)
+		if g.CID != "" {
+			params.Set("cid", g.CID)
+		}
 		params.Set("clientip", o.ClientIP)
 		params.Set("money", money(o.Cents))
 		params.Set("name", o.description())
@@ -231,9 +267,12 @@ func (g Gateway) epayRequest(ctx context.Context, o Order, create bool) (url.Val
 		return nil, ErrInvalid
 	}
 	if v.Get("code") != "0" {
+		if !create && v.Get("pid") == g.Merchant && v.Get("out_trade_no") == o.ID && g.acceptCID(v) {
+			return v, ErrRemote
+		}
 		return nil, ErrRemote
 	}
-	if !idPattern.MatchString(v.Get("trade_no")) || v.Has("pid") && v.Get("pid") != g.Merchant || v.Has("type") && v.Get("type") != g.Method ||
+	if !g.acceptCID(v) || create && v.Has("money") && amount(v.Get("money")) != o.Cents || !idPattern.MatchString(v.Get("trade_no")) || v.Has("pid") && v.Get("pid") != g.Merchant || v.Has("type") && v.Get("type") != g.Method ||
 		v.Has("out_trade_no") && v.Get("out_trade_no") != o.ID || v.Has("currency") && v.Get("currency") != "CNY" {
 		return nil, ErrInvalid
 	}
@@ -251,7 +290,7 @@ func (g Gateway) epayCheckout(ctx context.Context, o Order) (Checkout, error) {
 	switch {
 	case v.Get("pay_type") == "jump" && valid && len(content) <= 8192:
 		out.URL = content
-	case v.Get("pay_type") == "qrcode" && (valid || strings.HasPrefix(content, "weixin://wxpay/")) && len(content) <= 1536:
+	case v.Get("pay_type") == "qrcode" && (valid || g.Method == "wxpay" && strings.HasPrefix(content, "weixin://wxpay/")) && len(content) <= 1536:
 		out.QR = content
 	default:
 		return Checkout{}, ErrInvalid

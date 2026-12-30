@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/payments"
@@ -33,6 +34,9 @@ CREATE INDEX IF NOT EXISTS pay_by_date ON pay_orders(created);
 `
 
 type paymentSettings struct {
+	Vault    map[string]string        `json:"vault,omitempty"`
+	Rules    paymentRules             `json:"rules"`
+	Routes   map[string]string        `json:"routes,omitempty"`
 	Revision int64                    `json:"revision"`
 	Terms    map[string]paymentTariff `json:"terms,omitempty"`
 	Direct   bool                     `json:"direct"`
@@ -45,6 +49,11 @@ type paymentSettings struct {
 	AlertFailed bool              `json:"alert_failed"`
 }
 type paymentChannel struct {
+	Button     string        `json:"button,omitempty"`
+	Merchant   string        `json:"merchant,omitempty"`
+	Local      bool          `json:"local,omitempty"`
+	Bridge     bool          `json:"bridge,omitempty"`
+	CID        string        `json:"cid,omitempty"`
 	Tariff     paymentTariff `json:"tariff"`
 	Options    []string      `json:"options,omitempty"`
 	Currencies []string      `json:"currencies,omitempty"`
@@ -61,6 +70,7 @@ type paymentChannel struct {
 // GMPay stores an expiring hosted link or a v2 inline quote in checkout.
 // The separate reference remains available for settlement after checkout is cleared.
 type paymentQuote struct {
+	Trade   string `json:"trade,omitempty"`
 	Version int    `json:"version,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Address string `json:"address,omitempty"`
@@ -68,6 +78,7 @@ type paymentQuote struct {
 	Expires int64  `json:"expires"`
 }
 type paymentOrder struct {
+	CloseAt      *int64        `json:"close_at,omitempty"`
 	Price        *paymentPrice `json:"price,omitempty"`
 	Subscription string        `json:"subscription,omitempty"`
 	PlanName     string        `json:"plan_name,omitempty"`
@@ -98,6 +109,8 @@ type paymentOrder struct {
 type paymentServer struct {
 	*Server
 	gateways map[string]payments.Gateway
+	changes  sync.Mutex
+	panel    atomic.Pointer[merchantSnapshot]
 	invalid  bool
 	alerts   paymentAlerts
 }
@@ -119,6 +132,7 @@ func init() {
 			}
 			p.invalid = err != nil
 		}
+		p.restoreMerchants()
 		s.payRuntime.mu.Lock()
 		s.payRuntime.server = p
 		s.payRuntime.mu.Unlock()
@@ -128,6 +142,7 @@ func init() {
 
 func (p *paymentServer) routes(m *http.ServeMux) {
 	p.recoveryRoutes(m)
+	p.merchantRoutes(m)
 	p.adminRoute(m, "GET /payments", func(r *http.Request) (any, error) { return p.paymentPage(r, true) })
 	p.adminRoute(m, "POST /payments/settings", p.configure)
 	m.HandleFunc("GET /api/v2/pay", func(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +182,7 @@ func (p *paymentServer) routes(m *http.ServeMux) {
 }
 
 func paymentConfig(db persist.DB) (paymentSettings, error) {
-	c := paymentSettings{Min: 100, Max: 100000, Revision: 1}
+	c := paymentSettings{Min: 100, Max: 100000, Revision: 1, Rules: paymentRules{RechargeMinutes: 30}}
 	e := persist.Load(db, "payment-config", &c)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = nil
@@ -175,7 +190,15 @@ func paymentConfig(db persist.DB) (paymentSettings, error) {
 	return c, e
 }
 func (p *paymentServer) configure(r *http.Request) (any, error) {
+	if !p.primaryAdmin(r) {
+		return nil, problem(403, "仅主管理员可授权收款")
+	}
+	p.changes.Lock()
+	defer p.changes.Unlock()
+	gateways := p.providers()
 	var input struct {
+		Rules       *paymentRules            `json:"rules"`
+		Routes      map[string]string        `json:"routes"`
 		Revision    *int64                   `json:"revision"`
 		Direct      *bool                    `json:"direct"`
 		Terms       map[string]paymentTariff `json:"terms"`
@@ -194,7 +217,7 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 	}
 	settings := paymentSettings{Min: input.Min, Max: input.Max, Active: map[string]string{}}
 	for _, kind := range input.Enabled {
-		g, ok := p.gateways[kind]
+		g, ok := gateways[kind]
 		if !ok {
 			return nil, problem(422, "未加载该支付渠道凭据")
 		}
@@ -202,7 +225,7 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 	}
 	settings.Inline = map[string]string{}
 	for _, kind := range input.Inline {
-		if settings.Active[kind] == "" || !p.gateways[kind].CanInline() {
+		if settings.Active[kind] == "" || !gateways[kind].CanInline() {
 			return nil, problem(422, "站内展示仅适用于已启用且支持地址核验的 GMPay v2 网络")
 		}
 		settings.Inline[kind] = settings.Active[kind]
@@ -216,6 +239,25 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 		if input.Revision != nil && *input.Revision != previous.Revision {
 			return problem(409, "支付设置已变更，请刷新")
 		}
+		if input.Revision == nil && len(previous.Vault) > 0 {
+			return problem(409, "面板商户须先刷新核对渠道后再授权")
+		}
+		settings.Vault, settings.Rules, settings.Routes = previous.Vault, previous.Rules, previous.Routes
+		if input.Rules != nil {
+			if !input.Rules.valid() {
+				return problem(422, "请核对商品名称、待付款上限和充值时限")
+			}
+			settings.Rules = *input.Rules
+		}
+		if input.Routes != nil {
+			settings.Routes = map[string]string{}
+			for button, kind := range input.Routes {
+				if button == "" || settings.Active[kind] == "" || paymentButton(gateways[kind]) != button {
+					return problem(422, "支付按钮须指向已启用且方式匹配的渠道")
+				}
+				settings.Routes[button] = settings.Active[kind]
+			}
+		}
 		settings.Revision = previous.Revision + 1
 		settings.Direct = previous.Direct
 		if input.Direct != nil {
@@ -226,9 +268,12 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 			settings.Terms = map[string]paymentTariff{}
 		}
 		for kind, tariff := range input.Terms {
-			g, ok := p.gateways[kind]
+			g, ok := gateways[kind]
 			if !ok {
 				return problem(422, "未加载该支付渠道凭据")
+			}
+			if tariff.Recovery && !paymentCanQuery(g) {
+				return problem(422, "该商户没有受信查单接口")
 			}
 			if err := tariff.validate(kind); err != nil {
 				return err
@@ -238,7 +283,7 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 		// Legacy clients omit the new settings. Never carry an opt-in to a new merchant.
 		if input.Inline == nil {
 			for kind, identity := range previous.Inline {
-				if settings.Active[kind] == identity && p.gateways[kind].CanInline() {
+				if settings.Active[kind] == identity && gateways[kind].CanInline() {
 					settings.Inline[kind] = identity
 				}
 			}
@@ -308,16 +353,22 @@ func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (a
 	if e != nil {
 		return nil, e
 	}
+	gateways := p.providers()
 	channels := []paymentChannel{}
-	for kind, g := range p.gateways {
+	for kind, g := range gateways {
 		channel := paymentChannel{Kind: kind, Enabled: settings.Active[kind] == g.Identity(), Live: g.Live, Network: g.USDTNetwork()}
+		channel.Button = paymentButton(g)
 		if user == "" {
+			channel.Local = settings.Vault[kind] != ""
+			channel.Bridge = g.Bridge
+			channel.CID = g.CID
+			channel.Merchant = maskedMerchant(g.Merchant)
 			channel.Options = channelScenes(kind)
-			channel.CanQuery = queryableChannel(kind)
+			channel.CanQuery = paymentCanQuery(g)
 			channel.Currencies = payments.Currencies(kind)
 			channel.CanInline = g.CanInline()
 			channel.Hook = g.Origin + "/api/v2/pay/hook/" + kind
-		} else if !channel.Enabled {
+		} else if !settings.available(g) {
 			continue
 		}
 		channel.Inline = channel.Enabled && g.CanInline() && settings.Inline[kind] == g.Identity()
@@ -334,38 +385,18 @@ func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (a
 	}
 	defer rows.Close()
 	orders := []paymentOrder{}
+	identities := map[string]string{}
 	for rows.Next() {
 		var o paymentOrder
 		var identity string
 		if e = rows.Scan(&o.ID, &o.Provider, &o.Live, &o.Cents, &o.Status, &o.Created, &o.Settled, &o.Account, &o.URL, &o.QR, &o.Transaction, &identity); e != nil {
 			return nil, e
 		}
+		identities[o.ID] = identity
 		if user != "" {
-			o.Account = ""
-			o.Transaction = ""
-		} else {
-			g, known := p.gateways[o.Provider]
-			o.CanQuery = known && queryableChannel(o.Provider) && g.Identity() == identity && g.Live == o.Live &&
-				o.Settled == 0 && o.Status != "creating" && o.Status != "historical" && inRecoveryWindow(o.Created, time.Now().Unix())
+			o.Account, o.Transaction = "", ""
 		}
 		o.Network = (payments.Gateway{Kind: o.Provider}).USDTNetwork()
-		now := time.Now().Unix()
-		// Do not advertise stale redirect URLs or merchant receipts to other users.
-		if user == "" || o.Status != "pending" || settings.Active[o.Provider] != identity || p.gateways[o.Provider].Identity() != identity || now-o.Created >= 1800 {
-			o.URL = ""
-			o.QR = false
-		} else if o.Network != "" {
-			var quote paymentQuote
-			raw := o.URL
-			o.URL = ""
-			if json.Unmarshal([]byte(raw), &quote) == nil && quote.USDT != "" && quote.Expires > now {
-				if quote.Address == "" && quote.URL != "" {
-					o.URL, o.USDT, o.Expires = quote.URL, quote.USDT, min(quote.Expires, o.Created+1800)
-				} else if quote.Version == 2 && quote.URL == "" && settings.Inline[o.Provider] == identity && p.gateways[o.Provider].ValidInlineQuote(quote.Address, quote.USDT) {
-					o.Address, o.USDT, o.Expires = quote.Address, quote.USDT, min(quote.Expires, o.Created+1800)
-				}
-			}
-		}
 		orders = append(orders, o)
 	}
 	if err := rows.Err(); err != nil {
@@ -392,13 +423,14 @@ func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (a
 		if d.Business != nil {
 			o.Subscription, o.PlanName = d.Business.Order, d.Business.Plan.Name
 		}
-		if d.Expires > 0 && (o.URL != "" || o.QR || o.Address != "") {
-			o.Expires = d.Expires
-			if time.Now().Unix() >= o.Expires {
-				o.URL, o.Address, o.USDT = "", "", ""
-				o.QR, o.Expires = false, 0
-			}
+		g, known := gateways[o.Provider]
+		identity := identities[o.ID]
+		now := time.Now().Unix()
+		o.CanQuery = known && paymentCanQuery(g) && g.Identity() == identity && g.Live == o.Live && o.Settled == 0 && o.Status != "creating" && o.Status != "historical" && inRecoveryWindow(o.Created, now)
+		if o.Status == "pending" {
+			o.CloseAt = new(d.deadline(o.Created))
 		}
+		o.presentCheckout(user != "", d, settings, g, identity, now)
 		if user == "" {
 			o.Probe, o.LastProbe, o.NextProbe = d.ProbeState, d.LastProbe, d.Next
 		}
@@ -409,7 +441,23 @@ func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (a
 		if next != "" {
 			result["next"] = next
 		}
-		result["invalid"] = p.invalid
+		result["invalid"] = p.invalid || p.vaultInvalid()
+		var unavailable []string
+		for kind := range settings.Vault {
+			if _, ok := gateways[kind]; !ok {
+				unavailable = append(unavailable, kind)
+			}
+		}
+		sort.Strings(unavailable)
+		result["unavailable"] = unavailable
+		result["rules"] = settings.Rules
+		routes := map[string]string{}
+		for k, g := range gateways {
+			if b := paymentButton(g); b != "" && settings.Routes[b] == g.Identity() {
+				routes[b] = k
+			}
+		}
+		result["routes"] = routes
 		result["alert_paid"], result["alert_failed"] = settings.AlertPaid, settings.AlertFailed
 	} else {
 		result["account"] = user
@@ -418,18 +466,43 @@ func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (a
 }
 
 func (p *paymentServer) qr(w http.ResponseWriter, r *http.Request) {
-	user, e := commercePrincipal(p.db, r)
+	var code string
+	e := p.db.Update(func(tx *sql.Tx) error {
+		user, err := commercePrincipal(tx, r)
+		if err != nil {
+			return err
+		}
+		row, d, err := readPayment(tx, r.PathValue("id"))
+		if err != nil || row.Account != user || row.State != "pending" || d.Archived {
+			return sql.ErrNoRows
+		}
+		var checkout string
+		if err = tx.QueryRow("SELECT qr,checkout FROM pay_orders WHERE id=? AND account=? AND state='pending'", row.ID, user).Scan(&code, &checkout); err != nil {
+			return err
+		}
+		cfg, err := paymentConfig(tx)
+		if err != nil {
+			return err
+		}
+		g := p.providers()[row.Provider]
+		o := paymentOrder{ID: row.ID, Provider: row.Provider, Created: row.Created, Status: row.State, Network: g.USDTNetwork(), URL: checkout, QR: code != "", Live: row.Live}
+		o.presentCheckout(true, d, cfg, g, row.Merchant, time.Now().Unix())
+		if !o.QR {
+			return sql.ErrNoRows
+		}
+		if o.Network != "" {
+			code = o.Address
+		}
+		if code == "" {
+			return sql.ErrNoRows
+		}
+		return nil
+	})
 	if e != nil {
 		write(w, nil, e)
 		return
 	}
-	var code, merchant, provider string
-	e = p.db.QueryRow("SELECT qr,merchant,provider FROM pay_orders WHERE id=? AND account=? AND created>? AND state='pending'", r.PathValue("id"), user, time.Now().Unix()-1800).Scan(&code, &merchant, &provider)
-	cfg, err := paymentConfig(p.db)
-	if e != nil || err != nil || code == "" || p.gateways[provider].Identity() != merchant || cfg.Active[provider] != merchant {
-		http.NotFound(w, r)
-		return
-	}
+	w.Header().Set("Cache-Control", "no-store")
 	raw, e := qrcode.Encode(code, qrcode.Medium, 256)
 	if e != nil {
 		write(w, nil, problem(500, "二维码生成失败"))
@@ -445,9 +518,9 @@ func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
 	paid, direct := false, false
 	err := p.db.Update(func(tx *sql.Tx) error {
 		var merchant, account, kind, ref, state, transaction string
-		var cents int64
+		var cents, created int64
 		var live bool
-		e := tx.QueryRow("SELECT merchant,account,provider,reference,state,cents,live,coalesce(transaction_id,'') FROM pay_orders WHERE id=?", r.ID).Scan(&merchant, &account, &kind, &ref, &state, &cents, &live, &transaction)
+		e := tx.QueryRow("SELECT merchant,account,provider,reference,state,cents,live,coalesce(transaction_id,''),created FROM pay_orders WHERE id=?", r.ID).Scan(&merchant, &account, &kind, &ref, &state, &cents, &live, &transaction, &created)
 		if e != nil {
 			return e
 		}
@@ -478,6 +551,13 @@ func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
 		}
 		if state != "pending" && state != "expired" && state != "cancelled" && state != "error" {
 			return payments.ErrInvalid
+		}
+		// A receipt may beat the periodic sweeper. Revalidate stock and
+		// sale permissions just as for a receipt after a recorded expiry.
+		if state == "pending" && detail.due(created, time.Now().Unix()) && detail.Business != nil {
+			if e = releaseDirect(tx, &detail); e != nil {
+				return e
+			}
 		}
 		next := "sandbox"
 		if live {
@@ -534,34 +614,73 @@ func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
 
 func (p *paymentServer) capture(user string, r *http.Request) error {
 	var o payments.Order
-	var merchant, state string
-	e := p.db.QueryRow("SELECT id,cents,reference,merchant,state FROM pay_orders WHERE id=? AND account=? AND provider='paypal'", r.PathValue("id"), user).Scan(&o.ID, &o.Cents, &o.Reference, &merchant, &state)
-	if e != nil {
+	var g payments.Gateway
+	var claimed, deadline int64
+	// Claim the local order before leaving the transaction. Cancellation,
+	// archive, expiry and reconciliation already honor this bounded lease.
+	e := p.db.Update(func(tx *sql.Tx) error {
+		var merchant, state string
+		var created int64
+		current, err := commercePrincipal(tx, r)
+		if err != nil || current != user {
+			return problem(401, "登录状态已变化")
+		}
+		err = tx.QueryRow("SELECT id,cents,reference,merchant,state,created FROM pay_orders WHERE id=? AND account=? AND provider='paypal'", r.PathValue("id"), user).Scan(&o.ID, &o.Cents, &o.Reference, &merchant, &state, &created)
+		if err != nil {
+			return err
+		}
+		if state == "paid" || state == "sandbox" {
+			return nil
+		}
+		cfg, err := paymentConfig(tx)
+		if err != nil {
+			return err
+		}
+		g = p.providers()["paypal"]
+		if g.Kind != "paypal" || g.Identity() != merchant || cfg.Active["paypal"] != merchant || state != "pending" {
+			return problem(409, "订单已关闭或渠道身份已变更")
+		}
+		d, err := loadPaymentDetail(tx, o.ID, o.Cents)
+		if err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		if d.archivedOrExpired(created, now) {
+			return problem(409, "收银台已过期，请核对订单")
+		}
+		if d.CheckingUntil > now {
+			if d.ProbeState == "capturing" {
+				return nil
+			}
+			return problem(409, "订单正在核对，请稍后再试")
+		}
+		deadline = earlierDeadline(d.deadline(created), d.Expires)
+		o.Currency, o.Cents = d.Price.Currency, d.Price.Minor
+		claimed = now + 60
+		d.CheckingUntil, d.ProbeState = claimed, "capturing"
+		return savePaymentDetail(tx, o.ID, &d)
+	})
+	if e != nil || claimed == 0 {
 		return e
 	}
-	if state == "paid" || state == "sandbox" {
-		return nil
+	until := time.Now().Add(24 * time.Second)
+	if deadline > 0 && deadline < until.Unix()+1 {
+		until = time.Unix(deadline, 0)
 	}
-	g, ok := p.gateways["paypal"]
-	cfg, e := paymentConfig(p.db)
-	if e != nil {
-		return e
-	}
-	if !ok || g.Identity() != merchant || cfg.Active["paypal"] != merchant || state != "pending" {
-		return problem(409, "订单已关闭或渠道身份已变更")
-	}
-	d, e := loadPaymentDetail(p.db, o.ID, o.Cents)
-	if e != nil {
-		return e
-	}
-	o.Currency, o.Cents = d.Price.Currency, d.Price.Minor
-	if d.Expires > 0 && time.Now().Unix() >= d.Expires {
-		return problem(409, "收银台已过期，请核对订单")
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
+	ctx, cancel := context.WithDeadline(r.Context(), until)
 	defer cancel()
 	receipt, e := g.Capture(ctx, o)
 	if e != nil {
+		if releaseErr := p.db.Update(func(tx *sql.Tx) error {
+			row, d, err := readPayment(tx, o.ID)
+			if err != nil || row.Settled != 0 || d.CheckingUntil != claimed || d.ProbeState != "capturing" {
+				return err
+			}
+			d.CheckingUntil, d.ProbeState = 0, "unavailable"
+			return savePaymentDetail(tx, o.ID, &d)
+		}); releaseErr != nil {
+			return releaseErr
+		}
 		if !errors.Is(e, payments.ErrPending) && !errors.Is(e, payments.ErrIgnore) {
 			p.alert(g, "扣款确认异常", o.ID)
 		}
@@ -575,7 +694,7 @@ func (p *paymentServer) capture(user string, r *http.Request) error {
 }
 func (p *paymentServer) hook(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("provider")
-	g, ok := p.gateways[kind]
+	g, ok := p.providers()[kind]
 	if !ok || r.Method == http.MethodGet && kind != "epay" {
 		http.NotFound(w, r)
 		return
@@ -595,6 +714,16 @@ func (p *paymentServer) hook(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
 	defer cancel()
 	receipt, e := g.Verify(ctx, r.Header, body)
+	if e == nil && g.Bridge {
+		confirmed, err := g.Query(ctx, payments.Order{ID: receipt.ID, Reference: receipt.Reference, Cents: receipt.Cents})
+		if errors.Is(err, payments.ErrPending) || errors.Is(err, payments.ErrIgnore) {
+			e = payments.ErrRemote
+		} else if err != nil {
+			e = err
+		} else if confirmed.Transaction != receipt.Transaction {
+			e = payments.ErrInvalid
+		}
+	}
 	if e == nil {
 		e = p.settle(g, receipt)
 	}

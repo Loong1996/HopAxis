@@ -19,9 +19,9 @@ function issue(data,mount){
  open({wide:true,title:'批量发放券码',apply:'核对批次',body:html`
   <div class="fields">
    ${input('批次名称','name','',html`required maxlength="56"`)}
-   ${select('券码类型','kind',Object.entries(kinds),plans.length?'subscription':'credit')}
+   ${select('券码类型','kind',Object.entries(kinds).filter(([kind])=>kind!=='discount'||!data.settings.discounts_disabled),plans.length?'subscription':'credit')}
    ${input('生成数量','count',1,integer(500))}
-   ${input('每码可用次数','uses',1,integer(10000),'同一账户只能使用一次。')}
+   ${input('每码可用次数','uses',1,integer(10000),'抵扣码填 0 表示不限总次数。余额和套餐码每户限用一次。')}
    ${input('开始时间（本地）','starts','',html`type="datetime-local"`,'留空立即生效。')}
    ${input('截至时间（本地）','expires',relativeDate(30),html`required type="datetime-local"`)}
   </div>
@@ -33,6 +33,10 @@ function issue(data,mount){
    ${input('购买期数','quantity',1,integer(3650))}
   </div>
   ${input('余额面值（元）','credit','',html`type="number" required step="0.01" min="0.01" max="1000000000"`)}
+  ${select('抵扣方式','discount_type',[['percent','百分比'],['fixed','固定金额']])}
+  ${select('适用商品','discount_plan',[['','所有可购套餐'],...plans.map(p=>[p.id,p.body.name+' · v'+(p.body.version||1)])])}
+  ${input('每户每码可用次数','per_account',1,html`required type="number" min="0" step="1" max="10000"`,'填 0 表示每户不限次数，仍受每码总次数限制。')}
+  ${input('每单抵扣金额（元）','fixed','',html`type="number" required step="0.01" min="0.01" max="1000000000"`,'最多抵至零元，不结转差额。')}
   ${input('抵扣比例 (%)','discount','',html`type="number" required step="0.01" min="0.01" max="100"`)}
   <label class="field"><span data-i18n>自定义券码（可选）</span><textarea spellcheck="false" autocomplete="off" autocapitalize="off" rows="3" maxlength="49000" name="codes" class="secret"></textarea>
    <small data-i18n>留空随机生成。每行 1 个，数量须与批次一致。英文、数字、下划线或短横线共 12–96 位，不能以短横线开头。</small></label>
@@ -53,11 +57,20 @@ function issue(data,mount){
     }else payload.days=+d.get('days')
     value=plan.body.name+' · '+(payload.days||payload.period_days*payload.quantity)+' 天'
    }else{
-    payload.amount=cents(d.get(kind))
-    value=kind==='credit'?money(payload.amount):payload.amount/100+'%'
+    if(kind==='discount'){
+     payload.fixed=d.get('discount_type')==='fixed'
+     payload.per_account=+d.get('per_account')
+     const p=plans.find(v=>v.id===d.get('discount_plan'))
+     if(p)Object.assign(payload,{plan:p.id,plan_version:p.body.version||0})
+     payload.amount=cents(d.get(payload.fixed?'fixed':'discount'))
+     value=(payload.fixed?money(payload.amount):payload.amount/100+'%')+' · '+(p?.body.name||'所有可购套餐')+' · 每户 '+(payload.per_account||'不限')+' 次'
+    }else{
+     payload.amount=cents(d.get(kind))
+     value=money(payload.amount)
+    }
    }
    if(codes.length&&codes.length!==payload.count)throw new Error(tr('自定义券码数量与批次不一致。'))
-   ask('确认生成券码',html`${details([['批次名称',payload.name],['券码类型',kinds[kind]],['权益',value],['生成数量',payload.count],['每码可用次数',payload.uses],['生效时间',payload.starts?when(payload.starts):'立即'],['截至时间',when(payload.expires)]])}${notice(html`<span data-i18n>本批次明文仅展示一次。请立即安全交付，避免将文件放入公共目录。</span>`,'warn')}`,'生成券码',async()=>{
+   ask('确认生成券码',html`${details([['批次名称',payload.name],['券码类型',kinds[kind]],['权益',value],['生成数量',payload.count],['每码可用次数',payload.uses||'不限'],['生效时间',payload.starts?when(payload.starts):'立即'],['截至时间',when(payload.expires)]])}${notice(html`<span data-i18n>本批次明文仅展示一次。请立即安全交付，避免将文件放入公共目录。</span>`,'warn')}`,'生成券码',async()=>{
     const out=await request('/commerce/codes/issue',payload)
     const batch=out.policy.batch
     open({title:out.replayed?'此批次已生成':'券码已生成',body:html`
@@ -81,7 +94,12 @@ function issue(data,mount){
   for(const name of ['term','plan'])toggle(name,subscription)
   for(const name of ['period_days','quantity'])toggle(name,period)
   toggle('days',subscription&&!period)
-  for(const name of ['credit','discount'])toggle(name,e.kind.value===name)
+  const discount=e.kind.value==='discount'
+  e.uses.min=discount?0:1
+  toggle('credit',e.kind.value==='credit')
+  for(const name of ['discount_type','discount_plan','per_account'])toggle(name,discount)
+  toggle('discount',discount&&e.discount_type.value==='percent')
+  toggle('fixed',discount&&e.discount_type.value==='fixed')
   const plan=plans.find(v=>v.id===e.plan.value)?.body
   if(plan&&e.period_days.dataset.plan!==e.plan.value){
    e.period_days.innerHTML=options([plan,...(plan.periods||[])].map(p=>[p.days,p.days+' 天']))
@@ -102,7 +120,9 @@ function save(batch){
  a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
-const caption=c=>c.kind==='subscription'?c.policy.plan_name+' · '+c.policy.term.days+' 天':c.kind==='credit'?money(c.amount):c.amount/100+'%'
+export const discountLabel=c=> (c.policy?.fixed?money(c.amount):c.amount/100+'%')+' · '+(c.policy?.plan_name||'所有可购套餐')+' · 每户 '+((c.policy?.per_account??1)||'不限')+' 次'
+export const usesLabel=c=>c.policy?.unlimited?'总次数不限':'剩余 '+c.remaining+' 次'
+const caption=c=>c.kind==='subscription'?c.policy.plan_name+' · '+c.policy.term.days+' 天':c.kind==='credit'?money(c.amount):discountLabel(c)
 function filters(mount){
  open({title:'券码记录',wide:true,apply:'筛选',body:html`
  <div class="fields">
@@ -124,7 +144,7 @@ function filters(mount){
   if(!host.isConnected||n!==seq)return
   marker=out.before
   host.innerHTML=html`${out.items.map(item=>row(html`<label><input type="checkbox" name="id" value="${item.id}" ${item.state==='revoked'?'disabled':''}> ${item.policy.name||kinds[item.kind]}</label>　${status(states[item.state],item.state==='active'?'ok':'warn')}`,
-    html`${caption(item)} · ${item.id.slice(0,10)} · 剩余 ${item.remaining} 次<br>${item.policy.starts?when(item.policy.starts):when(item.created)} 至 ${when(item.expires)}`))}${!out.items.length&&empty(tr('本页没有匹配记录。'))}`
+    html`${caption(item)} · ${item.id.slice(0,10)} · ${usesLabel(item)}<br>${item.policy.starts?when(item.policy.starts):when(item.created)} 至 ${when(item.expires)}`))}${!out.items.length&&empty(tr('本页没有匹配记录。'))}`
   more.disabled=!marker
   remove.disabled=!out.items.length
  }

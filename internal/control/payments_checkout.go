@@ -26,6 +26,7 @@ type checkoutRequest struct {
 	commerceSelection
 }
 type checkoutPreview struct {
+	Minutes  int           `json:"payment_minutes"`
 	Price    paymentPrice  `json:"price"`
 	Name     string        `json:"name,omitempty"`
 	Term     *commerceTerm `json:"term,omitempty"`
@@ -57,7 +58,7 @@ func (in checkoutRequest) validate(user string) error {
 func (p *paymentServer) prepareCheckout(tx *sql.Tx, g payments.Gateway, in checkoutRequest, cfg paymentSettings, now time.Time) (checkoutPreview, paymentDetail, error) {
 	var out checkoutPreview
 	detail := paymentDetail{Digest: in.digest(), Merchant: g.Identity()}
-	if cfg.Active[in.Kind] != detail.Merchant {
+	if !cfg.available(g) {
 		return out, detail, problem(409, "支付渠道未开启")
 	}
 	cents := in.Cents
@@ -86,8 +87,26 @@ func (p *paymentServer) prepareCheckout(tx *sql.Tx, g payments.Gateway, in check
 	if err != nil {
 		return out, detail, err
 	}
-	detail.Recovery = rate.Recovery && queryableChannel(g.Kind)
-	detail.Expires = now.Unix() + 1800
+	detail.Recovery = rate.Recovery && paymentCanQuery(g)
+	detail.Minutes, detail.Product = cfg.Rules.RechargeMinutes, cfg.Rules.Recharge
+	if detail.Minutes == 0 {
+		detail.Minutes = 30
+	}
+	if b := detail.Business; b != nil {
+		detail.Minutes, detail.Product = 30, cfg.Rules.Subscription
+		if b.Plan.PaymentMinutes != nil {
+			detail.Minutes = *b.Plan.PaymentMinutes
+		}
+	}
+	if detail.Minutes < 0 || detail.Minutes > 10080 {
+		return out, detail, problem(409, "付款时限无效")
+	}
+	out.Minutes = detail.Minutes
+	detail.CloseAt = new(int64)
+	if detail.Minutes > 0 {
+		*detail.CloseAt = now.Unix() + int64(detail.Minutes)*60
+	}
+	detail.Expires = *detail.CloseAt
 	detail.Next = now.Unix() + 60
 	out.Price, out.Live = detail.Price, g.Live
 	out.Quote = paymentFingerprint([]any{detail.Merchant, detail.Digest, detail.Price, detail.Business, cfg.Revision})
@@ -108,7 +127,7 @@ func (p *paymentServer) previewCheckout(w http.ResponseWriter, r *http.Request) 
 		if e = in.validate(user); e != nil {
 			return e
 		}
-		g, ok := p.gateways[in.Kind]
+		g, ok := p.providers()[in.Kind]
 		if !ok {
 			return problem(409, "支付渠道未配置")
 		}
@@ -130,10 +149,7 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 	if e := in.validate(user); e != nil {
 		return nil, e
 	}
-	g, ok := p.gateways[in.Kind]
-	if !ok {
-		return nil, problem(409, "支付渠道未开启")
-	}
+	var g payments.Gateway
 	id := payments.NewID()
 	created, inline := false, false
 	var detail paymentDetail
@@ -149,7 +165,9 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 		if e != nil {
 			return e
 		}
-		if cfg.Active[in.Kind] != g.Identity() {
+		var ok bool
+		g, ok = p.providers()[in.Kind]
+		if !ok || !cfg.available(g) {
 			return problem(409, "支付渠道未开启")
 		}
 		var kind string
@@ -175,6 +193,14 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 		}
 		if n >= 6 {
 			return problem(429, "创建订单过于频繁，请稍后再试")
+		}
+		if cfg.Rules.Pending > 0 {
+			if e = tx.QueryRow("SELECT count(*) FROM pay_orders WHERE account=? AND state IN ('creating','pending')", user).Scan(&n); e != nil {
+				return e
+			}
+			if n >= cfg.Rules.Pending {
+				return problem(409, "待付款订单已达上限，请先核对或取消未付款订单")
+			}
 		}
 		var preview checkoutPreview
 		preview, detail, e = p.prepareCheckout(tx, g, in, cfg, now)
@@ -209,7 +235,7 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 		defer cancel()
 		client, _, _ := net.SplitHostPort(r.RemoteAddr)
-		result, e := g.Create(ctx, payments.Order{ID: id, Cents: detail.Price.Minor, Currency: detail.Price.Currency, Scene: detail.Price.Scene, ClientIP: client, Inline: inline, Subscription: detail.Business != nil})
+		result, e := g.Create(ctx, payments.Order{ID: id, Minutes: detail.Minutes, Product: detail.Product, Cents: detail.Price.Minor, Currency: detail.Price.Currency, Scene: detail.Price.Scene, ClientIP: client, Inline: inline, Subscription: detail.Business != nil})
 		if e != nil {
 			if closeErr := p.db.Update(func(tx *sql.Tx) error {
 				row, d, err := readPayment(tx, id)
@@ -225,7 +251,7 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 		}
 		checkout := result.URL
 		if g.USDTNetwork() != "" {
-			quote := paymentQuote{URL: result.URL, Address: result.Address, USDT: result.USDT, Expires: result.Expires}
+			quote := paymentQuote{Trade: result.QuoteTrade, URL: result.URL, Address: result.Address, USDT: result.USDT, Expires: result.Expires}
 			if inline {
 				quote.Version = g.CallbackVersion
 			}
@@ -241,7 +267,10 @@ func (p *paymentServer) create(user string, r *http.Request) (any, error) {
 				return err
 			}
 			if result.Expires > 0 {
-				d.Expires = min(d.Expires, result.Expires)
+				d.Expires = earlierDeadline(d.Expires, result.Expires)
+			}
+			if inline {
+				d.QuoteReference = result.Reference
 			}
 			d.USDT, d.PlatformTrade = result.USDT, result.PlatformTrade
 			if err = savePaymentDetail(tx, id, &d); err != nil {

@@ -14,6 +14,7 @@ import (
 )
 
 type commercePlan struct {
+	PaymentMinutes  *int               `json:"payment_minutes,omitempty"`
 	ResourceVersion int64              `json:"resource_version,omitempty"`
 	Description     *planDescription   `json:"description,omitempty"`
 	Sales           *planSales         `json:"sales,omitempty"`
@@ -162,6 +163,9 @@ func commerceBinding(c spec.Catalog, p commercePlan) (string, error) {
 	return identity.Hash(string(b)), e
 }
 func (p *commercePlan) prepare(catalog spec.Catalog) error {
+	if p.PaymentMinutes != nil && (*p.PaymentMinutes < 0 || *p.PaymentMinutes > 10080) {
+		return problem(422, "套餐付款时限须为 0 至 10080 分钟，0 表示不自动关闭")
+	}
 	if err := p.validatePeriods(); err != nil {
 		return err
 	}
@@ -462,11 +466,14 @@ func commerceOrderTx(tx *sql.Tx, user string, p commercePurchase, kind string, q
 		if kind == "purchase" || kind == "renew" {
 			order.Charged = order.Term.Subtotal
 			if kind == "purchase" && p.Coupon != "" {
-				bps, e := commerceUseCode(tx, user, p.Coupon, "discount", ref)
+				if !commerceKey.MatchString(p.Coupon) {
+					return nil, problem(422, "请检查抵扣码")
+				}
+				price, _, e := applyDiscount(tx, user, p.Plan, identity.Hash(p.Coupon), order.Charged, ref)
 				if e != nil {
 					return nil, e
 				}
-				order.Charged -= order.Charged * bps / 10000
+				order.Charged = price
 			}
 			c, e := commerceConfig(tx)
 			if e != nil {
@@ -514,7 +521,7 @@ func commerceFinalize(tx *sql.Tx, o commerceOrder) error {
 	}
 	switch job.Status {
 	case "failed":
-		if o.Kind != "checkin" && o.Kind != "online" && o.Kind != "redeem" && o.Kind != "sync" && o.Kind != "bonus_expire" {
+		if o.Kind != "admin_pack" && o.Kind != "checkin" && o.Kind != "online" && o.Kind != "redeem" && o.Kind != "sync" && o.Kind != "bonus_expire" {
 			if e = commerceMove(tx, o.Account, "refund/"+o.ID, "refund", "下发回退", o.Charged); e != nil {
 				return e
 			}

@@ -26,6 +26,8 @@ import (
 )
 
 type Channel struct {
+	CID             string `json:"cid,omitempty"`
+	Bridge          bool   `json:"bridge,omitempty"`
 	Merchant        string `json:"merchant"`
 	App             string `json:"app,omitempty"`
 	Secret          string `json:"secret,omitempty"`
@@ -48,11 +50,12 @@ type Gateway struct {
 	Kind   string
 	Origin string
 	Channel
-	// In tests only. Production uses built-in or merchant-configured endpoints.
+	// Panel gateways pin DNS resolution. Tests substitute a local transport.
 	transport http.RoundTripper
 }
 
 type Checkout struct {
+	QuoteTrade    string
 	PlatformTrade string
 	URL           string
 	Reference     string
@@ -62,6 +65,8 @@ type Checkout struct {
 	Expires       int64
 }
 type Order struct {
+	Product      string
+	Minutes      int
 	Currency     string
 	Scene        string
 	ClientIP     string
@@ -85,6 +90,7 @@ var (
 	ErrRemote     = errors.New("支付渠道未确认，请核对渠道状态")
 	ErrPending    = errors.New("支付尚未完成")
 	ErrIgnore     = errors.New("无关通知")
+	cidPattern    = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
 	idPattern     = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	orderPattern  = regexp.MustCompile(`^HA[0-9a-f]{28}$`)
 	amountPattern = regexp.MustCompile(`^([0-9]{1,8})(?:\.([0-9]{1,2}))?$`)
@@ -116,6 +122,9 @@ func (g Gateway) valid() bool {
 	if !idPattern.MatchString(g.Merchant) || strings.ContainsAny(g.Secret+g.Webhook+g.App, "\r\n\t ") {
 		return false
 	}
+	if g.Kind != "epay" && g.CID != "" || g.Bridge && g.Kind != "epay" && g.USDTNetwork() == "" {
+		return false
+	}
 	if g.USDTNetwork() != "" {
 		return g.Live && g.CallbackVersion == 2 && secureOrigin(g.Endpoint) &&
 			len(g.Secret) >= 16 && g.Method == "" && g.Private == "" && g.Public == "" &&
@@ -143,7 +152,7 @@ func (g Gateway) valid() bool {
 			return false
 		}
 		if g.Kind == "epay" {
-			return g.Live && secureOrigin(g.Endpoint) && (g.Method == "alipay" || g.Method == "wxpay")
+			return g.Live && (g.CID == "" || cidPattern.MatchString(g.CID)) && secureOrigin(g.Endpoint) && (g.Method == "alipay" || g.Method == "wxpay")
 		}
 		if !idPattern.MatchString(g.App) {
 			return false
@@ -159,7 +168,11 @@ func (g Gateway) valid() bool {
 func (g Gateway) Identity() string {
 	// Rotation of a signing key doesn't change the recipient. Changing the
 	// merchant, payment product or environment must invalidate open orders.
-	h := sha256.Sum256([]byte(strings.Join([]string{g.Kind, g.Origin, g.Merchant, g.App, g.Endpoint, g.Method, strconv.FormatBool(g.Live)}, "\x00")))
+	parts := []string{g.Kind, g.Origin, g.Merchant, g.App, g.Endpoint, g.Method, strconv.FormatBool(g.Live)}
+	if g.CID != "" || g.Bridge {
+		parts = append(parts, g.CID, strconv.FormatBool(g.Bridge))
+	}
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return fmt.Sprintf("%x", h)
 }
 
@@ -182,7 +195,7 @@ func amount(v string) int64 {
 }
 func (g Gateway) hook() string { return g.Origin + "/api/v2/pay/hook/" + g.Kind }
 func (g Gateway) Create(ctx context.Context, o Order) (Checkout, error) {
-	if _, ok := Scale(g.Kind, o.currency()); !ok || !supportedScene(g.Kind, o.Scene) || !orderPattern.MatchString(o.ID) || o.Cents <= 0 || o.Cents > 100000000 || o.Inline && !g.CanInline() {
+	if _, ok := Scale(g.Kind, o.currency()); !ok || !ValidProduct(o.Product) || o.Minutes < 0 || o.Minutes > 10080 || !supportedScene(g.Kind, o.Scene) || !orderPattern.MatchString(o.ID) || o.Cents <= 0 || o.Cents > 100000000 || o.Inline && !g.CanInline() {
 		return Checkout{}, ErrInvalid
 	}
 	if network := g.USDTNetwork(); network != "" {
@@ -235,13 +248,16 @@ func (g Gateway) Verify(ctx context.Context, h http.Header, raw []byte) (Receipt
 }
 
 func (g Gateway) send(ctx context.Context, req *http.Request) ([]byte, http.Header, error) {
+	return g.sendStatus(ctx, req, 0)
+}
+func (g Gateway) sendStatus(ctx context.Context, req *http.Request, allow int) ([]byte, http.Header, error) {
 	client := http.Client{Timeout: 12 * time.Second, Transport: g.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req.WithContext(ctx))
 	if e != nil {
 		return nil, nil, ErrRemote
 	}
 	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
+	if (res.StatusCode < 200 || res.StatusCode >= 300) && res.StatusCode != allow {
 		return nil, nil, ErrRemote
 	}
 	raw, e := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))

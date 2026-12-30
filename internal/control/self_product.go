@@ -280,8 +280,11 @@ func selfProductSource(p commercePlan, o commerceOrder, q renewalQuote, rec self
 			}
 			src.ExtraBytes = *q.carryBytes
 		}
-	case "pack", "checkin", "bonus_expire":
-		if o.Kind == "checkin" && q.bonus != nil && limits.Bonus != nil {
+	case "pack", "admin_pack", "checkin", "bonus_expire":
+		if q.bonus != nil {
+			if limits.Bonus == nil {
+				return src, problem(409, "独立流量批次未写入共享额度")
+			}
 			break
 		}
 		if prev.ID == "" || q.PackBytes == nil || *q.PackBytes == 0 || q.Quantity == nil || *q.Quantity < 1 ||

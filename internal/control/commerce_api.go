@@ -13,7 +13,10 @@ import (
 )
 
 type commerceCommand struct {
-	PlanVersion *int64 `json:"plan_version,omitempty"`
+	Target          *int64 `json:"target,omitempty"`
+	ExpectedBalance *int64 `json:"expected_balance,omitempty"`
+	ExpectedSeq     *int64 `json:"expected_seq,omitempty"`
+	PlanVersion     *int64 `json:"plan_version,omitempty"`
 	commerceSelection
 	SubscriptionVersion string           `json:"subscription_version"`
 	Action              string           `json:"action"`
@@ -128,6 +131,10 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 					return e
 				}
 				view["apps"] = s.portalApps()
+				if admin {
+					p, ok := r.Context().Value(principalKey{}).(principal)
+					view["traffic_grants"] = ok && p.staff == nil && p.scope == "admin"
+				}
 				if !admin && supportMode(r) == nil && s.appEnabled("assistant") {
 					policy, err := loadBotPolicy(tx)
 					if err != nil {
@@ -259,11 +266,8 @@ func adminCommerceAction(tx *sql.Tx, cmd commerceCommand) (any, error) {
 			return nil, problem(422, "邀请奖励比例无效")
 		}
 		e = persist.Save(tx, "commerce-config", cmd.Settings)
-	case "adjust":
-		if !commerceKey.MatchString(cmd.Key) || cmd.Amount == 0 || !commerceText(cmd.Text, 160) {
-			return nil, problem(422, "请填写金额、请求标识和调账原因")
-		}
-		e = commerceMove(tx, cmd.Account, "adjust/"+cmd.Key, "adjust", cmd.Text, cmd.Amount)
+	case "adjust", "set_balance":
+		e = adjustBalance(tx, cmd)
 	case "account":
 		_, e = tx.Exec("UPDATE commerce_accounts SET enabled=? WHERE id=?", cmd.Enabled, cmd.Account)
 		if !cmd.Enabled && e == nil {
@@ -433,9 +437,23 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 		if e != nil {
 			return nil, e
 		}
+		for _, a := range result["accounts"].([]map[string]any) {
+			a["balance_seq"], e = balanceSequence(tx, a["id"].(string))
+			if e != nil {
+				return nil, e
+			}
+		}
 		result["codes"], e = commerceRows(tx, "SELECT id,kind,amount,remaining,expires,created FROM commerce_codes ORDER BY created DESC LIMIT 200")
 		if e != nil {
 			return nil, e
+		}
+		for _, code := range result["codes"].([]map[string]any) {
+			if code["kind"] == "discount" {
+				code["policy"], e = loadVoucher(tx, code["id"].(string))
+				if e != nil {
+					return nil, e
+				}
+			}
 		}
 		result["grants"], e = commerceRows(tx, "SELECT account,plan FROM commerce_grants")
 	} else {
@@ -469,6 +487,9 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 			row["term"] = term
 		}
 		delete(row, "v")
+		if e = showOrderGrant(tx, row, admin); e != nil {
+			return nil, e
+		}
 	}
 	if ticketsEnabled && (admin || settings.Tickets) {
 		result["tickets"], e = commerceRows(tx, `SELECT id,account,subject,state,updated FROM commerce_tickets WHERE ?='' OR account=? ORDER BY updated DESC LIMIT 100`, who, who)

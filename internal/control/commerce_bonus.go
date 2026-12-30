@@ -204,6 +204,7 @@ func allowDated(tx *sql.Tx, cur snapshot, plan commercePlan, svc spec.Service) e
 }
 
 type bonusHistory struct {
+	Admin       bool    `json:"admin,omitempty"`
 	Order       string  `json:"order"`
 	Plan        string  `json:"plan"`
 	State       string  `json:"state"`
@@ -303,8 +304,12 @@ func bonusSnapshotFor(tx *sql.Tx, user, sid string, cur snapshot, now time.Time)
 	}
 	return snap, nil
 }
-func bonusHistoryOf(tx *sql.Tx, user string, cur snapshot, now time.Time) ([]bonusHistory, error) {
-	rows, e := tx.Query("SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=? AND kind='checkin' ORDER BY rowid DESC LIMIT 400", user)
+func bonusHistoryOf(tx *sql.Tx, user string, cur snapshot, now time.Time, packs bool) ([]bonusHistory, error) {
+	query := "SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=? AND kind='checkin' ORDER BY rowid DESC LIMIT 400"
+	if packs {
+		query = "SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=? AND kind IN ('pack','admin_pack') ORDER BY rowid DESC LIMIT 400"
+	}
+	rows, e := tx.Query(query, user)
 	if e != nil {
 		return nil, e
 	}
@@ -334,7 +339,22 @@ func bonusHistoryOf(tx *sql.Tx, user string, cur snapshot, now time.Time) ([]bon
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
-		row.Bytes = grant.UnitBytes
+		if packs && grant.Quantity == 0 {
+			continue
+		}
+		row.Admin = grant.Note != ""
+		row.Bytes = grant.UnitBytes * uint64(max(grant.Quantity, 1))
+		if packs && grant.Bonus == nil && row.State == "completed" {
+			sid, until, _, err := readSubscription(tx, user, row.Plan)
+			if err != nil {
+				return nil, err
+			}
+			if sid != rec.sid || until == 0 {
+				row.State = "stopped"
+			} else if until != row.Expires || until <= now.Unix() {
+				row.State = "expired"
+			}
+		}
 		row.Validity = grant.Validity
 		if grant.Bonus != nil {
 			row.Expires = grant.Bonus.Expires

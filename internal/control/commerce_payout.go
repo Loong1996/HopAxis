@@ -34,21 +34,22 @@ type commissionPayout struct {
 	Destination, Proof string
 }
 type commissionCommand struct {
-	Action    string            `json:"action"`
-	Key       string            `json:"key"`
-	Account   string            `json:"account"`
-	ID        string            `json:"id"`
-	Revision  int64             `json:"revision"`
-	Amount    int64             `json:"amount"`
-	BPS       *int64            `json:"bps"`
-	Inherit   bool              `json:"inherit"`
-	Policy    *commissionPolicy `json:"policy"`
-	Recipient string            `json:"recipient"`
-	Reason    string            `json:"reason"`
-	Proof     string            `json:"proof"`
-	Label     string            `json:"label"`
-	Code      string            `json:"code"`
-	Confirm   bool              `json:"confirm"`
+	InviteLimit *int              `json:"invite_limit,omitempty"`
+	Action      string            `json:"action"`
+	Key         string            `json:"key"`
+	Account     string            `json:"account"`
+	ID          string            `json:"id"`
+	Revision    int64             `json:"revision"`
+	Amount      int64             `json:"amount"`
+	BPS         *int64            `json:"bps"`
+	Inherit     bool              `json:"inherit"`
+	Policy      *commissionPolicy `json:"policy"`
+	Recipient   string            `json:"recipient"`
+	Reason      string            `json:"reason"`
+	Proof       string            `json:"proof"`
+	Label       string            `json:"label"`
+	Code        string            `json:"code"`
+	Confirm     bool              `json:"confirm"`
 }
 type commissionReceipt struct {
 	ID       string `json:"id"`

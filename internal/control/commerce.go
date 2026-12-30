@@ -91,10 +91,11 @@ func init() {
 }
 
 type commerceSettings struct {
-	Registration bool  `json:"registration"`
-	AffiliateBPS int64 `json:"affiliate_bps"`
-	Tickets      bool  `json:"tickets"`
-	Withdrawal   bool  `json:"withdrawal"`
+	DiscountsDisabled bool  `json:"discounts_disabled,omitempty"`
+	Registration      bool  `json:"registration"`
+	AffiliateBPS      int64 `json:"affiliate_bps"`
+	Tickets           bool  `json:"tickets"`
+	Withdrawal        bool  `json:"withdrawal"`
 }
 
 func commerceConfig(db persist.DB) (commerceSettings, error) {
@@ -129,13 +130,9 @@ func commercePass(pass string) ([]byte, error) {
 	return bcrypt.GenerateFromPassword([]byte(pass), 12)
 }
 func commerceCreate(tx *sql.Tx, email string, password []byte, invite string) (string, error) {
-	var sponsor *string
-	if invite != "" {
-		v, e := inviteSponsor(tx, invite)
-		if e != nil {
-			return "", e
-		}
-		sponsor = &v
+	sponsor, err := registrationSponsor(tx, invite)
+	if err != nil {
+		return "", err
 	}
 	var count int
 	if e := tx.QueryRow("SELECT count(*) FROM commerce_accounts WHERE email=?", email).Scan(&count); e != nil {

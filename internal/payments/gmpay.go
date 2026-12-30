@@ -35,29 +35,33 @@ var (
 	gmSolana  = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{64,88}$`)
 )
 
-// Inline checkout is opt-in. Other supported networks keep the hosted flow.
+// Inline checkout is opt-in for each supported network.
 func (g Gateway) CanInline() bool {
 	switch g.USDTNetwork() {
-	case "tron", "ethereum", "binance", "polygon", "plasma":
+	case "tron", "ethereum", "binance", "polygon", "plasma", "aptos", "solana":
 		return g.CallbackVersion == 2 && g.valid()
 	}
 	return false
+}
+
+func decodeBase58(address string) []byte {
+	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	var n big.Int
+	for _, c := range address {
+		digit := strings.IndexRune(alphabet, c)
+		if digit < 0 {
+			return nil
+		}
+		n.Mul(&n, big.NewInt(58)).Add(&n, big.NewInt(int64(digit)))
+	}
+	return append(make([]byte, len(address)-len(strings.TrimLeft(address, "1"))), n.Bytes()...)
 }
 
 func validTronAddress(address string) bool {
 	if len(address) != 34 || address[0] != 'T' {
 		return false
 	}
-	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-	var n big.Int
-	for _, c := range address {
-		digit := strings.IndexRune(alphabet, c)
-		if digit < 0 {
-			return false
-		}
-		n.Mul(&n, big.NewInt(58)).Add(&n, big.NewInt(int64(digit)))
-	}
-	b := n.Bytes()
+	b := decodeBase58(address)
 	if len(b) != 25 || b[0] != 0x41 || bytes.Equal(b[1:21], make([]byte, 20)) {
 		return false
 	}
@@ -79,18 +83,29 @@ func (g Gateway) ValidInlineQuote(address, actual string) bool {
 	if g.USDTNetwork() == "tron" {
 		return validTronAddress(address)
 	}
-	if len(address) != 42 || !strings.HasPrefix(address, "0x") {
+	size := 20
+	switch g.USDTNetwork() {
+	case "solana":
+		if len(address) < 32 || len(address) > 44 {
+			return false
+		}
+		key := decodeBase58(address)
+		return len(key) == 32 && !bytes.Equal(key, make([]byte, 32))
+	case "aptos":
+		size = 32
+	}
+	if len(address) != 2+size*2 || !strings.HasPrefix(address, "0x") {
 		return false
 	}
 	b, err := hex.DecodeString(address[2:])
-	return err == nil && !bytes.Equal(b, make([]byte, 20))
+	return err == nil && !bytes.Equal(b, make([]byte, size))
 }
 
 // The SDK signs decimal JSON numbers without trailing fractional zeros.
 // Keep both the CNY price and the USDT quote out of floating-point arithmetic.
 func gmNumber(n json.Number) string {
 	s := n.String()
-	if !gmDecimal.MatchString(s) {
+	if !gmDecimal.MatchString(s) || len(s) > 1 && s[0] == '0' && s[1] != '.' {
 		return ""
 	}
 	if strings.Contains(s, ".") {
@@ -122,6 +137,10 @@ func gmReference(network, trade, address, actual string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
 		"GMPay/2", network, "USDT", trade, address, actual,
 	}, "\x00"))))
+}
+
+func (g Gateway) MatchesQuote(ref, trade, address, actual string) bool {
+	return idPattern.MatchString(trade) && g.ValidInlineQuote(address, actual) && gmReference(g.USDTNetwork(), trade, address, actual) == ref
 }
 
 type gmQuote struct {
@@ -182,7 +201,7 @@ func (g Gateway) gmpayCheckout(ctx context.Context, o Order, network string) (Ch
 		amount(gmNumber(c.Amount)) != o.Cents || c.Expires/1000 != q.Expires || q.Expires <= time.Now().Unix() {
 		return Checkout{}, ErrInvalid
 	}
-	result := Checkout{URL: q.URL, Reference: gmReference(network, q.Trade, q.Address, actual), USDT: actual, Expires: q.Expires}
+	result := Checkout{QuoteTrade: q.Trade, URL: q.URL, Reference: gmReference(network, q.Trade, q.Address, actual), USDT: actual, Expires: q.Expires}
 	if o.Inline {
 		if !g.ValidInlineQuote(q.Address, actual) {
 			return Checkout{}, ErrInvalid
@@ -192,15 +211,17 @@ func (g Gateway) gmpayCheckout(ctx context.Context, o Order, network string) (Ch
 	return result, nil
 }
 
-// Accept only the exact, flat callback_version=2 schema. A generic unmarshal
-// would silently accept duplicate keys or case-insensitive field aliases.
+// Accept only the flat v2 schema. Gateways may additionally echo the
+// signed numeric version. Reject duplicate keys and case aliases.
 func gmCallback(raw []byte) (map[string]string, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
 		return nil, ErrInvalid
 	}
-	fields := make(map[string]string, 11)
+	const required = 11
+	expected := required
+	fields := make(map[string]string, required)
 	for d.More() {
 		key, err := d.Token()
 		name, ok := key.(string)
@@ -212,6 +233,12 @@ func gmCallback(raw []byte) (map[string]string, error) {
 			return nil, ErrInvalid
 		}
 		switch name {
+		case "callback_version":
+			if n, ok := v.(json.Number); !ok || n != "2" {
+				return nil, ErrInvalid
+			}
+			fields[name] = "2"
+			expected++
 		case "amount", "actual_amount", "status":
 			n, ok := v.(json.Number)
 			if !ok || name == "status" && n != "2" {
@@ -231,7 +258,7 @@ func gmCallback(raw []byte) (map[string]string, error) {
 			return nil, ErrInvalid
 		}
 	}
-	if end, err := d.Token(); err != nil || end != json.Delim('}') || len(fields) != 11 {
+	if end, err := d.Token(); err != nil || end != json.Delim('}') || len(fields) != expected {
 		return nil, ErrInvalid
 	}
 	if _, err := d.Token(); err != io.EOF {

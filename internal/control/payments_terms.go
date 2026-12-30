@@ -56,7 +56,7 @@ func channelScenes(kind string) []string {
 	}
 }
 func queryableChannel(kind string) bool {
-	return kind == "paypal" || kind == "epay" || kind == "alipay" || kind == "wechat"
+	return kind == "stripe" || (payments.Gateway{Kind: kind}).USDTNetwork() != "" || kind == "paypal" || kind == "epay" || kind == "alipay" || kind == "wechat"
 }
 
 func (r *paymentTariff) validate(kind string) error {
@@ -124,8 +124,12 @@ func (r paymentTariff) quote(kind, scene string, cents int64) (paymentPrice, err
 }
 
 // Access to the previous merchant never implicitly follows a later change of
-// channel credentials. Only its non-secret identity is stored in the database.
+// channel credentials. Order records pin only the non-secret identity.
 type paymentDetail struct {
+	CloseAt                                 *int64           `json:",omitempty"`
+	Product                                 string           `json:",omitempty"`
+	QuoteReference                          string           `json:",omitempty"`
+	Minutes                                 int              `json:",omitempty"`
 	Affiliate                               *commissionTerms `json:",omitempty"`
 	ManualApproval                          string
 	Digest, Merchant, PlatformTrade, USDT   string
@@ -148,9 +152,10 @@ type onlinePurchase struct {
 	Attempt                    int
 }
 type paymentRuntime struct {
-	mu       sync.Mutex
-	server   *paymentServer
-	checking map[string]bool
+	mu           sync.Mutex
+	server       *paymentServer
+	checking     map[string]bool
+	expiryCursor int64
 }
 
 func payDetailKey(id string) string { return "payment/detail/" + id }

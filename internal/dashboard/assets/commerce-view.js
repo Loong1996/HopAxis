@@ -15,7 +15,7 @@ export const amount = (label,key='amount',min='0.01')=>input(label,key,'',html`t
 export const cents = raw=>Math.round(Number(raw)*100)
 export const key = ()=>makeID('o')
 export const words={commission_transfer:'推广佣金转余额',metered:'按流量计费',order:'订单预扣',refund:'回退返还',payment:'在线充值',commission:'邀请奖励',withdraw:'提现申请',release:'提现退回',adjust:'人工调账',redeem:'余额兑换'}
-export const captions={online:'在线直付',redeem:'套餐兑换',sync:'同步套餐',bonus_expire:'赠量到期',checkin:'签到赠流量',renew:'自动续费',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
+export const captions={online:'在线直付',redeem:'套餐兑换',sync:'同步套餐',bonus_expire:'赠量到期',checkin:'签到赠流量',renew:'自动续费',admin_pack:'管理员补流量',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
 const balanceNote='金额按人民币结算。仅下发成功的订单发放权益，失败后回退并返还余额。'
 export const stateLabel={historical:'导入待复核',awaiting:'待付款',cancelled:'已取消',pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
 function badge(k){return status(stateLabel[k]||k,['failed','rejected'].includes(k)?'bad':['pending','open'].includes(k)?'warn':'ok')}
@@ -45,14 +45,14 @@ export function subscriptions(data,admin){
         ${s.selfservice&&html`<p data-i18n>自助转发权益</p>`}
         ${active&&!s.selfservice&&!s.endpoints?.length&&html`<p data-i18n>入口当前不可用，请联系管理员。</p>`}
         ${s.upload!=null&&html`<small data-i18n>当月已报入口用量　上传 ${size(s.upload)}　下载 ${size(s.download)}</small>`}
-        </div>${admin&&s.expires>0&&button('biz-stop','停用','pause','small red',s.account+'/'+s.plan)}
+        </div>${admin&&data.traffic_grants&&active&&button('biz-traffic','补流量','add','small',s.account+'/'+s.plan)}${admin&&s.expires>0&&button('biz-stop','停用','pause','small red',s.account+'/'+s.plan)}
       </div>`
     })}${!data.subscriptions.length&&empty(tr('暂无订阅。'))}`
 }
 export function orderRows(data,admin,onlyRows=false) {
  return html`${!onlyRows&&html`<div class="between"><h3 data-i18n>最近订单</h3>${archiveLink(data,'orders')}</div><p data-i18n>${balanceNote}</p>`}
   ${data.orders.map(o=>row(html`<span data-i18n>${captions[o.kind]||o.kind}</span> · <span translate="no">${product(data,o.plan)}</span> · ${money(o.charged)}`,
-   [admin?person(data,o.account):null,when(o.created),o.term?o.term.period_days+' 天 × '+o.term.quantity+' · '+money(o.term.unit_price)+' / 期':null,admin?o.id.slice(0,12):o.id].filter(Boolean).join(' · '),badge(o.state)))}
+   [admin?person(data,o.account):null,when(o.created),o.grant?size(o.grant.unit_bytes*o.grant.quantity)+' · 加量截止 '+when(o.grant.bonus?.expires||o.expires):null,admin&&o.grant?.note,o.term?o.term.period_days+' 天 × '+o.term.quantity+' · '+money(o.term.unit_price)+' / 期':null,admin?o.id.slice(0,12):o.id].filter(Boolean).join(' · '),badge(o.state)))}
   ${!data.orders.length&&empty(tr('暂无订单。'))}`
 }
 export function ledger(data,admin,onlyRows=false){
