@@ -3,8 +3,12 @@ package spec
 import "time"
 
 const (
-	MaxNodeCapabilities = 64
-	RestartFeature      = "restart-v1"
+	// Until an authenticated controller confirms the wider list, the Node
+	// stays within the bounds accepted by v2.3.
+	LegacyCapabilityLimit = 64
+	MaxNodeCapabilities   = 128
+	ExtendedCapabilities  = "extended-capabilities-v1"
+	RestartFeature        = "restart-v1"
 )
 
 type State struct {

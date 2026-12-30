@@ -1207,7 +1207,7 @@ components:
         version: { type: string }
         drivers:
           $ref: '#/components/schemas/Strings'
-          maxItems: 64
+          maxItems: 128
           description: |
             节点上报的驱动与能力标识。多目标需 targets-v1，多出口需 exit-policy-v1，带中转链的入口另需 gost-chain-v1。固定多级、备用路径或特定组合另需 gost-chain-v2，非默认承载需 gost-carrier-v1。
             WireGuard 专用 TCP 承载两端需 gost-wg-tcp-v1。FXP 按已启用的驱动名上报，V3 明文握手两端还需相应的 fxp-v3-http-v1 或 fxp-v3-ws-v1。

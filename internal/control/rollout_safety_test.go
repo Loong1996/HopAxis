@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +109,13 @@ func TestNodeCapabilitiesAndLegacyRestart(t *testing.T) {
 				t.Fatal("disclosed administrative capability")
 			}
 		}
+	}
+	for i := len(r.Status.Drivers); i < spec.MaxNodeCapabilities; i++ {
+		r.Status.Drivers = append(r.Status.Drivers, fmt.Sprintf("optional-%d", i))
+	}
+	wide, e := s.exchange(peer, r)
+	if e != nil || !slices.Contains(wide.Features, spec.ExtendedCapabilities) {
+		t.Fatal("full capability exchange", e)
 	}
 	r.Status.Drivers = make([]string, spec.MaxNodeCapabilities+1)
 	if _, err := s.exchange(peer, r); err == nil {

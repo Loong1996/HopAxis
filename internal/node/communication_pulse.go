@@ -197,6 +197,9 @@ func (n *Node) buildPulse(r spec.Report, now time.Time) spec.Pulse {
 }
 
 func (n *Node) sendReport(ctx context.Context, r spec.Report, reply *spec.Reply) error {
+	if !n.negotiated(spec.ExtendedCapabilities) {
+		r.Status.Drivers = legacyCapabilities(r.Status.Drivers)
+	}
 	c := &n.communication
 	now := time.Now()
 	if c.enabled() {
@@ -265,6 +268,7 @@ func (n *Node) sendReport(ctx context.Context, r spec.Report, reply *spec.Reply)
 				Status: r.Status, Applied: r.Applied, Rejected: r.Rejected, Operation: r.Operation,
 				Batch: r.Batch, AccountLimits: legacyAccountFeedback(r.AccountLimits),
 			}
+			r.Status.Drivers = legacyCapabilities(r.Status.Drivers)
 			r.Status.Limits = n.compatibleLimits(r.Status.Limits)
 			n.kernels.nextReport = time.Time{}
 			n.externalServices.next = time.Time{}
