@@ -76,6 +76,9 @@ func (l lane) wait(ctx context.Context, n int) error {
 }
 
 func (l lane) packet(n int) bool {
+	if l.account == nil && l.listener == nil && l.node == nil && l.dynamic == nil {
+		return true
+	}
 	now := time.Now()
 	if !l.account.packet(now, n) {
 		return false

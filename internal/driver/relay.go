@@ -405,8 +405,9 @@ func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {
 		defer src.Close()
 		b := packets.Get().(*[maxDatagram]byte)
 		defer packets.Put(b)
+		var readExpiry, writeExpiry udpExpiry
 		for {
-			_ = src.SetReadDeadline(time.Now().Add(udpIdle))
+			readExpiry.update(src.SetReadDeadline)
 			n, err := src.Read(b[:])
 			if err != nil {
 				return
@@ -414,7 +415,7 @@ func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {
 			if !l.packet(n) {
 				continue
 			}
-			_ = dst.SetDeadline(time.Now().Add(udpIdle))
+			writeExpiry.update(dst.SetDeadline)
 			written, err := dst.Write(b[:n])
 			l.add(written)
 			if err != nil {

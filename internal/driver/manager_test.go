@@ -35,6 +35,10 @@ func manager(t *testing.T, opt Options) *Manager {
 	return m
 }
 
+// Keep ephemeral fixture sockets from reusing a port picked for a listener
+// between preparation and Apply, especially in multi-hop tests.
+var pendingListenerPorts sync.Map
+
 // Reserve both transports so that the test doesn't rely on a fixed port or
 // accidentally overlap an unrelated local UDP service.
 func localPair(t *testing.T) (*net.TCPListener, *net.UDPConn) {
@@ -44,7 +48,12 @@ func localPair(t *testing.T) (*net.TCPListener, *net.UDPConn) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: tcp.Addr().(*net.TCPAddr).Port})
+		port := tcp.Addr().(*net.TCPAddr).Port
+		if _, reserved := pendingListenerPorts.Load(port); reserved {
+			tcp.Close()
+			continue
+		}
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		if err == nil {
 			return tcp, udp
 		}
@@ -58,7 +67,10 @@ func freePort(t *testing.T) int {
 	tcp, udp := localPair(t)
 	defer tcp.Close()
 	defer udp.Close()
-	return tcp.Addr().(*net.TCPAddr).Port
+	port := tcp.Addr().(*net.TCPAddr).Port
+	pendingListenerPorts.Store(port, true)
+	t.Cleanup(func() { pendingListenerPorts.Delete(port) })
+	return port
 }
 
 func echo(t *testing.T) string {

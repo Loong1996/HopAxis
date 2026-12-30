@@ -42,7 +42,7 @@ func (g *accountGate) paused() bool {
 		return false
 	}
 	b := g.active.Load()
-	return b.blocked(time.Now())
+	return b != nil && b.blocked(time.Now())
 }
 
 func (g *accountGate) packet(now time.Time, n int) bool {

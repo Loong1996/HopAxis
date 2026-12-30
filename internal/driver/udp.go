@@ -12,11 +12,26 @@ const (
 	udpQueuedBytes = 32 << 20
 )
 
+// Refresh socket deadlines at most ten times a second. Each update
+// includes the next interval, so no session expires before 60 idle seconds.
+// Read and write directions are tracked separately.
+type udpExpiry struct{ next time.Time }
+
+func (d *udpExpiry) update(set func(time.Time) error) {
+	now := time.Now()
+	if !now.Before(d.next) {
+		d.next = now.Add(100 * time.Millisecond)
+		_ = set(d.next.Add(udpIdle))
+	}
+}
+
 type udpSession struct {
-	ctx    context.Context
-	permit *lease
-	peer   netip.AddrPort
-	send   chan *datagram
+	// Only published under sessionsMu when no queued write is in flight.
+	trySend func([]byte) bool
+	ctx     context.Context
+	permit  *lease
+	peer    netip.AddrPort
+	send    chan *datagram
 }
 
 type datagram struct{ b []byte }
@@ -56,11 +71,29 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 	w.sessionsMu.Lock()
 	defer w.sessionsMu.Unlock()
 	s := w.sessions[peer]
+	if s != nil && s.trySend != nil {
+		if s.ctx.Err() != nil || w.flow.up.account.paused() {
+			return
+		}
+		if s.trySend(b) {
+			w.wroteUDP(s, w.flow.up, len(b))
+			return
+		}
+		// Until the worker drains the queue, all later packets must follow
+		// this one, even if the socket becomes writable immediately.
+		s.trySend = nil
+	}
+	size := int64(max(len(b), 2048))
+	if w.slots.queued.Add(size) > udpQueuedBytes {
+		w.slots.queued.Add(-size)
+		return
+	}
 	if s == nil {
 		select {
 		case w.slots.udp <- struct{}{}:
 			ctx, permit, ok := w.admit(peer.Addr())
 			if !ok {
+				w.slots.queued.Add(-size)
 				<-w.slots.udp
 				return
 			}
@@ -69,13 +102,9 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 			w.sessions[peer] = s
 			w.wg.Go(func() { w.runSession(s) })
 		default:
+			w.slots.queued.Add(-size)
 			return
 		}
-	}
-	size := int64(max(len(b), 2048))
-	if w.slots.queued.Add(size) > udpQueuedBytes {
-		w.slots.queued.Add(-size)
-		return
 	}
 	var p *datagram
 	if len(b) > 2048 {
@@ -98,6 +127,12 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 func (w *worker) udpPeerActive(s *udpSession) bool {
 	policy := w.policy.Load()
 	return s.ctx.Err() == nil && (policy.AccessGroup == "" || policy.accepts(s.peer.Addr()))
+}
+
+func (w *worker) wroteUDP(s *udpSession, l lane, n int) {
+	l.permit = s.permit
+	l.add(n)
+	w.recordSource(s.peer.Addr(), l.down, n)
 }
 
 func (w *worker) runSession(s *udpSession) {
@@ -124,8 +159,9 @@ func (w *worker) runSession(s *udpSession) {
 		defer remote.Close()
 		buf := packets.Get().(*[maxDatagram]byte)
 		defer packets.Put(buf)
+		var readExpiry udpExpiry
 		for {
-			_ = remote.SetReadDeadline(time.Now().Add(udpIdle))
+			readExpiry.update(remote.SetReadDeadline)
 			n, err := remote.Read(buf[:])
 			if err != nil || !w.udpPeerActive(s) {
 				return
@@ -140,15 +176,20 @@ func (w *worker) runSession(s *udpSession) {
 			}
 			sent, err := w.udp.WriteToUDPAddrPort(buf[:n], s.peer)
 			reservation.finish(sent)
-			s.permit.payload(true, sent)
-			w.flow.down.add(sent)
-			w.recordSource(s.peer.Addr(), true, sent)
+			w.wroteUDP(s, w.flow.down, sent)
 			if err != nil {
 				return
 			}
 		}
 	}()
 	defer func() { remote.Close(); <-done }()
+	var writeExpiry udpExpiry
+	var attempt func([]byte) bool
+	// Quota reservations can require storage I/O. Never do those on the
+	// shared listener, or skip them just because a socket is writable.
+	if w.flow.up.guard == nil {
+		attempt = newUDPAttempt(remote, &writeExpiry)
+	}
 	for {
 		select {
 		case <-done:
@@ -164,7 +205,7 @@ func (w *worker) runSession(s *udpSession) {
 				w.release(p)
 				continue
 			}
-			_ = remote.SetDeadline(time.Now().Add(udpIdle))
+			writeExpiry.update(remote.SetDeadline)
 			allowed, reservation := w.flow.up.guard.authorize(time.Now(), false, true, len(p.b))
 			if allowed != len(p.b) {
 				reservation.finish(0)
@@ -173,12 +214,17 @@ func (w *worker) runSession(s *udpSession) {
 			}
 			n, err := remote.Write(p.b)
 			reservation.finish(n)
-			s.permit.payload(false, n)
-			w.flow.up.add(n)
-			w.recordSource(s.peer.Addr(), false, n)
+			w.wroteUDP(s, w.flow.up, n)
 			w.release(p)
 			if err != nil {
 				return
+			}
+			if attempt != nil && len(s.send) == 0 {
+				w.sessionsMu.Lock()
+				if len(s.send) == 0 {
+					s.trySend = attempt
+				}
+				w.sessionsMu.Unlock()
 			}
 		}
 	}

@@ -118,6 +118,9 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 			w.close()
 			return nil, err
 		}
+		if c.Driver != "nftables" && c.Driver != "iptables" {
+			tuneUDPReceive(socket)
+		}
 		w.udp = socket
 		w.sessions = map[netip.AddrPort]*udpSession{}
 	}
