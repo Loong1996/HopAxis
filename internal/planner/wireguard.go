@@ -39,7 +39,7 @@ func validateWireGuardPlan(c spec.Catalog, plan *spec.Plan) error {
 		}
 		if l.Role == "transit" {
 			relays[l.ID] = l
-		} else if l.Tunnel == nil {
+		} else if l.Tunnel == nil && l.FXP == nil {
 			ep, err := netip.ParseAddrPort(l.Target)
 			if err != nil || !spec.WireGuardIP(ep.Addr()) {
 				return fmt.Errorf("线路 %s 的 WireGuard 下一跳必须使用私网 IP", l.ServiceID)
@@ -99,6 +99,25 @@ func validateWireGuardPlan(c spec.Catalog, plan *spec.Plan) error {
 	// that appear only in a standby chain.
 	for i := range plan.Listeners {
 		l := &plan.Listeners[i]
+		if l.PrivateFXP() {
+			switch {
+			case l.FXPRelayNext != "":
+				if _, e := edge(l, &spec.Tunnel{RelayID: l.FXPRelayNext, Endpoint: l.Target}); e != nil {
+					return e
+				}
+			case l.Role == "entry" && l.FXP != nil:
+				for _, branch := range append([]spec.FXPLink{*l.FXP}, l.FXPAlternates...) {
+					id := branch.LinkID
+					if branch.Routed {
+						id = branch.Next
+					}
+					if _, e := edge(l, &spec.Tunnel{RelayID: id, Endpoint: branch.Endpoint}); e != nil {
+						return e
+					}
+				}
+			}
+			continue
+		}
 		if l.WireGuard != "" && l.Strategy == "reverse-exit" {
 			if l.Tunnel == nil {
 				return fmt.Errorf("WireGuard 回连缺少入口配置")

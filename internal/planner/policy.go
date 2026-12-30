@@ -18,8 +18,11 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 	if p == nil {
 		return nil
 	}
-	if t.Driver != "gost" && (!spec.FXPDriver(t.Driver) && t.StreamProfile == "" || p.Strategy == "reverse") {
-		return fmt.Errorf("多出口与反向隧道仅支持 GOST，FXP 及 Nginx Stream 可用正向多出口")
+	if p.PublishPrivate && p.Strategy != "reverse" {
+		return fmt.Errorf("内网发布需使用反向连接")
+	}
+	if t.Driver != "gost" && (!spec.FXPDriver(t.Driver) && t.StreamProfile == "" || p.Strategy == "reverse" && t.Driver != "fxp-v2udp") {
+		return fmt.Errorf("正向多出口支持 GOST、FXP 和 Nginx Stream，反向连接支持 GOST 和 FXP V2 UDP")
 	}
 	if p.ReversePort < 0 || p.ReversePort > 65535 || p.Strategy != "reverse" && (p.ReverseAddress != "" || p.ReversePort != 0) {
 		return fmt.Errorf("回连地址和独立承载端口仅适用于反向隧道")
@@ -119,6 +122,16 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 			Tunnel: &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Targets: []string{l.Target}},
 		}
 		l.Tunnel = &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Endpoint: p.ReverseAddress}
+		if t.Driver == "fxp-v2udp" {
+			// An outbound authenticated carrier transports only this link's
+			// FXP datagrams. The remote Node opens no business listener.
+			back := b.listeners[backID]
+			l.Tunnel.Protocol = "udp"
+			b.listeners[carrierID].Tunnel.Protocol = "udp"
+			back.Tunnel.Protocol, back.Protocol, back.Driver = "udp", "udp", t.Driver
+			l.FXP = &spec.FXPLink{LinkID: backID, Protocol: t.Protocol}
+			back.FXP = &spec.FXPLink{LinkID: backID, Protocol: t.Protocol}
+		}
 		if p.ReverseAddress != "" && t.WireGuard != "" {
 			b.listeners[carrierID].Bind = p.ReverseAddress
 		}
@@ -209,13 +222,13 @@ func (b *builder) resolvePolicies() error {
 			}
 			continue
 		}
-		if spec.FXPDriver(l.Driver) && len(r.Exits) > 0 {
+		if spec.FXPDriver(l.Driver) && !l.ReverseFXP() && len(r.Exits) > 0 {
 			if err := b.resolveFXP(r, l); err != nil {
 				return err
 			}
 			continue
 		}
-		if l.Driver != "gost" || len(r.ListenerIDs) < 2 {
+		if l.Driver != "gost" && !l.ReverseFXP() || len(r.ListenerIDs) < 2 {
 			continue
 		}
 		if l.Strategy == "reverse" {
@@ -230,6 +243,9 @@ func (b *builder) resolvePolicies() error {
 				branch.Endpoint = net.JoinHostPort(name, port)
 			}
 			l.Tunnel.Endpoint = branch.Endpoint
+			if l.ReverseFXP() {
+				l.FXP.Endpoint = branch.Endpoint
+			}
 			b.listeners[branch.ListenerID].Tunnel.Endpoint = branch.Endpoint
 			continue
 		}

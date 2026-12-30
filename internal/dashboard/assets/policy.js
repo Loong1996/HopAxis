@@ -1,4 +1,4 @@
-import {html, select, input, $, $$} from './ui.js'
+import {html, select, input, check, $, $$} from './ui.js'
 import {catalog} from './state.js'
 import { groupByID, nodeLabel } from './group-paths.js'
 
@@ -26,6 +26,7 @@ export function policyFields(item) {
     ${select('出口策略','policy_strategy',strategies,policy.strategy||'')}
     ${groups.length>0 && select('出口组','exit_group',[['','手动选择出口'],...groups.map(g=>[g.id,g.name+' · '+g.nodes.length+' 个出口'])],item.exit_group||'')}
     <fieldset class="fields reverse-settings" hidden disabled>
+      ${check('内网发布','publish_private',policy.publish_private,'只允许填写该出口可达的私网或回环 IP。回连不需要在出口开放业务端口。')}
       ${input('入口回连地址','reverse_address',policy.reverse_address||'',html`placeholder="自动使用入口地址"`,'仅单入口可指定。WireGuard 使用已授权的入口私网 IP。')}
       ${input('回连承载端口','reverse_port',policy.reverse_port||'',html`type="number" min="1" max="65535" placeholder="自动分配"`,'与客户入口端口独立，每条反向线路独占一个承载端口。')}
     </fieldset>
@@ -57,7 +58,8 @@ export function readPolicy(data) {
   const group=groupByID('exit_groups',id)
   if (id && !strategy) throw new Error('引用出口组前请明确选择出口策略，或解除出口组引用。')
   if (!strategy) return undefined
-  if (data.get('driver')!=='gost' && !((['fxp-v1','fxp-v2udp','fxp-v3'].includes(data.get('driver'))||data.get('driver')==='nginx'&&data.get('stream_profile')) && strategy!=='reverse')) throw new Error('正向多出口请选择 GOST、FXP 或受管 Nginx Stream，反向回连请选择 GOST。')
+  const driver=data.get('driver')
+  if (strategy==='reverse'?!['gost','fxp-v2udp'].includes(driver):!['gost','fxp-v1','fxp-v2udp','fxp-v3'].includes(driver)&&!(driver==='nginx'&&data.get('stream_profile'))) throw new Error('正向多出口请选择 GOST、FXP 或受管 Nginx Stream，反向回连请选择 GOST 或 FXP V2 UDP。')
   const exits = group?.nodes.slice() || data.getAll('policy_exit').filter(Boolean)
   if (new Set(exits).size!==exits.length) throw new Error('请勿重复选择同一个出口。')
   if (strategy==='reverse' ? exits.length!==1 : exits.length<2 || exits.length>8) {
@@ -65,6 +67,7 @@ export function readPolicy(data) {
   }
   const value={strategy,exits}
   if(strategy==='reverse'){
+    if(data.has('publish_private'))value.publish_private=true
     if(data.get('reverse_address')?.trim())value.reverse_address=data.get('reverse_address').trim()
     if(data.get('reverse_port'))value.reverse_port=Number(data.get('reverse_port'))
   }

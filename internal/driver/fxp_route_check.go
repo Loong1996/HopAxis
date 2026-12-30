@@ -20,7 +20,7 @@ import (
 // A separate message label distinguishes the check from UDP reachability.
 const tcpRouteLabel = "\x00HAX-TCP\x01"
 
-func (w *worker) routeTCPClient(c *net.TCPConn) net.Conn {
+func (w *worker) routeTCPClient(c net.Conn) net.Conn {
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	defer c.SetDeadline(time.Time{})
 	r := bufio.NewReaderSize(c, 256)
@@ -47,7 +47,7 @@ func (w *worker) routeTCPClient(c *net.TCPConn) net.Conn {
 	_, _ = c.Write(packet[:])
 	return nil
 }
-func (t *routeTest) checkFXP(ctx context.Context, d *net.Dialer, link *spec.FXPLink) (time.Duration, error) {
+func (t *routeTest) checkFXP(ctx context.Context, d carrierDialer, link *spec.FXPLink) (time.Duration, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if e := ctx.Err(); e != nil {
@@ -62,7 +62,7 @@ func (t *routeTest) checkFXP(ctx context.Context, d *net.Dialer, link *spec.FXPL
 	t.duration = t.last.Sub(start)
 	return t.duration, t.err
 }
-func checkTCPExit(ctx context.Context, d *net.Dialer, link *spec.FXPLink) error {
+func checkTCPExit(ctx context.Context, d carrierDialer, link *spec.FXPLink) error {
 	conn, e := d.DialContext(ctx, "tcp", link.Endpoint)
 	if e != nil {
 		return e

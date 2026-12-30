@@ -2,6 +2,18 @@ package spec
 
 import "errors"
 
+const FXPReverseFeature = "fxp-v2-backhaul-v1"
+
+func (l Listener) ReverseFXP() bool {
+	return l.Driver == "fxp-v2udp" && (l.Strategy == "reverse" || l.Strategy == "reverse-exit")
+}
+
+const FXPWGFeature = "fxp-private-v1"
+
+func (l Listener) PrivateFXP() bool {
+	return !l.ReverseFXP() && l.WireGuard != "" && (FXPDriver(l.Driver) || l.FXPRelayNext != "")
+}
+
 const AddressFamilyFeature = "address-family-v1"
 
 func ValidFamily(v string) bool    { return v == "" || v == "ipv4" || v == "ipv6" }
@@ -42,5 +54,5 @@ const SocatUDPFeature = "socat-udp-v1"
 // Requires24 is consulted before restoring any v2.3 assignment reader.
 // An older Node must never acknowledge a policy it cannot enforce.
 func (l Listener) Requires24() bool {
-	return l.FXP != nil && (l.FXP.V3Options != nil || l.FXP.Routed && l.Driver != "fxp-v2udp") || ManagedNAT(l.Driver) || l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
+	return l.PrivateFXP() || l.ReverseFXP() || l.FXP != nil && (l.FXP.V3Options != nil || l.FXP.Routed && l.Driver != "fxp-v2udp") || ManagedNAT(l.Driver) || l.DrainService != "" || l.Targets.Timed() || l.HasFamily() || l.UsesAccess() || l.Driver == "socat" && l.Protocol != "tcp"
 }

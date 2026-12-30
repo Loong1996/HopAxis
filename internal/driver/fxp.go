@@ -87,11 +87,14 @@ func fxpV3Transport(c *config) (string, error) {
 }
 
 func (m *Manager) prepareFXP(c *config) (*config, error) {
+	if c.ReverseFXP() {
+		return m.prepareReverseFXP(c)
+	}
 	if c.FXP == nil {
 		return nil, errFXPDisabled
 	}
 	if c.FXP.Routed {
-		if !spec.FXPDriver(c.Driver) || !fxpKnownBuild() || c.WireGuard != "" {
+		if !spec.FXPDriver(c.Driver) || !fxpKnownBuild() {
 			return nil, errFXPDisabled
 		}
 		if c.Role == "transit" && (c.FXP.Next != "" || len(c.FXPAlternates) > 0) || c.Role == "entry" && len(c.FXP.Next) != 24 {
@@ -128,7 +131,7 @@ func (m *Manager) prepareFXP(c *config) (*config, error) {
 }
 
 func (m *Manager) prepareFXPLink(c *config) (*config, error) {
-	if !spec.FXPDriver(c.Driver) || c.FXP == nil || c.Tunnel != nil || c.Targets != nil || c.WireGuard != "" {
+	if !spec.FXPDriver(c.Driver) || c.FXP == nil || c.Tunnel != nil || c.Targets != nil || c.WireGuard != "" && c.wire == nil {
 		return nil, errors.New("FXP requires one dedicated link and a fixed target")
 	}
 	c.binary = m.binaries[c.Driver]
@@ -210,6 +213,13 @@ func fxpBridge(ctx context.Context, c *config, limits *slots) (*worker, error) {
 	out := &config{
 		Listener: spec.Listener{Driver: "native", Bind: local.Addr().String(), Port: port, Protocol: carrier, Target: c.FXP.Endpoint},
 		address:  local, hosts: map[netip.Addr]bool{local.Addr(): true},
+	}
+	out.wire = c.wire
+	if c.ReverseFXP() {
+		out.wire = nil
+		out.Strategy = "reverse"
+		out.Tunnel = c.Tunnel
+		out.Target = c.Target
 	}
 	if v := c.FXP.V3Options; v != nil && (c.FXP.V3Transport == "http" || c.FXP.V3Transport == "ws") {
 		out.fxpHTTPHost = v.Host

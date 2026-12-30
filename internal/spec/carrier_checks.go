@@ -46,7 +46,7 @@ func (p CarrierPath) Digest() string {
 }
 func (p CarrierPath) Validate() error {
 	if !WireGuardName(p.Template) || len(p.Nodes) < 2 || len(p.Nodes) > 10 || p.Sink < 1024 || p.Sink > 65535 || !slices.Contains([]string{"tcp", "udp", "both"}, p.Protocol) ||
-		p.WireGuard != "" && !WireGuardName(p.WireGuard) || p.Stream != "" && !WireGuardName(p.Stream) || p.Reverse && (len(p.Nodes) != 2 || p.Driver != "gost") {
+		p.WireGuard != "" && !WireGuardName(p.WireGuard) || p.Stream != "" && !WireGuardName(p.Stream) || p.Reverse && (len(p.Nodes) != 2 || p.Driver != "gost" && p.Driver != "fxp-v2udp") {
 		return ErrCarrierPermit
 	}
 	if e := p.FXPV3Options.Validate(p.Driver, p.Protocol, p.FXPV3Transport); e != nil {
@@ -54,7 +54,7 @@ func (p CarrierPath) Validate() error {
 	}
 	switch {
 	case FXPDriver(p.Driver):
-		if p.Stream != "" || p.WireGuard != "" || p.Carrier != "" {
+		if p.Stream != "" || p.Carrier != "" {
 			return ErrCarrierPermit
 		}
 		if _, e := NormalizeFXPV3(p.Driver, p.Protocol, p.FXPV3Transport); e != nil {

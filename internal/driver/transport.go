@@ -162,11 +162,16 @@ type bufferedClient struct {
 }
 
 func (c *bufferedClient) Read(p []byte) (int, error) { return c.r.Read(p) }
-func (c *bufferedClient) CloseWrite() error          { return c.Conn.(*net.TCPConn).CloseWrite() }
+func (c *bufferedClient) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return c.Conn.Close()
+}
 
 // Verify the adjacent proxy before reading its declaration, then apply
 // client ACLs and IP/connection limits to the declared source address.
-func (w *worker) forwardClient(conn *net.TCPConn) {
+func (w *worker) forwardClient(conn net.Conn) {
 	defer func() { <-w.slots.tcp }()
 	defer conn.Close()
 	unhook := context.AfterFunc(w.ctx, func() { conn.Close() })

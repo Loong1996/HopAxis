@@ -35,9 +35,12 @@ func (b *builder) expandFXP(t spec.Template, path spec.Path, entry *spec.Listene
 		if t.Driver == "fxp-v2udp" {
 			carrier = "udp"
 		}
-		transit := spec.Template{Driver: "native", Protocol: carrier, TransitMeter: t.TransitMeter}
+		transit := spec.Template{Driver: "native", Protocol: carrier, TransitMeter: t.TransitMeter, WireGuard: t.WireGuard}
 		for i := last - 1; i > 0; i-- {
 			ids[i] = b.transit(transit, branch, b.nodes[nodes[i]], b.nodes[nodes[i-1]], "", ids[i+1])
+			if t.WireGuard != "" {
+				b.listeners[ids[i]].FXPRelayNext = ids[i+1]
+			}
 		}
 		if r.ListenerIDs == nil {
 			r.ListenerIDs = slices.Clone(ids)

@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+type carrierDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
 type routeProcess struct {
 	cfg     *config
 	child   atomic.Pointer[child]
@@ -131,7 +135,7 @@ func (w *worker) answerRoute(peer netip.AddrPort, b []byte) bool {
 	_, _ = w.udp.WriteToUDPAddrPort(b, peer)
 	return true
 }
-func (t *routeTest) check(ctx context.Context, d *net.Dialer, endpoint, key string) (time.Duration, error) {
+func (t *routeTest) check(ctx context.Context, d carrierDialer, endpoint, key string) (time.Duration, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if ctx.Err() != nil {
@@ -151,7 +155,7 @@ func (t *routeTest) check(ctx context.Context, d *net.Dialer, endpoint, key stri
 	}
 	return t.duration, err
 }
-func (t *routeTest) once(ctx context.Context, d *net.Dialer, endpoint, key string) error {
+func (t *routeTest) once(ctx context.Context, d carrierDialer, endpoint, key string) error {
 	if t.udp == nil {
 		c, e := d.DialContext(ctx, "udp", endpoint)
 		if e != nil {
@@ -189,10 +193,14 @@ func (p *routeProcess) ready(ctx context.Context, d *net.Dialer, network string)
 	if p.cfg.Stream != nil {
 		return p.streamReady(ctx, d, network)
 	}
-	if network == "tcp" && p.cfg.Driver != "fxp-v2udp" {
-		return p.tcpTest.checkFXP(ctx, d, p.cfg.FXP)
+	var dial carrierDialer = d
+	if p.cfg.wire != nil {
+		dial = p.cfg.wire
 	}
-	return p.test.check(ctx, d, p.cfg.FXP.Endpoint, p.cfg.FXP.Key)
+	if network == "tcp" && p.cfg.Driver != "fxp-v2udp" {
+		return p.tcpTest.checkFXP(ctx, dial, p.cfg.FXP)
+	}
+	return p.test.check(ctx, dial, p.cfg.FXP.Endpoint, p.cfg.FXP.Key)
 }
 func (w *worker) dialPath(ctx context.Context, network string, source netip.Addr) (net.Conn, error) {
 	d := &net.Dialer{Timeout: dialTimeout}

@@ -94,7 +94,10 @@ func (b *builder) authorizeWG() error {
 		}
 		r.nodes = []*node{&clone}
 		// Different peers' allowed sets can be disjoint even on the same host.
-		r.cursorScope = l.WireGuard + "/" + strings.Join(src, ",") + "/" + l.Tunnel.Carrier
+		r.cursorScope = l.WireGuard + "/" + strings.Join(src, ",") + "/"
+		if l.Tunnel != nil {
+			r.cursorScope += l.Tunnel.Carrier
+		}
 	}
 	return nil
 }

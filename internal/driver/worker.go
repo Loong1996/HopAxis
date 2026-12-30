@@ -50,9 +50,9 @@ type worker struct {
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
 	publicTCP    *net.TCPListener
-	publicUDP    *net.UDPConn
+	publicUDP    datagramListener
 	tcp          *net.TCPListener
-	udp          *net.UDPConn
+	udp          datagramListener
 	child        *child
 	udpChild     *child
 	fault        atomic.Pointer[error]
@@ -78,6 +78,14 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 		return w, nil
 	}
 	if c.Strategy == "reverse-exit" {
+		if c.ReverseFXP() {
+			p, e := launch(ctx, c, s)
+			if e != nil {
+				w.close()
+				return nil, e
+			}
+			w.child = p
+		}
 		return w, nil
 	}
 	family := "4"
@@ -85,7 +93,14 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 		family = "6"
 	}
 	var err error
-	if c.tcp() {
+	privateFXP := c.PrivateFXP() && c.Role == "transit"
+	if privateFXP {
+		if err := w.listenFXPPrivate(); err != nil {
+			w.close()
+			return nil, err
+		}
+	}
+	if !privateFXP && c.tcp() {
 		if c.Transport != nil && c.Transport.FastOpen {
 			w.tcp, err = fastListen(ctx, "tcp"+family, c.address.String())
 		} else {
@@ -96,12 +111,14 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 			return nil, err
 		}
 	}
-	if c.udp() {
-		w.udp, err = net.ListenUDP("udp"+family, net.UDPAddrFromAddrPort(c.address))
+	if !privateFXP && c.udp() {
+		socket, e := net.ListenUDP("udp"+family, net.UDPAddrFromAddrPort(c.address))
+		err = e
 		if err != nil {
 			w.close()
 			return nil, err
 		}
+		w.udp = socket
 		w.sessions = map[netip.AddrPort]*udpSession{}
 	}
 	if c.managedNAT() {
@@ -145,9 +162,14 @@ func (w *worker) serve() {
 	}
 	if w.private != nil {
 		w.wg.Go(w.acceptPrivate)
-		return
+		if !w.cfg.PrivateFXP() {
+			return
+		}
 	}
 	if w.cfg.Strategy == "reverse-exit" {
+		if w.child != nil {
+			w.wg.Go(func() { <-w.child.done; w.serveError(errors.New("reverse FXP process exited")) })
+		}
 		w.wg.Go(w.reconnect)
 		return
 	}
@@ -265,7 +287,7 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 	// Native private targets and the next hop of a fixed private relay
 	// can only be reached via the local userspace stack. A GOST entry
 	// selects an authenticated relay below, including on retries.
-	if w.cfg.wire != nil && (w.cfg.Tunnel == nil || w.cfg.RelayHop) {
+	if w.cfg.wire != nil && w.cfg.FXP == nil && (w.cfg.Tunnel == nil || w.cfg.RelayHop) {
 		return w.cfg.wire.DialContext(ctx, network, target)
 	}
 	dialer := net.Dialer{Timeout: dialTimeout}
@@ -295,10 +317,10 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 	if w.exits != nil {
 		return w.exits.dial(ctx, &dialer, network, target, source)
 	}
-	if w.cfg.Strategy == "reverse" {
+	if w.cfg.Strategy == "reverse" && child == nil {
 		return w.dialReverse(ctx, network, target)
 	}
-	if w.cfg.Tunnel != nil && !w.cfg.exit() && w.cfg.Strategy != "reverse-exit" {
+	if child == nil && w.cfg.Tunnel != nil && !w.cfg.exit() && w.cfg.Strategy != "reverse-exit" {
 		return w.cfg.dialRelay(ctx, &dialer, network, target)
 	}
 	if child == nil {

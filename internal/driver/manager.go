@@ -136,7 +136,7 @@ func (m *Manager) Capabilities() []string {
 		result = append(result, spec.StreamFeature)
 	}
 	if m.binaries["fxp-v2udp"] != "" && fxpStreamAvailable() {
-		result = append(result, "fxp-v2-stream-v1", spec.FXPRouteFeature)
+		result = append(result, "fxp-v2-stream-v1", spec.FXPRouteFeature, spec.FXPReverseFeature)
 	}
 	if fxpKnownBuild() && (m.binaries["fxp-v1"] != "" || m.binaries["fxp-v3"] != "") {
 		result = append(result, spec.FXPMultiFeature)
@@ -151,7 +151,7 @@ func (m *Manager) Capabilities() []string {
 		result = append(result, "external")
 	}
 	if len(m.wire) > 0 {
-		result = append(result, "wireguard-v1", "wireguard-mesh-v1", spec.ReverseWGFeature)
+		result = append(result, "wireguard-v1", "wireguard-mesh-v1", spec.ReverseWGFeature, spec.FXPWGFeature)
 	}
 	if len(m.gostWGGrants) > 0 {
 		result = append(result, spec.GOSTWireGuardFeature)
@@ -307,7 +307,7 @@ func (m *Manager) ApplyAccess(ctx context.Context, listeners []spec.Listener, gr
 		}
 		if c.Strategy == "reverse" {
 			server := next[c.Tunnel.RelayID]
-			if server == nil || server.WireGuard != c.WireGuard || server.Strategy != "reverse-accept" || server.Tunnel.Protocol != c.Protocol || server.Tunnel.Password != c.Tunnel.Password || server.Tunnel.Targets[0] != c.Target {
+			if server == nil || server.WireGuard != c.WireGuard || server.Strategy != "reverse-accept" || server.Tunnel.Protocol != c.Tunnel.Protocol || server.Tunnel.Password != c.Tunnel.Password || server.Tunnel.Targets[0] != c.Target {
 				return errors.New("missing or mismatched reverse carrier")
 			}
 		}

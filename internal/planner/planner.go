@@ -200,6 +200,10 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 			b.routes = append(b.routes, b.expandStream(t, p, l, policy))
 			continue
 		}
+		if t.Driver == "fxp-v2udp" && t.Policy != nil && t.Policy.Strategy == "reverse" {
+			b.routes = append(b.routes, b.expandRelay(t, p, l, policy))
+			continue
+		}
 		if spec.FXPDriver(t.Driver) && (t.Policy != nil || len(p.Hops) > 1) {
 			b.routes = append(b.routes, b.expandFXP(t, p, l, policy))
 			continue

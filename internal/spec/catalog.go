@@ -184,6 +184,7 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
+	FXPRelayNext    string          `json:"fxp_relay_next,omitempty"`
 	DrainService    string          `json:"drain_service,omitempty"`
 	ListenFamily    string          `json:"listen_family,omitempty"`
 	TargetFamily    string          `json:"target_family,omitempty"`

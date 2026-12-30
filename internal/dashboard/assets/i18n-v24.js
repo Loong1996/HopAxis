@@ -1,5 +1,9 @@
 // Literal interface text only. Customer-provided values stay in their original language.
 export const v24English={
+ '入口和出口授权使用受信 FXP。固定路径可指定出口组，正向中继传递 UDP 帧。无入站连接的出口可选反向连接。':'Authorize FXP at both ends. Choose a fixed path or an exit group. Forward hops carry UDP frames. Use a reverse connection for an outbound-only exit.',
+ '内网发布':'Publish private service',
+ '只允许填写该出口可达的私网或回环 IP。回连不需要在出口开放业务端口。':'Only a private or loopback IP reachable by this exit is allowed. No incoming service port is required at the exit.',
+ 'GOST 和 FXP 可按入口配置固定中转和多个出口。双端及中间节点需要逐跳私网授权。':'Use fixed hops or multiple exits per entry with GOST and FXP. Each private link requires authorization at both ends.',
   'FXP V3 连接参数':'FXP V3 connection options',
   '请求 Host':'Request host',
   '请求路径':'Request path',

@@ -92,7 +92,7 @@ func (c *config) validateStrategy() error {
 		}
 		return nil
 	}
-	if c.Driver != "gost" || c.Tunnel == nil || c.Tunnel.RelayID == "" {
+	if (c.Driver != "gost" && !c.ReverseFXP()) || c.Tunnel == nil || c.Tunnel.RelayID == "" {
 		return errors.New("policy requires a dedicated GOST tunnel")
 	}
 	switch mode {

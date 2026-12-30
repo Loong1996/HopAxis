@@ -260,6 +260,12 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.SelfTargets != nil && !slices.Contains(n.Drivers, spec.SelfTargetFeature) {
 				return nil, problem(409, "节点 "+id+" 尚未支持实际落地地址保护，请先升级")
 			}
+			if l.ReverseFXP() && (!slices.Contains(n.Drivers, spec.FXPReverseFeature) || !slices.Contains(n.Drivers, "fxp-v2udp")) {
+				return nil, problem(409, "节点 "+id+" 不支持 FXP V2 反向连接")
+			}
+			if l.PrivateFXP() && !slices.Contains(n.Drivers, spec.FXPWGFeature) {
+				return nil, problem(409, "节点 "+id+" 缺少 FXP 专网承载授权或能力")
+			}
 			if feature := l.FXPRouteCapability(); feature != "" && !slices.Contains(n.Drivers, feature) {
 				return nil, problem(409, "节点 "+id+" 的 FXP 运行时未通过路径验证 · "+feature)
 			}

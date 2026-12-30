@@ -86,7 +86,7 @@ func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
 	if t.Driver == "external" || t.ExternalProfile != "" {
 		return errors.New("外部托管服务仅可引用运营方确认的固定落地")
 	}
-	if t.WireGuard != "" && t.Driver != "gost" {
+	if t.WireGuard != "" && t.Driver != "gost" && !spec.FXPDriver(t.Driver) {
 		return errors.New("专用私网隧道仅支持已核准的固定落地")
 	}
 	for _, path := range t.Paths {

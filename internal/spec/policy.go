@@ -31,6 +31,7 @@ func UsesSourceSelection(strategy string) bool {
 // ExitPolicy is an explicit opt-in. Exits are managed Node IDs in priority
 // order. The service independently controls which targets are authorized.
 type ExitPolicy struct {
+	PublishPrivate bool     `json:"publish_private,omitempty"`
 	ReverseAddress string   `json:"reverse_address,omitempty"`
 	ReversePort    int      `json:"reverse_port,omitempty"`
 	Strategy       string   `json:"strategy"`

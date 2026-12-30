@@ -25,7 +25,7 @@ func ValidateWireGuard(t Template) error {
 	if t.Policy != nil {
 		switch t.Policy.Strategy {
 		case "reverse":
-			if t.Driver != "gost" || len(t.Paths) != 1 || len(t.Policy.Exits) != 1 || len(t.Paths[0].Hops) != 0 || t.Carrier != "" {
+			if (t.Driver != "gost" && t.Driver != "fxp-v2udp") || len(t.Paths) != 1 || len(t.Policy.Exits) != 1 || len(t.Paths[0].Hops) != 0 || t.Carrier != "" {
 				return fmt.Errorf("WireGuard 反向承载要求单入口、单出口且无固定中转")
 			}
 			if t.Policy.ReverseAddress != "" {
@@ -35,8 +35,8 @@ func ValidateWireGuard(t Template) error {
 				}
 			}
 		case "round_robin", "failover", "latency", "random", "ip_hash":
-			if t.Driver != "gost" {
-				return fmt.Errorf("WireGuard 多出口需要使用 GOST")
+			if t.Driver != "gost" && !FXPDriver(t.Driver) {
+				return fmt.Errorf("WireGuard 多出口需要使用 GOST 或 FXP")
 			}
 		default:
 			return fmt.Errorf("WireGuard 不支持该出口策略")
@@ -48,7 +48,7 @@ func ValidateWireGuard(t Template) error {
 			if len(p.Hops) != 0 || p.Mapping != "" {
 				return fmt.Errorf("内置 WireGuard 仅支持直达已授权的私网 IP")
 			}
-		case "gost":
+		case "gost", "fxp-v1", "fxp-v2udp", "fxp-v3":
 			if t.Policy == nil && len(p.Hops) == 0 {
 				return fmt.Errorf("GOST over WireGuard 需要自管中转或多出口策略")
 			}

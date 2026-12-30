@@ -210,7 +210,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
       topology:html`
         ${routes.length && template ? topology(routes,service,template) : notice(service.disabled ? '此线路已停用。重新启用时会重新检查端口。' : '尚未分配路径。')}
         ${template?.policy && details([
-          ['出口策略',html`<span data-i18n>${strategyNames[template.policy.strategy]}</span>`],
+          ['出口策略',html`<span data-i18n>${template.policy.publish_private?'内网发布':strategyNames[template.policy.strategy]}</span>`],
           ...routes.filter(r=>r.exits?.length).map(r=>{
             const state=exitReport(service,node(r.entry),r)
             const stage=node(r.exits[0]?.node_id)?.exits?.find(s=>s.listener_id===r.exits[0]?.listener_id)?.state

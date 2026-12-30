@@ -10,6 +10,9 @@ import (
 )
 
 func (m *Manager) prepareWG(c *config) error {
+	if c.FXPRelayNext != "" && (c.WireGuard == "" || c.Driver != "native" || c.Role != "transit") {
+		return errors.New("FXP 专网中转缺少授权")
+	}
 	if c.WireGuard == "" {
 		if c.Tunnel.WireGuardCarrier() {
 			return errors.New("GOST TCP 必须使用受管 WireGuard 专网")
@@ -24,12 +27,15 @@ func (m *Manager) prepareWG(c *config) error {
 		return errors.New("未配置 WireGuard 网络或与出口策略不兼容")
 	}
 	c.wire = n
+	if c.PrivateFXP() {
+		return c.validateFXPNetwork()
+	}
 	switch {
-	case c.Driver == "gost" && c.Strategy == "reverse-exit":
+	case (c.Driver == "gost" || c.ReverseFXP()) && c.Strategy == "reverse-exit":
 		if c.Tunnel == nil || !n.CanDialPeer(c.Tunnel.Endpoint) || n.CanDialGOST(c.Tunnel.Endpoint) {
 			return errors.New("WireGuard 回连入口或端口未授权")
 		}
-	case c.Driver == "gost" && c.Strategy == "reverse":
+	case (c.Driver == "gost" || c.ReverseFXP()) && c.Strategy == "reverse":
 		if c.Tunnel == nil {
 			return errors.New("缺少反向入口")
 		}
@@ -124,6 +130,11 @@ func (w *worker) acceptPrivate() {
 		}
 		select {
 		case w.slots.tcp <- struct{}{}:
+			if w.cfg.PrivateFXP() {
+				w.slots.opened.Add(1)
+				w.wg.Go(func() { w.forwardClient(conn) })
+				continue
+			}
 			w.wg.Go(func() {
 				defer func() { <-w.slots.tcp }()
 				defer conn.Close()

@@ -232,6 +232,12 @@ func (c *carrierCatalog) branch(t spec.Template, nodes []string) carrierBranch {
 			driver = spec.StreamFeature
 		}
 		if spec.FXPDriver(t.Driver) {
+			if p.Reverse && !slices.Contains(st.Drivers, spec.FXPReverseFeature) {
+				b.reject("upgrade")
+			}
+			if !p.Reverse && t.WireGuard != "" && !slices.Contains(st.Drivers, spec.FXPWGFeature) {
+				b.reject("upgrade")
+			}
 			if i != 0 && i != len(nodes)-1 {
 				driver = "native"
 			} else {

@@ -2,6 +2,10 @@
 
 HopAxis Node 使用 [wireguard-go](https://git.zx2c4.com/wireguard-go/) 与[用户态网络栈](https://pkg.go.dev/golang.zx2c4.com/wireguard/tun/netstack)建立标准 WireGuard 对等连接。每个配置使用独立的用户态网络，无需创建系统 TUN、设置默认路由或给容器网络管理权限。管理连接继续使用原有 HTTPS 通道。仅在节点上配置 `HOPAXIS_WG_FILE` 时启用。Node 重启时读取文件，配置无效则拒绝启动。已有配置和转发需要提前备份。
 
+## 转发工具
+
+除内置私网直连和 GOST 外，同一专网还可以承载 [FXP 单跳、多跳和出口回连](fxp.md#专网中的-fxp)。每个出口和中继分别授权相邻对端。中转没有业务落地的拨号授权。
+
 ## 两台自管 Node 之间承载 GOST Relay + TLS
 
 假设入口 A 的 WireGuard 私网地址为 `10.77.0.1`，中转 B 为 `10.77.0.2`。在 A 和 B 本机分别使用 WireGuard 官方工具生成独立密钥，安全交换并核对两端公钥。使用标准 WireGuard Base64 密钥，私钥仅保留在各自节点的本地文件。下方是两个文件示例，请替换全部密钥和示例物理地址。

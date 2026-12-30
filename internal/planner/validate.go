@@ -177,6 +177,12 @@ func inspect(c spec.Catalog) (*inventory, error) {
 		if err != nil {
 			return nil, fmt.Errorf("线路 %s 落地 · %w", s.ID, err)
 		}
+		if t.Policy != nil && t.Policy.PublishPrivate {
+			ap, e := netip.ParseAddrPort(target)
+			if e != nil || !(ap.Addr().IsPrivate() || ap.Addr().IsLoopback()) {
+				return nil, fmt.Errorf("内网发布要求明确的私网或回环 IP 和端口")
+			}
+		}
 		inv.services[i].Target = target
 		if s.Targets != nil {
 			pool, e := validateTargetPool(s, t, target)
@@ -373,8 +379,8 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 		return fmt.Errorf("至多允许 8 层自管中转")
 	}
 	if spec.FXPDriver(t.Driver) {
-		if p.Mapping != "" || t.WireGuard != "" || t.Policy == nil && len(p.Hops) == 0 || t.Policy != nil && t.Policy.Strategy == "reverse" || len(p.HopCandidates) > 0 {
-			return fmt.Errorf("FXP 需要自管固定路径或显式出口策略，不允许商家映射、反向或备选中继")
+		if p.Mapping != "" || t.Policy == nil && len(p.Hops) == 0 || t.Policy != nil && t.Policy.Strategy == "reverse" && t.Driver != "fxp-v2udp" || len(p.HopCandidates) > 0 {
+			return fmt.Errorf("FXP 需要自管固定路径或显式出口策略，不允许商家映射或备选中继")
 		}
 
 	}

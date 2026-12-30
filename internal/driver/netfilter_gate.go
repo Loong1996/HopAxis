@@ -46,10 +46,11 @@ func (w *worker) bindNetfilterGate(ctx context.Context) error {
 	}
 	if w.udp != nil {
 		w.publicUDP, w.udp = w.udp, nil
-		w.udp, err = net.ListenUDP("udp4", net.UDPAddrFromAddrPort(addr(1)))
-		if err != nil {
-			return err
+		socket, e := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(addr(1)))
+		if e != nil {
+			return e
 		}
+		w.udp = socket
 		if c.servicePorts[1] == 0 {
 			c.servicePorts[1] = w.udp.LocalAddr().(*net.UDPAddr).Port
 		}
