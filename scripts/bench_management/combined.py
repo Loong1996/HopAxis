@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from report import report,percentile
+from report import report,percentile,process
 from supplement_report import read,features,buffering,fleet,resources,RESOURCE,number,joined,print_rows
 
 
@@ -20,6 +20,7 @@ def builds(reference,root,partial):
             data=(root/"protocol" if target=="next" else reference)/(target+"-"+case)
             grouped[data]=name
     for sub,name in [("h1","新协议 HTTP/1.1"),("poll","新协议轮询"),("compat-idle","协商补验"),("stable-idle","切路修复补验")]:
+        if sub in ("compat-idle","stable-idle") and not (root/sub).exists():continue
         grouped[root/sub/"next-light"]=name
     if (root/"after-inventory/idle").exists():
         grouped[root/"after-inventory/idle/next-light"]="清单恢复补验"
@@ -183,7 +184,9 @@ def source_budget(root,idle,active,partial):
         grants.append([run,d["sha256"][:8],d["idle_seconds"],d["first_echo_observed_ms"],d["outage_seconds"],
                        d["offline_echo_each_direction"],d["latest"]["rx"],d["latest"]["tx"],d["confirmed_each_direction"]])
     if grants:
-        lines+=["最初三轮在重启并重新授权后 13 秒内未得到新来源样本，另以隔离构建复现。驱动和外部服务核对晚于首次恢复快照，下一次引用未上报清单导致 409，依约丢弃了单次诊断。修复后按原截止检查真实清单，未重放来源记录。",""]
+        trace=root/"source-budget/debug/trace.log"
+        if trace.exists() and "LAB_SOURCE-reset-kernel true" in trace.read_text():
+            lines+=["最初三轮在重启并重新授权后 13 秒内未得到新来源样本，另以隔离构建复现。驱动核对晚于首次恢复快照，下一次引用未上报清单导致 409，依约丢弃了单次诊断。修复后按原截止检查真实清单，未重放来源记录。",""]
         lines+=print_rows("恢复后的授权范围",["试验","构建","授权空闲周期秒","首次回显可见 ms","停机秒","停机回显每向 B",
                          "重新授权可见收 B","重新授权可见发 B","全程业务入账每向 B"],grants)
     return lines
@@ -214,11 +217,43 @@ def movement(root):
         records=d["ack_ms"]
         rows.append([i,records["n"],q["drops"],records["p95"],number(d["outage_s"],3),
                      y["echo"]["roundtrips"]-x["echo"]["roundtrips"],number(d.get("stream_after_move_s"),3),number(d.get("apply_after_move_s"),3)])
+    if not rows:return []
     lines=["# 独立 Linux 路由切换","",
            "Debian ARM64 离线虚拟机内，节点占用独立网络命名空间，两条专用 veth，只在第一条管理出口施加 80 ± 20 ms、随机丢包 2% 的 netem。随后仅将该出口改为全部丢弃，再切至第二条链路。回环服务器继续回显。时延为实测，抖动和重试时机不固定。","",
-           "第 1 轮保持旧的 HTTP/2 连接，切路后等待 95 秒未收到回执。第 2 轮关闭超时 socket 并等待旧事件读取结束，成功但仍有额外退避等待，事件流时间为保守上界。第 3–5 轮仅在认证后的替代流首次就绪时立即核对，保留失败退避和抖动。作业只有收到 Node 回执并通过新端口回显后才标为恢复。",""]
+           "作业只有收到 Node 回执并通过新端口回显后才标为恢复。",""]
+    if len(rows)==5 and rows[0][-1]=="—" and rows[1][-1]!="—":
+        lines+=["第 1 轮保持旧的 HTTP/2 连接，切路后等待 95 秒未收到回执。第 2 轮关闭超时 socket 并等待旧事件读取结束，成功但仍有额外退避等待，事件流时间为保守上界。第 3–5 轮仅在认证后的替代流首次就绪时立即核对，保留失败退避和抖动。",""]
     lines+=print_rows("按轮次保留所有结果",["轮次","弱网回执","弱网实际丢包","确认 P95 ms","完全阻断秒","旧连接回显次数","切路至 SSE 秒","切路至确认与回显秒"],rows)
     if good:lines.extend([f"后 3 轮共 {len(good)} 次弱网回执。P50 为 {percentile(good,.5)} ms，P95 为 {percentile(good,.95)} ms，最大 {max(good)} ms。",""])
+    return lines
+
+
+def readiness_after_restart(root,partial):
+    branch=root/"after-inventory"
+    file=branch/"capacity/real-1000.json"
+    if not file.exists() and (partial or not branch.exists()):return []
+    d=read(file)
+    watch=d["after_restart"]
+    if d["result"]!="passed" or watch[-1]["elapsed"]<65:raise ValueError("incomplete recovery observation")
+    rows=[]
+    for stage,pairs in [("稳态",d["steady"]),("重启恢复后",[s["counters"] for s in watch])]:
+        for role in ["fleet","controller"]:
+            samples=[]
+            for row in pairs:
+                item=dict(row[role])
+                item["elapsed"]=(item["unix_ms"]-pairs[0][role]["unix_ms"])/1000
+                samples.append(item)
+            v=process(samples)
+            rows.append([stage,role,number(v["seconds"],3),number((v["rx"]+v["tx"])/v["seconds"],3),*resources(v)])
+    for state in [s["state"] for s in watch]:
+        if not 1000==state["online"]==state["streams"]==state["pulse"]==state["seen"]:
+            raise ValueError("recovered fleet did not retain all streams")
+    lines=["# 清单恢复后的 1,000 实例补验","",
+           f"控制器程序 SHA-256 为 `{d['sha256']['next']}`，实例程序为 `{d['sha256']['fleet']}`。","",
+           f"集中登记 {d['enrolled_seconds']} 秒，全部恢复 {d['reconnected_seconds']} 秒。此后再观察 {watch[-1]['elapsed']} 秒，{len(watch)} 个检查点各为 1,000 个在线实例、1,000 条事件连接、1,000 份增量基线。双向 B/s 计整个进程，双方不相加。",""]
+    if (branch/"fleet.log").exists() and "TimeoutError" in (branch/"fleet.log").read_text():
+        lines+=["首次附加复测在全部登记并预热后，观察端读取管理接口用时超过 15 秒，未取到第一个稳态样本。日志独立保留。下表使用完整复测值。",""]
+    lines+=print_rows("恢复后跨多个驱动检查周期",["阶段","进程","实测秒","双向 B/s",*RESOURCE],rows)
     return lines
 
 
@@ -236,6 +271,7 @@ if __name__=="__main__":
     for branch,description,tag in [(args.root,"协议兼容性对照","compat"),(args.root/"post-recovery","连接恢复修复后","stable"),
                                    (args.root/"after-inventory","驱动清单恢复修复后","restored")]:
         if tag=="restored" and not branch.exists():continue
+        if tag=="compat" and not (branch/"proxies").exists():continue
         if args.partial and not all((branch/name).exists() for name in ["transport/h2.json","proxies/h1.json","proxies/h2.json"]):continue
         digest=read(branch/"proxies/h1.json")["binary"]
         if read(branch/"proxies/h2.json")["binary"]!=digest:raise ValueError("proxy builds differ")
@@ -258,5 +294,13 @@ if __name__=="__main__":
     if not args.partial or all((args.root/"capacity"/f"{mode}-{count}.json").exists()
                                for mode in ("real","simulated") for count in [100,500,1000]):
         sections+=fleet(args.root/"capacity")
-    args.out.write_text("\n".join(sections))
+    sections+=readiness_after_restart(args.root,args.partial)
+    # Keep one heading hierarchy in the published appendix as well as in
+    # the private copy. Never embed session logs or absolute local filenames.
+    prefix=["# 管理通信实测明细", "",
+            "由 `scripts/bench_management/combined.py` 从已完成试验的记录生成。复现步骤、失败说明、测试条件和适用范围见 `docs/next-traffic.md`。主图见 `docs/next-traffic.svg`。",
+            "横线表示当时没有可比读数。GB、MB 为十进制，MiB 为二进制，CPU 百分比以一个逻辑核为 100%。月用量均为线性估算。",""]
+    if args.partial:prefix[0]+="（尚未完成）"
+    sections=["#"+row if row.startswith("#") else row for row in sections]
+    args.out.write_text("\n".join(prefix+sections))
     print(args.out)

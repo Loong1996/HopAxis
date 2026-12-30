@@ -82,6 +82,14 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 
 反向模式将 `mode` 设为 `reverse_ssh`，`listen` 设为 `127.0.0.1:19183`，去掉 `source` 和 `endpoint`，另填 `ssh_address` 和 `host_fingerprint`。主备变更使用 `action: "path"` 和 `path: {node,primary,backup}`，其中主备值为已批准的中继 ID。测试、删除、确认清理分别使用 `check`、`delete`、`ack_cleanup`，均需指定中继 `id`。
 
+## 与自助转发的边界
+
+新增中继前，核对绑定地址、对外映射名、IX 来源和 SSH 主机。控制器在预览和正式提交时都检查当前业务监听，以及尚在下发和回退的两份配置。客户主目标、备用目标或受管共享出口仍在使用该地址时，操作返回 409。提交停用后要等 Node 确认，不能只看申请时间。可先用另一个管理地址，或修改、停用受影响的规则后重新核对。无关用户和管理员原有的固定落地不会被批量修改。已撤销的反向 SSH 授权在明确清理前继续保护其主机。
+
+同一主机的不同端口也要隔离。客户使用获准域名时，检查范围包括授权策略仍允许的潜在地址和规范名。已被现行出口策略排除的地址不会因此阻止其他规则。停用后开通管理中继再恢复自助时，控制器把新增保护地址带到真实出口。域名可能正常保存且监听已就绪，实际解析到管理地址时仍会被拒绝。最终拨号节点逐次复核别名和地址，并连接已校验的字面地址。控制器不代替出口解析，也不能推断未登记的外部 DNS 别名或 NAT 映射。运营方应同步登记实际管理地址。
+
 ## 隔离验收
 
 运行 `go test -race ./internal/managementrelay` 和 `go test -race ./internal/control -run '^TestManagementRelay'`。浏览器操作可通过 `python3 -B scripts/test_management_relays.py --binary "$TEST_CONTROLLER" --screenshots bin/node-packages-qa` 验证。另见[双机 SSH 与管理中继验收](linux-relay-lab.md)，其中覆盖真实 Debian 来宾的两种网络环境、持久身份、自动切换、断线重连、整机重启和业务流连续性。
+
+在[自助转发隔离环境](next-selfservice.md)另运行 `python3 -Bu scripts/test_selfservice_relay.py --binary "$out/controller-linux" --browser chromium` 和对应的 `--browser webkit`。两次均覆盖字面目标、备用目标和域名候选地址冲突，实际连通隔离网中的管理转接并完成 IX 登记，恢复域名后出口阻止访问该管理地址，独立账户仍正常回显。预览后有待下发规则、尚在回退、待停用、独立域名不相关等条件另用 `go test -p 2 ./internal/control -run '^TestSelf(ManagementRelay|RelayTargets)'` 注入受控 Node 回执检查。证据为 `bin/next-release/self/relay-self-{chromium,webkit}/` 和 `self-relay.log`。

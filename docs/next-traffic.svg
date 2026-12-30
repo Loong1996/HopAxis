@@ -1,0 +1,288 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1620" width="1600" height="1620" role="img" aria-labelledby="title desc">
+<title id="title">HopAxis 管理通信实测对照</title>
+<desc id="desc">六种场景下按网络接口实测推算的管理流量、功能开关、可见订阅、实际并发及路径确认时延。原始数值、方法与所有失败记录位于 docs/next-traffic.md。</desc>
+<style>
+            :root{--paper:#fff;--ink:#142738;--dim:#476174;--rule:#dbe5eb;--grid:#f2f6f9;--focus:#e6f6f2;
+                  --old:#758da2;--balanced:#7089cc;--save:#866abe;--next:#007761;--idle:#2772a8;--active:#bd590e}
+            @media(prefers-color-scheme:dark){:root{--paper:#10212e;--ink:#e9f1f8;--dim:#b6c9d8;--rule:#364b59;--grid:#1c3342;--focus:#123f3f;
+                  --old:#a4bacd;--balanced:#92b9ff;--save:#c6a9fd;--next:#63ddbe;--idle:#80c1ff;--active:#feb071}}
+            text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+          </style>
+<rect x="0.00" y="0.00" width="1600.00" height="1620.00" rx="0" fill="var(--paper)"/>
+<rect x="56.00" y="38.00" width="7.00" height="58.00" rx="3" fill="var(--next)"/>
+<text x="83" y="78" font-size="40" text-anchor="start" font-weight="700" fill="var(--ink)">管理通信实测对照</text>
+<text x="1544" y="51" font-size="22" text-anchor="end" font-weight="650" fill="var(--dim)">HopAxis    /    Linux ARM64</text>
+<text x="1544" y="86" font-size="19" text-anchor="end" font-weight="500" fill="var(--dim)">协议组启动    •    2026-12-30 UTC</text>
+<rect x="56.00" y="117.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="167" font-size="22" text-anchor="start" font-weight="700" fill="var(--next)">01</text>
+<text x="108" y="167" font-size="28" text-anchor="start" font-weight="650" fill="var(--ink)">100 台同类节点的月双向管理流量</text>
+<text x="1544" y="167" font-size="20" text-anchor="end" font-weight="500" fill="var(--dim)">单位 GB    /    每组连续观测 1,800 秒    /    按 30 天线性推算</text>
+<text x="65" y="216" font-size="20" text-anchor="start" font-weight="600" fill="var(--dim)">业务场景</text>
+<rect x="300.00" y="200.00" width="13.00" height="13.00" rx="3" fill="var(--old)"/>
+<text x="322" y="214" font-size="20" text-anchor="start" font-weight="600" fill="var(--dim)">v2.2.0</text>
+<rect x="567.00" y="200.00" width="13.00" height="13.00" rx="3" fill="var(--balanced)"/>
+<text x="589" y="214" font-size="20" text-anchor="start" font-weight="600" fill="var(--dim)">仅均衡间隔</text>
+<rect x="834.00" y="200.00" width="13.00" height="13.00" rx="3" fill="var(--save)"/>
+<text x="856" y="214" font-size="20" text-anchor="start" font-weight="600" fill="var(--dim)">仅省流间隔</text>
+<rect x="1101.00" y="200.00" width="13.00" height="13.00" rx="3" fill="var(--next)"/>
+<text x="1123" y="214" font-size="20" text-anchor="start" font-weight="600" fill="var(--next)">新协议</text>
+<text x="1534" y="215" font-size="20" text-anchor="end" font-weight="600" fill="var(--dim)">较原版减少</text>
+<rect x="54.00" y="224.00" width="1492.00" height="47.00" rx="7" fill="var(--focus)"/>
+<text x="65" y="256" font-size="21" text-anchor="start" font-weight="600" fill="var(--ink)">轻量空闲</text>
+<rect x="300.00" y="242.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="242.00" width="48.61" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="256" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">166.43</text>
+<rect x="567.00" y="242.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="242.00" width="25.07" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="256" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">85.84</text>
+<rect x="834.00" y="242.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="242.00" width="14.40" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="256" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">49.31</text>
+<rect x="1101.00" y="242.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="242.00" width="7.58" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="256" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">25.94</text>
+<text x="1534" y="256" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">84.4%</text>
+<rect x="56.00" y="328.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="65" y="309" font-size="21" text-anchor="start" font-weight="450" fill="var(--ink)">完整空闲</text>
+<rect x="300.00" y="295.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="295.00" width="59.80" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="309" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">204.73</text>
+<rect x="567.00" y="295.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="295.00" width="30.47" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="309" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">104.33</text>
+<rect x="834.00" y="295.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="295.00" width="16.96" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="309" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">58.07</text>
+<rect x="1101.00" y="295.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="295.00" width="7.78" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="309" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">26.62</text>
+<text x="1534" y="309" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">87.0%</text>
+<rect x="56.00" y="381.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="65" y="362" font-size="21" text-anchor="start" font-weight="450" fill="var(--ink)">100 条空闲</text>
+<rect x="300.00" y="348.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="348.00" width="50.69" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="362" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">173.54</text>
+<rect x="567.00" y="348.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="348.00" width="25.83" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="362" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">88.45</text>
+<rect x="834.00" y="348.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="348.00" width="14.58" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="362" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">49.91</text>
+<rect x="1101.00" y="348.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="348.00" width="7.76" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="362" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">26.58</text>
+<text x="1534" y="362" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">84.7%</text>
+<rect x="56.00" y="434.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="65" y="415" font-size="21" text-anchor="start" font-weight="450" fill="var(--ink)">10 条持续活跃</text>
+<rect x="300.00" y="401.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="401.00" width="61.10" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="415" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">209.20</text>
+<rect x="567.00" y="401.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="401.00" width="29.40" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="415" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">100.67</text>
+<rect x="834.00" y="401.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="401.00" width="16.55" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="415" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">56.66</text>
+<rect x="1101.00" y="401.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="401.00" width="14.57" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="415" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">49.90</text>
+<text x="1534" y="415" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">76.1%</text>
+<rect x="56.00" y="487.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="65" y="468" font-size="21" text-anchor="start" font-weight="450" fill="var(--ink)">100 条持续活跃</text>
+<rect x="300.00" y="454.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="454.00" width="158.00" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="468" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">540.95</text>
+<rect x="567.00" y="454.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="454.00" width="62.04" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="468" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">212.40</text>
+<rect x="834.00" y="454.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="454.00" width="33.44" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="468" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">114.48</text>
+<rect x="1101.00" y="454.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="454.00" width="17.80" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="468" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">60.94</text>
+<text x="1534" y="468" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">88.7%</text>
+<rect x="56.00" y="540.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="65" y="521" font-size="21" text-anchor="start" font-weight="450" fill="var(--ink)">1,000 条中 10 条活跃</text>
+<rect x="300.00" y="507.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="300.00" y="507.00" width="61.22" height="12.00" rx="2" fill="var(--old)"/>
+<text x="545" y="521" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">209.60</text>
+<rect x="567.00" y="507.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="567.00" y="507.00" width="29.50" height="12.00" rx="2" fill="var(--balanced)"/>
+<text x="812" y="521" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">100.99</text>
+<rect x="834.00" y="507.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="834.00" y="507.00" width="16.69" height="12.00" rx="2" fill="var(--save)"/>
+<text x="1079" y="521" font-size="22" text-anchor="end" font-weight="470" fill="var(--ink)">57.13</text>
+<rect x="1101.00" y="507.00" width="158.00" height="12.00" rx="2" fill="var(--grid)"/>
+<rect x="1101.00" y="507.00" width="14.55" height="12.00" rx="2" fill="var(--next)"/>
+<text x="1346" y="521" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">49.81</text>
+<text x="1534" y="521" font-size="22" text-anchor="end" font-weight="650" fill="var(--next)">76.2%</text>
+<text x="62" y="580" font-size="20" text-anchor="start" font-weight="450" fill="var(--dim)">轻量空闲每台 100.06 B/s，100 台约 25.94 GB / 月，低于 50 GB 目标。活跃场景共完成 216,000 次 512 B 双向回显，100 条活跃高于空闲预算。</text>
+<rect x="56.00" y="612.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="665" font-size="22" text-anchor="start" font-weight="700" fill="var(--next)">02</text>
+<text x="108" y="665" font-size="28" text-anchor="start" font-weight="650" fill="var(--ink)">订阅与开关对单个入口节点的影响</text>
+<text x="1544" y="665" font-size="20" text-anchor="end" font-weight="500" fill="var(--dim)">双向 B/s    /    每阶段 180 秒    /    edge 所在三节点内网</text>
+<text x="56" y="713" font-size="21" text-anchor="start" font-weight="620" fill="var(--dim)">可见范围</text>
+<text x="663" y="713" font-size="20" text-anchor="end" font-weight="630" fill="var(--idle)">空闲</text>
+<text x="776" y="713" font-size="20" text-anchor="end" font-weight="630" fill="var(--active)">持续回显</text>
+<text x="56" y="759" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">无人查看</text>
+<rect x="272.00" y="741.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="741.00" width="54.38" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="759" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">100.0</text>
+<rect x="272.00" y="754.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="754.00" width="139.55" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="759" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">256.6</text>
+<rect x="56.00" y="778.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="813" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">一人查看本机</text>
+<rect x="272.00" y="795.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="795.00" width="183.88" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="813" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">338.1</text>
+<rect x="272.00" y="808.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="808.00" width="286.45" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="813" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">526.6</text>
+<rect x="56.00" y="832.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="867" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">查看两台主机</text>
+<rect x="272.00" y="849.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="849.00" width="181.18" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="867" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">333.1</text>
+<rect x="272.00" y="862.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="862.00" width="294.00" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="867" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">540.5</text>
+<rect x="56.00" y="886.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="921" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">两人查看本机</text>
+<rect x="272.00" y="903.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="903.00" width="174.29" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="921" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">320.4</text>
+<rect x="272.00" y="916.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="916.00" width="285.86" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="921" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">525.6</text>
+<rect x="56.00" y="940.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="975" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">两个客户看本人线路</text>
+<rect x="272.00" y="957.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="957.00" width="162.69" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="975" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">299.1</text>
+<rect x="272.00" y="970.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="970.00" width="270.21" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="975" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">496.8</text>
+<rect x="56.00" y="994.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="1029" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">全部订阅结束</text>
+<rect x="272.00" y="1011.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="1011.00" width="60.27" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="663" y="1029" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">110.8</text>
+<rect x="272.00" y="1024.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="272.00" y="1024.00" width="157.37" height="9.00" rx="2" fill="var(--active)"/>
+<text x="776" y="1029" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">289.3</text>
+<rect x="56.00" y="1048.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="713" font-size="21" text-anchor="start" font-weight="620" fill="var(--dim)">功能开关</text>
+<text x="1428" y="713" font-size="20" text-anchor="end" font-weight="630" fill="var(--idle)">空闲</text>
+<text x="1541" y="713" font-size="20" text-anchor="end" font-weight="630" fill="var(--active)">持续回显</text>
+<text x="821" y="759" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">全部关闭</text>
+<rect x="1037.00" y="741.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="741.00" width="51.67" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="759" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">95.0</text>
+<rect x="1037.00" y="754.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="754.00" width="152.81" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="759" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">280.9</text>
+<rect x="821.00" y="778.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="813" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">授权来源采集</text>
+<rect x="1037.00" y="795.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="795.00" width="111.81" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="813" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">205.6</text>
+<rect x="1037.00" y="808.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="808.00" width="227.69" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="813" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">418.6</text>
+<rect x="821.00" y="832.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="867" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">公开监控</text>
+<rect x="1037.00" y="849.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="849.00" width="49.96" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="867" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">91.9</text>
+<rect x="1037.00" y="862.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="862.00" width="150.48" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="867" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">276.7</text>
+<rect x="821.00" y="886.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="921" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">本地机器人查询</text>
+<rect x="1037.00" y="903.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="903.00" width="63.12" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="921" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">116.0</text>
+<rect x="1037.00" y="916.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="916.00" width="158.31" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="921" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">291.1</text>
+<rect x="821.00" y="940.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="975" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">三项同时开启</text>
+<rect x="1037.00" y="957.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="957.00" width="108.20" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="975" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">198.9</text>
+<rect x="1037.00" y="970.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="970.00" width="227.11" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="975" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">417.5</text>
+<rect x="821.00" y="994.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="1029" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">恢复关闭</text>
+<rect x="1037.00" y="1011.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="1011.00" width="53.32" height="9.00" rx="2" fill="var(--idle)"/>
+<text x="1428" y="1029" font-size="21" text-anchor="end" font-weight="570" fill="var(--idle)">98.0</text>
+<rect x="1037.00" y="1024.00" width="294.00" height="9.00" rx="2" fill="var(--grid)"/>
+<rect x="1037.00" y="1024.00" width="150.00" height="9.00" rx="2" fill="var(--active)"/>
+<text x="1541" y="1029" font-size="21" text-anchor="end" font-weight="570" fill="var(--active)">275.8</text>
+<rect x="821.00" y="1048.00" width="720.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="62" y="1080" font-size="20" text-anchor="start" font-weight="450" fill="var(--dim)">持续回显每秒新建两次 TCP 会话。客户只查看各自获授权的线路。机器人仅使用内网测试 webhook，不含供应商外发流量。</text>
+<rect x="54.00" y="1103.00" width="1492.00" height="84.00" rx="7" fill="var(--focus)"/>
+<text x="72" y="1136" font-size="22" text-anchor="start" font-weight="620" fill="var(--next)">来源采集续报复测</text>
+<text x="72" y="1167" font-size="18" text-anchor="start" font-weight="480" fill="var(--dim)">每组空闲 1,800 秒</text>
+<text x="344" y="1136" font-size="20" text-anchor="start" font-weight="550" fill="var(--dim)">自定义 5 秒</text>
+<text x="344" y="1168" font-size="21" text-anchor="start" font-weight="610" fill="var(--ink)">203.79 B/s   ·   52.82 GB</text>
+<text x="650" y="1136" font-size="20" text-anchor="start" font-weight="550" fill="var(--dim)">自定义 6 秒</text>
+<text x="650" y="1168" font-size="21" text-anchor="start" font-weight="610" fill="var(--ink)">199.11 B/s   ·   51.61 GB</text>
+<text x="956" y="1136" font-size="20" text-anchor="start" font-weight="550" fill="var(--dim)">自适应 8 秒</text>
+<text x="956" y="1168" font-size="21" text-anchor="start" font-weight="610" fill="var(--next)">151.31 B/s   ·   39.22 GB</text>
+<text x="1262" y="1136" font-size="20" text-anchor="start" font-weight="550" fill="var(--dim)">三项同开 8 秒</text>
+<text x="1262" y="1168" font-size="21" text-anchor="start" font-weight="610" fill="var(--next)">151.85 B/s   ·   39.36 GB</text>
+<g transform="translate(0,90)">
+<rect x="56.00" y="1111.00" width="1488.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="1161" font-size="22" text-anchor="start" font-weight="700" fill="var(--next)">03</text>
+<text x="108" y="1161" font-size="28" text-anchor="start" font-weight="650" fill="var(--ink)">实际 Node 实例并发</text>
+<text x="819" y="1161" font-size="22" text-anchor="start" font-weight="700" fill="var(--next)">04</text>
+<text x="871" y="1161" font-size="28" text-anchor="start" font-weight="650" fill="var(--ink)">配置生效确认时延</text>
+<text x="56" y="1204" font-size="20" text-anchor="start" font-weight="580" fill="var(--dim)">实例数</text>
+<text x="377" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">每台平均 B/s</text>
+<text x="575" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">控制器 CPU</text>
+<text x="773" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">集中重连秒</text>
+<text x="56" y="1248" font-size="22" text-anchor="start" font-weight="580" fill="var(--ink)">100</text>
+<text x="377" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">100.25</text>
+<text x="575" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">0.81%</text>
+<text x="773" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">4.187</text>
+<rect x="56.00" y="1262.00" width="717.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="1292" font-size="22" text-anchor="start" font-weight="580" fill="var(--ink)">500</text>
+<text x="377" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">100.57</text>
+<text x="575" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">3.68%</text>
+<text x="773" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">3.768</text>
+<rect x="56.00" y="1306.00" width="717.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="1336" font-size="22" text-anchor="start" font-weight="580" fill="var(--ink)">1,000</text>
+<text x="377" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">100.62</text>
+<text x="575" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">6.43%</text>
+<text x="773" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">3.954</text>
+<rect x="56.00" y="1350.00" width="717.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="1204" font-size="20" text-anchor="start" font-weight="580" fill="var(--dim)">管理路径</text>
+<text x="1248" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">回执数</text>
+<text x="1401" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">P50 ms</text>
+<text x="1542" y="1204" font-size="20" text-anchor="end" font-weight="580" fill="var(--dim)">P95 ms</text>
+<text x="821" y="1248" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">HTTP/1.1 直连</text>
+<text x="1248" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">40</text>
+<text x="1401" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">5</text>
+<text x="1542" y="1248" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">7</text>
+<rect x="821.00" y="1262.00" width="723.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="1292" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">HTTP/2 直连</text>
+<text x="1248" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">40</text>
+<text x="1401" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">5</text>
+<text x="1542" y="1292" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">8</text>
+<rect x="821.00" y="1306.00" width="723.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="821" y="1336" font-size="20" text-anchor="start" font-weight="450" fill="var(--ink)">弱网与随机丢包</text>
+<text x="1248" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">120</text>
+<text x="1401" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">298</text>
+<text x="1542" y="1336" font-size="22" text-anchor="end" font-weight="550" fill="var(--ink)">403</text>
+<rect x="821.00" y="1350.00" width="723.00" height="1.00" rx="0" fill="var(--rule)"/>
+<text x="56" y="1392" font-size="18" text-anchor="start" font-weight="450" fill="var(--dim)">并发为独立身份与数据目录，共用受限进程，每组采样至少 660 秒。弱网仅对测试管理出口施加 80 ± 20 ms 延迟和 2% 随机丢包。</text>
+<text x="56" y="1427" font-size="18" text-anchor="start" font-weight="450" fill="var(--dim)">管理网卡按 eth0 收发增量计，业务回环另测。首次登记和预热单列。每月按实测 B/s × 2,592,000 秒 × 节点数计算，1 GB = 10⁹ B。</text>
+<text x="56" y="1462" font-size="18" text-anchor="start" font-weight="450" fill="var(--dim)">构建 SHA-256 前 8 位。新协议 ae235cd3，开关、并发和时延 3e6bd043，续报复测 9698291f，GB 按月 100 台推算。并发稳态截至 2026-12-30 08:30 UTC。</text>
+<text x="56" y="1498" font-size="18" text-anchor="start" font-weight="580" fill="var(--next)">复现入口    docs/next-traffic.md    ·    scripts/bench_management/chart.py    ·    1,000 台重连用复测值，另存首次观察端握手失败记录</text>
+</g>
+</svg>

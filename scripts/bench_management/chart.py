@@ -97,7 +97,9 @@ def compose(root,partial):
             chart.rect(x,y-14,158*value/max_value,12,version,2)
             chart.label(x+245,y,f"{value:,.2f}",22,ink,650 if version=="next" else 470,True)
         chart.label(1534,y,f"{100*(1-rates['next',case]/rates['old',case]):.1f}%",22,"next",650,True)
-    chart.label(62,580,f"轻量空闲每台 {current['bytes_s']:.2f} B/s，100 台约 {key('next'):.2f} GB / 月，低于 50 GB 目标。活跃场景共完成 {sum(v['roundtrips'] for v in traffic):,} 次 512 B 双向回显，100 条活跃高于空闲预算。",20,"dim")
+    outcome="低于" if key("next")<50 else "未低于"
+    active_outcome="高于" if rates["next","busy100"]>50 else "未超过"
+    chart.label(62,580,f"轻量空闲每台 {current['bytes_s']:.2f} B/s，100 台约 {key('next'):.2f} GB / 月，{outcome} 50 GB 目标。活跃场景共完成 {sum(v['roundtrips'] for v in traffic):,} 次 512 B 双向回显，100 条活跃{active_outcome}空闲预算。",20,"dim")
     chart.line(612)
     chart.block(665,"02","订阅与开关对单个入口节点的影响")
     chart.label(1544,665,f"双向 B/s    /    每阶段 {seconds} 秒    /    edge 所在三节点内网",20,"dim",500,True)

@@ -94,7 +94,14 @@ def run(args, count, mode):
         convergence(launch,"enrolled")
         if mode=="real":
             wait(args.warmup)
-        report["start"]=view()
+        try:
+            report["start"]=view()
+        except Exception:
+            # A failed observer call is not evidence of fleet convergence.
+            # Preserve resource counters before tearing down this trial.
+            report["observation_failure"]=snapshot()
+            write(out.with_suffix(".failed.json"),report)
+            raise
         initial=snapshot()
         report["steady"].append(initial)
         while report["steady"][-1]["fleet"]["unix_ms"] - initial["fleet"]["unix_ms"] < args.seconds*1000:
@@ -122,6 +129,22 @@ def run(args, count, mode):
         report["first_login_seconds"]=round(time.monotonic()-restart,3)
         convergence(restart,"reconnected")
         report["final"]=view()
+        if args.restore_seconds:
+            # A fleet can initially converge and then experience extra
+            # resets when the first deferred kernel inventories arrive.
+            # Sample a full readiness cycle before claiming stability.
+            watch=time.monotonic()
+            report["after_restart"]=[]
+            while True:
+                state=view()
+                elapsed=round(time.monotonic()-watch,3)
+                report["after_restart"].append(dict(elapsed=elapsed,state=state,counters=snapshot()))
+                write(out.with_suffix(".partial.json"),report)
+                if not count==state["streams"]==state["online"]==state["pulse"]==state["seen"]:
+                    raise AssertionError("post-restart convergence lost")
+                if elapsed>=args.restore_seconds:break
+                wait(min(5,args.restore_seconds-elapsed))
+            print(mode,count,"post-restart healthy",elapsed,flush=True)
         report["runner"]=json.loads(docker("exec",fleet,"cat","/tmp/report"))
         assert report["runner"]["stopped"]==0
         report["result"]="passed"
@@ -137,6 +160,7 @@ if __name__=="__main__":
     p.add_argument("--counts",nargs="+",type=int,default=[100,500,1000])
     p.add_argument("--warmup",type=int,default=65)
     p.add_argument("--seconds",type=int,default=60)
+    p.add_argument("--restore-seconds",type=int,default=0,help="Keep checking the fleet after all streams and baselines recover")
     args=p.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     for mode in args.modes:
