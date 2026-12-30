@@ -69,7 +69,9 @@ export function limitFields(item,kind) {
         ${check('SOCKS','block_socks',rule.block_socks)}
         ${check('TLS','block_tls',rule.block_tls)}
       </div>
-      ${notice('仅检查本机用户态 TCP 入口的首个握手，不解密或保存内容。最多等待 650 毫秒，证据不足则放行。内核 NAT 不支持。')}
+      ${check('同时检查首次应答','inspect_reply',rule.inspect_reply,'识别落地返回的 HTTP、TLS 或 SOCKS 应答后断开。此时请求可能已经送达落地。')}
+      ${input('握手检查窗口（毫秒）','handshake_ms',rule.handshake_ms||'',html`type="number" min="100" max="3000" inputmode="numeric" placeholder="650"`)}
+      ${notice('仅适用于用户态 TCP 入口。每个方向检查最多 8 KiB，默认等待 650 毫秒。证据不足时放行，不保存内容。')}
     ` : html`
       ${input('到期时间（浏览器本地时区）','limit_expiry',localTime(rule.expires_at),html`type="datetime-local" step="1"`,'留空表示永久有效。到期后暂停本条线路的入口，保留监听端口。')}
       <div class="fields">
@@ -121,6 +123,13 @@ export function readLimits(data,kind) {
   if (ips) values.max_ips = ips
   if (conns) values.max_connections = conns
   if(kind==='nodes')for(const key of ['block_http','block_socks','block_tls'])if(data.has(key))values[key]=true
+  if(kind==='nodes'){
+    if(data.has('inspect_reply'))values.inspect_reply=true
+    const ms=positive('handshake_ms')
+    if(ms)values.handshake_ms=ms
+    if((values.inspect_reply||ms)&&!(values.block_http||values.block_socks||values.block_tls))throw new Error('请先选择要拦截的协议。')
+    if(ms&&(ms<100||ms>3000))throw new Error('握手检查窗口须为 100–3000 毫秒。')
+  }
   if (kind === 'nodes' && data.has('limit_dynamic')) {
     const d = {}
     for (const k of ['trigger_mbps','limit_mbps','release_mbps','trigger_seconds','release_seconds']) d[k] = positive(k)
@@ -195,7 +204,8 @@ export function limitStatus(kind,item) {
     }
     if(l.block_http||l.block_socks||l.block_tls){
       const selected=[l.block_http&&'HTTP',l.block_socks&&'SOCKS',l.block_tls&&'TLS'].filter(Boolean)
-      entries.push(['按协议拒绝新连接',selected.join(' · ')])
+      entries.push(['按协议拒绝新连接',selected.join(' · ')],['握手检查窗口（毫秒）',l.handshake_ms||650])
+      if(l.inspect_reply)entries.push(['首次应答拦截',report?String(report.reply_denied||0):'—'])
       if(report)entries.push(['本次进程累计拒绝','HTTP '+(report.http_denied||0)+' · SOCKS '+(report.socks_denied||0)+' · TLS '+(report.tls_denied||0)],['未完整识别',String(report.unclassified||0)])
     }
     if (report && (l.max_ips||l.max_connections)) entries.push(['最近上报',report.connections+' 个连接，'+report.ips+' 个 IP'])

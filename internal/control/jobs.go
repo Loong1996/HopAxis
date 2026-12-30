@@ -296,6 +296,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if (l.NodeLimits != nil || l.Limits != nil) && !slices.Contains(n.Drivers, "limits-v1") {
 				return nil, problem(409, "节点 "+id+" 需要更新才能应用限额策略")
 			}
+			if l.NodeLimits.ExtendedFilter() && !slices.Contains(n.Drivers, spec.ResponseFilterFeature) {
+				return nil, problem(409, "节点 "+id+" 需升级以检查应答和自定义握手窗口")
+			}
 			if l.NodeLimits.Filtering() && !slices.Contains(n.Drivers, spec.FilterFeature) {
 				return nil, problem(409, "节点 "+id+" 需要升级以执行协议拦截")
 			}

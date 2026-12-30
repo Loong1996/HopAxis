@@ -20,7 +20,7 @@ func TestCapabilityNegotiationRollsBack(t *testing.T) {
 	for i := range 75 {
 		all = append(all, fmt.Sprintf("addon-%d", i))
 	}
-	all = append(all, spec.StageFeature, spec.GOSTWireGuardFeature, "updates-v1", spec.CommunicationFeature, "native")
+	all = append(all, spec.StageFeature, spec.AccessFeature, spec.AccountPolicyFeature, spec.GOSTWireGuardFeature, "updates-v1", spec.CommunicationFeature, "native")
 	saved := slices.Clone(all)
 	var attempts atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func TestCapabilityNegotiationRollsBack(t *testing.T) {
 			if len(drivers) != 64 {
 				t.Error("legacy length", len(drivers))
 			}
-			for _, feature := range []string{spec.GOSTWireGuardFeature, "updates-v1", spec.CommunicationFeature, "native"} {
+			for _, feature := range []string{spec.AccessFeature, spec.AccountPolicyFeature, spec.GOSTWireGuardFeature, "updates-v1", spec.CommunicationFeature, "native"} {
 				if !slices.Contains(drivers, feature) {
 					t.Error("omitted required feature", feature)
 				}

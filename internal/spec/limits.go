@@ -7,6 +7,7 @@ import (
 )
 
 const FilterFeature = "protocol-filter-v1"
+const ResponseFilterFeature = "protocol-response-v1"
 const NICLimitFeature = "nic-limit-v1"
 
 // DynamicLimit normally measures application writes per direction. Selecting
@@ -28,12 +29,15 @@ type NodeLimits struct {
 	BlockHTTP      bool          `json:"block_http,omitempty"`
 	BlockTLS       bool          `json:"block_tls,omitempty"`
 	BlockSOCKS     bool          `json:"block_socks,omitempty"`
+	InspectReply   bool          `json:"inspect_reply,omitempty"`
+	HandshakeMS    int           `json:"handshake_ms,omitempty"`
 	Dynamic        *DynamicLimit `json:"dynamic,omitempty"`
 	MaxIPs         int           `json:"max_ips,omitempty"`
 	MaxConnections int           `json:"max_connections,omitempty"`
 }
 
-func (n *NodeLimits) Filtering() bool { return n != nil && (n.BlockHTTP || n.BlockSOCKS || n.BlockTLS) }
+func (n *NodeLimits) Filtering() bool      { return n != nil && (n.BlockHTTP || n.BlockSOCKS || n.BlockTLS) }
+func (n *NodeLimits) ExtendedFilter() bool { return n != nil && (n.InspectReply || n.HandshakeMS != 0) }
 func (n *NodeLimits) UsesNIC() bool {
 	return n != nil && n.Dynamic != nil && n.Dynamic.Interface != ""
 }
@@ -69,6 +73,7 @@ type ServiceLimits struct {
 }
 
 type LimitReport struct {
+	ReplyDenied     uint64          `json:"reply_denied,omitempty"`
 	HTTPDenied      uint64          `json:"http_denied,omitempty"`
 	TLSDenied       uint64          `json:"tls_denied,omitempty"`
 	SOCKSDenied     uint64          `json:"socks_denied,omitempty"`
@@ -115,6 +120,9 @@ func validateSessionCaps(ips, conns int) error {
 func (n *NodeLimits) Validate() error {
 	if n == nil {
 		return nil
+	}
+	if n.ExtendedFilter() && (!n.Filtering() || n.HandshakeMS != 0 && (n.HandshakeMS < 100 || n.HandshakeMS > 3000)) {
+		return errors.New("请先选择拦截协议，检查窗口可留空或设为 100–3000 毫秒")
 	}
 	if err := validateSessionCaps(n.MaxIPs, n.MaxConnections); err != nil {
 		return err

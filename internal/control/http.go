@@ -247,6 +247,11 @@ func (s *Server) Handler() http.Handler {
 			v, e := s.adminAPI(r, p, endpoint)
 			if e == nil && endpoint == "/state" {
 				s.themeStateHeader(w, p)
+				if p.scope == "admin" && p.staff == nil {
+					if cfg, err := loadSidebar(s.db); err == nil && len(cfg) > 0 {
+						w.Header().Set("X-HopAxis-Plugin-Pages", "enabled")
+					}
+				}
 			}
 			writeResponse(r.Context(), w, v, e)
 		})

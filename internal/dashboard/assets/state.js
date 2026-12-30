@@ -191,7 +191,10 @@ export async function request(path, payload, method = payload === undefined ? 'G
       if (portal==='enabled'||portal==='disabled') ui.portal = portal==='enabled'
     }
     data = result.status === 204 ? {} : await result.json()
-    if (path==='/state' && result.ok) ui.themePreferences=result.headers?.get?.('X-HopAxis-Appearance')||''
+    if (path==='/state' && result.ok) {
+      ui.themePreferences=result.headers?.get?.('X-HopAxis-Appearance')||''
+      ui.hasPluginPages=result.headers?.get?.('X-HopAxis-Plugin-Pages')==='enabled'
+    }
     if (result.ok && method==='GET' && (path==='/portal/state'||path==='/pay'||path.startsWith('/pay?'))) {
       const supported=result.headers?.get?.('X-HopAxis-Appearance')==='portal-v1'
       ui.themeCustomer=supported&&!data.support ? (path==='/portal/state'?data.accounts?.[0]?.id:data.account)||'' : ''

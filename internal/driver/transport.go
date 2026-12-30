@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/coder/websocket"
 )
 
@@ -209,9 +210,11 @@ func (w *worker) forwardClient(conn net.Conn) {
 		return
 	}
 	defer permit.close()
+	var filter *spec.NodeLimits
 	if w.cfg.Role == "entry" {
+		filter = w.policy.Load().NodeLimits
 		var allowed bool
-		client, allowed = w.slots.protocols.screen(client, w.policy.Load().NodeLimits)
+		client, allowed = w.slots.protocols.screen(client, filter)
 		if !allowed {
 			return
 		}
@@ -244,6 +247,9 @@ func (w *worker) forwardClient(conn net.Conn) {
 			}
 			_ = remote.SetWriteDeadline(time.Time{})
 		}
+	}
+	if filter != nil && filter.InspectReply {
+		remote = &responseStream{Conn: remote, counts: &w.slots.protocols, policy: filter}
 	}
 	w.pipeSourceTCP(ctx, client, remote, p.from.Addr(), permit)
 }

@@ -122,7 +122,7 @@ func (m *Manager) GOSTWGGrants() map[string]string {
 func (m *Manager) Capabilities() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := []string{spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature, spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
+	result := []string{spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature, spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.ResponseFilterFeature, spec.EntryGateFeature}
 	if m.limitDB != nil {
 		result = append(result, spec.SharedFeature, spec.BonusFeature)
 	}

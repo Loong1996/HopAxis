@@ -251,6 +251,7 @@ func (m *Manager) LimitReport() *spec.LimitReport {
 	r.Connections, r.IPs = p.clients.counts()
 	if p.cfg.Filtering() {
 		h := &m.slots.protocols
+		r.ReplyDenied = h.replies.Load()
 		r.HTTPDenied, r.SOCKSDenied, r.TLSDenied, r.Unclassified = h.http.Load(), h.socks.Load(), h.tls.Load(), h.unknown.Load()
 	}
 	now := time.Now()

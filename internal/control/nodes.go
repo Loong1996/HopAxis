@@ -352,7 +352,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			if err != nil {
 				return err
 			}
-			if ok {
+			if ok && canReplay24(a, st.Drivers) {
 				if slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool { return l.Stream != nil }) {
 					if !slices.Contains(st.Drivers, spec.StreamFeature) {
 						return problem(409, "请核对授权的 Nginx 运行时")
@@ -365,7 +365,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			}
 		}
 		reply.Features = []string{spec.ExtendedCapabilities, "limits-v1", "maint-v1", spec.UpdateStateFeature, spec.PluginFeature, spec.NICLimitFeature, spec.PluginBBRFeature}
-		for _, feature := range []string{spec.PluginBBRAdvanced, spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.SelfTargetFeature} {
+		for _, feature := range []string{spec.PluginBBRAdvanced, spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.ResponseFilterFeature, spec.SelfTargetFeature} {
 			if slices.Contains(st.Drivers, feature) {
 				reply.Features = append(reply.Features, feature)
 			}

@@ -85,7 +85,8 @@ func (n *Node) compatibleAdmission(next []spec.Listener) bool {
 	targets := !n.negotiated(spec.SelfTargetFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.SelfTargets != nil })
 	access := len(n.applied.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature)
 	products := !n.negotiated(spec.AccountPolicyFeature) && (slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesProductRate) || slices.ContainsFunc(n.accountLimits, func(v spec.AccountLimit) bool { return v.AccountThresholds != (spec.AccountThresholds{}) }))
-	if !products && !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
+	v24 := !n.negotiated(spec.ExtendedCapabilities) && slices.ContainsFunc(n.applied.Listeners, spec.Listener.Requires24)
+	if !v24 && !products && !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
 		return true
 	}
 	old := make(map[string]spec.Listener, len(n.applied.Listeners))
@@ -107,6 +108,9 @@ func (n *Node) compatibleLimits(raw *spec.LimitReport) *spec.LimitReport {
 		return nil
 	}
 	v := *raw
+	if !n.negotiated(spec.ResponseFilterFeature) {
+		v.ReplyDenied = 0
+	}
 	if !n.negotiated(spec.AccountPolicyFeature) && slices.ContainsFunc(v.Entries, func(l spec.LimitUsage) bool { return l.ProductLimited || l.ProductBPS != 0 }) {
 		v.Entries = slices.Clone(v.Entries)
 		for i := range v.Entries {

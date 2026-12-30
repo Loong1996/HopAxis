@@ -1,5 +1,5 @@
 import {html, icon, button, check, input, select, details, notice, tabs} from './ui.js'
-import {request} from './state.js'
+import {request,ui} from './state.js'
 import {operationLabel} from './plugin-operations.js'
 import {open, ask, close, notify} from './sheet.js'
 import {renderWidgets,widgetNames} from './plugin-widgets.js'
@@ -15,6 +15,7 @@ if(globalThis.customElements&&!customElements.get('hopaxis-plugin-links')){
  customElements.define('hopaxis-plugin-links',class extends HTMLElement{
   connectedCallback(){
    this.hidden=true
+   if(!ui.hasPluginPages||ui.state?.staff)return
    sidebar().then(items=>{
     if(!this.isConnected||!items.length)return
     const mobile=this.hasAttribute('mobile')
@@ -29,6 +30,7 @@ if(globalThis.customElements&&!customElements.get('hopaxis-plugin-links')){
  })
 }
 export function refreshSidebar(){
+ ui.hasPluginPages=true
  for(const el of document.querySelectorAll('hopaxis-plugin-links'))el.replaceWith(el.cloneNode(false))
 }
 function asset(a,p){

@@ -40,10 +40,18 @@ func TestPluginSidebarAndScopedSync(t *testing.T) {
 		}
 	}
 	check(false)
+	_, blank := admin.call(t, "GET /state", "", 200)
+	if blank.Header.Get("X-HopAxis-Plugin-Pages") != "" {
+		t.Fatal("unconfigured sidebar announced")
+	}
 	post("sidebar", sidebarSelection{target, []string{"unknown"}}, 422)
 	post("sidebar", sidebarSelection{target, []string{"duty", "duty"}}, 422)
 	post("sidebar", sidebarSelection{target, []string{"duty"}}, 200)
 	check(true)
+	_, linked := admin.call(t, "GET /state", "", 200)
+	if linked.Header.Get("X-HopAxis-Plugin-Pages") != "enabled" {
+		t.Fatal("no sidebar indicator")
+	}
 	st := spec.Report{Status: spec.NodeStatus{ID: "a", Drivers: []string{spec.PluginFeature}, RXRate: 777, TXRate: 999}}
 	exchange := func() spec.Reply {
 		reply, e := s.exchange(peer, st)

@@ -81,6 +81,16 @@ def exercise(engine):
         expect(loc("#sheet-title")).to_have_text("变更预览")
         assert "limits" not in plans[-1]
         page.keyboard.press("Escape")
+        expect(loc("#sheet[open] #sheet-title")).to_have_text("编辑节点")
+        loc("[name=inspect_reply]").check()
+        submit.click()
+        expect(loc("#sheet-error")).to_contain_text("请先选择要拦截的协议")
+        loc("[name=block_http]").check()
+        loc("[name=handshake_ms]").fill("800")
+        submit.click()
+        expect(loc("#sheet-title")).to_have_text("变更预览")
+        assert plans[-1]["limits"] == {"block_http": True, "inspect_reply": True, "handshake_ms": 800}
+        page.keyboard.press("Escape")
         page.keyboard.press("Escape")
 
         page.evaluate("""async limits => {
@@ -106,6 +116,7 @@ def exercise(engine):
         expect(loc("[name=direction]")).to_have_value("max")
         page.evaluate("async () => (await import('/assets/i18n.js')).setLanguage('en')")
         expect(loc("#sheet")).to_contain_text("Interface feedback and burst control")
+        expect(loc("#sheet")).to_contain_text("Also inspect the first reply")
         expect(source).to_have_value("wan0")
         assert page.evaluate("document.querySelector('#sheet').scrollWidth<=document.querySelector('#sheet').clientWidth+1")
         assert not errors, errors

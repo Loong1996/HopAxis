@@ -12,7 +12,7 @@ import (
 
 const protocolPrefixLimit = 8192
 
-type protocolCounts struct{ http, socks, tls, unknown atomic.Uint64 }
+type protocolCounts struct{ http, socks, tls, unknown, replies atomic.Uint64 }
 type checkedStream struct {
 	net.Conn
 	in *bufio.Reader
@@ -150,7 +150,13 @@ func (c *protocolCounts) screen(conn net.Conn, policy *spec.NodeLimits) (net.Con
 	}
 	reader := bufio.NewReaderSize(conn, protocolPrefixLimit)
 	defer conn.SetReadDeadline(time.Time{})
-	_ = conn.SetReadDeadline(time.Now().Add(650 * time.Millisecond))
+	_ = conn.SetReadDeadline(time.Now().Add(filterWindow(policy)))
+	if !c.allowPrefix(reader, policy, recognizePrefix) {
+		return nil, false
+	}
+	return checkedStream{conn, reader}, true
+}
+func (c *protocolCounts) allowPrefix(reader *bufio.Reader, policy *spec.NodeLimits, match func([]byte, *spec.NodeLimits) (string, int)) bool {
 	for need := 1; need > 0 && need <= protocolPrefixLimit; {
 		head, err := reader.Peek(need)
 		if err != nil {
@@ -161,18 +167,18 @@ func (c *protocolCounts) screen(conn net.Conn, policy *spec.NodeLimits) (net.Con
 			head, _ = reader.Peek(reader.Buffered())
 		}
 		var label string
-		label, need = recognizePrefix(head, policy)
+		label, need = match(head, policy)
 		switch label {
 		case "http":
 			c.http.Add(1)
-			return nil, false
+			return false
 		case "socks":
 			c.socks.Add(1)
-			return nil, false
+			return false
 		case "tls":
 			c.tls.Add(1)
-			return nil, false
+			return false
 		}
 	}
-	return checkedStream{conn, reader}, true
+	return true
 }

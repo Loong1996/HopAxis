@@ -55,6 +55,13 @@ export function back() {
   // subscriptions only when that exact form has returned to the document.
   $('.sheet-form',sheet)?.dispatchEvent(new Event('sheet-restored'))
 }
+// Repeated native close requests can be non-cancelable. Consume the key
+// while a nested review is active, keeping the detached parent form alive.
+sheet.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!stack.length)return
+  event.preventDefault()
+  if(!event.repeat&&!ui.busy)back()
+})
 sheet.addEventListener('cancel', event => {
   event.preventDefault()
   if (!ui.busy) back()
