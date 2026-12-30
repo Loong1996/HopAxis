@@ -1,5 +1,15 @@
 // Literal interface text only. Customer-provided values stay in their original language.
 export const v24English={
+  '拖入证书和私钥，或选择 PEM 文件':'Drop certificate and key files or select PEM files',
+  '可使用一份合并文件，也可分开添加。文件在浏览器中拆分，确认前不上传。':'Select a combined file or separate files. They are parsed in the browser and only uploaded after confirmation.',
+  '导入失败，请重新选择文件或手动核对后修改。':'Import failed. Choose the files again or review and edit the fields manually.',
+  '正在读取证书，请稍候。':'Reading certificate files…',
+  '一次最多读取 10 个文件，合计不超过 128 KiB。':'Choose up to 10 files totaling 128 KiB or less.',
+  '只接受 PEM 证书链和一份未加密的 PEM 私钥。':'Only PEM certificates and a single unencrypted PEM private key are accepted.',
+  '证书和私钥已读入，保存时将检查匹配关系。':'Certificate and key loaded. They will be checked on save.',
+  '私钥已读入，请补充证书链。':'Key loaded. Add a certificate chain.',
+  '证书链已读入，请补充私钥。':'Certificate chain loaded. Add a private key.',
+  '已手动修改，请核对两项内容。':'Manually edited. Check both fields.',
   'nftables · 计费转发':'nftables · Metered forwarding',
   'iptables · 计费转发':'iptables · Metered forwarding',
   'Netfilter 计费转发':'Metered Netfilter forwarding',

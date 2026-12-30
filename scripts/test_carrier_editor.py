@@ -211,6 +211,28 @@ def exercise(args,pw,engine):
                         loc("[data-credential="+k+"]").set_input_files(
                             dict(name=k+".pem",mimeType="text/plain",buffer=crt[k].encode()))
                         expect(field("stream-"+k)).to_have_value(crt[k])
+                    # Multiple keys are rejected locally and leave both previous inputs intact.
+                    loc("#stream-combined").set_input_files(dict(name="invalid.pem",mimeType="text/plain",
+                        buffer=(crt["key"]+credentials[0]["key"]).encode()))
+                    expect(loc("#stream-read")).to_contain_text("只接受 PEM")
+                    expect(field("stream-key")).to_have_value(crt["key"])
+                    field("stream-key").fill("")
+                    field("stream-certificate").fill("")
+                    loc("#stream-combined").set_input_files(dict(name="chain.pem",mimeType="text/plain",
+                        buffer=(crt["key"]+crt["certificate"]).encode()))
+                    for k in ("certificate","key"):
+                        expect(field("stream-"+k)).to_have_value(crt[k])
+                        field("stream-"+k).fill("")
+                    loc("#stream-tls-material").evaluate("""(area, data) => {
+                        const files=new DataTransfer()
+                        for (const k of ['certificate','key']) files.items.add(new File([data[k]],k+'.pem'))
+                        const drop=new Event('drop',{bubbles:true,cancelable:true})
+                        Object.defineProperty(drop,'dataTransfer',{value:files})
+                        area.dispatchEvent(drop)
+                    }""",crt)
+                    expect(loc("#stream-read")).to_contain_text("证书和私钥已读入")
+                    for k in ("certificate","key"):
+                        expect(field("stream-"+k)).to_have_value(crt[k])
                 step()
                 step()
                 prior=current

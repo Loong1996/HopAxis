@@ -283,3 +283,7 @@ dialog[open] {animation:open .2s ease-out}
 .changes {padding-left:17px; color:var(--hint); font-size:13px}
 .changes li {margin-top:7px}
 .changes li::marker {color:var(--accent)}
+
+.stream-drop { padding:14px; border:1px dashed var(--accent-ink); border-radius:14px; background:color-mix(in srgb,var(--accent-ink) 5%,transparent) }
+.stream-drop input { width:100%; min-width:0 }
+.stream-drop [role=status] { line-height:1.5 }

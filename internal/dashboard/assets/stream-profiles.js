@@ -3,6 +3,9 @@ import {catalog,node,name,request} from './state.js'
 import {edit,toggle} from './changes.js'
 import {open,ask,close,notify,report} from './sheet.js'
 
+import {splitStreamPEM} from './stream-pem.js'
+import {t} from './i18n.js'
+
 const endpoint='/streams'
 function view(){
  return html`${title('Nginx Stream','管理私有监听与证书版本。入口通过指定的出口转发，UDP 保持数据报模式。',html`<div class="inline">${button('stream-reload','刷新','refresh')}${button('stream-new','新建隧道','add','primary')}</div>`)}
@@ -50,6 +53,11 @@ function nodeOptions(key,ids){
 function credentialFields(){
  return html`<div id="stream-tls-material" hidden>
  ${input('服务器域名 / SNI','stream-sni','',html`autocomplete="off" spellcheck="false" placeholder="relay.example.com"`)}
+ <label class="field stream-drop">
+   <span>拖入证书和私钥，或选择 PEM 文件</span>
+   <input id="stream-combined" type="file" accept=".pem,.crt,.cer,.key" multiple>
+   <small id="stream-read" role="status">可使用一份合并文件，也可分开添加。文件在浏览器中拆分，确认前不上传。</small>
+ </label>
  ${[['certificate','PEM 证书链'],['key','未加密的 PEM 私钥']].map(([key,text])=>html`<label class="field"><span>${text}</span>
  <textarea name="stream-${key}" rows="3" class="secret" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
  <input aria-label="${text}" type="file" accept=".pem,.crt,.key" data-credential="${key}"></label>`)}
@@ -67,6 +75,8 @@ function openVersion(id){
  ${credentialFields()}${notice('UDP 始终明文转发。新版本不会自动替换已有监听，须在关联模板切换并确认。','warn')}`,
  confirm:d=>{
   const tls=d.has('stream-secure')
+  if(tls&&badImport)throw new Error(t('导入失败，请重新选择文件或手动核对后修改。'))
+  if(tls&&pending())throw new Error(t('正在读取证书，请稍候。'))
   const secret=tls?{sni:d.get('stream-sni').trim(),key:d.get('stream-key'),certificate:d.get('stream-certificate')}:{}
   if(tls&&(!secret.sni||!secret.key||!secret.certificate))throw new Error('请完整提供证书、私钥和 SNI')
   const body={version:state.version,action:'save',id,confirm:true,entries:d.getAll('entries'),exits:d.getAll('exits'),name:d.get('stream-title').trim(),protocol:d.get('stream-proto'),...secret}
@@ -80,24 +90,72 @@ function openVersion(id){
   },false)
  }})
  const secure=$('[name=stream-secure]'),proto=$('[name=stream-proto]'),area=$('#stream-tls-material')
+ let serial=0, badImport=false
+ const pending=()=>area.getAttribute('aria-busy')==='true'
  const show=()=>{
   secure.disabled=proto.value==='udp'
   if(secure.disabled)secure.checked=false
   area.hidden=!secure.checked
+  if(area.hidden){
+    ++serial
+    badImport=false
+    area.removeAttribute('aria-busy')
+    for(const el of $$('input[type=file],textarea',area))el.value=''
+    $('#stream-read',area).textContent=t('可使用一份合并文件，也可分开添加。文件在浏览器中拆分，确认前不上传。')
+  }
   for(const el of $$('input,textarea',area))el.disabled=area.hidden
  }
  $('[name=stream-sni]').value=prev.sni||''
  secure.onchange=proto.onchange=show
  show()
- for(const f of $$('[data-credential]',area))f.onchange=async()=>{
-  const file=f.files?.[0]
-  if(!file)return
+ const statusBox=$('#stream-read',area)
+ const field=key=>$('[name=stream-'+key+']',area)
+ const read=async list=>{
+  const files=[...list]
+  if(!files.length||area.hidden)return
+  const seq=++serial
+  badImport=true
+  const current=()=>area.isConnected&&seq===serial&&!area.hidden
+  area.setAttribute('aria-busy','true')
+  statusBox.textContent=t('正在读取证书，请稍候。')
+  const result=msg=>{ statusBox.textContent=t(msg) }
   try{
-   if(file.size>(f.dataset.credential==='key'?32768:98304))throw new Error('证书文件过大')
-   const text=await file.text()
-   if(area.isConnected&&f.files[0]===file)$('[name=stream-'+f.dataset.credential+']',area).value=text
-  }catch{report(new Error('文件读取失败，请检查权限及证书大小'))}
+   if(files.length>10||files.reduce((n,f)=>n+f.size,0)>131072){
+     result('一次最多读取 10 个文件，合计不超过 128 KiB。')
+     return
+   }
+   const inputs=await Promise.all(files.map(f=>f.text()))
+   if(!current())return
+   let value
+   try{ value=splitStreamPEM(inputs) }
+   catch{result('只接受 PEM 证书链和一份未加密的 PEM 私钥。');return}
+   badImport=false
+   if(value.certificate)field('certificate').value=value.certificate
+   if(value.key)field('key').value=value.key
+   if(field('certificate').value&&field('key').value)result('证书和私钥已读入，保存时将检查匹配关系。')
+   else result(value.key?'私钥已读入，请补充证书链。':'证书链已读入，请补充私钥。')
+  }catch{if(current())report(new Error(t('文件读取失败，请检查权限及证书大小')))}
+  finally{if(current())area.removeAttribute('aria-busy')}
  }
+ for(const el of $$('input[type=file]',area))el.onchange=()=>{
+   void read(el.files)
+   el.value=''
+ }
+ for(const el of $$('textarea',area))el.oninput=()=>{
+   serial++
+   badImport=false
+   area.removeAttribute('aria-busy')
+   statusBox.textContent=t('已手动修改，请核对两项内容。')
+ }
+ const drag=e=>{
+   if(!e.dataTransfer?.types.includes('Files'))return false
+   e.preventDefault()
+   e.stopPropagation()
+   return true
+ }
+ area.ondragover=e=>{if(drag(e))e.dataTransfer.dropEffect='copy'}
+ area.ondrop=e=>{if(drag(e))void read(e.dataTransfer.files)}
+
 }
 function create(id){
  const p=$('#stream-list').registry.resources[id]
