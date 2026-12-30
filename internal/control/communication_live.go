@@ -34,9 +34,10 @@ type trafficNode struct {
 	Delivery       []deliveryTrace          `json:"delivery,omitempty"`
 }
 type trafficOverview struct {
-	Config  communicationConfig                 `json:"config"`
-	Nodes   []trafficNode                       `json:"nodes"`
-	Presets map[string]spec.CommunicationPolicy `json:"presets"`
+	OfflineAfter int                                 `json:"offline_after_seconds"`
+	Config       communicationConfig                 `json:"config"`
+	Nodes        []trafficNode                       `json:"nodes"`
+	Presets      map[string]spec.CommunicationPolicy `json:"presets"`
 }
 
 func (s *Server) trafficNode(st spec.NodeStatus, history bool) (trafficNode, error) {
@@ -94,7 +95,7 @@ func (s *Server) communicationOverview(r *http.Request) (any, error) {
 	if e := s.ensureCommunication(); e != nil {
 		return nil, e
 	}
-	data := trafficOverview{Config: s.traffic.config, Nodes: []trafficNode{}, Presets: map[string]spec.CommunicationPolicy{}}
+	data := trafficOverview{OfflineAfter: int(nodeOfflineAfter / time.Second), Config: s.traffic.config, Nodes: []trafficNode{}, Presets: map[string]spec.CommunicationPolicy{}}
 	for _, mode := range []string{"realtime", "balanced", "save", "adaptive", "legacy"} {
 		data.Presets[mode] = defaultCommunication(mode).Default
 	}
@@ -365,7 +366,7 @@ func (s *Server) liveServices(r *http.Request) (any, error) {
 			out.State = "live"
 			for _, l := range lines {
 				b := s.traffic.nodes[l.NodeID]
-				if b == nil || now.Sub(b.last) > 25*time.Second {
+				if b == nil || !recentNodeReport(b.last, now) {
 					out.State = "waiting"
 					continue
 				}

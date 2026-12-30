@@ -129,7 +129,7 @@ func managementReceiptFor(db persist.DB, node string) (managementReceipt, error)
 // proof that a new route, direct connection or listener is working.
 func currentManagementReceipt(db persist.DB, id string) (managementReceipt, bool, error) {
 	receipt, err := managementReceiptFor(db, id)
-	if err != nil || time.Since(receipt.At) > 25*time.Second {
+	if err != nil || !recentNodeReport(receipt.At, time.Now()) {
 		return receipt, false, err
 	}
 	var assignment managementAssignment

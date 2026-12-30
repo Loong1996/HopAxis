@@ -12,6 +12,15 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
+// Only authenticated reports can renew the management connection. Policy
+// intervals do not extend this window, even when a node is idle.
+const nodeOfflineAfter = 25 * time.Second
+
+func recentNodeReport(last, now time.Time) bool {
+	age := now.Sub(last)
+	return age >= 0 && age < nodeOfflineAfter
+}
+
 // The restart marker is private storage metadata. Keep the existing
 // NodeStatus API schema (and the true last seen time) intact for old SDKs.
 type storedNodeStatus struct {
@@ -27,7 +36,7 @@ func decodeNodeStatus(st *spec.NodeStatus, enrolled bool, body []byte) error {
 		}
 	}
 	st.Enrolled = enrolled
-	st.Online = enrolled && !stored.Restarted && st.LastSeen != nil && !st.LastSeen.After(time.Now()) && time.Since(*st.LastSeen) < 25*time.Second
+	st.Online = enrolled && !stored.Restarted && st.LastSeen != nil && recentNodeReport(*st.LastSeen, time.Now())
 	return nil
 }
 

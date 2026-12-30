@@ -138,7 +138,7 @@ async function refresh(){
  root.innerHTML=html`${summary(result.config.default)}
   <section class="surface block mt-body">
    <div class="between"><h2>${msg('按节点设置')}</h2>${button('traffic-refresh',t('刷新'),'refresh','small plain')}</div>
-   <small>${msg('查看该列表不会开启实时采集。')}</small>${toolbar()}${scope()}</section>`
+   <small>${result.offline_after_seconds&&html`${msg('心跳超时判离线')} · ${interval(result.offline_after_seconds)}　`}${msg('查看该列表不会开启实时采集。')}</small>${toolbar()}${scope()}</section>`
  drawRows()
  $('#mt-filter').oninput=e=>{filter=e.target.value;page=0;drawRows()}
  root.onchange=e=>{

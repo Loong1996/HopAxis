@@ -6,11 +6,41 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
+
+func TestNodeReportWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := time.Now()
+		for _, tc := range []struct {
+			name                      string
+			age                       time.Duration
+			enrolled, restarted, want bool
+		}{
+			{"fresh", 0, true, false, true},
+			{"before", 25*time.Second - time.Nanosecond, true, false, true},
+			{"boundary", 25 * time.Second, true, false, false},
+			{"stale", 26 * time.Second, true, false, false},
+			{"future", -time.Nanosecond, true, false, false},
+			{"unregistered", time.Second, false, false, false},
+			{"restarted", time.Second, true, true, false},
+		} {
+			last := seen.Add(-tc.age)
+			raw, err := json.Marshal(storedNodeStatus{NodeStatus: &spec.NodeStatus{LastSeen: &last, Online: true}, Restarted: tc.restarted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st spec.NodeStatus
+			if err := decodeNodeStatus(&st, tc.enrolled, raw); err != nil || st.Online != tc.want || st.LastSeen == nil || !st.LastSeen.Equal(last) {
+				t.Fatalf("%s: online=%v last=%v err=%v", tc.name, st.Online, st.LastSeen, err)
+			}
+		}
+	})
+}
 
 type scaleQueryCounter struct {
 	persist.DB

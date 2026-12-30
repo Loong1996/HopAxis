@@ -1,6 +1,7 @@
 export const trafficLabels = {
  '管理通信':'Management traffic',
  '从节点上报的加密连接字节查看开销，按需调整同步频率。':'Review traffic on encrypted management connections and tune reporting intervals.',
+ '心跳超时判离线':'Offline after missed heartbeats',
  '全局默认':'Fleet default',
  '实时':'Real time','均衡':'Balanced','省流':'Economy','自适应':'Adaptive','自定义':'Custom','旧协议':'Legacy protocol',
  '已选择节点':'Selected nodes','更改默认策略':'Change default','批量应用':'Apply to selection','恢复默认':'Inherit default',
