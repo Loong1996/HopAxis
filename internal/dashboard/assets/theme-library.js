@@ -4,6 +4,25 @@ const libraryKey='hopaxis-themes-v1'
 const maxProfiles=16
 export const defaultAccents={light:'#0750aa',dark:'#9ccaff'}
 export const themeEnglish={
+  '用户中心菜单':'Account menu','账户外观':'Account appearance','关闭界面动效':'Disable animations','以卡片展示节点':'Show nodes as cards',
+  '与当前账户同步。系统减弱动效始终优先。':'Synced with this account. System reduced motion always takes precedence.',
+  '账户外观已更新，请刷新后重试':'Account settings changed. Refresh and try again.',
+  '无法保存账户外观，请重试。':'Could not save appearance. Try again.',
+  '线路和操作始终保留在两侧。拖动表头分隔线可调整宽度，双击可恢复。主管理员的调整会同步到账户，其他设置保存在当前浏览器。':'Route and actions stay at the edges. Drag column borders to resize and double-click to reset. Main administrator settings sync across devices. Other settings stay in this browser.',
+  '主题直链':'Theme link','从直链导入':'Import from link','已登记的 HTTPS 地址':'Registered HTTPS URL',
+  '未登记直链。请在控制器设置 HOPAXIS_THEME_LINKS 后重启。':'No links configured. Set HOPAXIS_THEME_LINKS on the controller and restart.',
+  '直链按固定摘要下载，作为本地副本安装。':'The file must match its pinned digest. Installation creates a local copy.',
+  '预览截图':'Preview screenshot','可选 PNG，最大 2048 × 2048，160 KiB，仅供管理员预览。':'Optional PNG, up to 2048 × 2048 and 160 KiB. Admin preview only.',
+  '页面模板':'Page templates','使用默认值':'Use default','标准宽度':'Standard width','宽屏':'Wide','居中登录':'Centered form','分栏登录':'Split form',
+  '并排展示':'Columns','纵向排列':'Stacked','壁纸与动效':'Wallpaper and effects','全站背景':'Site wallpaper',
+  '仅登录页使用上传图片':'Upload on sign-in only','全站使用上传图片':'Upload on every page','轨道':'Orbit','晨光':'Dawn',
+  '交互动效':'Effects','不启用':'None','点击波纹':'Click ripples','壁纸缓动':'Wallpaper drift','波纹与缓动':'Ripples and drift',
+  '全站图片需先在新建主题包时上传登录背景。':'Upload a sign-in background when creating a theme to use it site-wide.',
+  '壁纸缓动需要全站背景。':'Wallpaper drift requires a site wallpaper.',
+  '受限样式':'Restricted styles','面板内边距':'Panel padding','区块间距':'Block spacing','侧栏宽度':'Sidebar width','圆角半径':'Corner radius',
+  '单位为像素。留空继承模板，圆角半径优先于面板圆角。':'Pixels. Leave blank to inherit. A radius overrides the corner preset.',
+  'Xboard 布局':'Xboard layout','全站布局':'Site layout','试用动效':'Test effects','已减弱动效':'Reduced motion is on',
+  'ZIP 可包含 theme.json、theme.css、preview.png、logo.png 和 login.png 或 login.jpg，最多 1.5 MiB。':'ZIP up to 1.5 MiB with theme.json and optional theme.css, preview.png, logo.png and login.png or login.jpg.',
   '签名主题':'Signed themes','导入 ZIP':'Import ZIP','导出 ZIP':'Export ZIP','新建主题包':'Create theme',
   '主题压缩包':'Theme ZIP','核对主题包':'Review theme','本地文件':'Local file','预览不可用':'Preview unavailable',
   '预览页面':'Preview page','控制台登录':'Console sign-in','客户门户':'Customer portal','收银台':'Checkout','公开状态页':'Public status',
@@ -39,7 +58,7 @@ export const themeEnglish={
   '主题预览':'Theme preview', '全局发布':'Publish site-wide', '升级主题包':'Upgrade theme',
   '站点已统一品牌与配色，本地方案将在取消统一设置后生效。':'The site sets the brand and colors. Your local choices will return when site branding is removed.',
   '主题设置已更新':'Theme settings updated',
-  '发布到控制台、客户门户、收银台和状态页。手机保留原有导航。':'Applies to the console, portal, checkout and status page. Mobile navigation stays the same.',
+  '发布到控制台、客户门户、收银台和状态页。手机适配触控导航。':'Applies to the console, portal, checkout and status page. Navigation adapts to touch screens.',
   '仅在此预览，不会更改任何设置。':'Preview only. No settings will change.',
   '仅复制方案名与配色。语言、明暗偏好和本地品牌名称均保留在浏览器中。':'Only the theme name and colors are copied. Language, mode and local brand stay in this browser.',
   '正在使用此主题，升级将同步更新全站配色。':'Upgrading this active theme will update colors across the site.',
@@ -67,7 +86,12 @@ export const accentFields=html`<div id="custom-accents" hidden>
   <label class="field"><span>深色模式强调色</span><input type="color" name="dark"></label>
   <small id="theme-contrast" role="status"></small>
 </div>`
-export const libraryFields=html`<details id="theme-library">
+export const libraryFields=html`<fieldset id="theme-account" hidden>
+  <legend>账户外观</legend>
+  <label class="check"><input type="checkbox" name="reduceMotion"><span>关闭界面动效</span></label>
+  <label class="check"><input type="checkbox" name="nodeCards"><span>以卡片展示节点</span></label>
+  <small data-i18n>与当前账户同步。系统减弱动效始终优先。</small>
+</fieldset><details id="theme-library">
   <summary data-i18n>主题方案</summary>
   <div class="theme-tools">
     <label class="field"><span>本地方案</span><select id="theme-select" translate="no"></select></label>
@@ -189,7 +213,19 @@ export function bindThemes(dialog,{t,valid,brandName,save}) {
     }
   }
   form.oninput=()=>{ refreshContrast();message() }
-  form.onsubmit=guard(()=>{ save(draft()); dialog.close() })
+  let saveAppearance
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const submit=form.querySelector('[type=submit]'),turn=generation
+    if (submit.disabled) return
+    submit.disabled=true
+    try {
+      const values=draft()
+      if (saveAppearance) await saveAppearance()
+      if (dialog.open && generation===turn) {save(values);dialog.close()}
+    } catch (error) { if (generation===turn) message(error.message,true) }
+    finally { submit.disabled=false }
+  }
   select.onchange=guard(()=>{
     const item=read().find(p=>p.name===select.value)
     remove.disabled=!item
@@ -248,7 +284,16 @@ export function bindThemes(dialog,{t,valid,brandName,save}) {
     }
   })
   return prefs=>{
-    generation++
+    const turn=++generation
+    saveAppearance=null
+    el('theme-account').hidden=true
+    if (document.querySelector('.console,.portal-shell,#pay-lookup')) {
+      import('./theme-account.js').then(async m=>{
+        if (turn!==generation) return
+        const apply=await m.bindAccount(el('theme-account'),t)
+        if (turn===generation) saveAppearance=apply
+      }).catch(()=>{if(turn===generation)el('theme-account').hidden=true})
+    }
     el('theme-library').open=false
     message()
     fill(prefs)

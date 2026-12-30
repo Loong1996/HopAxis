@@ -245,6 +245,9 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			v, e := s.adminAPI(r, p, endpoint)
+			if e == nil && endpoint == "/state" {
+				s.themeStateHeader(w, p)
+			}
 			writeResponse(r.Context(), w, v, e)
 		})
 	}
@@ -256,6 +259,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
+		if r.Method == http.MethodGet && (r.URL.Path == "/api/v2/portal/state" || r.URL.Path == "/api/v2/pay") {
+			w.Header().Set("X-HopAxis-Appearance", "portal-v1")
+		}
 		handler.ServeHTTP(w, r)
 	})
 }

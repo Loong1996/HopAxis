@@ -191,6 +191,11 @@ export async function request(path, payload, method = payload === undefined ? 'G
       if (portal==='enabled'||portal==='disabled') ui.portal = portal==='enabled'
     }
     data = result.status === 204 ? {} : await result.json()
+    if (path==='/state' && result.ok) ui.themePreferences=result.headers?.get?.('X-HopAxis-Appearance')||''
+    if (result.ok && method==='GET' && (path==='/portal/state'||path==='/pay'||path.startsWith('/pay?'))) {
+      const supported=result.headers?.get?.('X-HopAxis-Appearance')==='portal-v1'
+      ui.themeCustomer=supported&&!data.support ? (path==='/portal/state'?data.accounts?.[0]?.id:data.account)||'' : ''
+    }
   } catch {
     throw new Error(abort.signal.aborted
       ? '控制器响应超时。请刷新状态核对结果，再决定是否重试。'

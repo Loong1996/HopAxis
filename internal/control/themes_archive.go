@@ -25,6 +25,7 @@ const (
 	themeMaxManifest   = 16 << 10
 	themeMaxLogo       = 256 << 10
 	themeMaxBackground = 1 << 20
+	themeMaxPreview    = 160 << 10
 )
 
 type themePalette struct {
@@ -35,6 +36,10 @@ type themePalette struct {
 // Only these bindings can affect the DOM. Sections are permutations, never a
 // filter. The identity, health, notices and controls stay outside the bindings.
 type themeDesign struct {
+	Styles         map[string]int          `json:"styles,omitempty"`
+	Template       map[string]string       `json:"template,omitempty"`
+	Wallpaper      string                  `json:"wallpaper,omitempty"`
+	Effects        string                  `json:"effects,omitempty"`
 	Login          string                  `json:"login,omitempty"`
 	Shape          string                  `json:"shape,omitempty"`
 	Pages          map[string]themePalette `json:"pages,omitempty"`
@@ -68,7 +73,7 @@ func (d *themeDesign) valid() bool {
 			return false
 		}
 	}
-	return (d.Login == "" || validThemeName(d.Login, 48)) &&
+	return d.decorValid() && (d.Login == "" || validThemeName(d.Login, 48)) &&
 		slices.Contains([]string{"", "soft", "square", "round"}, d.Shape) &&
 		themeBindings(d.NodeFields, false, "address", "drivers", "pool", "limit", "version", "last_seen") &&
 		themeBindings(d.RouteFields, false, "port", "entries", "rate", "usage", "target", "protocol") &&
@@ -139,6 +144,7 @@ type themeManifest struct {
 	Package themePackage `json:"package"`
 }
 type themeImages struct {
+	Preview    []byte `json:"preview,omitempty"`
 	Logo       []byte `json:"logo,omitempty"`
 	Background []byte `json:"background,omitempty"`
 }
@@ -199,6 +205,14 @@ func (m *themeImages) normalize() error {
 	if m.Logo, err = themeRaster(m.Logo, true); err != nil {
 		return err
 	}
+	if len(m.Preview) > 0 {
+		if len(m.Preview) > themeMaxPreview || http.DetectContentType(m.Preview) != "image/png" {
+			return problem(422, "预览截图需为 160 KiB 内的 PNG")
+		}
+		if m.Preview, err = themeRaster(m.Preview, false); err != nil || len(m.Preview) > themeMaxPreview {
+			return problem(422, "预览截图需为 160 KiB 内的 PNG")
+		}
+	}
 	m.Background, err = themeRaster(m.Background, false)
 	return err
 }
@@ -206,17 +220,17 @@ func (m *themeImages) normalize() error {
 func unpackTheme(b []byte) (themePackage, themeImages, error) {
 	var p themePackage
 	var images themeImages
-	bad := problem(422, "ZIP 仅接受 theme.json、logo.png 及一张 login.png 或 login.jpg，不允许目录、链接、加密、重复或超限文件")
+	bad := problem(422, "ZIP 仅接受 theme.json、theme.css、preview.png、logo.png 及一张 login.png 或 login.jpg，不允许目录、链接、加密、重复或超限文件")
 	if len(b) > themeMaxArchive || !bytes.HasPrefix(b, []byte("PK\x03\x04")) {
 		return p, images, bad
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) < 1 || len(z.File) > 3 {
+	if err != nil || len(z.File) < 1 || len(z.File) > 5 {
 		return p, images, bad
 	}
 	files := map[string][]byte{}
 	for _, f := range z.File {
-		limit := map[string]int{"theme.json": themeMaxManifest, "logo.png": themeMaxLogo, "login.png": themeMaxBackground, "login.jpg": themeMaxBackground}[f.Name]
+		limit := map[string]int{"theme.css": 1024, "preview.png": themeMaxPreview, "theme.json": themeMaxManifest, "logo.png": themeMaxLogo, "login.png": themeMaxBackground, "login.jpg": themeMaxBackground}[f.Name]
 		if limit == 0 || files[f.Name] != nil || f.Flags&1 != 0 || !f.Mode().IsRegular() ||
 			f.Method != zip.Store && f.Method != zip.Deflate || f.UncompressedSize64 < 1 ||
 			f.UncompressedSize64 > uint64(limit) || f.CompressedSize64 > uint64(len(b)) {
@@ -231,7 +245,7 @@ func unpackTheme(b []byte) (themePackage, themeImages, error) {
 		if err != nil || uint64(len(data)) != f.UncompressedSize64 {
 			return p, images, bad
 		}
-		if f.Name != "theme.json" {
+		if f.Name != "theme.json" && f.Name != "theme.css" {
 			mime := http.DetectContentType(data)
 			if f.Name == "login.jpg" && mime != "image/jpeg" || f.Name != "login.jpg" && mime != "image/png" {
 				return p, images, bad
@@ -243,20 +257,45 @@ func unpackTheme(b []byte) (themePackage, themeImages, error) {
 	if !decodeThemeJSON(files["theme.json"], &manifest) || manifest.Format != themeFormat || !themeCustomID.MatchString(manifest.Package.ID) || !manifest.Package.valid() {
 		return p, images, problem(422, "主题清单、版本、配色或布局绑定无效")
 	}
-	images = themeImages{Logo: files["logo.png"], Background: files["login.png"]}
+	p = manifest.Package
+	if css := files["theme.css"]; css != nil {
+		if p.Design == nil {
+			p.Design = &themeDesign{}
+		}
+		if p.Design.Styles != nil {
+			return p, images, problem(422, "不能同时指定 theme.css 与 styles")
+		}
+		if p.Design.Styles, err = themeStyles(css); err != nil {
+			return p, images, err
+		}
+	}
+	images = themeImages{Preview: files["preview.png"], Logo: files["logo.png"], Background: files["login.png"]}
 	if jpeg := files["login.jpg"]; jpeg != nil {
 		if images.Background != nil {
 			return p, images, bad
 		}
 		images.Background = jpeg
 	}
+	if p.Design != nil && p.Design.Wallpaper == "site" && len(images.Background) == 0 {
+		return p, images, problem(422, "全站背景需要上传图片")
+	}
 	err = images.normalize()
-	return manifest.Package, images, err
+	return p, images, err
 }
 
 func packTheme(p themePackage, images themeImages) ([]byte, error) {
 	if !themeCustomID.MatchString(p.ID) || !p.valid() {
 		return nil, problem(422, "主题包字段无效")
+	}
+	if p.Design != nil && p.Design.Wallpaper == "site" && len(images.Background) == 0 {
+		return nil, problem(422, "全站背景需要上传图片")
+	}
+	var css []byte
+	if p.Design != nil && len(p.Design.Styles) > 0 {
+		d := *p.Design
+		css = themeCSS(d.Styles)
+		d.Styles = nil
+		p.Design = &d
 	}
 	manifest, err := json.MarshalIndent(themeManifest{themeFormat, p}, "", "  ")
 	if err != nil {
@@ -271,7 +310,7 @@ func packTheme(p themePackage, images themeImages) ([]byte, error) {
 	for _, part := range []struct {
 		name string
 		data []byte
-	}{{"theme.json", manifest}, {"logo.png", images.Logo}, {background, images.Background}} {
+	}{{"theme.json", manifest}, {"theme.css", css}, {"preview.png", images.Preview}, {"logo.png", images.Logo}, {background, images.Background}} {
 		if len(part.data) == 0 {
 			continue
 		}

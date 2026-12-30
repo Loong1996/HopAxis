@@ -35,6 +35,8 @@ var themeCatalog = []themePackage{
 	{ID: "iris", Name: "鸢尾", Version: 1, Light: "#5f389e", Dark: "#ceb6ff"},
 	{ID: "copper", Name: "赤铜", Version: 1, Light: "#913c17", Dark: "#ffbc8e"},
 	{ID: "glacier", Name: "冰川", Version: 1, Light: "#0750aa", Dark: "#9ccaff"},
+	{ID: "xboard", Name: "Xboard", Version: 1, Light: "#3453c9", Dark: "#acbdff", Layout: "xboard", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
+	{ID: "lucent", Name: "流光 Lucent", Version: 1, Light: "#14635e", Dark: "#82ead1", Layout: "classic", Design: &themeDesign{Wallpaper: "dawn", Effects: "both", Shape: "round"}},
 }
 
 type themeOrigin struct {
@@ -49,6 +51,7 @@ type themeMedia struct {
 	Slot       int    `json:"slot"`
 	Logo       string `json:"logo,omitempty"`
 	Background string `json:"background,omitempty"`
+	Preview    string `json:"preview,omitempty"`
 }
 
 type themeConfig struct {
@@ -97,7 +100,7 @@ func themeLuminance(hex string) float64 {
 func (p themePackage) valid() bool {
 	return validThemeName(p.Name, 32) && p.Version > 0 && p.Version <= 999999 &&
 		(p.Brand == "" || validThemeName(p.Brand, 24)) &&
-		slices.Contains([]string{"", "classic", "compact", "top"}, p.Layout) &&
+		slices.Contains([]string{"", "classic", "compact", "top", "xboard"}, p.Layout) &&
 		p.Design.valid() && (themePalette{p.Light, p.Dark}).valid()
 }
 func (p themePalette) valid() bool {
@@ -173,7 +176,7 @@ func (c *themeConfig) change(cmd themeCommand) error {
 		if !ok || !old.valid() {
 			return problem(422, "请选择有效的已安装主题")
 		}
-		if !cmd.Design.valid() || !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top"}, cmd.Layout) {
+		if !cmd.Design.valid() || !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top", "xboard"}, cmd.Layout) {
 			return problem(422, "品牌名称或导航布局无效")
 		}
 		c.Active, c.Brand, c.Layout, c.Design = cmd.ID, cmd.Brand, cmd.Layout, cmd.Design
@@ -203,7 +206,7 @@ func (c themeConfig) images(db persist.DB, id string) (themeImages, error) {
 		return images, nil
 	}
 	err := persist.Load(db, themeImageKey(ref.Slot), &images)
-	if err == nil && (themeDigest(images.Logo) != ref.Logo || themeDigest(images.Background) != ref.Background) {
+	if err == nil && (themeDigest(images.Logo) != ref.Logo || themeDigest(images.Background) != ref.Background || themeDigest(images.Preview) != ref.Preview) {
 		err = errors.New("主题图片与清单不符")
 	}
 	return images, err
@@ -211,7 +214,7 @@ func (c themeConfig) images(db persist.DB, id string) (themeImages, error) {
 
 func (c *themeConfig) setImages(tx *sql.Tx, id string, images themeImages) error {
 	ref, ok := c.Media[id]
-	if len(images.Logo)+len(images.Background) == 0 {
+	if len(images.Logo)+len(images.Background)+len(images.Preview) == 0 {
 		if !ok {
 			return nil
 		}
@@ -235,6 +238,7 @@ func (c *themeConfig) setImages(tx *sql.Tx, id string, images themeImages) error
 		c.Media = map[string]themeMedia{}
 	}
 	ref.Logo, ref.Background = themeDigest(images.Logo), themeDigest(images.Background)
+	ref.Preview = themeDigest(images.Preview)
 	c.Media[id] = ref
 	return persist.Save(tx, themeImageKey(ref.Slot), images)
 }
@@ -310,6 +314,7 @@ func (s *Server) publicThemeImage(w http.ResponseWriter, r *http.Request) {
 func init() {
 	register(module{App: "themes", Routes: func(s *Server, mux *http.ServeMux) {
 		svc := newMarketService(s)
+		svc.mountThemeLinks(s, mux)
 		s.adminRoute(mux, "GET /themes", func(*http.Request) (any, error) {
 			c, err := loadThemes(s.db)
 			return themeResponse(c), err

@@ -1,3 +1,4 @@
+import {accountColumns,saveAccountColumns} from './theme-account.js'
 import { html, $, $$, icon } from './ui.js'
 import { ui } from './state.js'
 import { open, close, notify } from './sheet.js'
@@ -26,9 +27,11 @@ function load() {
   } catch { /* Storage may be disabled. Keep this tab usable. */ }
   return settings
 }
-let settings=load()
+let settings=load(), localSettings=settings
 function save(next,message) {
   settings=next
+  if (saveAccountColumns(next,message)) return
+  localSettings=next
   try { localStorage.setItem(storage,JSON.stringify(settings)) }
   catch { notify('浏览器存储不可用，列设置只在当前页面生效。'); return }
   if (message) notify(message)
@@ -48,6 +51,7 @@ function heading(key,width) {
   </th>`
 }
 export function routeTable(rows,cells) {
+  settings=accountColumns()||structuredClone(localSettings)
   const keys=['name',...settings.order.filter(key=>!settings.hidden.includes(key)),'actions']
   const width=key=>settings.widths[key] || columns[key][1]
   return html`<div class="table-scroll" tabindex="0" aria-label="转发线路明细">
@@ -62,7 +66,7 @@ export function routeTable(rows,cells) {
 function configure() {
   let draft=structuredClone(settings)
   open({title:'自定义线路列表',apply:'保存',body:html`
-    <small>线路和操作始终保留在两侧。拖动表头分隔线可调整宽度，双击可恢复。设置保存在当前浏览器。</small>
+    <small>线路和操作始终保留在两侧。拖动表头分隔线可调整宽度，双击可恢复。主管理员的调整会同步到账户，其他设置保存在当前浏览器。</small>
     <div id="route-fields"></div>`,
     secondary:html`<button type="button" class="btn small plain" data-reset-columns>恢复默认</button>`,
     confirm:()=>{

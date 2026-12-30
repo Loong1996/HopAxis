@@ -1,10 +1,18 @@
 // Allowed display slots are deliberately separate from business data. No
 // selectors, URLs, object paths or markup come from a theme.
-import {$,$$} from './ui.js'
+import {$,$$,html,icon} from './ui.js'
 import {readable,safeName} from './theme-library.js'
 
 export const destinations={console:'控制台',login:'控制台登录',portal:'客户门户',pay:'收银台',status:'公开状态页'}
-export const layouts={classic:'侧边导航',compact:'紧凑布局',top:'顶部导航'}
+export const layouts={classic:'侧边导航',compact:'紧凑布局',top:'顶部导航',xboard:'Xboard 布局'}
+export const templates={
+  console:{normal:'标准宽度',wide:'宽屏'},
+  login:{center:'居中登录',split:'分栏登录'},
+  ...Object.fromEntries(['portal','pay','status'].map(page=>[page,{columns:'并排展示',stack:'纵向排列'}]))
+}
+export const styleBounds={radius:['圆角半径',4,32],gap:['区块间距',10,28],pad:['面板内边距',16,32],rail:['侧栏宽度',200,260]}
+export const wallpapers={login:'仅登录页使用上传图片',site:'全站使用上传图片',orbit:'轨道',dawn:'晨光'}
+export const effects={none:'不启用',ripple:'点击波纹',drift:'壁纸缓动',both:'波纹与缓动'}
 export const shapes={soft:'适中圆角',square:'小圆角',round:'大圆角'}
 export const bindings={
   node_fields:{address:'对外地址',drivers:'启用驱动',pool:'端口池',limit:'节点共享限速',version:'Node 版本',last_seen:'上次上报'},
@@ -15,12 +23,81 @@ export const bindings={
 export const defaultBinding=key=>Object.keys(bindings[key]).slice(0,key.endsWith('_fields')?4:undefined)
 const imageHash=v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)
 const imagePath=(role,digest)=>'/api/v2/public/theme/'+role+'/'+digest
-let publication=null,observer
+let publication=null,observer,accountStarted=false
+function syncPage(){
+  if(publication) applyPage()
+  if (accountStarted || $('.console,.portal-shell,#pay-lookup')) {
+    accountStarted=true
+    import('./theme-account.js').then(m=>m.syncAccount()).catch(()=>{})
+  }
+}
+function mount(){
+  const target=$('#shell,#portal,#pay-body')
+  if(!target||observer)return
+  observer=new MutationObserver(syncPage)
+  observer.observe(target,{childList:true})
+  syncPage()
+}
+function sheet(name,enabled){
+  let link=$('link[data-theme-sheet="'+name+'"]')
+  if(!enabled){link?.remove();return}
+  if(link)return
+  link=document.createElement('link')
+  link.rel='stylesheet'
+  link.href='/assets/'+name+'.css'
+  link.dataset.themeSheet=name
+  document.head.append(link)
+}
+function decorate(next){
+  const root=document.documentElement,d=next?.design||{}
+  const xb=next?.layout==='xboard'
+  sheet('xboard',xb)
+  sheet('theme-surface',!!(xb||d.wallpaper||d.effects||d.styles||d.template))
+  for(const [page] of Object.entries(templates)){
+    const value=d.template?.[page]||(xb&&page==='login'?'split':'')
+    if(value)root.setAttribute('data-theme-'+page,value)
+    else root.removeAttribute('data-theme-'+page)
+  }
+  for(const key of Object.keys(styleBounds)){
+    if(d.styles?.[key])root.style.setProperty('--theme-'+key,d.styles[key]+'px')
+    else root.style.removeProperty('--theme-'+key)
+    root.toggleAttribute('data-theme-'+key,!!d.styles?.[key])
+  }
+  if(d.wallpaper&&d.wallpaper!=='login')root.dataset.themeWallpaper=d.wallpaper
+  else delete root.dataset.themeWallpaper
+  if(d.effects&&d.effects!=='none')root.dataset.themeEffects=d.effects
+  else delete root.dataset.themeEffects
+  if(!root.dataset.themeEffects) $('.theme-ripple')?.remove()
+}
+export function ripple(event,effect,box=document.body){
+  if(!['ripple','both'].includes(effect)||document.documentElement.dataset.themeMotion==='off'||
+     matchMedia('(prefers-reduced-motion: reduce)').matches||!event.detail)return
+  $('.theme-ripple',box)?.remove()
+  const wave=document.createElement('i')
+  wave.setAttribute('aria-hidden','true')
+  wave.className='theme-ripple'
+  wave.style.left=event.clientX+'px'
+  wave.style.top=event.clientY+'px'
+  box.append(wave)
+  setTimeout(()=>wave.remove(),650)
+}
+
 
 function design(data){
   const next={}
   if (!data || typeof data!=='object') return next
   if (safeName(data.login,48)) next.login=data.login
+  for (const [key,values] of Object.entries({wallpaper:wallpapers,effects})){
+    if(typeof data[key]==='string'&&Object.hasOwn(values,data[key]))next[key]=data[key]
+  }
+  for(const [key,[,min,max]] of Object.entries(styleBounds)){
+    const value=data.styles?.[key]
+    if(Number.isInteger(value)&&value>=min&&value<=max)(next.styles??={})[key]=value
+  }
+  for(const [page,values] of Object.entries(templates)){
+    const name=data.template?.[page]
+    if(typeof name==='string'&&Object.hasOwn(values,name))(next.template??={})[page]=name
+  }
   if (typeof data.shape==='string' && Object.hasOwn(shapes,data.shape)) next.shape=data.shape
   for (const [name,fields] of Object.entries(bindings)){
     const keys=data[name], max=Object.keys(fields).length
@@ -51,9 +128,37 @@ export function orderPortal(box){
   if (sorted.some((el,i)=>el!==slots[i])) box.append(...sorted)
 }
 
+// Keep all real portal tabs, their unread counts and keyboard focus targets.
+// The disclosure is visible only at the narrow breakpoint in xboard.css.
+function portalMenu(){
+  const nav=$('#portal-nav'),existing=$('#theme-menu')
+  if (!nav||publication?.layout!=='xboard') {
+    existing?.remove()
+    document.removeEventListener('click',portalToggle,true)
+    return
+  }
+  if(existing)return
+  const menu=document.createElement('button')
+  menu.type='button'
+  menu.id='theme-menu'
+  menu.setAttribute('aria-controls','portal-nav')
+  menu.setAttribute('aria-expanded','false')
+  menu.innerHTML=html`${icon('rows')}<span data-i18n>用户中心菜单</span>${icon('down')}`
+  nav.before(menu)
+  document.addEventListener('click',portalToggle,true)
+}
+function portalToggle(event){
+  const menu=$('#theme-menu')
+  if(!menu?.offsetWidth)return
+  const trigger=event.target.closest('button')
+  if(trigger===menu)menu.setAttribute('aria-expanded',String(menu.getAttribute('aria-expanded')!=='true'))
+  else if(trigger?.dataset.do==='portal-menu')menu.setAttribute('aria-expanded','true')
+  else if(trigger?.closest('#portal-nav') && !trigger.disabled)menu.setAttribute('aria-expanded','false')
+}
 function applyPage(){
+  if($('#portal'))portalMenu()
   const root=document.documentElement
-  const page=({'/portal':'portal','/pay':'pay','/status':'status'})[location.pathname]||($('#login')?'login':'console')
+  const page=({'/portal':'portal','/pay':'pay','/status':'status','/monitor':'status'})[location.pathname]||($('#login')?'login':'console')
   const pair=publication?.design.pages?.[page]||publication
   if (pair) {
     root.style.setProperty('--custom-light',pair.light)
@@ -81,14 +186,20 @@ function applyPage(){
   }
   if (line.textContent!==caption) line.textContent=caption
 }
+function clickEffect(event){
+  if(!event.target.closest('dialog'))ripple(event,publication?.design.effects)
+}
 export function applySiteTheme(next,admin){
+  mount()
   if (publication===next) {
     if (next) applyPage()
     return
   }
   const old=publication
   publication=next
-  observer?.disconnect()
+  decorate(next)
+  document.removeEventListener('click',clickEffect)
+  if(['ripple','both'].includes(next?.design.effects))document.addEventListener('click',clickEffect)
   const root=document.documentElement
   if (next?.design.shape) root.dataset.themeShape=next.design.shape
   else delete root.dataset.themeShape
@@ -101,11 +212,6 @@ export function applySiteTheme(next,admin){
   }
   applyPage()
   orderPortal($('#portal-home'))
-  const target=$('#shell,#portal')
-  if (target && next) {
-    observer??=new MutationObserver(applyPage)
-    observer.observe(target,{childList:true})
-  }
   if (admin?.state && ['resources','routes'].includes(admin.page) && !admin.editing &&
       JSON.stringify(old?.design)!==JSON.stringify(next?.design)) admin.redraw?.()
 }

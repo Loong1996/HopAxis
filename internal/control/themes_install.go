@@ -91,11 +91,17 @@ func (svc *marketService) applyTheme(cmd themeCommand, images themeImages) (any,
 		}
 		switch cmd.Action {
 		case "install", "upgrade", "uninstall":
+			if d := c.Installed[cmd.ID].Design; d != nil && d.Wallpaper == "site" && len(images.Background) == 0 {
+				return problem(422, "全站背景需要上传图片")
+			}
 			if err = c.setImages(tx, cmd.ID, images); err != nil {
 				return err
 			}
 		case "reset":
 			id = ""
+		}
+		if d := c.publishedDesign(); d != nil && d.Wallpaper == "site" && c.Media[c.Active].Background == "" {
+			return problem(422, "全站背景需要上传图片")
 		}
 		if err = persist.Save(tx, themeKey, c); err != nil {
 			return err
@@ -106,6 +112,7 @@ func (svc *marketService) applyTheme(cmd themeCommand, images themeImages) (any,
 }
 
 type themeArchiveRequest struct {
+	Preview    string        `json:"preview,omitempty"`
 	Action     string        `json:"action"`
 	Revision   int64         `json:"revision"`
 	ID         string        `json:"id,omitempty"`
@@ -161,7 +168,7 @@ func (svc *marketService) themeArchive(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if req.Action == "export" {
-		if req.Package != nil || req.Bundle != "" || req.Logo != "" || req.Background != "" || req.SHA256 != "" {
+		if req.Preview != "" || req.Package != nil || req.Bundle != "" || req.Logo != "" || req.Background != "" || req.SHA256 != "" {
 			return nil, problem(422, "导出只接受已安装主题标识和修订号")
 		}
 		return svc.exportTheme(req)
@@ -187,12 +194,15 @@ func (svc *marketService) themeArchive(r *http.Request) (any, error) {
 		if images.Background, err = themeBytes(req.Background, themeMaxBackground); err != nil {
 			return nil, err
 		}
+		if images.Preview, err = themeBytes(req.Preview, themeMaxPreview); err != nil {
+			return nil, err
+		}
 		if err = images.normalize(); err != nil {
 			return nil, err
 		}
 		data, err = packTheme(p, images)
 	} else {
-		if req.Logo != "" || req.Background != "" {
+		if req.Preview != "" || req.Logo != "" || req.Background != "" {
 			return nil, problem(422, "压缩包外不可附加图片")
 		}
 		if data, err = themeBytes(req.Bundle, themeMaxArchive); err != nil {

@@ -1,9 +1,9 @@
-import {html,$,button,input,notice,details,makeID} from './ui.js'
+import {html,$,button,input,notice,details,select,makeID} from './ui.js'
 import {t} from './i18n.js'
-import {request} from './state.js'
+import {request} from './theme-request.js'
 import {open} from './sheet.js'
 import {defaultAccents,readable} from './theme-library.js'
-import {destinations,layouts,bindings} from './theme-runtime.js'
+import {destinations,layouts,bindings,templates,effects,wallpapers,styleBounds} from './theme-runtime.js'
 import {preview,paint,swatches,drawImages} from './theme-editor.js'
 
 async function encode(file,limit){
@@ -25,14 +25,17 @@ export async function downloadTheme(data,id){
   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 
-function review(data,{package:p,images,sha256},save,source){
+function review(data,{package:p,images,sha256},save,source,url){
   const old=data.installed[p.id], active=data.active===p.id
   const d=p.design||{}, header=old?'升级':'安装'
   const rows=[
     ['包标识',p.id],['版本',old?'v'+old.version+' → v'+p.version:'v'+p.version],
-    ['来源',source?source.source+' / '+source.version:t('本地文件')],
+    ['来源',url||(source?source.source+' / '+source.version:t('本地文件'))],
     ['SHA-256',source?.sha256||sha256],['公钥指纹',source?.fingerprint],
     ['品牌名称',p.brand],['登录说明',d.login],['控制台布局',p.layout&&t(layouts[p.layout])],
+    ['全站背景',d.wallpaper&&t(wallpapers[d.wallpaper])],['交互动效',d.effects&&t(effects[d.effects])],
+    ...Object.entries(d.styles||{}).map(([key,value])=>[styleBounds[key][0],value+' px']),
+    ...Object.entries(d.template||{}).map(([page,name])=>[destinations[page],t(templates[page][name])]),
     ...Object.entries(d.pages||{}).map(([page,v])=>[destinations[page],v.light+' / '+v.dark]),
     ...Object.entries({node_fields:'节点卡片字段',route_fields:'线路卡片字段',route_sections:'线路详情顺序',portal_sections:'订阅页顺序'})
       .map(([name,title])=>[title,d[name]?.map(k=>t(bindings[name][k])).join(' › ')]),
@@ -44,6 +47,7 @@ function review(data,{package:p,images,sha256},save,source){
       active?notice('升级将更新全站配色、图片和未覆盖的布局。','warn'):
       notice('安装后仍需在「品牌与布局」中发布。')}`,
     apply:header,confirm:old&&p.version<=old.version?null:()=>save(old?'upgrade':'install',p.id,sha256)})
+  $('#theme-demo').dataset.wallpaper=d.wallpaper||'login'
   paint($('#theme-demo'),d.pages?.console||p,p.brand||data.brand||'HopAxis',p.layout||data.layout)
   drawImages($('#theme-demo .theme-pictures'),images)
 }
@@ -55,9 +59,10 @@ export function archive(data,save,create=false,upgradeID=''){
     ${swatches('base',defaultAccents)}
     ${input('站点标志','logo','',html`type="file" accept="image/png,.png"`,'PNG，最大 512 × 512，256 KiB。')}
     ${input('登录背景','background','',html`type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg"`,'PNG 或 JPEG，最大 2048 × 2048，1 MiB。')}
+    ${input('预览截图','preview','',html`type="file" accept="image/png,.png"`,'可选 PNG，最大 2048 × 2048，160 KiB，仅供管理员预览。')}
     ${notice('图片可选。发布后，任何人都能看到品牌、图片和登录说明。')}`:html`
     ${upgradeID&&html`<code>${upgradeID}</code>`}
-    ${input('主题压缩包','zip','',html`type="file" accept="application/zip,.zip" required`,'ZIP 最大 1.5 MiB。根目录包含 theme.json，可附带 logo.png 和 login.png 或 login.jpg。')}
+    ${input('主题压缩包','zip','',html`type="file" accept="application/zip,.zip" required`,'ZIP 可包含 theme.json、theme.css、preview.png、logo.png 和 login.png 或 login.jpg，最多 1.5 MiB。')}
     ${notice('请先核对来源。ZIP 为本地副本，不保留签名身份。')}`,apply:'核对主题包',
     confirm:async f=>{
       let payload
@@ -65,7 +70,7 @@ export function archive(data,save,create=false,upgradeID=''){
         const light=f.get('base-light'),dark=f.get('base-dark')
         if (!readable(light,dark)) throw new Error(t('对比度不足。浅色模式请选更深的颜色，深色模式请选更亮的颜色。'))
         payload={package:{id,name:f.get('name').trim(),version:1,light,dark},
-          logo:await encode(f.get('logo'),256<<10),background:await encode(f.get('background'),1<<20)}
+          preview:await encode(f.get('preview'),160<<10),logo:await encode(f.get('logo'),256<<10),background:await encode(f.get('background'),1<<20)}
       } else payload={bundle:await encode(f.get('zip'),1536<<10)}
       const result=await request('/themes/archive',{action:'preview',...payload})
       const key=result.package.id
@@ -73,6 +78,24 @@ export function archive(data,save,create=false,upgradeID=''){
       if (data.origins?.[key]) throw new Error(t('该主题已绑定签名来源，请从应用市场升级。'))
       review(data,result,(action,id,sha256)=>save({action,id,sha256,...payload},'/themes/archive'))
     }})
+}
+
+export async function importLink(data,save){
+  const links=await request('/themes/link')
+  if(!links.length) return open({title:'从直链导入',body:notice('未登记直链。请在控制器设置 HOPAXIS_THEME_LINKS 后重启。')})
+  open({title:'从直链导入',body:html`
+    ${select('已登记的 HTTPS 地址','link',links.map(item=>[item.url,item.url]),links[0].url,html`translate="no"`)}
+    <code id="theme-link-pin" translate="no"></code>
+    ${notice('直链按固定摘要下载，作为本地副本安装。')}`,apply:'核对主题包',
+    confirm:async f=>{
+      const url=f.get('link')
+      const result=await request('/themes/link',{action:'preview',url})
+      if(data.origins?.[result.package.id])throw new Error(t('该主题已绑定签名来源，请从应用市场升级。'))
+      review(data,result,(action,id,sha256)=>save({action,id,sha256,url},'/themes/link'),null,url)
+    }})
+  const choice=$('#sheet [name=link]')
+  choice.onchange=()=>{$('#theme-link-pin').textContent='SHA-256 '+links[choice.selectedIndex].sha256}
+  choice.onchange()
 }
 
 export async function signedCatalog(data,save,target=''){

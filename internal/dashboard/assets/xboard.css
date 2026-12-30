@@ -1,0 +1,167 @@
+/* A self-contained, opt-in workspace. All selectors depend on publication,
+   including during stylesheet loading and rollback. */
+:root[data-theme-layout=xboard] {
+  --base:#f2f5fa;--column:#f6f8fc;--ink:#1c2942;--hint:#536483;--faint:#617493;
+  --glass:var(--surface);--sheet:var(--surface);--field:#fff;--raised:#fff;
+  --rule:#dae1ed;--thin:#bdc9dc;--shine:var(--rule);
+  --shadow:0 3px 10px #22305808;--lift:none;--radius:10px;
+  --xb-rail:#19243f;--xb-hover:#2a395b;--xb-current:#3656c8;
+  --xb-gutter:clamp(18px,2.3vw,36px);--pad:clamp(16px,2vw,24px);
+  --picked:color-mix(in srgb,var(--accent) 8%,var(--surface));
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",sans-serif
+}
+:root[data-theme-layout=xboard][data-dark=true] {
+  --base:#101727;--surface:#1c2740;--column:#182339;--ink:#ecf1ff;--hint:#b4c1db;--faint:#98a9c6;
+  --rule:#33405b;--thin:#4d5d7f;--field:#131f35;--raised:#273654;
+  --xb-rail:#111c32;--xb-hover:#203258;--shadow:0 2px 8px #03091a25;
+}
+:root[data-theme-layout=xboard][data-theme-shape=square]{--radius:5px}
+:root[data-theme-layout=xboard][data-theme-shape=round]{--radius:20px}
+:root[data-theme-layout=xboard][data-theme-radius]{--radius:var(--theme-radius)}
+:root[data-theme-layout=xboard]:not([data-theme-background],[data-theme-wallpaper]) body::before {background:var(--base)}
+:root[data-theme-layout=xboard] :is(.surface,.glass,dialog,.tool,.tools,.tabs,.side-panel,.tab-bar,.job-result) {
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+:root[data-theme-layout=xboard] :is(.surface,.glass) {background:var(--surface);box-shadow:var(--shadow);border:var(--line)}
+:root[data-theme-layout=xboard] :is(.btn,.tool,.tools,.notice,.tabs,.tabs button,.service-item,.symbol,.station,.search,.field input,.field select,select,textarea,.pay-row,.pay-pricing,.sb-uptime,.biz-thread article,.module-link) {border-radius:7px}
+:root[data-theme-layout=xboard] .btn.primary:not(.danger):hover {filter:brightness(1.08)}
+:root[data-theme-layout=xboard] .tool:focus-visible {outline-offset:-2px}
+:root[data-theme-layout=xboard] :is(.brand,h1,h2,h3){letter-spacing:0;line-height:1.38}
+:root[data-theme-layout=xboard] h1 {font-size:24px}
+:root[data-theme-layout=xboard] h2 {font-size:19px}
+:root[data-theme-layout=xboard] .tabs {background:var(--column);border:var(--line);padding:3px}
+:root[data-theme-layout=xboard] .tabs button[aria-pressed=true] {background:var(--picked);color:var(--accent)}
+:root[data-theme-layout=xboard] :is(.portal-overview,.service-summary) {background:var(--column);border:var(--line);border-radius:var(--radius);padding-block:17px}
+:root[data-theme-layout=xboard] .service-summary {margin-top:14px}
+:root[data-theme-layout=xboard] .search input[type=search] {border-radius:7px}
+:root[data-theme-layout=xboard] .title .actions {display:flex;gap:7px;flex-wrap:wrap}
+:root[data-theme-layout=xboard] .route-table th {font-weight:600}
+:root[data-theme-layout=xboard] .service-item[aria-current=true] {box-shadow:inset 3px 0 var(--accent)}
+:root[data-theme-layout=xboard] .inventory-row:hover {background-color:var(--hover)}
+:root[data-theme-layout=xboard] :is(.side-panel,#portal-nav) {
+  background:var(--xb-rail);color:#fff;--hint:#b8c6e0;--ink:#f0f5ff;--accent:#b2c7ff;
+  --rule:#374769;--line:1px solid var(--rule);--thin:#56668c;--hover:var(--xb-hover);--good:#60e7c0;
+  --warn:#ffd27d;--bad:#ffa6a6;--veil:transparent;--recess:var(--xb-hover);
+  --picked:var(--xb-current);--rail-active:var(--xb-current);--accent-ink:#fff;
+  scrollbar-color:#546281 transparent
+}
+:root[data-theme-layout=xboard] :is(.side-panel,#portal-nav) :focus-visible {outline:2px solid #acece6;outline-offset:-2px}
+:root[data-theme-layout=xboard] :is(.nav-group h2,.portal-caption) {font-size:12px;letter-spacing:.04em;color:#a6b7d7;font-weight:500}
+:root[data-theme-layout=xboard] .nav-group button,
+:root[data-theme-layout=xboard] #portal-nav .tabs button {
+  border-radius:6px;min-height:40px;font-size:14px;color:#e3ebfc;font-weight:450
+}
+:root[data-theme-layout=xboard] .nav-group button[aria-current=page],
+:root[data-theme-layout=xboard] #portal-nav .tabs button[aria-pressed=true] {
+  color:white;background:var(--xb-current);box-shadow:inset 3px 0 #8af4ed;font-weight:600
+}
+:root[data-theme-layout=xboard] .nav-group button[aria-current=page] .icon {color:white}
+:root[data-theme-layout=xboard] :is(.feature-jump,.fleet) {border-radius:6px}
+:root[data-theme-layout=xboard] .feature-jump {color:#d6e2fb}
+:root[data-theme-layout=xboard] .side-panel .brand {font-size:20px;margin-bottom:10px}
+:root[data-theme-layout=xboard] .side-panel .tools {border:0;box-shadow:none}
+:root[data-theme-layout=xboard] .side-panel .tools .tool {color:white}
+:root[data-theme-layout=xboard] #portal-nav .tabs {background:transparent;border:0;padding:0}
+:root[data-theme-layout=xboard] .portal-count {color:#1b2341}
+:root[data-theme-layout=xboard] .portal-header {flex-wrap:wrap}
+:root[data-theme-layout=xboard] .portal-shell {border:none;box-shadow:none;border-radius:0;background:transparent;align-items:start}
+:root[data-theme-layout=xboard] .portal-shell .biz-account {
+  background:linear-gradient(100deg,#223a91 0%,#2849b0 56%,#304fc9cc),url('/assets/xboard-network.svg') right 45%/44% auto no-repeat;
+  color:white;border:none;border-radius:var(--radius);padding:var(--pad)
+}
+:root[data-theme-layout=xboard] .biz-account small {color:#e3eaff}
+:root[data-theme-layout=xboard] .biz-account .btn {background:#ffffff14;border:1px solid #d1e4ff88;color:white}
+:root[data-theme-layout=xboard] .biz-account .btn.primary {color:#1e3b9c;background:#fff;border-color:white}
+:root[data-theme-layout=xboard] .portal-detail {background:var(--surface);border:var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+:root[data-theme-layout=xboard] .portal-heading {border-bottom:var(--line);padding-bottom:14px}
+:root[data-theme-layout=xboard] .portal-header .actions {flex-wrap:wrap}
+:root[data-theme-layout=xboard] .portal-caption {font-size:13px}
+:root[data-theme-layout=xboard] .portal-identity strong {font-size:19px}
+:root[data-theme-layout=xboard] #portal-content .portal-subscription {border-left:3px solid var(--accent);padding-left:14px}
+:root[data-theme-layout=xboard] :is(#login,#portal-login) {border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+:root[data-theme-layout=xboard] #login img {width:56px;height:56px;filter:none}
+:root[data-theme-layout=xboard] #login h1 {font-size:27px;margin-top:10px}
+:root[data-theme-layout=xboard] #login input {border-radius:7px}
+:root[data-theme-layout=xboard] .login-theme .tool {background:var(--surface);border:var(--line)}
+:root[data-theme-layout=xboard] .pay-portal {width:min(1180px,94vw);padding-top:0}
+:root[data-theme-layout=xboard] :is(.pay-portal,.sb-public)>header {
+  background:var(--surface);padding:14px var(--pad);border-bottom:var(--line);flex-wrap:wrap;
+  margin:0;padding-inline:0;gap:8px;box-shadow:0 0 0 100vmax var(--surface);clip-path:inset(0 -100vmax)
+}
+:root[data-theme-layout=xboard] .pay-portal>header .brand {margin-right:auto;padding:0;font-size:20px}
+:root[data-theme-layout=xboard] .pay-columns .block>h2,
+:root[data-theme-layout=xboard] .pay-columns .block>.between {border-bottom:var(--line);padding-bottom:15px}
+:root[data-theme-layout=xboard] .pay-row {background:var(--column);border:var(--line)}
+:root[data-theme-layout=xboard] .sb-public {padding-top:0}
+:root[data-theme-layout=xboard] .sb-public header {padding-block:18px}
+:root[data-theme-layout=xboard] .sb-public h1 {font-size:21px}
+:root[data-theme-layout=xboard] .sb-public .sb-uptime {background:var(--surface);border-left:3px solid var(--accent)}
+:root[data-theme-layout=xboard] .sb-public .sb-days i {height:18px;border-radius:3px}
+:root[data-theme-layout=xboard] .sb-public .sb-days span {font-size:12px}
+@media(min-width:1001px){
+  :root[data-theme-layout=xboard] .console {--rail:clamp(210px,16.5vw,245px);padding:0;min-height:100dvh}
+  :root[data-theme-layout=xboard] .side-panel {
+    top:0;height:100dvh;border-radius:0;border:0;padding:11px 14px 14px;box-shadow:none
+  }
+  :root[data-theme-layout=xboard] .content {padding:0 var(--xb-gutter) 15px}
+  :root[data-theme-layout=xboard] .content main>.title:first-child {
+    padding:18px var(--xb-gutter);background:var(--surface);
+    margin:0 calc(-1 * var(--xb-gutter)) 22px;border-bottom:var(--line);min-height:80px
+  }
+  :root[data-theme-layout=xboard] .content main>.title:first-child h1 {font-size:22px}
+  :root[data-theme-layout=xboard] .content main>.title:first-child p {margin-top:3px}
+  :root[data-theme-layout=xboard] .content main:not(:has(>.title:first-child)) {margin-top:20px}
+}
+@media(min-width:761px){
+  :root[data-theme-layout=xboard] #portal:has(.portal-shell) {max-width:1440px;padding:0 var(--xb-gutter) 32px}
+  :root[data-theme-layout=xboard] #portal:has(.portal-shell) .portal-header {
+    background:var(--surface);border-bottom:var(--line);padding:14px var(--xb-gutter);
+    margin-inline:calc(-1 * var(--xb-gutter))
+  }
+  :root[data-theme-layout=xboard] .portal-shell {grid-template-columns:minmax(176px,18%) minmax(0,1fr);gap:var(--gap)}
+  :root[data-theme-layout=xboard] .portal-shell .biz-account {grid-column:2;grid-row:1}
+  :root[data-theme-layout=xboard] #portal-nav {
+    grid-column:1;grid-row:1/3;border-radius:var(--radius);border:none;position:sticky;top:12px;
+    max-height:calc(100dvh - 24px);overflow:auto;padding:20px 12px;scrollbar-width:thin
+  }
+  :root[data-theme-layout=xboard] .portal-detail {grid-column:2;grid-row:2}
+}
+@media(max-width:1000px) {
+  :root[data-theme-layout=xboard] .console {padding-top:0}
+  :root[data-theme-layout=xboard] .compact-header {
+    background:var(--surface);margin:0 -3vw;padding:max(12px,env(safe-area-inset-top)) 3vw 12px;border-bottom:var(--line)
+  }
+  :root[data-theme-layout=xboard] .tools {border:none;box-shadow:none}
+  :root[data-theme-layout=xboard] .tab-bar {
+    bottom:0;padding:5px 4px max(5px,env(safe-area-inset-bottom));background:var(--surface);
+    width:100%;border-radius:0;box-shadow:0 -4px 15px #1626500a;border:0;border-top:var(--line)
+  }
+  :root[data-theme-layout=xboard] .tab-bar button {border-radius:6px}
+  :root[data-theme-layout=xboard] .tab-bar button[aria-current=page] {background:var(--picked);color:var(--accent)}
+}
+@media(max-width:760px) {
+  :root[data-theme-layout=xboard] {--pad:15px;--gap:12px}
+  :root[data-theme-layout=xboard] .portal-shell {gap:12px}
+  :root[data-theme-layout=xboard] #theme-menu {
+    display:flex;align-items:center;gap:10px;min-height:46px;padding:0 15px;background:var(--xb-rail);
+    border-radius:var(--radius);color:white;font-size:14px;font-weight:560
+  }
+  :root[data-theme-layout=xboard] #theme-menu .icon:last-child {margin-inline-start:auto}
+  :root[data-theme-layout=xboard] #theme-menu[aria-expanded=true] .icon:last-child {transform:rotate(180deg)}
+  :root[data-theme-layout=xboard] #theme-menu[aria-expanded=false]+#portal-nav {display:none}
+  :root[data-theme-layout=xboard]:lang(en) #portal-nav .tabs button {flex-basis:120px;overflow-wrap:normal;word-break:normal}
+  :root[data-theme-layout=xboard] #portal-nav {border-radius:var(--radius);padding:6px}
+  :root[data-theme-layout=xboard] .portal-group+.portal-group {margin-top:2px;padding-top:2px}
+  :root[data-theme-layout=xboard] #portal-nav .tabs button {font-size:13px;padding-inline:5px;min-height:44px}
+  :root[data-theme-layout=xboard] .portal-header .actions {gap:0}
+  :root[data-theme-layout=xboard] .title {flex-wrap:wrap}
+  :root[data-theme-layout=xboard] :is(.pay-portal,.sb-public)>header {margin:0;padding-inline:12px;border-radius:0 0 9px 9px;clip-path:none;box-shadow:none}
+  :root[data-theme-layout=xboard] .pay-portal h1 {margin:20px 0 14px}
+  :root[data-theme-layout=xboard] .pay-portal>header .brand {font-size:17px}
+  :root[data-theme-layout=xboard] .pay-portal>header .btn {font-size:13px;padding-inline:8px}
+  :root[data-theme-layout=xboard] .login-shell {padding-top:80px}
+  :root[data-theme-layout=xboard] .login-theme {top:max(16px,env(safe-area-inset-top));right:18px}
+}
+@media(forced-colors:active) {
+  :root[data-theme-layout=xboard] :is([aria-current=page],[aria-pressed=true]) {outline:2px solid Highlight}
+}

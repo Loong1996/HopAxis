@@ -1,17 +1,18 @@
 import {html,$,$$,button,title,status,makeID,select,notice} from './ui.js'
-import {ui,request} from './state.js'
+import {ui} from './state.js'
+import {request} from './theme-request.js'
 import {open,close,notify,ask} from './sheet.js'
 import {t,refreshBrand,storedThemes,openLanguage} from './i18n.js'
 import {layouts} from './theme-runtime.js'
 import {preview,paint,editAppearance} from './theme-editor.js'
-import {signedCatalog,archive,downloadTheme} from './theme-archive.js'
+import {signedCatalog,archive,downloadTheme,importLink} from './theme-archive.js'
 import {marketActions} from './market.js'
 const presets={blue:['#0750aa','#9ccaff'],teal:['#006259','#57d2c6'],violet:['#54329d','#c1a7ff']}
 const market=()=>$('#theme-market')
 const current=()=>market()?.payload
 function view(){
   return html`${title('主题市场','预览浅色与深色外观，统一各端品牌。',html`<div class="actions">
-    ${button('theme-signed','签名主题','key')}${button('theme-import-zip','导入 ZIP','up')}
+    ${button('theme-signed','签名主题','key')}${button('theme-link','从直链导入','link')}${button('theme-import-zip','导入 ZIP','up')}
     ${button('theme-create','新建主题包','add','primary')}</div>`)}
     <div id="theme-market"><p role="status" data-i18n>正在读取主题…</p></div>`
 }
@@ -47,12 +48,21 @@ function render(el,data){
     const id=card.dataset.themeId
     const p=installed[id]||catalog.find(p=>p.id===id)
     const design=id===active?data.design||p.design:p.design
-    paint(card,design?.pages?.console||p,id===active?brand:p.brand||brand||'HopAxis',id===active?layout:p.layout||layout)
+    paint(card,design?.pages?.console||p,id===active?brand:p.brand||brand||'HopAxis',id===active?layout:p.layout||(layout==='xboard'?'classic':layout))
+    card.dataset.wallpaper=design?.wallpaper||'login'
   }
 }
 async function mount(){
   const el=market()
   if (!el) return
+  // Keep the market preview CSS out of anonymous and non-market views.
+  if(!$('#theme-editor-style')){
+    const link=document.createElement('link')
+    link.rel='stylesheet'
+    link.id='theme-editor-style'
+    link.href='/assets/theme-editor.css'
+    document.head.append(link)
+  }
   const data=await request('/themes')
   if (el.isConnected) render(el,data)
 }
@@ -125,6 +135,7 @@ function fromMarket(fn,...args){
 const actions={
   'theme-create':()=>fromMarket(archive,true),
   'theme-import-zip':()=>fromMarket(archive),
+  'theme-link':()=>fromMarket(importLink),
   'theme-export-zip':id=>downloadTheme(current(),id),
   'theme-signed':()=>fromMarket(signedCatalog),
   'theme-offer':(id,el)=>el.closest('.sheet-body').themeOffer?.(id),
