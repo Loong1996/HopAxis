@@ -45,7 +45,7 @@ func TestForwardBenchmark(t *testing.T) {
 			var measured uint64
 			for _, network := range []string{"tcp", "udp"} {
 				t.Run(network, func(t *testing.T) {
-					r := benchExchange(t, addr, network, ms)
+					r := benchExchange(t, addr, network, ms, benchBatch, func() time.Duration { return benchCPU(t) })
 					r.Case, r.Network = name, network
 					measured += uint64(r.Bytes)
 					if m != nil {
@@ -74,7 +74,7 @@ func TestForwardBenchmark(t *testing.T) {
 	}
 }
 
-func benchExchange(t *testing.T, addr, network string, ms int) forwardSample {
+func benchExchange(t *testing.T, addr, network string, ms, batch int, cpuNow func() time.Duration) forwardSample {
 	// Use a fresh session for the load. This also exercises the
 	// second destination in the round-robin case.
 	warm := dial(t, network+"4", addr)
@@ -92,9 +92,9 @@ func benchExchange(t *testing.T, addr, network string, ms int) forwardSample {
 		t.Fatal(err)
 	}
 	if network == "tcp" {
-		return benchTCP(t, c, duration)
+		return benchTCP(t, c, duration, cpuNow)
 	}
-	return benchUDP(t, c, ms)
+	return benchUDP(t, c, ms, batch, cpuNow)
 }
 
 func benchRoute(t *testing.T, name string) (string, *Manager) {
@@ -163,7 +163,7 @@ func TestForwardSampleLatency(t *testing.T) {
 	}
 }
 
-func benchTCP(t *testing.T, c net.Conn, duration time.Duration) forwardSample {
+func benchTCP(t *testing.T, c net.Conn, duration time.Duration, cpuNow func() time.Duration) forwardSample {
 	var r forwardSample
 	probe := bytes.Repeat([]byte{0x55}, 64)
 	latency := make([]time.Duration, 200)
@@ -180,7 +180,7 @@ func benchTCP(t *testing.T, c net.Conn, duration time.Duration) forwardSample {
 	// Bound the backlog to eight blocks even when the limiter is active.
 	pending := make(chan struct{}, 7)
 	var writeErr error
-	cpu := benchCPU(t)
+	cpu := cpuNow()
 	start := time.Now()
 	go func() {
 		defer close(pending)
@@ -207,23 +207,24 @@ func benchTCP(t *testing.T, c net.Conn, duration time.Duration) forwardSample {
 		r.Bytes += int64(len(buf))
 	}
 	r.Seconds = time.Since(start).Seconds()
-	r.CPUSeconds = (benchCPU(t) - cpu).Seconds()
+	r.CPUSeconds = (cpuNow() - cpu).Seconds()
 	if writeErr != nil || r.Bytes == 0 {
 		t.Fatal("TCP write failed", writeErr)
 	}
 	return r
 }
 
-func benchUDP(t *testing.T, c net.Conn, ms int) forwardSample {
-	r := forwardSample{SentPackets: ms * benchBatch}
+func benchUDP(t *testing.T, c net.Conn, ms, batch int, cpuNow func() time.Duration) forwardSample {
+	r := forwardSample{SentPackets: ms * batch}
 	sent := make([]time.Duration, r.SentPackets)
 	arrived := make([]time.Duration, r.SentPackets)
 	done := make(chan error, 1)
 	packet := make([]byte, benchPacket)
-	cpu := benchCPU(t)
+	cpu := cpuNow()
 	start := time.Now()
 	go func() {
 		var buf [benchPacket + 1]byte
+		var payload [benchPacket - 4]byte
 		for {
 			n, err := c.Read(buf[:])
 			now := time.Since(start)
@@ -232,18 +233,20 @@ func benchUDP(t *testing.T, c net.Conn, ms int) forwardSample {
 				return
 			}
 			id := binary.BigEndian.Uint32(buf[:])
-			if n != benchPacket || id >= uint32(len(arrived)) {
+			if n != benchPacket || id >= uint32(len(arrived)) || !bytes.Equal(buf[4:n], payload[:]) {
 				done <- fmt.Errorf("invalid UDP echo: length %d, id %d", n, id)
 				return
 			}
-			if arrived[id] == 0 {
-				arrived[id] = now
+			if arrived[id] != 0 {
+				done <- fmt.Errorf("duplicate UDP echo: id %d", id)
+				return
 			}
+			arrived[id] = now
 		}
 	}()
 	for i := range sent {
-		if i%benchBatch == 0 {
-			time.Sleep(time.Until(start.Add(time.Duration(i/benchBatch) * time.Millisecond)))
+		if i%batch == 0 {
+			time.Sleep(time.Until(start.Add(time.Duration(i/batch) * time.Millisecond)))
 		}
 		binary.BigEndian.PutUint32(packet, uint32(i))
 		sent[i] = time.Since(start)
@@ -253,7 +256,7 @@ func benchUDP(t *testing.T, c net.Conn, ms int) forwardSample {
 	}
 	time.Sleep(time.Until(start.Add(time.Duration(ms) * time.Millisecond)))
 	r.Seconds = time.Since(start).Seconds()
-	r.CPUSeconds = (benchCPU(t) - cpu).Seconds()
+	r.CPUSeconds = (cpuNow() - cpu).Seconds()
 	if err := c.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}

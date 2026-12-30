@@ -36,7 +36,7 @@
 | 登录、订阅与支付 | [用户中心](docs/portal.md) · [全历史与脱敏导出](docs/portal-ledger.md) · [套餐与按量库存](docs/inventory.md) · [管理员权限](docs/staff.md) · [两步验证](docs/admin-factor.md) · [用户登录与绑定](docs/federation.md) · [余额与库存核对](docs/commerce-final.md) · [套餐与经营概览](docs/commerce.md) · [工单](docs/tickets.md) · [收银台](docs/payments.md) |
 | 客户自助与结算 | [自助转发](docs/selfservice.md) · [续费、加量与签到](docs/renewals.md) · [按量账单](docs/metered.md) · [站内通知](docs/customer-notices.md) |
 | 权限和验收 | [权限矩阵](docs/permissions.md) · [部署检查](docs/security-checklist.md) · [客户全流程](docs/portal-acceptance.md) |
-| 性能验证 | [空闲占用](docs/idle-resources.md) · [登录资源](docs/console-start.md) · [资源与回收](docs/resource-budget.md) · [故障演练](docs/soak-next.md) · [千节点万线路](docs/scale.md) · [大目录界面](docs/large-lists.md) · [转发吞吐](docs/bench-forward.md) |
+| 性能验证 | [空闲占用](docs/idle-resources.md) · [登录资源](docs/console-start.md) · [资源与回收](docs/resource-budget.md) · [故障演练](docs/soak-next.md) · [千节点万线路](docs/scale.md) · [大目录界面](docs/large-lists.md) · [转发吞吐](docs/bench-forward.md) · [内置与 Realm 对照](docs/bench-realm.md) |
 | 数据与扩展 | [主库与加密快照](docs/databases.md) · [在线交接](docs/handoff.md) · [运维助手与 MCP](docs/assistant.md) · [插件商店](docs/plugins.md) · [BBR](docs/bbr.md) · [独立模块市场](docs/market.md) · [主题市场](docs/themes.md) · [来源分析](docs/source-stats.md) · [公告](docs/bulletins.md) |
 | 界面与设备 | [界面语言及外观](docs/languages.md) · [Android 和 iOS](docs/mobile.md) · [OpenWrt 与 LuCI](docs/openwrt.md) |
 

@@ -2,6 +2,8 @@
 
 在一台机器上比较单会话回显的有效吞吐、往返时间、UDP 丢包和 CPU 开销。脚本调用 [Go 测试夹具](../internal/driver/forward_bench_test.go)，经 `driver.Manager.Apply` 启动真实监听。所有客户端、入口、IX 和回显端都用 IPv4 回环 `127.0.0.1` 的临时端口。测试不启动控制器和 Node 管理连接，不用外置转发程序，不改系统参数、防火墙或数据库。
 
+另见[内置转发与 Realm 对照](bench-realm.md)，其中单独测量转发进程的 CPU、RSS、16 路 TCP 和两档 UDP 负载。
+
 ## 重跑
 
 在仓库根目录运行。需要 macOS 或 Linux、Python 3.9+、仓库指定的 Go 工具链及已缓存的驱动测试依赖。脚本只用 Python 标准库，运行时设置 `GOPROXY=off`、禁用直接拉取并使用 `-mod=readonly`。缺少依赖时会退出。
