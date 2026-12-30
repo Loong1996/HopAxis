@@ -25,7 +25,7 @@ def test(args):
             raise AssertionError("stale cookie accepted")
         except PortalError as exc:
             assert exc.status == 401
-        offer = dict(first=20000, last=20099, limit=2, auto=True, manual=True,
+        offer = dict(first=20000, last=20099, limit=2, auto=True, manual=True, random=True,
                      destination_mode="custom", protocols=["tcp", "both"],
                      address_mode="allow", addresses=[block + "3", block + "4"],
                      target_ports="443,8443", templates=[{"id": "private-template", "label": "Entry A"}])
@@ -58,6 +58,24 @@ def test(args):
             for proto in ("tcp","udp"):
                 echo(ctl, 20001, proto, mark)
             print("PASS customer example", mark, "TCP + UDP, same ID, one assigned port, idempotent commit")
+        choice = user.preview(state, name="sdk-choice", source="manual", template=template, host=block+"3",
+                              target_port=8443, protocol="both", random_port=True,
+                              listen_family="ipv4", target_family="ipv4")
+        assert choice.expires and choice.target_family == choice.listen_family == "ipv4"
+        assert 20002 <= choice.entry_port <= 20099 and "ticket" not in repr(choice)
+        fresh = user.reroll(choice)
+        assert fresh.entry_port != choice.entry_port and 20002 <= fresh.entry_port <= 20099
+        try:
+            user.commit(choice, confirmed_port=choice.entry_port)
+            raise AssertionError("superseded offer accepted")
+        except PortalError as exc:
+            assert exc.status == 409
+        saved = user.commit(fresh, confirmed_port=fresh.entry_port)
+        assert user.commit(fresh, confirmed_port=fresh.entry_port)["id"] == saved["id"]
+        wait(lambda: user.state()["status"] == "succeeded", "random listener")
+        for proto in ("tcp", "udp"):
+            echo(ctl, fresh.entry_port, proto, "A:8443")
+        print("PASS preview ticket, stale offer rejection, family locks and random TCP + UDP")
         assert not other.state().get("rules")
         print("PASS mismatched account, confirmation and cross-session isolation")
 

@@ -18,7 +18,7 @@ schemas = doc["components"]["schemas"]
 public = set("""
     AccessGroup AccessRule Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service SharedQuota TargetPool
     BonusGrant BonusUse BonusPolicy BonusReport DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
-    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink StreamLink State History
+    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink FXPV3Options StreamLink StageEdge State History
     NodeStatus Job Usage Preview
 """.split())
 private = {
@@ -63,7 +63,7 @@ def check_type(go_type, spec, field):
         assert kind == "object" and spec["additionalProperties"]["type"] == "string", field
     else:
         expected = {"string": "string", "bool": "boolean", "float64": "number",
-                    "int": "integer", "int64": "integer", "uint64": "integer",
+                    "uint16": "integer", "int": "integer", "int64": "integer", "uint64": "integer",
                     "time.Time": "string", "*time.Time": ["string", "null"]}
         assert kind == expected[go_type], (field, kind, go_type)
 
@@ -75,6 +75,9 @@ def check_models():
     for alias, original in re.findall(r"type (\w+) = (\w+)", go):
         if alias in public:
             structs[alias] = structs[original]
+    # ServiceLimits flattens an embedded ProductRate on the wire. Keep the
+    # field contract exhaustive even when either Go struct changes.
+    structs["ServiceLimits"] = re.sub(r"(?m)^\s*ProductRate\s*$", lambda _: structs["ProductRate"], structs["ServiceLimits"])
     objects = {name for name, spec in schemas.items() if spec.get("type") == "object"}
     expected = public | {"Endpoints", "PublishedEndpoint", "Error", "GroupPath"}
     assert objects == expected, objects ^ expected
@@ -94,7 +97,7 @@ def check_models():
         # distinguish an absent optional field from a required nullable field.
         if name in {"State", "Job", "History", "Usage", "Preview", "Plan", "Listener", "Route",
                     "ExitBranch", "ExitStatus", "NodeStatus", "LimitReport", "LimitUsage", "Catalog",
-                    "BonusGrant", "BonusUse", "BonusPolicy", "BonusReport", "FXPLink", "StreamLink", "TargetPool", "EntryGroup", "ExitGroup", "NICLimitReport", "RelayPath", "RelayBranch"}:
+                    "BonusGrant", "BonusUse", "BonusPolicy", "BonusReport", "FXPLink", "StreamLink", "StageEdge", "TargetPool", "EntryGroup", "ExitGroup", "NICLimitReport", "RelayPath", "RelayBranch"}:
             assert set(spec["required"]) == always, (name, always ^ set(spec["required"]))
         for key, kind in fields.items():
             if (name, key) == ("State", "keys"):
@@ -106,7 +109,7 @@ def check_models():
         assert schemas["State"]["properties"][key]["const"] == ""
     assert schemas["GroupPath"]["properties"].keys() == schemas["Path"]["properties"].keys()
     assert set(schemas["Tunnel"]["properties"]) == {"relay_id", "endpoint", "protocol", "targets", "carrier"}
-    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol", "v3_transport", "routed", "next"}
+    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol", "v3_transport", "v3_options", "routed", "next"}
     assert set(schemas["PublishedEndpoint"]["properties"]) == {"entry", "endpoint"}
     validator("StreamLink").validate({"ref": "stream-demo"})
     assert not validator("StreamLink").is_valid({"ref": "stream-demo", "material": {"private_key": "no"}})
@@ -299,16 +302,50 @@ def check_links():
         for protocol in ("tcp", "udp", "both"):
             validator("Template").validate(dict(fxp, protocol=protocol))
         validator("Template").validate(fxp)
-        assert not validator("Template").is_valid(dict(fxp, wireguard="wg"))
-        if driver == "fxp-v2udp":
-            validator("Template").validate(dict(fxp, paths=[{"entry": "a", "hops": ["x", "y"]}]))
-            validator("Template").validate(dict(fxp, policy={"strategy": "ip_hash", "exits": ["x", "y"]}, paths=[{"entry": "a", "hops": ["m", "n"]}]))
-        for invalid in (None, []) if driver == "fxp-v2udp" else (None, [], ["x", "y"]):
+        validator("Template").validate(dict(fxp, wireguard="wg"))
+        validator("Template").validate(dict(fxp, paths=[{"entry": "a", "hops": ["x", "y"]}]))
+        validator("Template").validate(dict(fxp, policy={"strategy": "ip_hash", "exits": ["x", "y"]}, paths=[{"entry": "a", "hops": ["m", "n"]}]))
+        rev = dict(fxp, wireguard="wg", policy={**reverse, "publish_private": True}, paths=[{"entry": "a"}])
+        assert validator("Template").is_valid(rev) == (driver == "fxp-v2udp")
+        assert not validator("Template").is_valid(dict(fxp, paths=[{"entry": "a", "hops": ["x"], "mapping": "v"}]))
+        for invalid in (None, []):
             assert not validator("Template").is_valid(dict(fxp, paths=[{"entry": "a", "hops": invalid}]))
         link = {"link_id": "x", "protocol": fxp["protocol"], "endpoint": "192.0.2.1:443"}
         linked = dict(listener, driver=driver, protocol=fxp["protocol"], fxp=link)
         validator("Listener").validate(linked)
         assert not validator("Listener").is_valid(dict(linked, fxp=dict(link, key="hidden")))
+
+
+def check_v24():
+    direct = dict(id="t", driver="native", protocol="tcp", paths=[dict(entry="edge")], allow=["127.0.0.1"])
+    dual = dict(direct, listen_family="ipv6", target_family="ipv4")
+    validator("Template").validate(dual)
+    for invalid in ({"driver": "fxp-v2udp"}, {"wireguard": "wg"}, {"target_family": "auto"}):
+        assert not validator("Template").is_valid({**dual, **invalid})
+    for driver in ("socat", "nftables-managed", "iptables-managed"):
+        validator("Template").validate(dict(direct, driver=driver, protocol="both"))
+    for driver in ("nftables-managed", "iptables-managed"):
+        assert not validator("Template").is_valid(dict(direct, driver=driver, paths=[dict(entry="edge", hops=["other"])]))
+    opts = dict(multiplex=False, host="peer.example:8443", user_agent="HopAxis SDK", path="/auth")
+    v3 = dict(direct, driver="fxp-v3", paths=[dict(entry="edge", hops=["mid", "exit"])],
+              fxp_v3_options=opts, fxp_v3_transport="ws")
+    validator("Template").validate(v3)
+    for option in ({}, {"key": "x"}, {"server_name": "peer.example"}, {"path": "//x"}, {"path": "/a?b"},
+                   {"user_agent": "x\ny"}, {"host": "peer@example.org"}):
+        assert not validator("Template").is_valid(dict(v3, fxp_v3_options=option)), option
+    assert not validator("Template").is_valid(dict(v3, fxp_v3_transport="tls"))
+    validator("Template").validate(dict(v3, fxp_v3_options={"server_name": "peer.example"}, fxp_v3_transport="tls"))
+    validator("NodeLimits").validate(dict(inspect_reply=True, handshake_ms=200, block_tls=True))
+    for delay in (99, 3001):
+        assert not validator("NodeLimits").is_valid(dict(block_tls=True, handshake_ms=delay))
+    policy = dict(strategy="failover", exits=["a", "b"], publish_private=True)
+    assert not validator("ExitPolicy").is_valid(policy)
+    config = dict(addresses=["a.example:80", "b.example:80"], strategy="failover",
+                  probe_seconds=10, fail_seconds=20, recover_seconds=40, no_failback=True, keep_sessions=True)
+    validator("TargetPool").validate(config)
+    assert not validator("TargetPool").is_valid(dict(config, probe_seconds=4))
+    validator("ServiceLimits").validate(dict(rate_mode="shared", rate_shares=2, trigger_mbps=40,
+                         limit_mbps=20, release_mbps=10, trigger_seconds=2, release_seconds=20, cooldown_seconds=5))
 
 
 def check_transports():
@@ -379,4 +416,5 @@ if __name__ == "__main__":
     check_nic_limits()
     check_links()
     check_transports()
+    check_v24()
     print(f"PASS OpenAPI 3.1, {len(public)} Go models, {len(routes)} API key paths, Python/PHP/TypeScript types")

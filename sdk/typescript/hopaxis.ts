@@ -1,7 +1,7 @@
 // Server-side client, Node.js 24+. Use NODE_EXTRA_CA_CERTS for a private CA.
 // Generated from openapi.yaml by tests/models.py
 export type Protocol = 'tcp' | 'udp' | 'both'
-export type Driver = 'native' | 'realm' | 'gost' | 'nginx' | 'socat' | 'nftables' | 'iptables' | 'fxp-v1' | 'fxp-v2udp' | 'fxp-v3' | 'external'
+export type Driver = 'native' | 'realm' | 'gost' | 'nginx' | 'socat' | 'nftables' | 'iptables' | 'nftables-managed' | 'iptables-managed' | 'fxp-v1' | 'fxp-v2udp' | 'fxp-v3' | 'external'
 export type AccessRule = {
   action: 'allow' | 'deny'
   sources?: string[]
@@ -49,6 +49,8 @@ export type DynamicLimit = {
   step_mbps?: number
 }
 export type NodeLimits = {
+  inspect_reply?: boolean
+  handshake_ms?: number
   block_http?: boolean
   block_tls?: boolean
   block_socks?: boolean
@@ -88,6 +90,14 @@ export type Mapping = {
   confirmed: boolean
   sources?: string[] | null
 }
+export type FXPV3Options = {
+  host?: string
+  path?: string
+  user_agent?: string
+  server_name?: string
+  multiplex?: boolean
+}
+export type AddressFamily = 'ipv4' | 'ipv6'
 export type FXPV3Transport = 'tls' | 'http' | 'ws'
 export type Carrier = 'tls' | 'wss' | 'mux-tls' | 'mux-wss' | 'tcp' | 'mux-tcp'
 export type GroupPath = {
@@ -98,6 +108,7 @@ export type GroupPath = {
 }
 export type WireGuard = string
 export type ExitPolicy = {
+  publish_private?: boolean
   strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash' | 'latency' | 'reverse'
   reverse_address?: string
   reverse_port?: number
@@ -118,6 +129,9 @@ export type Path = {
   mapping?: string
 }
 export type Template = {
+  fxp_v3_options?: FXPV3Options
+  listen_family?: AddressFamily
+  target_family?: AddressFamily
   access_group?: string
   stream_profile?: string
   fxp_v3_transport?: FXPV3Transport
@@ -139,6 +153,11 @@ export type Template = {
   transit_meter?: boolean
 } & ({ paths: Path[] } | { entry_group: string, group_path: GroupPath })
 export type TargetPool = {
+  probe_seconds?: number
+  fail_seconds?: number
+  recover_seconds?: number
+  no_failback?: boolean
+  keep_sessions?: boolean
   strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash'
   addresses: string[]
 }
@@ -152,6 +171,14 @@ export type BonusPolicy = {
   grants: BonusGrant[] | null
 }
 export type ServiceLimits = {
+  rate_mode?: 'entry' | 'shared'
+  rate_shares?: number
+  trigger_mbps?: number
+  limit_mbps?: number
+  release_mbps?: number
+  trigger_seconds?: number
+  release_seconds?: number
+  cooldown_seconds?: number
   bonus?: BonusPolicy
   max_ips?: number
   max_connections?: number
@@ -174,6 +201,9 @@ export type SharedQuota = {
   epoch?: string
 }
 export type Service = {
+  listen_family?: AddressFamily
+  target_family?: AddressFamily
+  next_stage?: string
   id: string
   name?: string
   template_id: string
@@ -210,6 +240,10 @@ export type BonusReport = {
   at: number
   grants: BonusUse[] | null
 }
+export type StageEdge = {
+  listener: string
+  endpoint: string
+}
 export type ExitBranch = {
   listener_ids?: string[]
   via?: string[]
@@ -222,6 +256,7 @@ export type StreamLink = {
   branches?: ExitBranch[]
 }
 export type FXPLink = {
+  v3_options?: FXPV3Options
   routed?: boolean
   next?: string
   v3_transport?: 'http' | 'ws'
@@ -241,6 +276,12 @@ export type RelayPath = {
   exits: Tunnel[]
 }
 export type Listener = {
+  listen_family?: AddressFamily
+  target_family?: AddressFamily
+  fxp_relay_next?: string
+  group_receiver?: boolean
+  stage_edges?: StageEdge[]
+  drain_service?: string
   access_group?: string
   access_revision?: string
   id: string
@@ -322,6 +363,8 @@ export type NICLimitReport = {
   error?: string
 }
 export type LimitUsage = {
+  product_limited?: boolean
+  product_bps?: number
   bonus?: BonusReport
   service_id: string
   connections: number
@@ -331,6 +374,7 @@ export type LimitUsage = {
   next_reset?: string
 }
 export type LimitReport = {
+  reply_denied?: number
   nic?: NICLimitReport
   http_denied?: number
   tls_denied?: number
@@ -344,6 +388,9 @@ export type LimitReport = {
   error?: string
 }
 export type ExitStatus = {
+  preferred_target?: number
+  failed_targets?: number
+  checked_targets?: number
   listener_id: string
   service_id: string
   connected: boolean
@@ -494,7 +541,9 @@ export class Client {
         !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
         !['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1', 'self-target-v1',
           'management-relay-v1', 'management-relay-front-v1', 'kernels-v1', 'power-off-v1',
-          'support-pack-v1', 'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1',
+          'support-pack-v1', 'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1', 'ingress-managed-v1',
+          'bbr-tuning-v2', 'lifecycle-v1', 'external-services-v1',
+          'local-address-v1', 'source-stats-v1', 'source-conntrack-v1',
           'wg-managed-v1', 'forwardxwg-v1', 'mimic-0.7.1', 'health-probes-v1',
           'carrier-check-v1'].includes(d))
     }

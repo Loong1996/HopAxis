@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 Protocol = Literal['tcp', 'udp', 'both']
 
 
-Driver = Literal['native', 'realm', 'gost', 'nginx', 'socat', 'nftables', 'iptables', 'fxp-v1', 'fxp-v2udp', 'fxp-v3', 'external']
+Driver = Literal['native', 'realm', 'gost', 'nginx', 'socat', 'nftables', 'iptables', 'nftables-managed', 'iptables-managed', 'fxp-v1', 'fxp-v2udp', 'fxp-v3', 'external']
 
 
 class _AccessRule(TypedDict):
@@ -80,6 +80,8 @@ class DynamicLimit(_DynamicLimit, total=False):
 
 
 class NodeLimits(TypedDict, total=False):
+    inspect_reply: bool
+    handshake_ms: int
     block_http: bool
     block_tls: bool
     block_socks: bool
@@ -129,6 +131,17 @@ class Mapping(_Mapping, total=False):
     sources: list[str] | None
 
 
+class FXPV3Options(TypedDict, total=False):
+    host: str
+    path: str
+    user_agent: str
+    server_name: str
+    multiplex: bool
+
+
+AddressFamily = Literal['ipv4', 'ipv6']
+
+
 FXPV3Transport = Literal['tls', 'http', 'ws']
 
 
@@ -150,6 +163,7 @@ class _ExitPolicy(TypedDict):
 
 
 class ExitPolicy(_ExitPolicy, total=False):
+    publish_private: bool
     reverse_address: str
     reverse_port: int
     exits: list[str]
@@ -182,6 +196,9 @@ class _Template(TypedDict):
 
 
 class Template(_Template, total=False):
+    fxp_v3_options: FXPV3Options
+    listen_family: AddressFamily
+    target_family: AddressFamily
     access_group: str
     stream_profile: str
     fxp_v3_transport: FXPV3Transport
@@ -199,9 +216,17 @@ class Template(_Template, total=False):
     transit_meter: bool
 
 
-class TargetPool(TypedDict):
+class _TargetPool(TypedDict):
     strategy: Literal['failover', 'round_robin', 'random', 'ip_hash']
     addresses: list[str]
+
+
+class TargetPool(_TargetPool, total=False):
+    probe_seconds: int
+    fail_seconds: int
+    recover_seconds: int
+    no_failback: bool
+    keep_sessions: bool
 
 
 class BonusGrant(TypedDict):
@@ -219,6 +244,14 @@ class BonusPolicy(_BonusPolicy, total=False):
 
 
 class ServiceLimits(TypedDict, total=False):
+    rate_mode: Literal['entry', 'shared']
+    rate_shares: int
+    trigger_mbps: int
+    limit_mbps: int
+    release_mbps: int
+    trigger_seconds: int
+    release_seconds: int
+    cooldown_seconds: int
     bonus: BonusPolicy
     max_ips: int
     max_connections: int
@@ -252,6 +285,9 @@ class _Service(TypedDict):
 
 
 class Service(_Service, total=False):
+    listen_family: AddressFamily
+    target_family: AddressFamily
+    next_stage: str
     name: str
     destination_id: str
     target: str
@@ -295,6 +331,11 @@ class BonusReport(TypedDict):
     grants: list[BonusUse] | None
 
 
+class StageEdge(TypedDict):
+    listener: str
+    endpoint: str
+
+
 class _ExitBranch(TypedDict):
     node_id: str
     endpoint: str
@@ -320,6 +361,7 @@ class _FXPLink(TypedDict):
 
 
 class FXPLink(_FXPLink, total=False):
+    v3_options: FXPV3Options
     routed: bool
     next: str
     v3_transport: Literal['http', 'ws']
@@ -357,6 +399,12 @@ class _Listener(TypedDict):
 
 
 class Listener(_Listener, total=False):
+    listen_family: AddressFamily
+    target_family: AddressFamily
+    fxp_relay_next: str
+    group_receiver: bool
+    stage_edges: list[StageEdge]
+    drain_service: str
     access_group: str
     access_revision: str
     stream: StreamLink
@@ -451,6 +499,8 @@ class _LimitUsage(TypedDict):
 
 
 class LimitUsage(_LimitUsage, total=False):
+    product_limited: bool
+    product_bps: int
     bonus: BonusReport
     paused: Literal['expired', 'quota', 'storage', 'shared']
     next_reset: str
@@ -464,6 +514,7 @@ class _LimitReport(TypedDict):
 
 
 class LimitReport(_LimitReport, total=False):
+    reply_denied: int
     nic: NICLimitReport
     http_denied: int
     tls_denied: int
@@ -482,6 +533,9 @@ class _ExitStatus(TypedDict):
 
 
 class ExitStatus(_ExitStatus, total=False):
+    preferred_target: int
+    failed_targets: int
+    checked_targets: int
     state: Literal['waiting', 'connecting', 'unreachable', 'authenticating', 'connected', 'reconnecting']
     retried: bool
     relay_path: int
@@ -641,7 +695,9 @@ class Client:
                                    and d not in ("plugins-v1", "bbr-write-v1", "bbr-tuning-v1",
                                                  "self-target-v1", "management-relay-v1", "management-relay-front-v1",
                                                  "kernels-v1", "power-off-v1", "support-pack-v1",
-                                                 "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1",
+                                                 "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1", "ingress-managed-v1",
+                                                 "bbr-tuning-v2", "lifecycle-v1", "external-services-v1",
+                                                 "local-address-v1", "source-stats-v1", "source-conntrack-v1",
                                                  "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1",
                                                  "health-probes-v1", "carrier-check-v1")]
         return cast(State, state)

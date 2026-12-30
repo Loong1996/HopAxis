@@ -10,7 +10,7 @@ final class APIError extends RuntimeException {}
 /**
  * Generated from openapi.yaml by tests/models.py
  * @phpstan-type Protocol 'tcp'|'udp'|'both'
- * @phpstan-type Driver 'native'|'realm'|'gost'|'nginx'|'socat'|'nftables'|'iptables'|'fxp-v1'|'fxp-v2udp'|'fxp-v3'|'external'
+ * @phpstan-type Driver 'native'|'realm'|'gost'|'nginx'|'socat'|'nftables'|'iptables'|'nftables-managed'|'iptables-managed'|'fxp-v1'|'fxp-v2udp'|'fxp-v3'|'external'
  * @phpstan-type AccessRule array{
  *     action: 'allow'|'deny',
  *     sources?: list<string>,
@@ -58,6 +58,8 @@ final class APIError extends RuntimeException {}
  *     step_mbps?: int
  * }
  * @phpstan-type NodeLimits array{
+ *     inspect_reply?: bool,
+ *     handshake_ms?: int,
  *     block_http?: bool,
  *     block_tls?: bool,
  *     block_socks?: bool,
@@ -97,6 +99,14 @@ final class APIError extends RuntimeException {}
  *     confirmed: bool,
  *     sources?: list<string>|null
  * }
+ * @phpstan-type FXPV3Options array{
+ *     host?: string,
+ *     path?: string,
+ *     user_agent?: string,
+ *     server_name?: string,
+ *     multiplex?: bool
+ * }
+ * @phpstan-type AddressFamily 'ipv4'|'ipv6'
  * @phpstan-type FXPV3Transport 'tls'|'http'|'ws'
  * @phpstan-type Carrier 'tls'|'wss'|'mux-tls'|'mux-wss'|'tcp'|'mux-tcp'
  * @phpstan-type GroupPath array{
@@ -107,6 +117,7 @@ final class APIError extends RuntimeException {}
  * }
  * @phpstan-type WireGuard string
  * @phpstan-type ExitPolicy array{
+ *     publish_private?: bool,
  *     strategy: 'failover'|'round_robin'|'random'|'ip_hash'|'latency'|'reverse',
  *     reverse_address?: string,
  *     reverse_port?: int,
@@ -127,6 +138,9 @@ final class APIError extends RuntimeException {}
  *     mapping?: string
  * }
  * @phpstan-type Template array{
+ *     fxp_v3_options?: FXPV3Options,
+ *     listen_family?: AddressFamily,
+ *     target_family?: AddressFamily,
  *     access_group?: string,
  *     stream_profile?: string,
  *     fxp_v3_transport?: FXPV3Transport,
@@ -148,6 +162,11 @@ final class APIError extends RuntimeException {}
  *     transit_meter?: bool
  * }
  * @phpstan-type TargetPool array{
+ *     probe_seconds?: int,
+ *     fail_seconds?: int,
+ *     recover_seconds?: int,
+ *     no_failback?: bool,
+ *     keep_sessions?: bool,
  *     strategy: 'failover'|'round_robin'|'random'|'ip_hash',
  *     addresses: list<string>
  * }
@@ -161,6 +180,14 @@ final class APIError extends RuntimeException {}
  *     grants: list<BonusGrant>|null
  * }
  * @phpstan-type ServiceLimits array{
+ *     rate_mode?: 'entry'|'shared',
+ *     rate_shares?: int,
+ *     trigger_mbps?: int,
+ *     limit_mbps?: int,
+ *     release_mbps?: int,
+ *     trigger_seconds?: int,
+ *     release_seconds?: int,
+ *     cooldown_seconds?: int,
  *     bonus?: BonusPolicy,
  *     max_ips?: int,
  *     max_connections?: int,
@@ -183,6 +210,9 @@ final class APIError extends RuntimeException {}
  *     epoch?: string
  * }
  * @phpstan-type Service array{
+ *     listen_family?: AddressFamily,
+ *     target_family?: AddressFamily,
+ *     next_stage?: string,
  *     id: string,
  *     name?: string,
  *     template_id: string,
@@ -219,6 +249,10 @@ final class APIError extends RuntimeException {}
  *     at: int,
  *     grants: list<BonusUse>|null
  * }
+ * @phpstan-type StageEdge array{
+ *     listener: string,
+ *     endpoint: string
+ * }
  * @phpstan-type ExitBranch array{
  *     listener_ids?: list<string>,
  *     via?: list<string>,
@@ -231,6 +265,7 @@ final class APIError extends RuntimeException {}
  *     branches?: list<ExitBranch>
  * }
  * @phpstan-type FXPLink array{
+ *     v3_options?: FXPV3Options,
  *     routed?: bool,
  *     next?: string,
  *     v3_transport?: 'http'|'ws',
@@ -250,6 +285,12 @@ final class APIError extends RuntimeException {}
  *     exits: list<Tunnel>
  * }
  * @phpstan-type Listener array{
+ *     listen_family?: AddressFamily,
+ *     target_family?: AddressFamily,
+ *     fxp_relay_next?: string,
+ *     group_receiver?: bool,
+ *     stage_edges?: list<StageEdge>,
+ *     drain_service?: string,
  *     access_group?: string,
  *     access_revision?: string,
  *     id: string,
@@ -331,6 +372,8 @@ final class APIError extends RuntimeException {}
  *     error?: string
  * }
  * @phpstan-type LimitUsage array{
+ *     product_limited?: bool,
+ *     product_bps?: int,
  *     bonus?: BonusReport,
  *     service_id: string,
  *     connections: int,
@@ -340,6 +383,7 @@ final class APIError extends RuntimeException {}
  *     next_reset?: string
  * }
  * @phpstan-type LimitReport array{
+ *     reply_denied?: int,
  *     nic?: NICLimitReport,
  *     http_denied?: int,
  *     tls_denied?: int,
@@ -353,6 +397,9 @@ final class APIError extends RuntimeException {}
  *     error?: string
  * }
  * @phpstan-type ExitStatus array{
+ *     preferred_target?: int,
+ *     failed_targets?: int,
+ *     checked_targets?: int,
  *     listener_id: string,
  *     service_id: string,
  *     connected: bool,
@@ -542,7 +589,9 @@ final class Client
                         !in_array($d, ['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1',
                                        'self-target-v1', 'management-relay-v1', 'management-relay-front-v1',
                                        'kernels-v1', 'power-off-v1', 'support-pack-v1',
-                                       'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1',
+                                       'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1', 'ingress-managed-v1',
+                                       'bbr-tuning-v2', 'lifecycle-v1', 'external-services-v1',
+                                       'local-address-v1', 'source-stats-v1', 'source-conntrack-v1',
                                        'wg-managed-v1', 'forwardxwg-v1', 'mimic-0.7.1',
                                        'health-probes-v1', 'carrier-check-v1'], true))
                 );

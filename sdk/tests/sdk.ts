@@ -66,6 +66,12 @@ for (const mode of modes) {
   assert.deepEqual(exit.fxp, link)
   assert.deepEqual(entry.fxp, {...link, endpoint: '192.0.2.2:25001'})
 }
+const authored: Catalog = {...viaExit, templates: [{...viaExit.templates![0], driver: 'fxp-v3',
+  protocol: 'both', fxp_v3_options: {multiplex: false, server_name: 'peer.example'}}]}
+for (const l of (await writer.preview(state.revision, authored)).plan.listeners!) {
+  assert.deepEqual(l.fxp?.v3_options, authored.templates![0].fxp_v3_options)
+  assert.ok(!('key' in l.fxp!))
+}
 const carriers: Carrier[] = ['tcp', 'mux-tcp']
 for (const carrier of carriers) {
   const catalog: Catalog = {...viaExit,

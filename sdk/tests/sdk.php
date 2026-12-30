@@ -73,7 +73,12 @@ foreach (['tls', 'http', 'ws'] as $mode) {
         }
     }
 }
-unset($variant['templates'][0]['fxp_v3_transport']);
+$variant['templates'][0]['fxp_v3_options'] = ['host' => 'peer.example', 'path' => '/gateway', 'multiplex' => false];
+foreach ($writer->preview($state['revision'], $variant)['plan']['listeners'] as $listener) {
+    check($listener['fxp']['v3_options'] === $variant['templates'][0]['fxp_v3_options']);
+    check(!array_key_exists('key', $listener['fxp']));
+}
+unset($variant['templates'][0]['fxp_v3_transport'], $variant['templates'][0]['fxp_v3_options']);
 $variant['nodes'][0]['egress_ip'] = '10.0.0.1';
 $variant['nodes'][1]['address'] = '10.0.0.2';
 $variant['templates'][0]['driver'] = 'gost';

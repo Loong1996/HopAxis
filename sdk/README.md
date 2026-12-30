@@ -25,6 +25,8 @@ review = rules.preview(
 # result = rules.commit(review, confirmed_port=customer_confirmed_port)
 ```
 
+本例要求 v2.4 及以上控制器在预览时签发确认票据。要从授权池随机选端口，传入 `random_port=True` 并省略 `entry_port`。调用 `review = rules.reroll(review)` 可换一个号，先前的预览随即失效。展示 `entry_port` 和 `public_ports` 时注意 NAT 映射。请勿记录含票据的请求体。直连可分别传入 `listen_family`、`target_family`，可用 `ipv4`、`ipv6` 或空字符串。省略时保留旧值，空字符串表示使用模板设置。
+
 状态为 `pending` 时等待 Node 回执。对同一次请求重试复用同一个 `review`，先查 `state()` 核对已执行的结果。只有 `phase=confirmed` 且存在 `endpoints` 时才展示当前已确认入口。编辑单目标规则时先重新取得 `state()`，向 `preview` 增加 `rule_id`，默认保留原监听端口。授权或目录过期时重新预览。已登录普通客户的脚本验收见 `scripts/test_portal_sdk.py`。
 
 ## Python 3.10+
@@ -98,9 +100,15 @@ preview = client.preview(state["revision"], catalog)
 
 `Service.targets` 与入口的 `Listener.targets` 使用 `TargetPool`，首项与 `target` 一致。多级路径的 `Listener.relay_chain` 按顺序列出固定中转。`Listener.relay_paths` 中的 `RelayPath` 与 `Route.relay_paths` 中的 `RelayBranch` 按顺序对应。三端都会从计划里移除意外出现的 FXP 密钥和隧道凭据。`state()` 会过滤主机资源、对端授权摘要和管理员字段，同时保留完整目录与公开的转发能力。
 
+### v2.4 服务与节点限制
+
+`Template` 和 `Service` 可分别设置监听与回源地址族。`TargetPool` 的探测间隔、失效和恢复窗口仅用于兼容的普通 TCP 主备线路。热改保留会话须显式指定 `keep_sessions`。读取 `NodeStatus.exits` 时，`preferred_target` 从 1 起算，`failed_targets` 的低位对应目标数组的前几项。`LimitUsage.product_bps` 表示每秒字节数，`product_limited` 用于区别商品临时限速。受管转发组的 `next_stage` 和商品的 `rate_shares` 由控制器维护，更新其他线路时应原样保留。
+
 ### FXP V3 和 GOST 专网
 
 `Template.fxp_v3_transport` 使用 `FXPV3Transport`，仅适用于 `fxp-v3` 的 `tcp` 和 `both`。省略或显式 `tls` 时，两端的 `FXPLink` 均省略 `v3_transport`。`http`、`ws` 会在两端计划里原样返回，分别要求入口和出口都具备 `fxp-v3-http-v1` 或 `fxp-v3-ws-v1`。两种握手都没有外层 TLS，仅限已授权的可信隔离网络。纯 UDP 请省略该选项。
+
+`FXPV3Options` 可设置 `multiplex`、TLS 模式的 `server_name`，或 HTTP 与 WebSocket 的 `host`、`path` 和 `user_agent`。这些字段在预览和目录中可见，不能放凭据。多个固定中转和独立出口可用 V1、V2 UDP 或 V3，私网需另行授权每条边。
 
 下面用 TypeScript 核对计划中 FXP V3 的 TCP 连接类型。双协议的 UDP 部分始终使用数据报。
 

@@ -53,7 +53,7 @@ def extended_previews(writer, state, raw_preview):
         assert raw_preview(catalog)["plan"] == plan
         for listener in plan["listeners"]:
             links = [listener.get("fxp", {}), *listener.get("fxp_alternates", [])]
-            assert all(link.keys() <= {"link_id", "protocol", "endpoint", "v3_transport", "routed", "next"}
+            assert all(link.keys() <= {"link_id", "protocol", "endpoint", "v3_transport", "v3_options", "routed", "next"}
                        for link in links)
             assert "self_targets" not in listener and "shared" not in listener
             tunnels = [listener.get("tunnel", {}), *listener.get("alternatives", []),
@@ -118,6 +118,11 @@ def extended_previews(writer, state, raw_preview):
     for mode in ("tls", "http", "ws"):
         template["fxp_v3_transport"] = mode
         plan = preview()
+        options = dict(multiplex=False, server_name="transport.example") if mode == "tls" else dict(
+            multiplex=True, path="/gateway", user_agent="HopAxis SDK", host="transport.example")
+        template["fxp_v3_options"] = options
+        assert all(x["fxp"]["v3_options"] == options for x in preview()["listeners"])
+        del template["fxp_v3_options"]
         if mode == "tls":
             assert plan == default
         else:
@@ -131,7 +136,8 @@ def extended_previews(writer, state, raw_preview):
     # Nothing here is applied to the mTLS Node.
     original_limits = deepcopy(catalog["nodes"][0]["limits"])
     original_template = deepcopy(template)
-    catalog["nodes"][0]["limits"].update(block_http=True, block_socks=True, block_tls=True)
+    catalog["nodes"][0]["limits"].update(block_http=True, block_socks=True, block_tls=True,
+                                           handshake_ms=600, inspect_reply=True)
     service["shared_quota"] = dict(quota_bytes=134217728, reset="daily", multiplier_milli=1250, direction="max")
     template.update(driver="fxp-v2udp", paths=[dict(entry="edge", hops=hops[:2])],
                     meter=True, policy=dict(strategy="ip_hash", exits=["x", "y"]))
@@ -140,6 +146,12 @@ def extended_previews(writer, state, raw_preview):
     routed_entry, = [l for l in routed["listeners"] if l["role"] == "entry"]
     assert routed_entry["strategy"] == "ip_hash"
     assert routed_entry["node_limits"]["block_http"] and routed_entry["node_limits"]["block_tls"]
+    assert routed_entry["node_limits"]["inspect_reply"] and routed_entry["node_limits"]["handshake_ms"] == 600
+    for driver in ("fxp-v1", "fxp-v3"):
+        template["driver"] = driver
+        group = preview()
+        edge, = [item for item in group["listeners"] if item["role"] == "entry"]
+        assert edge["fxp"]["routed"] and len(edge["fxp_alternates"]) == 1
     primary = routed_entry["fxp"]
     secondary, = routed_entry["fxp_alternates"]
     assert primary["routed"] and secondary["routed"] and primary["next"] != secondary["next"]
@@ -160,6 +172,18 @@ def extended_previews(writer, state, raw_preview):
             assert len(plan["routes"]) == 1 and plan["routes"][0]["target"] == addresses[0]
             if driver == "gost":
                 assert plan["listeners"][1]["tunnel"]["targets"] == addresses
+
+    template.update(driver="native", protocol="tcp", paths=[{"entry": "edge"}])
+    service.update(listen_family="ipv4", target_family="ipv4", targets=dict(strategy="failover",
+                   addresses=addresses, probe_seconds=10, fail_seconds=20, recover_seconds=40,
+                   keep_sessions=True, no_failback=True))
+    replica = preview()["listeners"][0]
+    assert replica["listen_family"] == replica["target_family"] == "ipv4"
+    assert replica["targets"] == service["targets"]
+    for field in ("listen_family", "target_family"):
+        del service[field]
+    service["targets"] = {"strategy": "ip_hash", "addresses": addresses}
+    template.update(driver="gost", protocol="both")
 
     # Exercise the feedback configuration in preview only. No real NIC is needed.
     dynamic = catalog["nodes"][0]["limits"]["dynamic"]
@@ -255,7 +279,9 @@ def credential_fixture(cert, key):
         assert public.keys() == schemas["State"]["properties"].keys()
     hidden_drivers = ["plugins-v1", "bbr-write-v1", "bbr-tuning-v1", "self-target-v1",
                       "management-relay-v1", "management-relay-front-v1", "kernels-v1", "power-off-v1",
-                      "support-pack-v1", "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1",
+                      "support-pack-v1", "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1", "ingress-managed-v1",
+                      "bbr-tuning-v2", "lifecycle-v1", "external-services-v1",
+                      "local-address-v1", "source-stats-v1", "source-conntrack-v1",
                       "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1", "health-probes-v1",
                       "carrier-check-v1", "mimic-needs-module", "forwardxwg-needs-version"]
     private = dict(node, drivers=node["drivers"] + hidden_drivers,

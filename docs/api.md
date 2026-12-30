@@ -2,7 +2,7 @@
 
 控制器提供 HTTPS 接口，前缀为 `/api/v2`。后端可直接使用 [Python、PHP 和 TypeScript 客户端](../sdk/README.md)。SDK 请求只携带 `Authorization: Bearer <密钥>`，POST 使用 `Content-Type: application/json`。地址参数只填源站，例如 `https://panel.example.com:9810`。请在控制器配置受信任的证书，或在调用方安装已核验的私有 CA，确保证书名称与域名匹配。Node 的登记指纹、一次性令牌和管理密码不适用于 SDK。
 
-## 这批开发版接口的边界
+## v2.4 接口边界
 
 现有七条 Bearer 路径保持不变。管理通信、来源统计、托管密钥、插件权限、主机保护、支付与增量合并仍需相应网页会话及单独授权。普通客户使用 `/portal/selfservice`，只传自己的账户、版本、授权编号和可见的模板别名。接口密钥无法代客户创建自助规则，也不能给规则加内部授权。门户状态与更新示例见[自助规则请求](next-selfservice.md)和 [Python 示例](../sdk/examples/selfservice.py)。
 
@@ -38,7 +38,7 @@
 
 使用任一密钥读取 `/state` 时，`keys` 为 `null`，`controller` 和 `fingerprint` 为 `""`。接口不返回 `staff`、`disabled_pages`、`hidden_pages`、`external_database`、`update_available`、`nodes[].resources` 或 WireGuard 对端授权摘要。未报告的资源或限额读数不能按零处理。[子管理员权限](staff.md)、用户登录与双因素认证、插件管理、[调度流量额度](dispatch-quota.md)、节点采样与维护命令均在此契约之外。节点上报的流量批次走单独的认证通道，SDK 读取汇总后的 `usage`。
 
-SDK 的 `state()` 仅保留契约中的顶层字段和节点状态字段，并从 `drivers` 过滤插件、内核写入和 BBR 调优能力标识。预览、历史回退预览和已提交计划里的隧道只含 `relay_id`、`protocol` 和可选的 `endpoint`、`targets`、`carrier`。这一限制适用于监听的 `tunnel`、`alternatives[]`、`relay_chain[]`，以及备用路径 `relay_paths[]` 的 `relay_chain[]` 和 `exits[]`。`fxp` 只含 `link_id`、业务 `protocol`、入口侧的 `endpoint` 和可选的 `v3_transport`。接口不返回 FXP 密钥、隧道凭据或节点会话的 `blocked_relays`。WireGuard 只传节点本地的配置名。
+SDK 的 `state()` 仅保留契约中的顶层字段和节点状态字段，并从 `drivers` 过滤插件、内核写入和 BBR 调优能力标识。预览、历史回退预览和已提交计划里的隧道只含 `relay_id`、`protocol` 和可选的 `endpoint`、`targets`、`carrier`。这一限制适用于监听的 `tunnel`、`alternatives[]`、`relay_chain[]`，以及备用路径 `relay_paths[]` 的 `relay_chain[]` 和 `exits[]`。`fxp` 含 `link_id`、业务 `protocol`、入口侧的 `endpoint`、可选的 `v3_transport`、`v3_options`、`routed` 和 `next`。接口不返回 FXP 密钥、隧道凭据或节点会话的 `blocked_relays`。WireGuard 只传节点本地的配置名。
 
 ## 写入规则
 
@@ -49,7 +49,7 @@ SDK 的 `state()` 仅保留契约中的顶层字段和节点状态字段，并�
 
 按客户端视角，`up_mbps` 是上传、`down_mbps` 是下载，单位 Mbit/s，0 为不限速。节点级限制覆盖该机转发，线路限制按入口执行。月度 `warn_bytes` 为入口流量预警。统计业务量只合计 `role=entry` 的 `rx` 和 `tx`。网卡和中转量独立显示。有缺口或节点未补报时按已知下限处理。
 
-## 访问控制（开发版）
+## 访问控制
 
 `catalog.access_groups` 中的组由主管理员维护。写入密钥可以原样回传或省略集合，不能更改组定义。模板沿用独立 `allow` 列表，或用 `access_group` 引用组并设置 `"allow":[]`。以下为字段示例。
 
@@ -139,11 +139,15 @@ print(preview["id"], preview["plan"]["changes"])
 | `templates[].carrier` | [正向 GOST 自管隧道](gost-carriers.md)默认使用 `tls`。改用 `wss`、`mux-tls`、`mux-wss`、`tcp` 或 `mux-tcp` 时，所有相关节点都须具备 `gost-carrier-v1` 和 `gost-relay`。后两种仅用于受管 WireGuard 入口直达自管出口，另需逐对授权。反向、无自管出口的直连及其他驱动请省略该字段 |
 | `templates[].transport` | 非内核 NAT 的 TCP 入口可配置 PROXY 接收和可信来源、发送版本、Fast Open、TLS 校验名及 WSS 路径。仅入口监听应用这些选项。见[传输说明](transports.md) |
 | `templates[].external_profile` | 使用 `external` 时必填。节点本机[已授权的固定传输配置名](managed-transport.md)，不能与隧道、商家映射或多目标组并用 |
-| `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳、备用中转或多入口多出口。逐跳使用同地址族的私网 IP。托管专网另可使用单入口、单出口反向连接，需明确授权对端方向与端口 |
+| `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳与备用中转、GOST 或 FXP 的多入口多出口。逐跳使用同地址族的私网 IP。托管专网另可使用单入口、单出口反向连接，需明确授权对端方向与端口 |
 | `templates[].paths[].hops` | GOST 不设出口策略时，依次经过指定的 1 至 8 台自管 IX，最后一台为唯一出口。空列表表示没有自管 IX |
 | `templates[].paths[].hop_candidates` | 仅正向 GOST。二维节点 ID 数组，为同位置的中转增加有序备用节点。每级最多 7 个备选，空数组保留固定层级，固定末级出口不能设置备用。将每层的主节点数 1 加上备选数后逐层相乘，含主路径最多 8 种组合。见[备用中转](policies.md#显式备用中转) |
-| `templates[].policy` | 受管 GOST、FXP V2 UDP 及 Stream 的 `failover`、`round_robin`、`latency`、`random` 和 `ip_hash` 要求按顺序指定 2 至 8 个出口。GOST 和 FXP V2 UDP 可在 `paths[].hops` 中指定固定中转，Stream 出口组不支持该叠加。GOST 的 `reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
-| `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。V1、V3 在 `hops` 指定唯一出口。V2 UDP 可在 `hops` 设置顺序中继并用 `policy.exits` 指定多个出口，`fxp_alternates` 返回备选链路，`routed` 和 `next` 标识多段和第一跳。FXP 不接受商家映射、WireGuard 或多落地组合 |
+| `templates[].policy` | 受管 GOST、FXP 和 Stream 的 `failover`、`round_robin`、`latency`、`random` 和 `ip_hash` 要求按顺序指定 2 至 8 个出口。GOST 和 FXP 可在 `paths[].hops` 中指定固定中转，Stream 出口组不支持该叠加。GOST 和 FXP V2 UDP 的 `reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
+| `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。三个驱动均可在 `hops` 设置顺序中继并用 `policy.exits` 指定多个出口，`fxp_alternates` 返回备选链路，`routed` 和 `next` 标识多段和第一跳。FXP 不接受商家映射、备选中转或多落地组合 |
+| `templates[].fxp_v3_options` | TLS 可指定 `server_name`，HTTP 或 WebSocket 可指定 `host`、`path` 和 `user_agent`。可选 `multiplex`，须具备 `fxp-v3-options-v1`，请求字段不能保存密钥 |
+| `templates[].listen_family`、`templates[].target_family` | 用户态直连分别锁定 `ipv4`、`ipv6`，留空自动。`services[]` 可选同名字段，不能覆盖模板已有的限制 |
+| `services[].targets` | 普通 TCP 主备落地可设 `probe_seconds`（5–3600）、`fail_seconds` 和 `recover_seconds`（0–86400）及 `no_failback`。仅兼容的 native 和 GOST 路径支持 `keep_sessions` |
+| `nodes[].limits.inspect_reply`、`handshake_ms` | 选择拦截协议后，可另选检查首个响应和 100–3000 毫秒的检查窗口。节点须具备 `protocol-response-v1` |
 | `templates[].fxp_v3_transport` | 仅 `fxp-v3` 的 `tcp` 或 `both` 可指定 `tls`、`http`、`ws`。默认 TLS。纯 UDP 和其他驱动请省略此字段。双协议中的 UDP 仍使用 FXP 数据报 |
 
 ### FXP V3 与 GOST 专网承载
