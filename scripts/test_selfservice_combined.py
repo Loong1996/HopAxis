@@ -431,6 +431,7 @@ def capture(args,origin,auth,folder):
                 expect(first).to_contain_text(hint)
             first.evaluate("e=>e.scrollIntoView({block:'center'})")
             picture("rule")
+            loc("#portal-group-card").click()
             loc("[data-do=tab][data-id=account-limits]").first.click()
             expect(loc("#account-limits-portal")).to_contain_text("额度已耗尽")
             loc("#account-limits-portal").evaluate("e=>e.scrollIntoView({block:'center'})")

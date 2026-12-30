@@ -106,7 +106,7 @@ async function act(action,params={}){
  setTimeout(()=>URL.revokeObjectURL(url),30000)
  notify('已生成诊断包，请在分享前核对内容')
 }
-export default {id:'support-pack',group:'运行与维护',label:'诊断包',icon:'backup',view,mount,actions:{
+export default {id:'support-pack',group:'运行监控',label:'诊断包',icon:'backup',view,mount,actions:{
  'logs-filter':()=>logs(),'logs-save':()=>logs(true),'logs-clear':clearLogs,
  'support-refresh':mount,
  'support-preview':()=>act('preview',{nodes:$$('[name=support-node]:checked',root()).map(e=>e.value)}),

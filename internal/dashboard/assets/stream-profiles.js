@@ -173,7 +173,7 @@ function remove(id){
   await mount()
  })
 }
-export default {id:'stream-profiles',group:'运行与维护',label:'Nginx Stream',icon:'link',view,mount,actions:{
+export default {id:'stream-profiles',group:'网络资源',label:'Nginx Stream',icon:'link',view,mount,actions:{
  'stream-new':()=>openVersion(''),'stream-reload':mount,'stream-next':openVersion,'stream-template':create,'stream-drop':remove,
  'stream-edit':id=>edit('templates',id),'stream-add':id=>edit('services','',false,id),'stream-toggle':toggle
 }}

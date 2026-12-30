@@ -79,16 +79,14 @@ export function pluginOperations(find,mount,add){
  const describe=x=>details([[t('动作'),label(x.action)],...(x.node?[[t('节点'),text(name('nodes',x.node))]]:[]),
    ...(x.service?[[t('绑定线路'),text(name('services',x.service))]]:[])])
  async function browse(){
-  const market=$('#module-market')
-  const host=market||$('#plugin-center')
-  const [list,store]=await Promise.all([call('market'),market?request('/plugins'):null])
+  const host=$('#plugin-center')
+  const list=await call('market')
   if(!host?.isConnected)return
-  const current=id=>store?store.items.find(p=>p.id===id):find(id)
   available=list.map(pkg=>({pkg,manifest:JSON.parse(pkg.manifest)}))
-  open({title:t('随附应用'),wide:true,body:html`${notice(t('本机提供离线声明，添加后仍须安装并逐项授权。'))}
+  open({title:t('随附插件'),wide:true,body:html`${notice(t('本机提供离线声明，添加后仍须安装并逐项授权。'))}
    ${available.map(({pkg,manifest:p})=>html`<section class="record">
-    <div class="between"><h3>${t(p.name)}</h3>${current(p.id)?.sha256===pkg.sha256?
-      (market?button('plugin-focus',t('打开'),'next','small',p.id):status(t('已加入商店'),'ok')):
+    <div class="between"><h3>${t(p.name)}</h3>${find(p.id)?.sha256===pkg.sha256?
+      button('plugin-focus',t('打开'),'next','small',p.id):
       button('plugin-acquire',t('加入商店'),'add','small primary',p.id)}</div>
     <p>${t(p.description)}</p><small>${p.id} · v${p.version}</small>${permissionSummary(p)}
     <code class="plugin-digest">${pkg.sha256}</code></section>`)}`})
@@ -96,7 +94,7 @@ export function pluginOperations(find,mount,add){
  async function acquire(id){
   const item=available.find(x=>x.manifest.id===id)
   if(!item)throw new Error(t('来源或摘要已变化，请重新核对。'))
-  await add('sources',item.pkg,t('已加入商店，请核对清单后安装。'),'store')
+  await add('sources',item.pkg,t('已加入商店，请核对清单后安装。'),'store',id)
  }
  async function permissions(id,node,action,service){
   const p=find(id)?.installed

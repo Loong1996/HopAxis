@@ -193,7 +193,7 @@ def exercise(args, engine, pw):
         snapshot(tab, "phone-nodes")
         tab.goto(origin + "/portal", wait_until="networkidle")
         expect(tab.locator("#portal-home .portal-list")).to_be_visible()
-        assert tab.locator("#portal-home > [data-theme-slot]").evaluate_all("rows=>rows.map(v=>v.dataset.themeSlot)") == ["entries","entries","summary","help","help","help"]
+        assert tab.locator("#portal-home > [data-theme-slot]").evaluate_all("rows=>rows.map(v=>v.dataset.themeSlot)") == ["entries","entries","summary","summary","help","help","help"]
         fits(tab)
         tab.close()
         page.bring_to_front()

@@ -84,6 +84,7 @@ with sync_playwright() as p:
     expect(loc('#sheet')).not_to_be_visible()
     page.reload(wait_until='networkidle')
     expect(loc('#sheet')).not_to_be_visible()
+    loc('#portal-group-bell').click()
     loc('#portal-nav [data-id=notices]').click()
     loc('[data-do=customer-notice-external]').click()
     expect(loc('#sheet [name=days]')).to_have_value('7')

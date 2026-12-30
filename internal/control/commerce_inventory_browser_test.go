@@ -112,6 +112,7 @@ with sync_playwright() as p:
         loc('#sheet [name=service]').select_option('line-b')
         submit(manager)
         customer=session(alice,'/portal',True)
+        customer.locator('#portal-group-card').click()
         customer.locator('[data-do=tab][data-id=metered]').click()
         expect(customer.locator('#metered-portal')).to_contain_text('本账户持有规则 1 / 1')
         manager.goto(origin+'/#commerce',wait_until='networkidle')

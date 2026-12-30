@@ -142,7 +142,7 @@ async function stop(power){
  notify(power?'已提交取消，已下发的指令无法撤销。':'已停止后续换址，已受理的申请仍需核实。')
  await mount()
 }
-export default {id:'host-protection',label:'主机保护',group:'运行与维护',icon:'lock',view,mount,actions:{
+export default {id:'host-protection',label:'主机保护',group:'节点运维',icon:'lock',view,mount,actions:{
  'guard-refresh':mount,'guard-edit':editIP,'guard-stop':()=>stop(false),'guard-sync':()=>confirmIP('sync'),'guard-settle':()=>confirmIP('close'),
  'power-resolve':resolvePower,'power-stop':()=>stop(true),'power-arm':()=>powerEditor(false),'power-dry':()=>powerEditor(true)
 }}

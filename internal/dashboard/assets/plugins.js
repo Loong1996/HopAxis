@@ -1,7 +1,8 @@
+import {hubHeader} from './app-hub.js'
 import {sourceActions,sourceButtons,uploadBody} from './market-sources.js'
 import {pluginOperations,permissionButtons,permissionSummary,permissionLifecycle} from './plugin-operations.js'
-import {html, $, button, title, status, notice, details, input, select, empty, stamp, tabs, symbol, check} from './ui.js'
-import {catalog, name, node, request, ui} from './state.js'
+import {html, $, button, status, notice, details, input, select, empty, stamp, tabs, symbol, check} from './ui.js'
+import {catalog, name, node, request} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
 
 import {bbrForm,bindBBRForm,bbrTarget,bbrParams as params,bbrJob,bbrReview} from './plugin-bbr.js'
@@ -27,8 +28,8 @@ const signedMark = p=>{
 }
 
 function view() {
-  return html`${title('插件商店','仅接受声明式清单。BBR 默认只读，写入和恢复需要本机授权与管理员二次确认。',
-    html`<div class="page-actions inline">${button('plugin-market','随附应用','package')}${button('plugin-import','导入清单','add','primary')}</div>`)}
+  return html`${hubHeader('仅接受声明式清单。BBR 默认只读，写入和恢复需要本机授权与管理员二次确认。',
+    html`<div class="page-actions inline">${button('plugin-import','导入清单','add','primary')}</div>`)}
     <section id="plugin-center" class="surface block"><p>正在读取插件…</p></section>`
 }
 
@@ -238,7 +239,8 @@ function draw() {
     case 'events': rows=data.events.map(eventRow);break
   }
   box.innerHTML=html`<div class="between plugin-bar">
-    ${tabs('plugin-tab',sections,section,'插件管理')}${button('plugin-refresh','刷新本地','refresh','small plain')}</div>
+    ${tabs('plugin-tab',sections,section,'插件管理')}
+    <div class="actions">${button('plugin-market','随附插件','package','small')}${button('plugin-refresh','刷新本地','refresh','small plain')}</div></div>
     ${extensionBar(data.items,section)}
     ${rows.length ? rows : empty('layers','暂无'+sections[section],section==='plans'?'在商店安装 BBR 插件后，选择「核对并保存方案」。':'在商店操作插件后可在这里查看记录。')}`
   if(section==='store') {
@@ -268,20 +270,16 @@ async function mount() {
 function focusPackage(id) {
   filters={query:id,source:'',state:''}
   section='store'
-  ui.navigate('plugins')
+  close()
+  draw()
 }
 
-async function submit(path,payload,text,page) {
-  const market=path==='sources'&&$('#module-market')
+async function submit(path,payload,text,page,focus='') {
+  const host=$('#plugin-center')
   await request('/plugins/'+path,payload)
   if(path==='manage')refreshSidebar()
-  if(market) {
-    if(!market.isConnected)return
-    focusPackage(JSON.parse(payload.manifest).id)
-    notify(text)
-    return
-  }
-  if(path==='sources')filters={query:'',source:payload.source,state:''}
+  if(!host?.isConnected)return
+  if(path==='sources')filters={query:focus,source:focus?'':payload.source,state:''}
   close()
   notify(text)
   section=page
@@ -384,7 +382,7 @@ async function sidebarOpen(key){
  data={...result,remote:await request('/plugins/remote')}
  await runtime['plugin-page'](id+'/'+page)
 }
-export default {id:'plugins',label:'插件商店',group:'运行与维护',icon:'package',view,mount,
+export default {id:'plugins',label:'功能插件',group:'应用与外观',icon:'package',view,mount,
   actions:{
     ...sourceActions('plugin',()=>data,mount),
     ...runtime,'plugin-sidebar-open':sidebarOpen,

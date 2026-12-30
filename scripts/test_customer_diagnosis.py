@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import time
+from test_ui import menu_item
 from playwright.sync_api import expect
 import test_health_probes as health
 import test_selfservice_next as lab
@@ -104,7 +105,7 @@ def check(args):
             rule=change(8446,rule)
             assert not history(),'stale route history'
             user('portal/tickets',dict(action='resources',service=rule,diagnosis=good['id'],account=uid),want=403)
-            p.locator('[data-do=tab][data-id=network-tests]').click()
+            menu_item(p, "network-tests", "#portal-nav").click()
             health.click(p,'network-rule')
             until=good['at']+11
             if until>time.time():time.sleep(max(0,until-time.time()))
@@ -131,7 +132,7 @@ def check(args):
             print('PASS current route failed destination segmented results, direct ticket reference and stale generation rejection',flush=True)
             p.evaluate("localStorage.setItem('hopaxis-language','en')")
             p.reload(wait_until='networkidle')
-            p.locator('[data-do=tab][data-id=network-tests]').click()
+            menu_item(p, "network-tests", "#portal-nav").click()
             health.click(p,'network-rule')
             expect(p.locator('#network-rule .net-check').first).to_contain_text('Connection refused')
             expect(p.locator('#network-rule')).to_contain_text('我的检测线路')

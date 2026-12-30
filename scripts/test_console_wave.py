@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from test_modules import check_layout
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 MANIFEST = Path(__file__).resolve().parents[1] / "plugins" / "ix-operations.json"
@@ -34,7 +34,7 @@ def submit(page, feedback):
 def feedback(page):
     # A destination alone creates a real completed job without any listeners.
     loc = page.locator
-    loc('.sidebar [data-id="destinations"]').click()
+    menu_item(page, "destinations").click()
     loc('[data-do="new-destinations"]').click()
     loc('#sheet [name="name"]').fill("本机回环")
     loc('#sheet [name="target"]').fill("127.0.0.1:443")
@@ -69,7 +69,9 @@ def applications(page):
     assert {"commerce", "payments", "observe", "dns"} <= disabled
     assert set(api(page, "state")["disabled_pages"]) == disabled
     sidebar = set(loc(".sidebar [data-id]").evaluate_all("els => els.map(e => e.dataset.id)"))
-    assert {"routes", "resources", "traffic", "activity", "apps", "plugins"} <= sidebar
+    assert {"routes", "resources", "traffic", "activity", "apps"} <= sidebar
+    assert not sidebar.intersection({"plugins", "market", "themes"})
+    expect(loc('.hub-tabs [data-id=plugins]')).to_be_visible()
     assert sidebar.isdisjoint(disabled), sidebar & disabled
     api(page, "commerce/state", 404)
     api(page, "payments", 404)
@@ -99,8 +101,10 @@ def applications(page):
     # Reject disabling a prerequisite without losing either enabled app.
     commerce.locator('[data-do="apps-disable"]').click()
     expect(loc(".sheet-body")).to_contain_text("请先停用 在线支付")
-    loc('#sheet [type="submit"]').click()
-    expect(loc("#sheet-error[role=alert]")).to_contain_text("请先停用依赖应用「在线支付」")
+    expect(loc('#sheet [type="submit"]')).to_have_count(0)
+    denied = page.request.post("/api/v2/apps", data={
+        "revision": api(page, "apps")["revision"], "action": "disable", "id": "commerce"})
+    assert denied.status == 409 and "请先停用依赖应用「在线支付」" in denied.json()["error"]
     assert api(page, "apps")["status"] == {"payments": "enabled", "commerce": "enabled"}
     loc('#sheet [data-do="close"]').click()
 
@@ -115,7 +119,7 @@ def applications(page):
     loc("#feature-search").fill("payments")
     expect(loc('.module-link[data-id="payments"]')).to_be_visible()
     loc("#feature-search").press("Enter")
-    expect(loc("main")).to_contain_text("暂无充值记录")
+    expect(loc("main")).to_contain_text("收款配置")
     # Keep the first tab open while another tab disables the active page.
     with contextlib.closing(page.context.new_page()) as manager:
         manager.goto("/#apps", wait_until="networkidle")

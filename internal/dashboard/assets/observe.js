@@ -330,7 +330,7 @@ export const observeActions={
   },
 }
 const qualityModes={latency:'延迟',jitter:'轮间波动',success:'成功率'}
-export default {id:'observe',label:'监控与测速',group:'运行与维护',icon:'gauge',view:observePage,mount:mountObserve,actions:observeActions}
+export default {id:'observe',label:'监控与测速',group:'运行监控',icon:'gauge',view:observePage,mount:mountObserve,actions:observeActions}
 let latencyRequest=0, qualityMode='latency', qualityData
 
 function reloadLatency(turn){

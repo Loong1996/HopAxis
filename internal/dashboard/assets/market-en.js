@@ -8,7 +8,7 @@ const messages={
  '同步镜像':'Sync mirrors','从控制器本机的 HOPAXIS_MARKET_SOURCES 添加可信公钥与 HTTPS 镜像。':'Set HOPAXIS_MARKET_SOURCES on the controller to add trusted keys and HTTPS mirrors.',
  '包标识':'Package ID','控制器版本':'Controller version','模块与主题':'Modules and themes','主题包':'Theme',
  '已保留数据':'Data retained','此包已从当前目录移除。':'This package is no longer listed.',
- '安装到主题市场':'Install in theme market','应用市场已更新':'Marketplace updated','包详情':'Package details',
+ '包详情':'Package details',
  '安装后保持停用。重新安装会检查保留记录是否兼容。':'Installed modules start disabled. Reinstalling checks retained records for compatibility.',
  '升级后保留启停状态和数据。已有字段或状态不兼容时将拒绝升级。':'Upgrading preserves data and activation. Incompatible fields or states block the upgrade.',
  '启用后可在此管理业务记录。':'Enable to manage records here.','停用后不能读取或修改模块记录。':'Disabling blocks access to these records.',
@@ -23,7 +23,7 @@ const messages={
  '请到主题市场预览并发布。':'Preview and publish in the theme market.',
  '查看记录':'Read records','新增记录':'Add record','编辑记录':'Edit record','变更状态':'Change status',
  '删除记录':'Delete record','暂无记录':'No records','新增记录后可在这里查看状态与汇总。':'Add a record to track its status and view totals here.',
- '转到':'Move to','记录已更新':'Record updated','请先启用主题市场':'Enable the theme market first',
+ '转到':'Move to','记录已更新':'Record updated','请先启用主题外观':'Enable themes first',
  '切换时会停用独立模块并保留记录。':'Switching disables independent modules and retains their records.',
 }
 for(const [key,value] of Object.entries(messages))if(!Object.hasOwn(english,key))english[key]=value

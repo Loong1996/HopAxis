@@ -26,7 +26,7 @@ func (svc *marketService) signedTheme(tx *sql.Tx, c *themeConfig, cmd themeComma
 		return p, images, err
 	}
 	if item.Kind != "theme" || item.SHA256 != cmd.SHA256 {
-		return p, images, problem(409, "请刷新应用市场并核对主题摘要")
+		return p, images, problem(409, "请刷新扩展目录并核对主题摘要")
 	}
 	if why := svc.blocked(v, item); why != "" {
 		return p, images, problem(409, why)
@@ -72,7 +72,7 @@ func (svc *marketService) applyTheme(cmd themeCommand, images themeImages) (any,
 			cmd.Package = &p
 			id = c.Origins[p.ID].Source + "/" + p.ID + " " + cmd.SHA256
 		} else if _, pinned := c.Origins[cmd.ID]; pinned && (cmd.Action == "install" || cmd.Action == "upgrade") {
-			return problem(409, "已绑定签名来源，请从应用市场安装或升级")
+			return problem(409, "已绑定签名来源，请从扩展目录安装或升级")
 		} else if cmd.Action == "install" && cmd.Package != nil {
 			// Protect known signed IDs even before the first installation.
 			// Existing local themes can still be managed after a new source
@@ -83,7 +83,7 @@ func (svc *marketService) applyTheme(cmd themeCommand, images themeImages) (any,
 			}
 			_, reserved := v.Pins[cmd.ID]
 			if reserved || slices.ContainsFunc(svc.example.Packages, func(p market.Package) bool { return p.ID == cmd.ID }) {
-				return problem(409, "主题标识已由签名目录使用，请更换本地标识或从应用市场安装")
+				return problem(409, "主题标识已由签名目录使用，请更换本地标识或从扩展目录安装")
 			}
 		}
 		if err = c.change(cmd); err != nil {

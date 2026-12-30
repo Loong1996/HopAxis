@@ -145,6 +145,6 @@ async function preview(service_id,action) {
     })
 }
 
-export default {id:'external-services',label:'外置服务',group:'运行与维护',icon:'node',view,mount,
+export default {id:'external-services',label:'外置服务',group:'网络资源',icon:'node',view,mount,
   actions:{'external-filter':choose,'external-page':turn,'external-enable':id=>preview(id,'enable'),
     'external-reload':id=>preview(id,'reload'),'external-stop':id=>preview(id,'stop')}}

@@ -1,5 +1,5 @@
 """Check private notifications with no delivery worker or external transport."""
-from shop_browser import shop, apply, action, screenshot, expect
+from shop_browser import open_tab, shop, apply, action, screenshot, expect
 
 with shop() as (admin, user):
     admin.locator('[data-do=biz-section][data-id=tickets]').click()
@@ -8,7 +8,7 @@ with shop() as (admin, user):
         admin.locator(f'#sheet [name={name}]').check()
     screenshot(admin,'c17-settings')
     apply(admin)
-    user.locator('[data-do=tab][data-id=tickets]').click()
+    open_tab(user, "tickets")
     action(user, 'ticket-push')
     for name in ('enabled','telegram'):
         user.locator(f'#sheet [name={name}]').check()

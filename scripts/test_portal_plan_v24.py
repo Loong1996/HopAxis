@@ -16,7 +16,7 @@ import secrets
 from playwright.sync_api import expect, sync_playwright
 
 import test_selfservice_next as lab
-from test_ui import launch
+from test_ui import menu_item, launch
 
 
 PLAN = "套餐 A"
@@ -83,7 +83,7 @@ def navigate(page, section):
     expect(menu).to_have_attribute("aria-expanded", "false")
     menu.click()
     expect(menu).to_have_attribute("aria-expanded", "true")
-    nav.locator(f"[data-do=tab][data-id={section}]").click()
+    menu_item(page, section, "#portal-nav").click()
     expect(page.locator("#portal-content")).to_have_attribute("data-section", section)
     expect(nav).to_be_hidden()
 

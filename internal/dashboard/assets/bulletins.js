@@ -98,5 +98,5 @@ function edit(id,btn){
  })
  $('#sheet [name=audience]').addEventListener('change',event=>{$('#bulletin-targets').hidden=event.target.value==='all'})
 }
-export default {id:'bulletins',label:'客户公告',group:'账户与计费',icon:'bell',view,mount,
+export default {id:'bulletins',label:'客户公告',group:'通知与集成',icon:'bell',view,mount,
  actions:{...developerActions,'bulletin-create':edit,'bulletin-edit':edit,'bulletin-withdraw':edit,'bulletin-reload':mount}}

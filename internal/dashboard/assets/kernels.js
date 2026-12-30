@@ -272,7 +272,7 @@ export function showKernelNode(id){
   close()
   return ui.navigate('kernels')
 }
-export const kernels={id:'kernels',label:'转发内核管理',group:'运行与维护',icon:'stack',view,mount,actions:{
+export const kernels={id:'kernels',label:'转发内核管理',group:'节点运维',icon:'stack',view,mount,actions:{
   'kernel-transports':transportHelp,'kernel-node':showKernelNode,'kernel-batch':batch,'kernel-details':showDetails,'kernel-operate':operate,
   'kernel-scan':()=>preview('refresh',[{node:selected,driver:'native'}]),'kernel-reload':mount,
   'kernel-log':log,'kernel-cancel':cancel,'kernel-retry':id=>{const j=task(id);if(j)return preview(j.action,j.targets)}

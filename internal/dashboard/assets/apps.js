@@ -1,18 +1,16 @@
-import {html,$,$$,button,title,symbol,check,notice,status,tabs,icon} from './ui.js'
+import {html,$,$$,button,symbol,check,notice,status,tabs,icon} from './ui.js'
 import {nativeTools,nativeActions} from './native-apps.js'
 import {downloads} from './release-links.js'
 import {ui,request} from './state.js'
 import {open,close,notify} from './sheet.js'
-import {marketView,mountMarket,marketActions} from './market.js'
+import {hubHeader} from './app-hub.js'
 
 const actionsText={enable:'启用',disable:'停用',install:'安装',remove:'卸载',light:'切到轻量模式',full:'启用全部应用'}
-const glyphs={commerce:'people',dns:'dns',statusboard:'display',accounting:'flow',payments:'card',observe:'gauge',notifications:'bell',tickets:'rows',bots:'link',assistant:'assistant',bulletins:'bell',sources:'globe'}
+const glyphs={themes:'display',commerce:'people',dns:'dns',statusboard:'display',accounting:'flow',payments:'card',observe:'gauge',notifications:'bell',tickets:'rows',bots:'link',assistant:'assistant',bulletins:'bell',sources:'globe'}
 const filters={all:'全部应用',enabled:'已启用',disabled:'已停用',available:'未安装'}
 let filter='all',query=''
 function view(){
- const market=marketView()
- if(market)return market
- return html`${title('应用中心','按需启用本机组件，在这里管理菜单和插件。',html`<div class="actions">${button('apps-downloads','国内下载','down')}${button('apps-menu','菜单偏好','rows')}${button('apps-store','插件商店','package')}${button('market-home','应用市场','grid','primary')}</div>`)}
+ return html`${hubHeader('按需启用本机组件，停用后保留配置和数据。',html`<div class="actions">${button('apps-downloads','国内下载','down')}${button('apps-menu','菜单偏好','rows')}</div>`)}
  <section class="surface block" id="app-center"><p role="status">正在读取应用…</p></section>`
 }
 function describe(d,a){
@@ -23,7 +21,7 @@ function list(){
  if(!el?.payload)return
  const d=el.payload
  const apps=d.apps.filter(a=>(filter==='all'||(d.status[a.id]||'available')===filter)&&
-   [a.name,a.id,a.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+   [a.name,a.id,a.description,a.id==='themes'?'主题市场 Xboard themes':''].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  $('.app-rows',el).innerHTML=html`${apps.map(a=>{
   const state=d.status[a.id]||'available',on=state==='enabled',off=state==='disabled'
   const deps=describe(d,a),dependents=d.dependents?.[a.id]||[]
@@ -41,7 +39,6 @@ function list(){
  })}${!apps.length&&html`<p role="status" data-i18n>没有匹配的应用。</p>`}`
 }
 async function mount(){
- if($('#module-market'))return mountMarket()
  const el=$('#app-center')
  if(!el)return
  const d=await request('/apps')
@@ -91,20 +88,23 @@ function confirmAction(action,id){
 function preferences(){
  const d=$('#app-center')?.payload
  if(!d)return
- const choices=ui.appMenu().filter(m=>!['routes','apps','settings','staff'].includes(m.id))
+ const choices=ui.appMenu().filter(m=>!['routes','staff'].includes(m.id))
+ if(ui.hasPluginPages||d.hidden?.includes('plugins'))choices.push({id:'plugins',label:'插件页面快捷入口'})
+ const preserved=(d.hidden||[]).filter(id=>!choices.some(m=>m.id===id))
  open({title:'菜单偏好',apply:'保存菜单',body:html`
    ${notice('只调整主管理员的侧边栏。隐藏后仍可从「全部功能」搜索打开，权限和后台任务不变。')}
    <div class="fields">${choices.map(({id,label})=>check(label,'show_'+id,!d.hidden?.includes(id)))}</div>`,
-   confirm:f=>save({revision:d.revision,action:'menu',hidden:choices.filter(m=>!f.has('show_'+m.id)).map(m=>m.id)},'菜单已保存')})
+   confirm:f=>save({revision:d.revision,action:'menu',hidden:preserved.concat(choices.filter(m=>!f.has('show_'+m.id)).map(m=>m.id))},'菜单已保存')})
 }
-export default {id:'apps',label:'应用中心',group:'系统运维',icon:'grid',view,mount,actions:{
- ...marketActions,
+export default {id:'apps',label:'应用中心',group:'应用与外观',icon:'grid',view,mount,actions:{
  ...nativeActions(mount),
+ 'apps-locate':id=>{filter='all';query=id;ui.navigate('apps')},
  'apps-filter':id=>{
    filter=id
    for(const b of $$('[data-do=apps-filter]'))b.setAttribute('aria-pressed',String(b.dataset.id===id))
    list()
  },
+ 'market-home':()=>ui.navigate('market'),'market-exit':()=>ui.navigate('apps'),
  'apps-downloads':downloads,'apps-store':()=>ui.navigate('plugins'),'apps-menu':preferences,
  ...Object.fromEntries(Object.keys(actionsText).map(action=>['apps-'+action,id=>confirmAction(action,id)]))
 }}

@@ -2,7 +2,7 @@
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
-from shop_browser import shop, action, apply, expect, screenshot, plan, origin
+from shop_browser import open_tab, shop, action, apply, expect, screenshot, plan, origin
 
 
 def language(page, value):
@@ -101,7 +101,7 @@ with shop() as (a,u):
     expect(u.locator("#sheet .pay-pricing")).to_contain_text("CNY 1.10")
     action(u,"close")
     language(u,"en")
-    u.locator('[data-do=tab][data-id=rewards]').click()
+    open_tab(u, "rewards")
     expect(u.locator("#commission-panel")).to_contain_text("Available commission")
     inspect(u,"rewards")
     a.goto(origin+"/#payments",wait_until="networkidle")

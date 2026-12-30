@@ -326,3 +326,32 @@ footer .status {display:none}
 #route-fields>div {display:flex; align-items:center; padding:4px 0}
 #route-fields>div+div {border-top:var(--line)}
 #route-fields .check {align-items:center; flex:1; cursor:pointer; padding-block:10px}
+
+/* Shared disclosure controls for the two menus and the feature index. */
+.menu-toggle {display:flex;align-items:center;width:100%;text-align:start;gap:10px;padding:8px 0;min-height:40px;color:var(--ink);font-weight:600}
+.menu-toggle>.icon:first-child {width:18px;height:18px;color:var(--accent)}
+.menu-toggle>.icon:last-child {margin-left:auto;flex:none;width:16px;height:16px;color:var(--hint)}
+.menu-toggle[aria-expanded=true]>.icon:last-child {transform:rotate(90deg)}
+.menu-toggle[aria-expanded=true] .fold-badge {display:none}
+.menu-toggle .fold-badge {margin-left:auto;color:var(--warn);font-size:12px}
+.menu-toggle .fold-badge+.icon {margin-left:0}
+.nav-scroll .nav-group:has(.menu-toggle) {margin-top:4px}
+.sidebar .nav-group h2:has(.menu-toggle) {padding:0;letter-spacing:normal}
+.sidebar .nav-group h2 .menu-toggle {color:var(--ink);font-weight:600;min-height:39px;padding:7px 10px}
+.sidebar .nav-group .menu-items button {font-size:13.5px;padding:6px 9px 6px 19px;min-height:36px}
+.sidebar .nav-group .menu-items .icon {width:16px;height:16px;color:var(--hint)}
+.sidebar .nav-group .menu-items [aria-current=page] .icon {color:inherit}
+.sidebar .nav-group .menu-items {padding-left:6px}
+.feature-groups .module-group:has(.menu-toggle) {padding:8px 18px}
+.feature-groups .module-group h2:has(.menu-toggle) {margin:0}
+.feature-groups .menu-toggle {min-height:44px;font-size:16px}
+.feature-groups .menu-toggle:hover {color:var(--accent)}
+:root[data-theme-layout=top] .sidebar .nav-group h2:has(.menu-toggle) {display:block}
+:root[data-theme-layout=top] .sidebar .nav-group .menu-items {display:flex;padding:0}
+:root[data-theme-layout=top] .sidebar .nav-group .menu-items button {padding-inline:10px}
+
+@media(max-width:640px) {
+ .feature-groups {gap:8px}
+ .feature-groups .module-group:has(.menu-toggle) {padding:3px 14px}
+ .feature-groups .menu-toggle {font-size:15px}
+}

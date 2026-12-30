@@ -1,4 +1,6 @@
-import {html,$,title,button,status,details,notice,input,options,stamp,empty} from './ui.js'
+import {hubHeader} from './app-hub.js'
+import {reviewSigned} from './theme-archive.js'
+import {html,$,button,status,details,notice,input,options,stamp,empty} from './ui.js'
 import {ui,request} from './state.js'
 import {open,close,notify,ask} from './sheet.js'
 import {refreshBrand} from './i18n.js'
@@ -10,26 +12,19 @@ const rights={'records.read':'查看记录','records.create':'新增记录','rec
 const modes={enabled:'已启用',disabled:'已停用',retained:'已保留数据',available:'未安装'}
 const box=()=>$('#module-market')
 const current=()=>box()?.payload
-let section=null
-function show(id){
- section=id
- ui.redraw()
-}
-export function marketView(){
- if(section===null)return
- return html`${title('应用市场','签名目录中的独立模块和主题。安装后需单独启用或发布。',html`<div class="actions">
-   ${button(section?'market-home':'market-exit',section?'返回市场':'应用中心','back')}
-   ${!section&&button('plugin-market','随附应用','package')}
+function view(){
+ return html`${hubHeader('签名目录中的独立模块和主题。安装后需单独启用或发布。',html`<div class="actions">
+   ${ui.marketRecord&&button('page','返回目录','back','','market')}
    ${button('market-reload','刷新','refresh')}
-   ${!section&&button('market-upload','导入签名包','up','primary')}</div>`)}
+   ${!ui.marketRecord&&button('market-upload','导入签名包','up','primary')}</div>`)}
  <section id="module-market" class="surface block"><p role="status" data-i18n>正在读取应用…</p></section>`
 }
 
-export async function mountMarket(){
+async function mountMarket(){
  const el=box()
  if(!el)return
  try {
-  const data=await request(section?'/market/records/'+section:'/market')
+  const data=await request(ui.marketRecord?'/market/records/'+ui.marketRecord:'/market')
   if(el.isConnected)render(el,data)
  } catch(error){
   if(!el.isConnected)return
@@ -68,6 +63,11 @@ function about(p){
  </div>`
 }
 
+function themeInstallLink(id,blocked){
+ if(ui.state.disabled_pages?.includes('themes'))return button('apps-locate','先启用主题','grid','small','themes')
+ return !blocked&&button('market-theme','核对主题包','display','small',id)
+}
+
 function catalog(d){
  const all=new Map(d.catalog.map(p=>[p.id,p]))
  for(const m of Object.values(d.modules))if(!all.has(m.package.id))all.set(m.package.id,null)
@@ -90,7 +90,7 @@ function catalog(d){
     </div>
     <div class="actions">
       ${button('market-info','详情','info','small plain',id)}
-      ${p.theme?!blocked&&button('market-theme','安装到主题市场','display','small',id):html`
+      ${p.theme?themeInstallLink(id,blocked):html`
        ${on&&!blocked&&button('market-open','打开','next','small primary',id)}
        ${(!m||kept)&&latest&&!d.blocked[latest.sha256]&&act('install','primary')}
        ${newer&&!kept&&!d.blocked[latest.sha256]&&act('upgrade')}
@@ -106,7 +106,7 @@ function catalog(d){
 async function saved(){
  close()
  await mountMarket()
- notify('应用市场已更新')
+ notify('扩展目录已更新')
 }
 function info(id){
  const d=current(),old=d.modules[id]?.package,latest=d.catalog.find(p=>p.id===id)
@@ -164,21 +164,17 @@ async function download(source){
 }
 
 async function installTheme(id){
- const p=current().catalog.find(p=>p.id===id),themes=await request('/themes')
- const old=themes.installed[id],action=old?'upgrade':'install'
- if(old&&old.version>=p.theme.revision){
-  ask('主题市场',notice('已安装相同或更高版本。'),'打开',()=>ui.navigate('themes'),false)
-  return
- }
- const active=themes.active===id
- ask('安装到主题市场',html`${about(p)}<p translate="no">${p.theme.light} / ${p.theme.dark}</p>
-   ${notice(active?'正在使用此主题，升级将同步更新全站配色。':'请到主题市场预览并发布。',active?'warn':'')}`,
-   labels[action],async()=>{
-    await request('/themes',{revision:themes.revision,action,id,sha256:p.sha256})
-    close()
-    if(active)await refreshBrand()
-    ui.navigate('themes')
-   },active)
+ const host=box(),d=current()
+ const p=d?.catalog.find(p=>p.id===id&&p.kind==='theme')
+ if(!p||d.blocked[p.sha256]||ui.state.disabled_pages?.includes('themes'))return
+ const data=await request('/themes')
+ if(!host.isConnected)return
+ return reviewSigned(data,p,async cmd=>{
+   await request('/themes',{revision:data.revision,...cmd})
+   close()
+   if(data.active===id)await refreshBrand()
+   ui.navigate('themes')
+ })
 }
 
 function workspace(d){
@@ -237,9 +233,9 @@ function transition(key){
  ask('变更状态',html`<p translate="no">#${id} → ${label}</p>`,'确认',()=>saveRecord(d,{id:Number(id),action:'transition',state}),false)
 }
 
-export const marketActions={
+const actions={
  ...sourceActions('market',current,mountMarket),
- 'market-home':()=>show(''),'market-exit':()=>show(null),'market-open':id=>show(id),'market-reload':mountMarket,
+ 'market-open':id=>ui.navigate('market/'+id),'market-reload':mountMarket,
  'market-info':info,'market-upload':upload,'market-download':download,'market-theme':installTheme,
  'market-sync':source=>{
   const revision=current().revision
@@ -253,3 +249,6 @@ export const marketActions={
  },
  ...Object.fromEntries(Object.keys(labels).map(action=>['market-'+action,id=>manage(action,id)]))
 }
+
+
+export default {id:'market',label:'扩展目录',group:'应用与外观',icon:'package',view,mount:mountMarket,actions}

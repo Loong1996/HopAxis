@@ -87,6 +87,7 @@ with sync_playwright() as p:
         submit()
         expect(loc('#sheet-title')).to_have_text('校验通过')
         submit()
+        act('apps-store')
         act('plugin-market')
         click('[data-do=plugin-acquire][data-id=duty-console]')
         click('[data-id="duty-console/install"]')

@@ -117,5 +117,5 @@ async function configure(){
   display()
   tally()
 }
-export default {id:'statusboard',label:'状态看板',group:'运行与维护',icon:'display',view,mount,
+export default {id:'statusboard',label:'状态看板',group:'运行监控',icon:'display',view,mount,
  actions:{...metricsActions,'sb-config':configure,'sb-window':id=>{windowDays=+id;return mount()},'sb-kind':id=>{selected=id;page=0;return mount()},'sb-page':id=>{page=+id;return mount()}}}

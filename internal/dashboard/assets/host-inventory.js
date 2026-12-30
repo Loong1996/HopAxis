@@ -1,6 +1,6 @@
 import {html,$,options,select,check,input,stamp,notice,icon} from './ui.js'
 import {ui,request,node,nodeStatus,limitText,lastSeen,speed} from './state.js'
-import {open,close,back,notify,guarded} from './sheet.js'
+import {open,close,back,notify,guarded,restoreAction} from './sheet.js'
 import {catalogRows} from './route-pages.js'
 import {syncAccount} from './theme-account.js'
 
@@ -115,14 +115,16 @@ export function hostRows(items,render,drivers,startLive){
       if(!compatible(fresh))throw new Error('目录已变化，请刷新主机清单。')
       if(JSON.stringify(data)!==JSON.stringify(fresh)){
         data=fresh
-        const focus=root.contains(document.activeElement)&&document.activeElement
+        const focus=root.contains(document.activeElement)?document.activeElement:null
         const selection=focus?.matches?.('#catalog-pages input')?[focus.selectionStart,focus.selectionEnd]:null
         draw()
         if(selection){
           const search=$('#catalog-pages input',root)
           search?.focus({preventScroll:true})
           search?.setSelectionRange(...selection)
-        }
+        }else if(focus?.matches('[data-host-filter]')){
+          $('[data-host-filter]',root)?.focus({preventScroll:true})
+        }else restoreAction(focus,root)
       }
     }catch(err){
       if(root.isConnected)$('[data-host-error]',root).textContent=err.message

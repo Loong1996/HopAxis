@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 def exercise(pw, engine, binary):
@@ -47,6 +47,8 @@ def exercise(pw, engine, binary):
             assert r.ok, (path, r.status)
 
         def click(p, name, value=None):
+            if name == "tab":
+                return menu_item(p, value, "#portal-nav").click()
             selector = f'[data-do="{name}"]'
             if value is not None:
                 selector += f'[data-id="{value}"]'

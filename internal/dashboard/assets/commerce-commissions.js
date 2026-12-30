@@ -56,7 +56,7 @@ const caseButtons=(s,p)=>html`
   ${p.evidence&&button('commission-evidence','查看凭证','eye','small',p.id)}`
 const invitations=s=>html`
  <div class="between"><h3 data-i18n>邀请链接与推广码</h3>${s.invite_count<s.invite_limit&&button('commission-invite','新增邀请码','add','small')}</div>
- <p>有效附加邀请码 ${s.invite_count} / ${s.invite_limit}，撤销后释放名额。默认码单独保留。</p>
+ <p><span data-i18n>有效附加邀请码</span> ${s.invite_count} / ${s.invite_limit} · <span data-i18n>撤销后释放名额。默认码单独保留。</span></p>
  ${row(html`<span data-i18n>默认邀请码</span>`,s.invite,button('commission-link','邀请链接','link','small',s.invite))}
  ${s.member.invites?.map(v=>row(v.label,html`<span translate="no">${v.code}</span> · ${when(v.created)}`,
   v.active?html`${button('commission-link','邀请链接','link','small',v.code)}${button('commission-revoke','撤销','close','small red',v.code)}`:status('已撤销','muted')))}`

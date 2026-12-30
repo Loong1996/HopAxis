@@ -217,7 +217,7 @@ function disable(id){
   const data=packet('disable',branch(id))
   ask('停止检测计划',notice(t('此操作只关闭独立检测和计划，保留业务监听。'),'warn'),'确认',()=>submit(data))
 }
-export default {id:'carrier-tests',label:'隧道与承载测速',group:'运行与维护',icon:'route',view,mount:()=>refresh(),actions:{
+export default {id:'carrier-tests',label:'隧道与承载测速',group:'运行监控',icon:'route',view,mount:()=>refresh(),actions:{
   'carrier-export':exportCarrier,'carrier-refresh':()=>refresh(),'carrier-permit':permission,'carrier-edit':edit,'carrier-disable':disable,
   'carrier-probe':id=>choose(id,'probe'),'carrier-speed':id=>choose(id,'speed'),'carrier-stop':stop,
 }}

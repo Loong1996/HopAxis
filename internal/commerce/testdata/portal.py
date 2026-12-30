@@ -13,7 +13,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_ui import Echo, launch, running, spare_port
+from test_ui import menu_item, Echo, launch, running, spare_port
 
 
 def exercise(browser_type, playwright, binary):
@@ -110,7 +110,7 @@ def exercise(browser_type, playwright, binary):
         with socket.create_connection((host,port),timeout=3) as conn:
             conn.sendall(b"hopaxis")
             assert conn.recv(7)==b"hopaxis"
-        user.click('[data-do="tab"][data-id="billing"]')
+        menu_item(user, "billing", "#portal-nav").click()
         for kind in ("ledger", "orders"):
             user.click(f'[data-do="biz-history"][data-id="{kind}"]')
             expect(user.locator("#commerce-archive")).to_contain_text("8.00")

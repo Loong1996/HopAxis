@@ -124,5 +124,5 @@ async function review(data,from,site){
   }})
  siteGlobe($('#sheet'))
 }
-export default {id:'website',label:'首页与导航',icon:'globe',group:'系统运维',view,mount,
+export default {id:'website',label:'首页与导航',icon:'globe',group:'通知与集成',view,mount,
  actions:{'site-edit':edit,'site-view':n=>{const data=editRoot()?.data;return review(data,+n||0,n?undefined:data?.draft)}}}

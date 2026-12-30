@@ -45,6 +45,7 @@ func TestAccountPolicyBrowser(t *testing.T) {
     expect(loc('#self-admin')).to_contain_text('已授权')
     page.set_viewport_size(dict(width=390,height=844))
     page.goto(origin+'/portal',wait_until='networkidle')
+    loc('#portal-group-card').click()
     loc('[data-do=tab][data-id=account-limits]').click()
     expect(loc('#account-limits-portal')).to_contain_text('按量用量')
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')

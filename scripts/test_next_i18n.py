@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from test_ui import menu_item
 from playwright.sync_api import expect, sync_playwright
 from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
 
@@ -162,7 +163,7 @@ def exercise(engine):
             widths()
 
         def go(key):
-            loc(f'.sidebar [data-id="{key}"]').click()
+            menu_item(page, key).click()
 
         def close():
             loc("#sheet [data-do=close]").click()
@@ -321,10 +322,10 @@ def exercise(engine):
         expect(loc("#portal-plans [name=q]")).to_have_value("已售罄")
         expect(loc("#portal-plans .biz-row strong")).to_have_text("已售罄")
         expect(loc("#portal-plans .biz-row p")).to_contain_text("Periods available")
-        loc("#portal-nav [data-id=ledger]").click()
+        menu_item(page, "ledger", "#portal-nav").click()
         expect(loc("#portal-ledger bdi")).to_have_text("账单与导出")
         widths()
-        loc("#portal-nav [data-id=tickets]").click()
+        menu_item(page, "tickets", "#portal-nav").click()
         switch("[data-do=ticket-quick]", "回复", "Reply")
         loc("[data-do=ticket-quick]").click()
         expect(loc("#sheet-title")).to_have_text("放弃草稿")

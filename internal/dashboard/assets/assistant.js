@@ -257,7 +257,7 @@ async function settings() {
 }
 
 export default {
-  id:'assistant',label:'AI 运维助手',group:'运行与维护',icon:'assistant',view,mount,
+  id:'assistant',label:'AI 运维助手',group:'通知与集成',icon:'assistant',view,mount,
   actions:{
     ...planActions,
     ...assistantAdminActions(mount,settings),

@@ -357,7 +357,7 @@ async function cancel(id){
   ${notice('将中断后续步骤并收回未使用的登记令牌。已启动的服务、身份和反向授权会保留。','warn')}`,
   confirm:async()=>{await request(api+'/'+id+'/cancel',{node:current.node});close();await mount();notify(t('已请求取消，请核对最终状态。'))}})
 }
-export default {id:'ssh-installs',label:'SSH 自动接入',icon:'key',group:'系统运维',view,mount,actions:{
+export default {id:'ssh-installs',label:'SSH 自动接入',icon:'key',group:'节点运维',view,mount,actions:{
  'ssh-open':id=>openSSH(id),'ssh-cancel':cancel,'ssh-refresh':mount,
  'ssh-retry':async id=>{const old=await task(id);if(old)return openSSH(old.node,old)},
 }}

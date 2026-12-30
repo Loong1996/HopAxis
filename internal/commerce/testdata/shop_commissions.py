@@ -1,8 +1,8 @@
 """No provider connection. The test records a synthetic payout reference."""
-from shop_browser import shop, apply, action, screenshot, expect, origin
+from shop_browser import open_tab, shop, apply, action, screenshot, expect, origin
 
 with shop() as (admin,user):
-    user.locator('[data-do=tab][data-id=rewards]').click()
+    open_tab(user, "rewards")
     panel=user.locator('#commission-panel')
     expect(panel.locator('.commission-wallet')).to_contain_text('¥0.11')
     action(user,'commission-invite')

@@ -1,5 +1,6 @@
 import {commissionPanel,commissionActions,mountCommissions,rememberInvite,readInvite,clearInvite} from './commerce-commissions.js'
 import {installWidgets} from './plugin-widgets-host.js'
+import {menuFold,toggleMenu,revealTab} from './menu-fold.js'
 import {pageLinks} from './site-links.js'
 import {listingCopy} from './commerce-description.js'
 import {startServiceUsage} from './management-traffic.js'
@@ -11,7 +12,7 @@ import {mountTickets,newTicket} from './tickets.js'
 import { loginActions, securityActions, loadSecurity, callback } from './federation.js'
 import { editProfile, showProfile } from './customer-profile.js'
 import { html, $, icon, button, notice, input, select, details } from './ui.js'
-import { open, close, notify, copyFrom, back, guarded } from './sheet.js'
+import { open, close, notify, copyFrom, back, guarded, restoreAction } from './sheet.js'
 import {ui} from './state.js'
 import {request} from './commerce-request.js'
 import { money, when, withdrawals, tickets, commonActions, amount, cents, key, planDetails, ticketBody } from './commerce-view.js'
@@ -151,22 +152,28 @@ const available=item=>(!data.support||supportSections.has(item.id))&&(!item.visi
 const menuState=state=>JSON.stringify([state.site_pages,modules.map(item=>
  [item.visible?.(state)??true,item.badge?.(state)??0])])
 function navigation(){
- return html`${groups.map(group=>html`<div class="portal-group" role="group" aria-label="${group.label}">
-  <div class="portal-caption" aria-hidden="true">${icon(group.icon)}<span data-i18n>${group.label}</span></div>
-  <div class="tabs">
-   ${group.items.filter(available).map(item=>{
+ return html`${groups.map(group=>{
+  const items=group.items.filter(available)
+  if(!items.length)return ''
+  const tabs=items.map(item=>{
     const count=item.badge?.(data)
     return html`<button type="button" data-do="tab" data-id="${item.id}" aria-pressed="${String(item.id===section)}"
        aria-controls="portal-content">${item.label}${count>0&&html`<span class="portal-count">${count}</span>`}</button>`
-   })}
-  </div>
- </div>`)}${pageLinks(data.site_pages,'portal')}`
+  })
+  const current=items.some(item=>item.id===section)?section:''
+  const unread=items.reduce((n,item)=>n+(item.badge?.(data)||0),0)
+  return html`<div class="portal-group" role="group" aria-label="${group.label}">
+   ${menuFold('portal-group-'+group.icon,group.label,group.icon,tabs,{current,portal:true,badge:unread||''})}
+  </div>`
+ })}${pageLinks(data.site_pages,'portal')}`
 }
 function show(id,navigate=false){
  const item=modules.find(m=>m.id===id&&available(m))
  if(!item)return
+ const changed=section!==id
  section=id
  for(const btn of root.querySelectorAll('#portal-nav [data-do=tab]'))btn.setAttribute('aria-pressed',String(btn.dataset.id===section))
+ if(navigate||changed)revealTab($('#portal-nav [aria-pressed=true]'))
  const panel=$('#portal-content')
  panel.dataset.section=section
  panel.innerHTML=html`<div class="between portal-heading"><h1 tabindex="-1" data-i18n>${item.label}</h1>
@@ -280,10 +287,7 @@ async function refresh(quiet=false,receipt=''){
  // A focus check or order poll can rebuild a row or the navigation. Only
  // restore a unique action, never the button now occupying the same position.
  if(focused&&!focused.isConnected&&focused.matches('button[data-do]')&&document.activeElement===document.body){
-  const matches=[...root.querySelectorAll('button[data-do]')].filter(btn=>
-   btn.dataset.do===focused.dataset.do&&btn.dataset.id===focused.dataset.id)
-  if(matches.length===1)matches[0].focus({preventScroll:true})
-  else focusContent()
+  if(!restoreAction(focused,root))focusContent()
  }
  // A foreground page must stop offering an endpoint at its expiry, even when
  // no orders or announcement timers are active.
@@ -371,7 +375,8 @@ const actions={
  close,back,copy:copyFrom,'hide-toast':()=>$('#toast').classList.remove('visible'),
  tab:id=>id===section?focusContent():show(id,true),
  'portal-jump':id=>show(id,true),
- 'portal-menu':()=>{const tab=$('#portal-nav [aria-pressed=true]');tab.focus();tab.scrollIntoView({block:'center'})},
+ 'menu-toggle':toggleMenu,
+ 'portal-menu':()=>{const tab=$('#portal-nav [aria-pressed=true]');revealTab(tab);tab.focus();tab.scrollIntoView({block:'center'})},
  'portal-retry':()=>show(section,true),
  'portal-skip':focusContent,
  browse:()=>show('plans',true),

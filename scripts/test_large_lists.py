@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from test_service_selection import CSP, ORIGIN, ROOT
-from test_ui import launch
+from test_ui import menu_item, launch
 
 
 def fixture(total=10_000):
@@ -149,6 +149,7 @@ def measure_views(page, engine):
     page.locator("#batch-page").click()
     expect(page.locator("#batch-range")).to_contain_text("共 35 条")
     page.locator("#sheet [data-do=close]").click()
+    menu_item(page, "groups")
     clicks("entry groups", [".sidebar [data-do=page][data-id=groups]"] * 5)
     rows, elements = footprint("main", ".group-line")
     assert rows == 50 and elements < 1500
@@ -162,7 +163,7 @@ def measure_views(page, engine):
     rows, elements = footprint("main", ".inventory-row")
     assert rows == 50 and elements < 1600
     clicks("node paging", steps)
-    page.locator(".sidebar [data-do=page][data-id=routes]").click()
+    menu_item(page, "routes").click()
     clicks("map open", ["[data-do=route-view][data-id=map]"])
     if cdp:
         cdp.detach()
@@ -172,7 +173,7 @@ def check_directories(page, click):
     loc = page.locator
     query, picker = loc("#catalog-pages input"), loc("#catalog-pages select")
     close = "#sheet [data-do=close]"
-    click(".sidebar [data-do=page][data-id=groups]")
+    menu_item(page, "groups").click()
     click("[data-do=group-kind][data-id=entry_groups]")
     expect(loc("[data-id=entry_groups]")).to_contain_text("入口组 250")
     picker.select_option("5")
@@ -228,7 +229,7 @@ def check_directories(page, click):
     expect(loc("#join-progress strong")).to_have_text("entry-249")
     expect(loc("#sheet-title")).to_contain_text("换机恢复")
     click(close)
-    click(".sidebar [data-id=templates]")
+    menu_item(page, "templates").click()
     expect(query).to_have_value("")
     query.fill("IX2-249 固定")
     expect(loc(".inventory-body")).to_have_attribute("data-id", "fixed-249")
@@ -238,12 +239,12 @@ def check_directories(page, click):
     click(close)
     # The external service module uses inventory-row too, but owns its
     # selectors, pager and permission rules.
-    click(".sidebar [data-id=external-services]")
+    menu_item(page, "external-services").click()
     expect(loc("#external-services article")).to_have_count(25)
     expect(loc("#catalog-pages")).to_have_count(0)
     click("[data-do=external-page]")
     expect(loc("#external-services article [data-do=show-line]")).to_have_attribute("data-id", "s26")
-    click(".sidebar [data-id=routes]")
+    menu_item(page, "routes").click()
 
 
 def exercise(browser, engine):

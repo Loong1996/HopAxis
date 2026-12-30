@@ -39,6 +39,7 @@ with sync_playwright() as pw:
         expect(page.locator("body.busy")).to_have_count(0)
         page.locator('[data-do="' + action + '"]').first.click()
 
+    page.locator('#portal-group-bell').click()
     page.locator('[data-do=tab][data-id=network-tests]').click()
     expect(page.locator("#network-peer")).to_contain_text("127.0.0.1")
     click("net-sample")
@@ -58,6 +59,7 @@ with sync_playwright() as pw:
     expect(page.locator("[data-do=station-stop]")).to_be_visible()
     page.reload(wait_until="networkidle")
     if not page.locator("#network-tests").count():
+        page.locator('#portal-group-bell').click()
         page.locator('[data-do=tab][data-id=network-tests]').click()
     click("station-stop")
     expect(page.locator("[data-station-result]").first).to_contain_text("任务已取消")

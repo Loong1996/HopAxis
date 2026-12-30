@@ -107,3 +107,11 @@
 @media(prefers-reduced-transparency:reduce),(forced-colors:active) {
   .portal-shell,#portal-nav {background:var(--surface); -webkit-backdrop-filter:none; backdrop-filter:none}
 }
+
+#portal-nav .portal-group:has(.menu-toggle) {display:block}
+#portal-nav .portal-group+.portal-group {margin-top:7px}
+#portal-nav .menu-toggle {display:flex;min-height:44px;font-size:14px;font-weight:600;color:var(--ink);border-radius:9px;padding:8px 10px}
+#portal-nav .menu-toggle>span {display:inline}
+#portal-nav .menu-toggle:hover {background:var(--hover)}
+#portal-nav .menu-toggle .fold-badge {font-weight:650;color:var(--accent)}
+#portal-nav .menu-toggle[aria-expanded=true]+.tabs {margin-bottom:8px}

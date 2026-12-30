@@ -1,17 +1,17 @@
-import {html,$,$$,button,title,status,makeID,select,notice} from './ui.js'
+import {html,$,$$,button,status,makeID,select,notice} from './ui.js'
 import {ui} from './state.js'
 import {request} from './theme-request.js'
 import {open,close,notify,ask} from './sheet.js'
 import {t,refreshBrand,storedThemes,openLanguage} from './i18n.js'
 import {layouts} from './theme-runtime.js'
 import {preview,paint,editAppearance} from './theme-editor.js'
-import {signedCatalog,archive,downloadTheme,importLink} from './theme-archive.js'
-import {marketActions} from './market.js'
+import {editorStyles,signedCatalog,archive,downloadTheme,importLink} from './theme-archive.js'
+import {hubHeader} from './app-hub.js'
 const presets={blue:['#0750aa','#9ccaff'],teal:['#006259','#57d2c6'],violet:['#54329d','#c1a7ff']}
 const market=()=>$('#theme-market')
 const current=()=>market()?.payload
 function view(){
-  return html`${title('主题市场','预览浅色与深色外观，统一各端品牌。',html`<div class="actions">
+  return html`${hubHeader('预览浅色与深色外观，统一各端品牌。',html`<div class="actions">
     ${button('theme-signed','签名主题','key')}${button('theme-link','从直链导入','link')}${button('theme-import-zip','导入 ZIP','up')}
     ${button('theme-create','新建主题包','add','primary')}</div>`)}
     <div id="theme-market"><p role="status" data-i18n>正在读取主题…</p></div>`
@@ -55,14 +55,7 @@ function render(el,data){
 async function mount(){
   const el=market()
   if (!el) return
-  // Keep the market preview CSS out of anonymous and non-market views.
-  if(!$('#theme-editor-style')){
-    const link=document.createElement('link')
-    link.rel='stylesheet'
-    link.id='theme-editor-style'
-    link.href='/assets/theme-editor.css'
-    document.head.append(link)
-  }
+  editorStyles()
   const data=await request('/themes')
   if (el.isConnected) render(el,data)
 }
@@ -139,7 +132,7 @@ const actions={
   'theme-export-zip':id=>downloadTheme(current(),id),
   'theme-signed':()=>fromMarket(signedCatalog),
   'theme-offer':(id,el)=>el.closest('.sheet-body').themeOffer?.(id),
-  'theme-market-link':()=>{close();marketActions['market-home']();ui.navigate('apps')},
+  'theme-market-link':()=>ui.navigate('market'),
   'theme-library':()=>{openLanguage();$('#theme-library').open=true},
   'theme-custom':()=>custom(''),
   'theme-install':id=>change(current(),{action:'install',id}),
@@ -149,4 +142,4 @@ const actions={
   'theme-uninstall':id=>confirmChange('uninstall',id),
   'theme-reset':()=>confirmChange('reset','')
 }
-export default {id:'themes',label:'主题市场',group:'系统运维',icon:'display',view,mount,actions}
+export default {id:'themes',label:'主题外观',group:'应用与外观',icon:'display',view,mount,actions}

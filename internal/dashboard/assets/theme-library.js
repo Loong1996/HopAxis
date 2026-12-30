@@ -43,7 +43,7 @@ export const themeEnglish={
   '请先核对来源。ZIP 为本地副本，不保留签名身份。':'Check the source first. A ZIP contains a local copy without the publisher’s signature.',
   '登录说明仅支持文字、数字、空格及常用连接符。':'Use letters, numbers, spaces and common separators for the sign-in message.',
   '请选择相同标识的更高版本。':'Choose a newer version with the same package ID.',
-  '该主题已绑定签名来源，请从应用市场升级。':'This theme has a signed source. Upgrade it from the marketplace.',
+  '该主题已绑定签名来源，请从扩展目录升级。':'This theme has a signed source. Upgrade it from the catalog.',
   '在应用市场同步签名目录。安装时控制器会重新核对来源、版本和摘要。':'Sync signed sources in the marketplace. The controller rechecks the source, version and digest on install.',
   '当前签名目录暂无此主题。':'This theme is unavailable in the current signed catalogs.',
   '安装后仍需在「品牌与布局」中发布。':'After installation, publish the theme from Brand and layout.',

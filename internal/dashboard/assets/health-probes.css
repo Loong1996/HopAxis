@@ -2,7 +2,8 @@
 .network-tests,.probe-card,.probe-section {display:grid;gap:15px}
 .probe-toolbar {display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding-bottom:16px;border-bottom:var(--line)}
 .probe-toolbar>.field {min-width:150px;flex:1 1 210px;margin:0;max-width:380px}
-.probe-toolbar select,.network-tests input,.network-tests select {max-width:100%;min-width:0}
+.network-tests input,.network-tests select {max-width:100%;min-width:0}
+.probe-toolbar select {width:100%;overflow:hidden;text-overflow:ellipsis}
 .probe-section>.between>h3 {margin:0}
 .probe-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:14px}
 .probe-card {border:var(--line);border-radius:16px;padding:17px;background:var(--surface);align-content:start;gap:12px}

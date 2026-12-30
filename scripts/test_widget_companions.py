@@ -125,7 +125,7 @@ def exercise(lab):
         expect(lab.loc("#sheet")).not_to_be_visible()
 
     lab.visit("apps")
-    lab.button("market-home")
+    lab.button("apps-store")
     install(CRISP)
     install(LIVE)
     assert not lab.call("public/widgets?surface=public")

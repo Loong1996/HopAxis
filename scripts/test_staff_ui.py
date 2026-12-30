@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from test_modules import check_layout, seed
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 ROUTES = {"routes", "templates", "resources", "mappings", "destinations", "map", "ports"}
@@ -58,7 +58,7 @@ def exercise(page, origin, admin, password, errors):
 
     def check_scope(allowed):
         ready()
-        assert set(loc(".nav-scroll [data-id]").evaluate_all("els=>els.map(e=>e.dataset.id)")) == allowed
+        assert set(loc(".sidebar .nav-group [data-id]").evaluate_all("els=>els.map(e=>e.dataset.id)")) == allowed
         assert set(loc(".tab-bar [data-id]").evaluate_all("els=>els.map(e=>e.dataset.id)")) <= allowed | {"more"}
         denied = WRITE
         if "routes" not in allowed:
@@ -100,9 +100,9 @@ def exercise(page, origin, admin, password, errors):
         allowed = scope | {"staff"}
         for key in sorted(allowed):
             loc((".tab-bar " if mobile else ".sidebar ") + '[data-id=more]').click()
-            links = loc(".module-link:visible")
+            links = loc(".module-link")
             assert set(links.evaluate_all("els=>els.map(e=>e.dataset.id)")) == allowed
-            loc(f'.module-link[data-id="{key}"]').click()
+            menu_item(page, key, ".feature-groups").click()
             expect(loc("main h1")).to_be_visible()
             expect(page).to_have_url(origin + "/#" + key)
             if key == "ports":
@@ -200,7 +200,7 @@ def exercise(page, origin, admin, password, errors):
     page.evaluate("location.hash='more'")
     post(page.request, "login", password=password)
     loc(tools + "[data-do=refresh]").click()
-    expect(loc(".module-link[data-id=settings]")).to_be_visible()
+    menu_item(page, "settings", ".feature-groups")
     loc("#feature-search").fill("private-search-marker")
     post(page.request, "login", username=account, password=secret)
     loc(tools + "[data-do=refresh]").click()

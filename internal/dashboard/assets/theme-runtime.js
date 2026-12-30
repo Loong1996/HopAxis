@@ -153,7 +153,7 @@ function portalToggle(event){
   const trigger=event.target.closest('button')
   if(trigger===menu)menu.setAttribute('aria-expanded',String(menu.getAttribute('aria-expanded')!=='true'))
   else if(trigger?.dataset.do==='portal-menu')menu.setAttribute('aria-expanded','true')
-  else if(trigger?.closest('#portal-nav') && !trigger.disabled)menu.setAttribute('aria-expanded','false')
+  else if(trigger?.closest('#portal-nav') && trigger.dataset.do!=='menu-toggle' && !trigger.disabled)menu.setAttribute('aria-expanded','false')
 }
 function applyPage(){
   if($('#portal'))portalMenu()

@@ -20,7 +20,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 def exercise(playwright, engine, binary):
@@ -128,7 +128,7 @@ def exercise(playwright, engine, binary):
                 page.locator('[data-do="tab"][data-id="plans"]').first.click()
                 page.click('[data-do="buy"]')
             elif action == "withdraw":
-                page.click('[data-do="tab"][data-id="rewards"]')
+                menu_item(page, "rewards", "#portal-nav").click()
                 page.click('[data-do="withdraw"]')
                 page.fill('#sheet [name="amount"]', "1.00")
             else:

@@ -115,5 +115,5 @@ async function correct(id){
         },false)
     }})
 }
-export default {id:'dispatch-quota',label:'节点调度额度',group:'运行与维护',icon:'gauge',view,mount,
+export default {id:'dispatch-quota',label:'节点调度额度',group:'节点运维',icon:'gauge',view,mount,
   actions:{'dispatch-correct':correct,'dispatch-edit':edit,'dispatch-refresh':mount}}

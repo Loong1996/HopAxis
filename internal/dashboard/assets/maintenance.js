@@ -65,5 +65,5 @@ async function discovery() {
  return showInstall({id:'',fingerprint:ui.state.fingerprint,phase:'new'},true,state)
 }
 async function revoke(review){await request('/discovery',{count:0,review:review||undefined});close();notify('批量接入密钥已撤销')}
-export default {id:'maintenance',label:'节点维护',group:'运行与维护',icon:'tools',view,mount,actions:{'host-origin':origin,'host-removal':removal,'wave-up':()=>rollout(),'wave-back':()=>rollout('rollback'),'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
+export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'host-origin':origin,'host-removal':removal,'wave-up':()=>rollout(),'wave-back':()=>rollout('rollback'),'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
 

@@ -1,11 +1,12 @@
+import { toggleMenu } from './menu-fold.js'
 import { panelWelcome } from './panel-setup.js'
 import {budgetDetails} from './shared-budget.js'
 import { html, $, $$, button, stamp, status } from './ui.js'
 import { ui, request, labels, find } from './state.js'
-import { open, close, back, copy, copyField, copyFrom, notify, guarded, report } from './sheet.js'
+import { open, close, back, copy, copyField, copyFrom, notify, guarded, report, restoreAction } from './sheet.js'
 import { themeTool } from './console-preferences.js'
 import './i18n.js'
-import { navigation, showSection, rememberPage, morePage, filterFeatures, canOpen, currentPage } from './navigation.js'
+import { navigation, showSection, rememberPage, pageHash, morePage, filterFeatures, canOpen, currentPage } from './navigation.js'
 import { jobFeedback, syncResult, dismissResult, leaveSection } from './feedback.js'
 import { routesPage, watchMaps, filterServices } from './routes.js'
 import { resourcesPage, inspect, enroll, revoke } from './resources.js'
@@ -95,10 +96,7 @@ export function render(keep = false, active = document.activeElement) {
     $('#search').setSelectionRange(...search)
   } else if (keep && active?.dataset.filter && !ui.editing) {
     $$('select[data-filter]').find(el=>el.dataset.filter===active.dataset.filter)?.focus({preventScroll:true})
-  } else if (keep && active?.dataset.do && !ui.editing) {
-    const replacement = $$('button[data-do]').find(el => el.offsetWidth && el.dataset.do===active.dataset.do && el.dataset.id===active.dataset.id)
-    replacement?.focus({preventScroll:true})
-  }
+  } else if (keep && !ui.editing) restoreAction(active,shell)
   document.documentElement.classList.toggle('staff-mode',!!ui.state.staff)
   if(ui.state.staff) {
     for(const el of $$('main button[data-do=activity],main button[data-do=page]')){
@@ -125,6 +123,7 @@ function changePage(page,persist = true) {
   $('main').focus({preventScroll:true})
 }
 window.addEventListener('popstate',()=>{
+  if (location.hash===pageHash())return
   if (ui.editing) { rememberPage(true); return }
   changePage(location.hash.slice(1),false)
 })
@@ -139,6 +138,7 @@ export const actions = {
   ...Object.assign({},...modules.map(m=>m.actions)),
   batch:openBatch,
   'backup-encrypted':protectedBackup,
+  'menu-toggle':toggleMenu,
   page:id=>changePage(id),
   'back-to-list':()=>{ui.mobileDetail=false;render(true);window.scrollTo(0,0)},
   'select-service':id=>{
@@ -230,7 +230,7 @@ document.addEventListener('keydown', event=>{
     $('#feature-search')?.select()
   } else if (event.target.id==='feature-search' && event.key==='Enter') {
     event.preventDefault()
-    $('.feature-groups .module-link:not([hidden])')?.click()
+    $$('.feature-groups .module-link:not([hidden])').find(el=>el.offsetWidth)?.click()
   }
 })
 document.addEventListener('input',event=>{

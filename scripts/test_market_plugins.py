@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install one authenticated bundled plugin from both supported GUI entry points."""
+"""Install one authenticated bundled plugin from the unified app center."""
 from hashlib import sha256
 from pathlib import Path
 
@@ -19,6 +19,7 @@ def exercise(lab):
     lab.page.set_viewport_size({"width": 360 if lab.engine == "webkit" else 1360, "height": 860})
     lab.visit("apps")
     lab.button("market-home")
+    lab.button("apps-store")
     lab.button("plugin-market")
     expect(lab.loc("#sheet")).to_contain_text("区域入站白名单")
     expect(lab.loc("#sheet")).to_contain_text(digest)
@@ -34,8 +35,8 @@ def exercise(lab):
     assert not lab.call("plugins/permissions", ref)["granted"]
     lab.shot("untrusted")
     lab.visit("apps")
-    if lab.loc("#module-market").count()==0:
-        lab.button("market-home")
+    lab.button("apps-store")
+    lab.button("apps-store")
     lab.button("plugin-market")
     lab.button("plugin-focus", pid)
     expect(lab.loc("#plugin-query")).to_have_value(pid)

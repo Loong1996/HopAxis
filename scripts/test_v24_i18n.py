@@ -3,6 +3,7 @@
 import re
 import secrets
 
+from test_ui import menu_item
 from playwright.sync_api import expect
 from isolated_next import LOOP, port, run
 
@@ -46,7 +47,7 @@ def exercise(lab):
         expect(loc("#sheet")).not_to_be_visible()
 
     def nav(key):
-        loc(f".sidebar [data-id={key}]").first.click()
+        menu_item(page, key).click()
 
     title = "#sheet-title"
     page.goto(lab.origin + "/admin#database", wait_until="networkidle")
@@ -136,7 +137,7 @@ def exercise(lab):
     assert (saved["name"], saved["note"], saved["preset"]) == ("个人资料", "保存资料", 4)
     loc("#portal-nav [data-id=selfservice]").click()
     check("[data-do=self-mark]", "批量收藏", "Star in bulk")
-    loc("#portal-nav [data-id=network-tests]").click()
+    menu_item(page, "network-tests", "#portal-nav").click()
     check("[data-do=net-sample]", "采集 3 次", "Take 3 samples")
     lab.evidence("v24-languages", dict(version=lab.browser.version, checks=checked,
                                        widths=[320, 1360], profile_saved=True))

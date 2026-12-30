@@ -58,3 +58,19 @@
 .native-panel article>div>small{display:block;margin-top:6px}
 .native-panel article .status{margin-left:6px}
 .native-panel article>small{max-width:30ch}
+
+.app-hub {margin-bottom:20px}
+.app-hub .title {flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.app-hub .title .actions,.app-hub .page-actions {display:flex;gap:8px;flex-wrap:wrap}
+.app-hub p {font-size:14px;line-height:1.55;color:var(--hint);margin-top:12px}
+.hub-tabs {display:flex;gap:8px;flex-wrap:wrap;border-bottom:var(--line)}
+.hub-tabs button {display:flex;align-items:center;justify-content:center;gap:8px;padding:11px 14px;min-height:44px;color:var(--hint);font-size:15px;font-weight:550;border-bottom:3px solid transparent}
+.hub-tabs button .icon {width:18px;height:18px}
+.hub-tabs button:hover {color:var(--accent)}
+.hub-tabs [aria-current=page] {border-color:var(--accent);color:var(--accent);font-weight:650}
+@media(max-width:640px) {
+ .hub-tabs {gap:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(22%,1fr))}
+ .hub-tabs button {flex-direction:column;padding:8px 1px;gap:5px;font-size:13px;text-align:center;line-height:1.35}
+ .app-hub .title .btn {font-size:13px;min-height:42px;padding-inline:10px}
+ .app-hub p {font-size:13px}
+}

@@ -16,6 +16,24 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 
+def menu_item(page, key, scope=".sidebar"):
+    """Reveal an authorized navigation item with the same controls as a user."""
+    if scope == ".sidebar" and key in {"themes", "plugins", "market"}:
+        page.locator('.sidebar [data-id=more]').click()
+        scope = ".feature-groups"
+    if scope == "#portal-nav":
+        small = page.locator('#theme-menu[aria-expanded="false"]')
+        if small.is_visible():
+            small.click()
+    item = page.locator(f'{scope} [data-id="{key}"]')
+    body = item.evaluate("el => el.closest('.menu-items[hidden]')?.id")
+    if body:
+        page.locator(f'.menu-toggle[aria-controls="{body}"]').click()
+        expect(page.locator("body.busy")).to_have_count(0)
+    expect(item).to_be_visible()
+    return item
+
+
 class Echo(socketserver.BaseRequestHandler):
     def handle(self):
         while data := self.request.recv(16384):

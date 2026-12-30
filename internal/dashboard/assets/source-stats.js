@@ -56,7 +56,7 @@ function edit(start){
     }
   })
 }
-export default {id:'sources',label:'来源分析',group:'运行与维护',icon:'globe',view,mount,actions:{...geoActions,
+export default {id:'sources',label:'来源分析',group:'运行监控',icon:'globe',view,mount,actions:{...geoActions,
   'sources-refresh':mount,'sources-settings':()=>edit(false),'sources-start':()=>edit(true),
   'sources-stop':()=>ask('关闭并清空来源统计',notice('立即清空控制器记录，节点下次心跳或授权到期后清空内存。保留地区表和保留时间。','warn'),'关闭并清空',()=>change({action:'stop'}))
 }}

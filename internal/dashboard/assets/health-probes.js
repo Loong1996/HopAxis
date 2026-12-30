@@ -188,7 +188,7 @@ function history(id){
            ${sample.transition?t(sample.transition==='alert'?'触发告警':'告警恢复'):''}</span>
          <b>${sample.state==='unavailable'?'—':sample.latency_ms+' ms'}</b></div>`)}</div>`})
 }
-export default {id:'health-probes',label:'服务检测',group:'运行与维护',icon:'pulse',view,mount:()=>refresh(),actions:{
+export default {id:'health-probes',label:'服务检测',group:'运行监控',icon:'pulse',view,mount:()=>refresh(),actions:{
   ...stationActions(()=>current,()=>refresh()),
   ...publicActions(()=>current,request),
   'probe-refresh':()=>refresh(),'probe-guide':guide,'probe-add':()=>edit(),'probe-edit':edit,

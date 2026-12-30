@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from test_ui import menu_item
 from playwright.sync_api import expect, sync_playwright
 
 DASHBOARD = Path(__file__).resolve().parents[1] / "internal/dashboard"
@@ -183,14 +184,14 @@ def exercise(engine, browser_name):
         change("en")
         expect(draft).to_have_value("购买")
         page.keyboard.press("Escape")
-        loc(".sidebar [data-id=resources]").click()
+        menu_item(page, "resources").click()
         loc(".inventory-body").click()
         expect(loc("#sheet-title")).to_have_text("登录")
         expect(loc("#sheet .notice.bad")).to_have_text("保存")
         page.keyboard.press("Escape")
-        loc(".sidebar [data-id=map]").click()
+        menu_item(page, "map").click()
         expect(loc(".fleet-map [data-do=inspect-nodes]")).to_have_text("登录")
-        loc(".sidebar [data-id=dns]").click()
+        menu_item(page, "dns").click()
         expect(loc("#dns-list")).to_contain_text("No records yet")
         loc("[data-do=new-dns]").click()
         picker=loc("#dns-priority select")
@@ -199,11 +200,11 @@ def exercise(engine, browser_name):
         picker.select_option(index=1)
         expect(loc("#dns-priority .dns-choice > span")).to_have_text("登录 · edge.test")
         page.keyboard.press("Escape")
-        loc(".sidebar [data-id=plugins]").click()
+        menu_item(page, "plugins").click()
         expect(loc(".plugin-package h2")).to_have_text("安装")
         expect(loc(".plugin-package p")).to_have_text("登录")
         expect(loc(".plugin-package [data-do=plugin-manage]")).to_have_text("Install")
-        loc(".sidebar [data-id=settings]").click()
+        menu_item(page, "settings").click()
         expect(loc(".settings")).to_contain_text("Backup and recovery")
         expect(loc(".settings [data-id=dark]")).to_have_attribute("aria-pressed", "true")
         page.set_viewport_size({"width": 360, "height": 780})
@@ -226,7 +227,7 @@ def exercise(engine, browser_name):
         expect(loc("#sheet-title")).to_have_text("Confirm purchase")
         expect(loc("#sheet h3")).to_have_text("购买")
         page.keyboard.press("Escape")
-        loc("[data-do=tab][data-id=tickets]").click()
+        menu_item(page, "tickets", "#portal-nav").click()
         loc("[data-do=biz-ticket]").click()
         expect(loc("#sheet-title")).to_have_text("登录")
         expect(loc(".biz-thread p")).to_have_text("保存")

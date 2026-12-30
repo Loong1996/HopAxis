@@ -199,7 +199,7 @@ function edit(action,id){
  update()
 }
 
-export default {id:'management-traffic',label:'管理通信',group:'系统运维',icon:'pulse',
+export default {id:'management-traffic',label:'管理通信',group:'节点运维',icon:'pulse',
  view:()=>html`${title(t('管理通信'),t('从节点上报的加密连接字节查看开销，按需调整同步频率。'),button('traffic-default',t('更改默认策略'),'settings','primary'))}
   <div id="management-traffic"><p role="status">${msg('读取通信数据…')}</p></div>`,
  mount:refresh,actions:{

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from test_ui import menu_item
 from playwright.sync_api import expect, sync_playwright
 from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
 
@@ -94,7 +95,7 @@ def exercise(engine):
             expect(loc("html")).to_have_attribute("lang", code)
 
         def nav(key):
-            loc(f'.sidebar [data-id="{key}"]').click()
+            menu_item(page, key).click()
 
         def close():
             expect(loc("body.busy")).to_have_count(0)

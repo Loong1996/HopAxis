@@ -25,7 +25,17 @@ export async function downloadTheme(data,id){
   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 
+export function editorStyles(){
+  if($('#theme-editor-style'))return
+  const link=document.createElement('link')
+  link.rel='stylesheet'
+  link.id='theme-editor-style'
+  link.href='/assets/theme-editor.css'
+  document.head.append(link)
+}
+
 function review(data,{package:p,images,sha256},save,source,url){
+  editorStyles()
   const old=data.installed[p.id], active=data.active===p.id
   const d=p.design||{}, header=old?'升级':'安装'
   const rows=[
@@ -75,7 +85,7 @@ export function archive(data,save,create=false,upgradeID=''){
       const result=await request('/themes/archive',{action:'preview',...payload})
       const key=result.package.id
       if (upgradeID && upgradeID!==key) throw new Error(t('请选择相同标识的更高版本。'))
-      if (data.origins?.[key]) throw new Error(t('该主题已绑定签名来源，请从应用市场升级。'))
+      if (data.origins?.[key]) throw new Error(t('该主题已绑定签名来源，请从扩展目录升级。'))
       review(data,result,(action,id,sha256)=>save({action,id,sha256,...payload},'/themes/archive'))
     }})
 }
@@ -90,7 +100,7 @@ export async function importLink(data,save){
     confirm:async f=>{
       const url=f.get('link')
       const result=await request('/themes/link',{action:'preview',url})
-      if(data.origins?.[result.package.id])throw new Error(t('该主题已绑定签名来源，请从应用市场升级。'))
+      if(data.origins?.[result.package.id])throw new Error(t('该主题已绑定签名来源，请从扩展目录升级。'))
       review(data,result,(action,id,sha256)=>save({action,id,sha256,url},'/themes/link'),null,url)
     }})
   const choice=$('#sheet [name=link]')
@@ -102,7 +112,7 @@ export async function signedCatalog(data,save,target=''){
   const {catalog,blocked}=await request('/market')
   const offers=catalog.filter(p=>p.kind==='theme' && (!target||p.id===target))
   open({title:'签名主题',body:html`
-    ${notice('在应用市场同步签名目录。安装时控制器会重新核对来源、版本和摘要。')}
+    ${notice('在扩展目录同步来源。安装时控制器会重新核对来源、版本和摘要。')}
     ${!offers.length&&notice('当前签名目录暂无此主题。','warn')}
     ${offers.map(p=>{
       const old=data.installed[p.id]
@@ -114,13 +124,18 @@ export async function signedCatalog(data,save,target=''){
         <small translate="no">${p.source} / ${p.id} · ${p.theme.light} · ${p.theme.dark}</small>
         ${blocked[p.sha256]?notice(blocked[p.sha256],'warn'):old&&old.version>=p.theme.revision&&notice(t('已安装相同或更高版本。'))}
       </div>`
-    })}`,secondary:button('theme-market-link','应用市场','grid','small')})
+    })}`,secondary:button('theme-market-link','扩展目录','grid','small')})
   $('#sheet .sheet-body').themeOffer=async id=>{
     const item=offers.find(p=>p.id===id)
     if (!item || blocked[item.sha256]) return
-    const {theme}=item
-    const info=theme.bundle?await request('/themes/archive',{action:'preview',bundle:theme.bundle}):
-      {package:{id,name:item.name,version:theme.revision,light:theme.light,dark:theme.dark}}
-    review(data,info,(action,id)=>save({action,id,sha256:item.sha256}),item)
+    return reviewSigned(data,item,save)
   }
+}
+
+
+export async function reviewSigned(data,item,save){
+  const {id,theme}=item
+  const info=theme.bundle?await request('/themes/archive',{action:'preview',bundle:theme.bundle}):
+    {package:{id,name:item.name,version:theme.revision,light:theme.light,dark:theme.dark}}
+  review(data,info,(action,id)=>save({action,id,sha256:item.sha256}),item)
 }

@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from test_commerce_extended import HOST, api, echo, install_node, wait_for
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 def exercise(pw, engine, binary, screenshots):
@@ -80,7 +80,7 @@ def exercise(pw, engine, binary, screenshots):
         click = page.click
 
         def tab(name):
-            click(f'#portal-nav [data-id="{name}"]')
+            menu_item(page, name, "#portal-nav").click()
 
         def fit():
             assert page.evaluate("""() => document.documentElement.scrollWidth<=innerWidth &&

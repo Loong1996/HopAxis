@@ -1,6 +1,26 @@
 import {english} from './i18n-en.js'
 
 const messages={
+ "当面付扫码":"In-person QR payment",
+ "有效附加邀请码":"Active extra invite codes",
+ "撤销后释放名额。默认码单独保留。":"Revoking a code frees a slot. The default code is separate.",
+ "充值商品名":"Top-up product name",
+ "直付商品名":"Direct payment product name",
+ "留空使用默认名称，最多 96 字节。":"Leave blank for the default name. Maximum 96 bytes.",
+ "使用固定名称以保护套餐信息。":"Use a fixed name to keep plan details private.",
+ "每户待付款上限":"Pending payments per account",
+ "0 不限制笔数，仍执行每分钟 6 笔限制。":"Set to 0 for no total limit. The six-per-minute limit still applies.",
+ "充值等待时间（分钟）":"Top-up timeout (minutes)",
+ "套餐直付时限在套餐中设置。":"Set the direct payment timeout in the plan.",
+ "支付宝按钮路由":"Alipay button routing",
+ "微信支付按钮路由":"WeChat Pay button routing",
+ "分别展示已启用渠道":"Show enabled channels separately",
+ "指定路由后只开放选定渠道。停用后该按钮停止接单，请同步调整路由。":"The button uses only the selected channel. Update its route when disabling that channel to keep accepting payments.",
+ "付款时限":"Payment deadline",
+ "分钟":"min",
+ "本地不自动关单，入口按商户时限失效":"The order stays open. The payment link expires according to the merchant's terms.",
+ "从当前到期时间和现在中较晚的时间起续期，已用流量不清零。直接追加额度失效，独立计量批次保留到各自截止日。":"Renewals start at expiry or now, whichever is later. Usage carries over. Direct top-ups expire and separately metered grants keep their own expiry dates.",
+ "输入后先核对实付金额，再确认扣款。":"Review the final amount before confirming payment.",
  // commerce-checkin.js
  "最少 (MiB)":"Minimum (MiB)",
  "最多 (MiB)":"Maximum (MiB)",

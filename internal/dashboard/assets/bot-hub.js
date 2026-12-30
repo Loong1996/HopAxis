@@ -172,5 +172,5 @@ function help(){
 /ops receipts</pre>
  <p>Discord 先选斜杠命令，再在 command 中输入剩余文字。未核实回执前请勿重新提交。</p>`})
 }
-export default {id:'bot-hub',label:'私聊与助手权限',group:'系统运维',icon:'people',view,mount,actions:{
+export default {id:'bot-hub',label:'私聊与助手权限',group:'通知与集成',icon:'people',view,mount,actions:{
  'bot-check':()=>transport(true),'bot-inbound':()=>transport(false),'bot-reload':mount,'bot-edit':edit,'bot-upgrade':()=>handoff(),'bot-review-update':handoff,'bot-cancel-update':revoke,'bot-help':help}}

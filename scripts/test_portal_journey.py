@@ -12,7 +12,7 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 from test_commerce_extended import HOST, MIB, action, api, echo, field, install_node, submit, tab, wait_for
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 EMAIL = "journey@example.test"
@@ -163,7 +163,7 @@ def first_order(page, admin, account, plan, shot):
     loc = page.locator
     buy = loc("#portal-plans [data-do=buy]")
     # A focus check redraws the plan rows. Don't drop keyboard users back to the page start.
-    menu = loc("#portal-nav [data-id=tickets]")
+    menu = menu_item(page, "tickets", "#portal-nav")
     expect(menu).to_be_visible()
     open_tickets(admin, False)
     buy.focus()

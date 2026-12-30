@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import time
+from test_ui import menu_item
 from playwright.sync_api import expect
 
 import test_health_probes as health
@@ -36,7 +37,7 @@ def login(page,origin,creds):
     page.locator('#portal-login [name=email]').fill(creds['email'])
     page.locator('#portal-login [name=password]').fill(creds['password'])
     page.locator('#portal-login [type=submit]').click()
-    page.locator('[data-do=tab][data-id=network-tests]').click()
+    menu_item(page, "network-tests", "#portal-nav").click()
 
 def execute(args,evidence):
     with lab.isolated(args) as (ctl,block,admin,client,port,password):

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from test_modules import PAGES, check_layout
-from test_ui import launch, running, spare_port
+from test_ui import launch, menu_item, running, spare_port
 
 
 OUT = Path(__file__).resolve().parents[1] / "bin/next/test-30"
@@ -49,13 +49,29 @@ ALL_PAGES = {
     "traffic": ("流量统计", "未上报的时段不按零计算"),
     "activity": ("节点诊断", NAME),
     "external-services": ("外置服务", "暂无外置服务"),
-    "sources": ("来源分析", "尚未采集来源"),
+    "sources": ("来源分析", "采集已关闭"),
     "jobs": ("变更作业", "已完成"),
     "history": ("配置历史", "当前版本"),
     "updates": ("更新中心", "本机离线目录"),
     "handoff": ("控制器交接", "生成交接命令"),
     "apps": ("应用中心", "完整模式"),
-    "themes": ("主题市场", "使用浏览器偏好"),
+    "themes": ("应用中心", "使用浏览器偏好"),
+    "market": ("应用中心", "模块与主题"),
+    "access": ("访问控制", "新建规则组"),
+    "forward-groups": ("转发链与主备组", "新建转发组"),
+    "managed-wg": ("WireGuard 专网", "尚未托管专网"),
+    "stream-profiles": ("Nginx Stream", "还没有托管隧道"),
+    "management-traffic": ("管理通信", "心跳超时判离线 · 25 秒"),
+    "host-protection": ("主机保护", "国内连通与换址"),
+    "host-overview": ("运维总览", "刷新频率"),
+    "logical-usage": ("线路用量", "资源类型"),
+    "carrier-tests": ("隧道与承载测速", "新建专用测试通道"),
+    "health-probes": ("服务检测", "检测节点"),
+    "support-pack": ("诊断包", "面板运行日志"),
+    "website": ("首页与导航", "发布前"),
+    "bot-hub": ("私聊与助手权限", "分步操作"),
+    "merge-panel": ("增量合并", "选取离线副本"),
+    "database": ("数据库与备份", "运行主库"),
     "bulletins": ("客户公告", "尚无公告"),
     "account-limits": ("账户共享额度", "暂无账户"),
 }
@@ -108,6 +124,12 @@ class Console:
         req = route.request
         path = urlsplit(req.url).path
         if req.url.startswith(self.origin + "/"):
+            # Read-only filters and short-lived live views use POST too.
+            if req.method == "POST" and path in {
+                "/api/v2/commerce/directory", "/api/v2/hosts/overview",
+                "/api/v2/sources/geography", "/api/v2/management-traffic/live",
+            }:
+                return route.continue_()
             if req.method == "POST":
                 self.posts.append((path, req.post_data_json))
             key = (req.method, path)
@@ -181,13 +203,14 @@ class Console:
     def goto(self, key):
         if self.mobile:
             self.action("page", "more", ".tab-bar")
-            self.click(f'.module-link[data-id="{key}"]')
-        else:
-            self.click(f'.sidebar [data-id="{key}"]')
-        assert urlsplit(self.page.url).fragment == key, self.page.url
+        item = menu_item(self.page, key, ".feature-groups" if self.mobile else ".sidebar")
+        item.evaluate("el => el.scrollIntoView({block:'center', inline:'nearest'})")
+        item.click()
+        expect(self.page).to_have_url(self.origin + "/#" + key)
+        expect(self.loc("body.busy")).to_have_count(0)
         expect(self.loc("main")).to_be_focused()
         current = ".tab-bar" if self.mobile else ".sidebar"
-        active = key
+        active = "apps" if key in {"market", "plugins", "themes"} else key
         if self.mobile:
             if key in ("templates", "destinations", "mappings"):
                 active = "resources"
@@ -200,7 +223,7 @@ class Console:
     def menu(self, expected):
         for selector in (".module-link", ".sidebar [data-id]"):
             ids = self.loc(selector).evaluate_all("els => els.map(e => e.dataset.id)")
-            want = expected | ({"more"} if selector.startswith(".sidebar") else set())
+            want = (expected - {"plugins", "themes", "market"}) | {"more"} if selector.startswith(".sidebar") else expected
             assert sorted(ids) == sorted(want), (selector, ids, sorted(want))
         if self.mobile:
             expect(self.loc(".tab-bar button:visible")).to_have_text(["线路", "资源", "流量", "诊断", "更多"])
@@ -265,7 +288,7 @@ class Console:
         self.page.keyboard.press("Control+k")
         self.loc("#feature-search").fill("payments")
         self.page.keyboard.press("Enter")
-        expect(self.loc("main")).to_contain_text("暂无充值记录")
+        expect(self.loc("main")).to_contain_text("收款配置")
         expect(self.loc("main")).to_be_focused()
         self.goto("apps")
         self.action("apps-menu")

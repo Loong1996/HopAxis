@@ -21,7 +21,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_ui import Echo, launch, running, spare_port
+from test_ui import menu_item, Echo, launch, running, spare_port
 
 HOST = "127.0.0.1"
 OWNER = "buyer@example.test"
@@ -66,7 +66,7 @@ def submit(page, title=None):
 
 
 def tab(page, name):
-    action(page, "tab", name)
+    menu_item(page, name, "#portal-nav").click()
 
 
 def check_width(page):

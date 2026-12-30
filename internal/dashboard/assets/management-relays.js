@@ -28,7 +28,7 @@ export async function openManagementRelay(nodeID=''){
   return create(nodeID,data,wizard)
 }
 
-export default {id:'management-relays',label:'管理中继',group:'系统运维',icon:'route',
+export default {id:'management-relays',label:'管理中继',group:'节点运维',icon:'route',
   view:()=>html`${title('管理中继','控制器与 IX 保持端到端身份验证，前置只透传管理连接。',button('relay-create','添加管理中继','add','primary'))}
     <div id="management-relays"><p role="status" data-i18n>正在读取管理路径…</p></div>`,
   mount:()=>refresh(),actions:{

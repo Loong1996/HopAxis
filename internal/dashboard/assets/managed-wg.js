@@ -138,7 +138,7 @@ function edit(id){
  $('#wg-edges').appendEdge=()=>$('#wg-edges').insertAdjacentHTML('beforeend',edge())
 }
 function command(action,id){const d=$('#managed-wg').inventory;confirmChange(d,action,d.config.networks[id])}
-export default {id:'managed-wg',label:'WireGuard 专网',group:'运行与维护',icon:'lock',view,mount,actions:{
+export default {id:'managed-wg',label:'WireGuard 专网',group:'网络资源',icon:'lock',view,mount,actions:{
  'wg-new':()=>edit(''),'wg-edit':edit,'wg-refresh':mount,'wg-remove':id=>command('remove',id),'wg-rotate':id=>command('rotate',id),'wg-retry':id=>command('retry',id),
  'wg-drop':(_,el)=>{el.closest('.record').remove();$('#wg-members').checkMembers()},'wg-member':()=>{$('#wg-members').appendMember();$('#wg-members').checkMembers()},'wg-edge':()=>$('#wg-edges').appendEdge()
 }}

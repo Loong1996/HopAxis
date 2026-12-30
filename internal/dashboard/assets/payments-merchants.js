@@ -84,7 +84,7 @@ export function ruleFields(data){
  ${input('每户待付款上限','pending_limit',r.pending_limit??0,html`type="number" min="0" max="100" required`,'0 不限制笔数，仍执行每分钟 6 笔限制。')}
  ${input('充值等待时间（分钟）','recharge_minutes',r.recharge_minutes||30,html`type="number" min="1" max="10080" required`,'套餐直付时限在套餐中设置。')}
  ${['alipay','wechat'].map(key=>select(channels[key]+'按钮路由','route_'+key,[['','分别展示已启用渠道'],...data.channels.filter(c=>c.button===key).map(c=>[c.kind,titleFor(c)])],data.routes?.[key]||''))}
- </div><small>指定路由后只开放选定渠道。停用后该按钮停止接单，请同步调整路由。</small>`
+ </div><small data-i18n>指定路由后只开放选定渠道。停用后该按钮停止接单，请同步调整路由。</small>`
 }
 export function readRules(d){
  const rules={recharge_minutes:+d.get('recharge_minutes'),pending_limit:+d.get('pending_limit'),recharge_product:d.get('recharge_product').trim(),plan_product:d.get('plan_product').trim()}

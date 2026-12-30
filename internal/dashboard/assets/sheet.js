@@ -31,8 +31,20 @@ export function busy(enable) {
     else el.removeAttribute('aria-busy')
   }
 }
+// Background data may replace the button that launched a dialog. Restore
+// only a unique, still-visible action for the same record, never a row index.
+export function restoreAction(target,root=document) {
+  if(!target?.matches('button[data-do],button[data-host-action]'))return false
+  const matches=[...root.querySelectorAll('button[data-do],button[data-host-action]')].filter(btn=>
+    btn.dataset.do===target.dataset.do && btn.dataset.id===target.dataset.id &&
+    btn.dataset.hostAction===target.dataset.hostAction && btn.id===target.id && !btn.disabled && btn.offsetWidth)
+  if(matches.length!==1)return false
+  matches[0].focus({preventScroll:true})
+  return document.activeElement===matches[0]
+}
 function restoreFocus(target) {
   if (target?.isConnected) target.focus({ preventScroll:true })
+  else restoreAction(target)
 }
 export function close() {
   if (!sheet.open) return
@@ -42,6 +54,7 @@ export function close() {
   stack.length = 0
   ui.editing = false
   restoreFocus(priorFocus)
+  priorFocus=null
 }
 export function back() {
   const previous = stack.pop()

@@ -28,7 +28,7 @@ type appDefinition struct {
 }
 
 var appDefinitions = []appDefinition{
-	{"themes", "主题市场", "安装主题包并统一品牌与导航布局。", nil, []string{"themes"}},
+	{"themes", "主题外观", "安装主题包并统一品牌与导航布局。", nil, []string{"themes"}},
 	{"sources", "来源分析", "按需统计来源、节点与线路。采集默认关闭，须另行授权。", nil, []string{"sources"}},
 	{"observe", "链路监控", "延迟、链路诊断、吞吐测试和定时探测。", nil, []string{"observe", "health-probes", "carrier-tests"}},
 	{"dns", "动态 DNS", "按授权记录同步地址和入口组。", nil, []string{"dns"}},

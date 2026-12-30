@@ -1,7 +1,7 @@
 """Open the generated OOXML package with an independent ZIP and XML reader."""
 import xml.etree.ElementTree as tree
 from zipfile import ZipFile
-from shop_browser import shop, apply, action, screenshot, expect
+from shop_browser import open_tab, shop, apply, action, screenshot, expect
 
 NS={'x':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
@@ -44,7 +44,7 @@ with shop() as (admin,user):
     expect(admin.locator('#sheet')).to_contain_text('1.123456789012345678')
     screenshot(admin,'c16-review')
     verify(admin,['账单汇总','支付单','余额流水','订阅订单','佣金流水'],[4,134,1,1])
-    user.locator('[data-do=tab][data-id=ledger]').click()
+    open_tab(user, "ledger")
     expect(user.locator('[data-export]')).to_be_visible()
     user.locator('[data-statement]').click()
     expect(user.locator('#sheet [name=account]')).to_have_count(0)

@@ -88,7 +88,7 @@ async function settings(selected){
   $('#notify-fields').innerHTML=fields()
  }
 }
-export default {id:'notifications',label:'通知与日报',icon:'bell',group:'运行与维护',view,mount,
+export default {id:'notifications',label:'通知与日报',icon:'bell',group:'通知与集成',view,mount,
  actions:{'notice-customer-policy':editCustomers,...opsActions,...ruleActions(switchPanel),'notice-panel':id=>switchPanel(id),'notice-edit':settings,'notice-channel':settings,'notice-test':(kind,el)=>ask('发送测试通知',html`<strong>${modes[kind]}</strong>${notice('将向已配置的接收方实际发送一条测试消息。')}`,'确认发送',async()=>{
   await request('/notifications/test',{kind,version:+el.dataset.version});close();notify('通知已发送');await mount()
  },false)}}

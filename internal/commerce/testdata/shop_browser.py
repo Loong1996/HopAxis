@@ -10,6 +10,14 @@ root = Path(root)
 errors = []
 
 
+def open_tab(page, name):
+    item = page.locator(f'#portal-nav [data-do=tab][data-id="{name}"]')
+    group = item.locator("xpath=ancestor::*[@role='group'][1]")
+    if not item.is_visible():
+        group.locator('.menu-toggle').click()
+    item.click()
+
+
 def session(driver, admin):
     ctx = driver.new_context(ignore_https_errors=True, service_workers="block", locale="zh-CN",
                              viewport={"width": 1300 if admin else 320, "height": 890},

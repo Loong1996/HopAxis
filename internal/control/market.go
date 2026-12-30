@@ -43,7 +43,7 @@ func loadMarket(db persist.DB) (marketState, error) {
 		return marketState{Revision: 1, Heads: map[string]marketHead{}, Pins: map[string]marketPin{}, Modules: map[string]marketModule{}}, nil
 	}
 	if err == nil && (v.Heads == nil || v.Pins == nil || v.Modules == nil || v.Revision < 1) {
-		err = errors.New("应用市场库存损坏")
+		err = errors.New("扩展目录库存损坏")
 	}
 	return v, err
 }
@@ -278,7 +278,7 @@ func (svc *marketService) blocked(v marketState, p market.Package) string {
 			return "缺少原签名来源公钥 " + q.Source
 		}
 		if q.Kind == "theme" && !svc.server.appEnabled("themes") {
-			return "请先启用主题市场"
+			return "请先启用主题外观"
 		}
 		visiting[q.ID] = true
 		for _, d := range q.Requires {
@@ -321,7 +321,7 @@ func (svc *marketService) change(tx *sql.Tx, v *marketState, cmd marketCommand) 
 			return err
 		}
 		if p.Kind != "module" {
-			return problem(422, "请通过主题市场安装配色")
+			return problem(422, "请通过主题外观安装配色")
 		}
 		if p.SHA256 != cmd.SHA256 {
 			return problem(409, "请核对最新的包摘要")

@@ -1,6 +1,6 @@
 """Check registration-only mail, weighted permissions and unavailable ticket channels."""
 import re
-from shop_browser import action, apply, expect, origin, plan, shop, screenshot
+from shop_browser import open_tab, action, apply, expect, origin, plan, shop, screenshot
 
 
 def switch(page, lang):
@@ -26,7 +26,7 @@ with shop() as (admin,user):
     expect(user.locator("#sheet [name=password]")).to_be_visible()
     record(user,"email","#sheet .sheet-body")
     action(user,"close")
-    user.locator('[data-do=tab][data-id=tickets]').click()
+    open_tab(user, "tickets")
     action(user,"ticket-push")
     expect(user.locator("#sheet [name=enabled]")).to_be_disabled()
     expect(user.locator("#sheet [name=telegram]")).to_be_disabled()

@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from test_ui import menu_item
 from isolated_next import Lab, LOOP, port, launch, eventually, roundtrip
 
 
@@ -120,7 +121,7 @@ def check(lab,send):
         customer=lab.new_page(390)
         lab.call("portal/login",ident,page=customer)
         customer.goto(lab.origin+"/portal")
-        customer.locator("[data-do=tab][data-id="+k+"]").click()
+        menu_item(customer, k, "#portal-nav").click()
         if k=="telegram":
             customer.locator("[data-do=tg-issue]").click()
             command=customer.locator("#tg-command").input_value()

@@ -71,6 +71,7 @@ with sync_playwright() as pw:
     for name, value in credentials("alice").items():
         page.fill(f"#portal-login [name={name}]", value)
     page.click("#portal-login [type=submit]")
+    page.locator("#portal-group-card").click()
     nav.click()
     expect(rows).to_have_count(50)
     expect(rows.first.locator("bdi")).to_have_text("刷新")
@@ -147,6 +148,7 @@ with sync_playwright() as pw:
         expect(page.locator("#portal-login")).to_be_visible()
         expect(panel).to_have_count(0)
         page.reload(wait_until="networkidle")
+        page.locator("#portal-group-card").click()
         nav.click()
         expect(rows).to_have_count(50 if name=="alice" else 1)
     expect(rows.first).to_contain_text("bob-only")

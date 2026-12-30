@@ -6,6 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from test_ui import menu_item
 from playwright.sync_api import expect, sync_playwright
 from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
 
@@ -97,10 +98,10 @@ def exercise(engine):
             page.evaluate("async lang => (await import('/assets/i18n.js')).setLanguage(lang)", lang)
 
         def nav(key):
-            loc(f'.sidebar [data-id="{key}"]').click()
+            menu_item(page, key).click()
 
         def tab(key):
-            loc(f'.tabs [data-do=tab][data-id="{key}"]').click()
+            menu_item(page, key, "#portal-nav").click()
 
         def close():
             page.keyboard.press("Escape")

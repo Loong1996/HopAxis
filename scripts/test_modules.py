@@ -10,7 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from test_ui import launch, running, spare_port
+from test_ui import menu_item, launch, running, spare_port
 
 
 # Wait for content rendered after each module's own API call. Checking only
@@ -23,7 +23,7 @@ PAGES = {
     "maintenance": ("节点维护", "暂无维护记录"),
     "statusboard": ("状态看板", "管理在线率"),
     "assistant": ("AI 运维助手", "模型未启用"),
-    "plugins": ("插件商店", "BBR 参数管理"),
+    "plugins": ("应用中心", "BBR 参数管理"),
     "observe": ("监控与测速", "暂无测试记录"),
     "commerce": ("用户与套餐", "添加用户"),
     "accounting": ("经营概览", "每日变动"),
@@ -32,7 +32,7 @@ PAGES = {
     "selfservice": ("自助转发", "暂无账户"),
     "metered": ("按流量计费", "还没有按流量计费的授权。"),
     "staff": ("管理员与权限", "尚未创建子管理员"),
-    "payments": ("支付渠道", "暂无充值记录"),
+    "payments": ("支付渠道", "收款配置"),
     "settings": ("系统设置", "加密备份"),
 }
 
@@ -154,7 +154,8 @@ def visit(page, key, mobile):
     if mobile:
         click("page", "more", ".tab-bar")
         check_layout(page)
-    click("page", key, "main" if mobile else ".side-panel")
+    menu_item(page, key, ".feature-groups" if mobile else ".sidebar").click()
+    expect(loc("body.busy")).to_have_count(0)
     loaded()
     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v2/state") as refresh:
         click("refresh", scope=".compact-header" if mobile else ".side-panel")
@@ -185,7 +186,7 @@ def visit(page, key, mobile):
     elif key == "dns":
         if not mobile:
             click("new-dns")
-            expect(loc("#toast.visible.problem")).to_contain_text("DNS 凭据")
+            expect(loc("#toast.visible.problem")).to_contain_text("请先添加服务商配置。")
             click("hide-toast", scope="#toast")
         else:
             with sheet("new-dns", "动态 DNS 记录"):
@@ -262,8 +263,7 @@ def english_layout(page, mobile):
     for key in PAGES:
         if mobile:
             page.click('.tab-bar [data-id="more"]')
-        nav = "main .module-link" if mobile else ".side-panel button"
-        link = page.locator(f'{nav}[data-do="page"][data-id="{key}"]:visible')
+        link = menu_item(page, key, ".feature-groups" if mobile else ".sidebar")
         link.evaluate("el => el.scrollIntoView({block:'center'})")
         label = link.inner_text().strip()
         assert label and not any("\u4e00" <= c <= "\u9fff" for c in label), (label, key)
@@ -305,7 +305,7 @@ def run(binary, engine, playwright, english_only=False):
                 return route.fulfill(json={"profiles": {"sample": "webhook"}, "rules": []})
             if req.url.startswith(origin + "/") and (
                 req.method == "GET" or req.method == "POST" and (
-                    path in ("/api/v2/login", "/api/v2/logout") or
+                    path in ("/api/v2/login", "/api/v2/logout", "/api/v2/commerce/directory", "/api/v2/management-traffic/live") or
                     path == "/api/v2/assistant/chat" and req.post_data_json.get("analyze") is False
                 )
             ):

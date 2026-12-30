@@ -223,7 +223,7 @@ function details(id){
   `})
 }
 
-export default {id:'node-packages',label:'节点安装包',group:'系统运维',icon:'package',view,mount,
+export default {id:'node-packages',label:'节点安装包',group:'节点运维',icon:'package',view,mount,
   actions:{'pkg-settings':settings,'pkg-action':action=>choose(action),'pkg-clean':digest=>choose('clean',digest),
     'pkg-up':(_,el)=>reorder(el,true),'pkg-down':(_,el)=>reorder(el,false),'pkg-details':details,
     'pkg-cancel':id=>changeJob(id,'cancel'),'pkg-retry':id=>changeJob(id,'retry'),'pkg-resume':id=>resume(id)}}

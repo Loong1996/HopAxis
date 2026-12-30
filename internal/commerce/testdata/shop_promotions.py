@@ -1,5 +1,5 @@
 """Exercise the promotion and traffic controls on a loopback-only fixture."""
-from shop_browser import shop, action, apply, expect, plan, origin
+from shop_browser import open_tab, shop, action, apply, expect, plan, origin
 
 
 with shop() as (admin, user):
@@ -75,7 +75,7 @@ with shop() as (admin, user):
     sheet.locator("[name=limit]").fill("1")
     apply(admin)
     expect(sheet).to_be_hidden()
-    user.locator("[data-do=tab][data-id=rewards]").click()
+    open_tab(user, "rewards")
     action(user, "commission-invite")
     user.locator("#sheet [name=label]").fill("邀请测试")
     apply(user)
