@@ -253,7 +253,19 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			if err != nil {
 				return err
 			}
-			st.Diverged = spec.ConfigurationDigest(full) != pulse.Configuration
+			// The stored Stream assignment deliberately contains references
+			// only. Reconstruct what was actually delivered to this authenticated
+			// peer before comparing it with its live configuration. Never drop
+			// the material from the comparison or save it back to assignments.
+			if err = s.issueStreamMaterial(tx, &full, identity.Fingerprint(peer)); err != nil {
+				var denied *fail
+				if !errors.As(err, &denied) || denied.code != 409 {
+					return err
+				}
+				st.Diverged = true
+			} else {
+				st.Diverged = spec.ConfigurationDigest(full) != pulse.Configuration
+			}
 		}
 		diverged = st.Diverged
 		if st.Diverged {
