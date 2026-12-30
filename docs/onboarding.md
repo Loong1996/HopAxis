@@ -1,6 +1,6 @@
 # 安装节点、首次接入和换机
 
-本文对应当前源码。已有 v2.1.0 服务请先看[迁移与升级](update-center.md)。新机向导需要支持 `node-status` 的同版 Node 和带 `join-node.sh` 的发布包。不要在旧清单里单独补入新脚本。
+本文对应 HopAxis v2.2.0。已有 v2.1.0 服务请先看[迁移与升级](update-center.md)。新机向导需要支持 `node-status` 的同版 Node 和带 `join-node.sh` 的发布包。不要在旧清单里单独补入新脚本。
 
 ## 一台新 VPS 怎么接入
 
