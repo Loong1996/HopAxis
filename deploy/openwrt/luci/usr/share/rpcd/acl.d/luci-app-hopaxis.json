@@ -3,7 +3,7 @@
     "description": "Manage the HopAxis Node and its public configuration",
     "read": {
       "uci": ["hopaxis"],
-      "ubus": { "hopaxis": ["status"] }
+      "ubus": { "hopaxis": ["status", "days", "read"] }
     },
     "write": {
       "uci": ["hopaxis"],

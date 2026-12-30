@@ -1,8 +1,8 @@
 #!/bin/sh
-# No arguments, shell interpolation of request data, or general service ACLs.
+# Never parse user input in the shell. Registration and deletion are not RPCs.
 case "$1" in
 	list)
-		echo '{"status":{},"start":{},"stop":{},"restart":{},"enable":{},"disable":{}}'
+		echo '{"status":{},"days":{},"read":{"day":"String"},"start":{},"stop":{},"restart":{},"enable":{},"disable":{}}'
 		exit 0 ;;
 	call) ;;
 	*) exit 1 ;;
@@ -13,8 +13,9 @@ case "$2" in
 		enabled=false
 		/etc/init.d/hopaxis running >/dev/null 2>&1 && running=true
 		/etc/init.d/hopaxis enabled >/dev/null 2>&1 && enabled=true
-		printf '{"running":%s,"enabled":%s}\n' "$running" "$enabled"
-		exit 0 ;;
+		exec /etc/init.d/hopaxis health "$running" "$enabled" 2>/dev/null ;;
+	days|read)
+		exec /usr/bin/hopaxis openwrt "$2" 2>/dev/null ;;
 	start|restart|enable)
 		/etc/init.d/hopaxis check >/dev/null 2>&1 || { echo '{"ok":false,"check":false}'; exit 0; } ;;
 	stop|disable) ;;

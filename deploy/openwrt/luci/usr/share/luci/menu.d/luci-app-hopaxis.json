@@ -4,5 +4,16 @@
     "order": 69,
     "action": { "type": "view", "path": "hopaxis" },
     "depends": { "acl": ["luci-app-hopaxis"], "uci": { "hopaxis": true } }
+  },
+  "admin/hopaxis-actions": {
+    "action": {
+      "type": "function",
+      "module": "luci.controller.admin.hopaxis",
+      "function": "submit",
+      "post": true
+    },
+    "auth": { "methods": ["cookie:sysauth_https"] },
+    "depends": { "acl": ["luci-app-hopaxis"] },
+    "firstchild_ineligible": true
   }
 }

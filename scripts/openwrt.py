@@ -76,7 +76,7 @@ def build(kind, version, target, epoch, binary=None):
         "Maintainer: HopAxis contributors", f"Installed-Size: {total}",
         f"SourceDateEpoch: {epoch}",
         "Depends: base-files, procd, uci, ca-bundle" if node else
-        f"Depends: luci-base, rpcd, hopaxis-node (= {version})",
+        f"Depends: luci-base, rpcd, ucode-mod-fs, hopaxis-node (= {version})",
     ]
     if node:
         metadata.append("Require-User: hopaxis:hopaxis")
@@ -96,7 +96,7 @@ def main():
     p.add_argument("--out", type=Path, default=ROOT / "bin/openwrt")
     args = p.parse_args()
     if not re.fullmatch(r"[0-9][0-9a-zA-Z.+~]*-[0-9]+", args.version):
-        p.error("use an opkg version such as 2.1.0-1")
+        p.error("use an opkg version such as 2.4.0-1")
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
     if epoch < 0 or epoch > 0xffffffff:
         p.error("SOURCE_DATE_EPOCH out of range")

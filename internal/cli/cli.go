@@ -114,6 +114,8 @@ func Run(ctx context.Context, version string, args []string) error {
 		return serveDatabaseController(ctx, o, *addr)
 	case "node-status", "node":
 		return runWorker(ctx, version, cmd, fs, args)
+	case "openwrt":
+		return openWrt(ctx, version, args)
 	case "token", "passwd":
 		return secret(cmd, fs, args)
 	case "merge":

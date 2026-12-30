@@ -7,9 +7,11 @@ add_group_and_user hopaxis-node
 [ -z "$root" ] || exit 0
 id hopaxis >/dev/null 2>&1 || exit 1
 umask 077
-[ ! -L /etc/hopaxis ] && [ ! -L /etc/hopaxis/node ] || exit 1
-mkdir -p /etc/hopaxis/node || exit 1
+[ ! -L /etc/hopaxis ] && mkdir -p /etc/hopaxis || exit 1
 chown root:hopaxis /etc/hopaxis && chmod 0750 /etc/hopaxis || exit 1
+[ ! -L /etc/hopaxis/node ] && [ ! -L /etc/hopaxis/events ] || exit 1
+mkdir -p /etc/hopaxis/node /etc/hopaxis/events || exit 1
 chown hopaxis:hopaxis /etc/hopaxis/node && chmod 0700 /etc/hopaxis/node || exit 1
+chown hopaxis:hopaxis /etc/hopaxis/events && chmod 0700 /etc/hopaxis/events || exit 1
 # Preserve autostart state on upgrade. Restart manually after verification.
 exit 0
