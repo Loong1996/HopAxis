@@ -3,6 +3,7 @@ package driver
 import (
 	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -70,6 +71,54 @@ func TestAccessHotSwap(t *testing.T) {
 		t.Fatal("accepted mismatched ruleset")
 	}
 	check(true)
+}
+
+// A UDP destination may keep sending replies even if the peer sends no more
+// requests. Once a refreshed allowlist drops the peer, retire its session.
+func TestAccessUDPRevokedBetweenRequestAndReply(t *testing.T) {
+	m := manager(t, Options{})
+	tcp, dst := localPair(t)
+	defer tcp.Close()
+	defer dst.Close()
+	l := rule(t, "refresh", dst.LocalAddr().String())
+	l.Protocol, l.Allow = "udp", nil
+	group := spec.AccessGroup{ID: "acl", Name: "ACL", Default: "deny", Rules: []spec.AccessRule{{Action: "allow", Sources: []string{"client.example.test"}}}}
+	l.AccessGroup, l.AccessRevision = group.ID, access.Revision(group)
+	snapshot := func(ip string) *spec.AccessDNS {
+		return access.Cache{"client.example.test": {IPv4: access.Family{IPs: []string{ip}}}}.For([]string{"client.example.test"}, 2)
+	}
+	r, err := access.New([]spec.AccessGroup{group}, snapshot("127.0.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.ApplyAccess(t.Context(), []spec.Listener{l}, r); err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, "udp4", endpoint(l))
+	defer client.Close()
+	if _, err = client.Write([]byte("pending")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	dst.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, from, err := dst.ReadFromUDP(buf)
+	if err != nil || string(buf[:n]) != "pending" {
+		t.Fatal(n, err)
+	}
+	if err = r.Refresh(snapshot("127.0.0.2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = dst.WriteToUDP([]byte("late reply"), from); err != nil {
+		t.Fatal(err)
+	}
+	client.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	if n, err = client.Read(buf); !os.IsTimeout(err) {
+		t.Fatalf("reply after revocation: %q %v", buf[:n], err)
+	}
+	waitFor(t, func() bool { return len(m.slots.udp) == 0 && m.slots.queued.Load() == 0 }, time.Second)
+	if stats := m.Stats(); len(stats) != 1 || stats[0].TX != 0 || stats[0].RX != 7 {
+		t.Fatal(stats)
+	}
 }
 
 func TestAccessTrustedProxyAndIPv6(t *testing.T) {

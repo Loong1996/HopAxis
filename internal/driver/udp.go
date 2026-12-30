@@ -92,6 +92,14 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 	}
 }
 
+// A DNS refresh can revoke a peer while a datagram is queued, or while
+// replies are still arriving without new client traffic. Static ACL changes
+// that remove an address already cancel the listener and its sessions.
+func (w *worker) udpPeerActive(s *udpSession) bool {
+	policy := w.policy.Load()
+	return s.ctx.Err() == nil && (policy.AccessGroup == "" || policy.accepts(s.peer.Addr()))
+}
+
 func (w *worker) runSession(s *udpSession) {
 	defer s.permit.close()
 	defer func() {
@@ -119,7 +127,7 @@ func (w *worker) runSession(s *udpSession) {
 		for {
 			_ = remote.SetReadDeadline(time.Now().Add(udpIdle))
 			n, err := remote.Read(buf[:])
-			if err != nil {
+			if err != nil || !w.udpPeerActive(s) {
 				return
 			}
 			if !w.flow.down.packet(n) {
@@ -148,6 +156,10 @@ func (w *worker) runSession(s *udpSession) {
 		case <-s.ctx.Done():
 			return
 		case p := <-s.send:
+			if !w.udpPeerActive(s) {
+				w.release(p)
+				return
+			}
 			if w.flow.up.account.paused() {
 				w.release(p)
 				continue
