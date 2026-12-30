@@ -2,6 +2,7 @@ package driver
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -29,6 +30,33 @@ func TestNATMeterCapabilityAndUnits(t *testing.T) {
 	cfg.Driver = "native"
 	if m.counterFor(cfg).epoch == ip.epoch {
 		t.Fatal("merged IP bytes into payload counter")
+	}
+}
+
+func TestNATSelfServiceTuple(t *testing.T) {
+	// A customer's local port and remote port are independent. The two
+	// protocols and both directions must remain distinct after retargeting.
+	l := spec.Listener{ID: "entry", ServiceID: "ss-local", Driver: "nftables",
+		Bind: "198.18.0.1", Port: 22002, Protocol: "both", Allow: []string{"198.18.0.2/32"}}
+	n := &natTable{name: "hopaxis_test"}
+	for _, target := range []string{"192.0.2.3:8443", "192.0.2.4:443"} {
+		for _, meter := range []bool{false, true} {
+			l.Target, l.Meter = target, meter
+			c := &config{Listener: l, address: netip.MustParseAddrPort("198.18.0.1:22002")}
+			rules, _ := n.program(map[string]*config{l.ID: c}, map[string]*counter{l.ID: {epoch: "one"}})
+			dst := netip.MustParseAddrPort(target)
+			for _, p := range []string{"tcp", "udp"} {
+				orig := "ct original ip daddr 198.18.0.1 ct original protocol " + p + " ct original proto-dst 22002"
+				count := 1
+				if meter {
+					count = 3
+				}
+				if strings.Count(rules, orig) != count ||
+					!strings.Contains(rules, fmt.Sprintf("%s ip daddr %s %s dport %d masquerade", orig, dst.Addr(), p, dst.Port())) {
+					t.Fatalf("invalid %s tuple for %s (meter %v)\n%s", p, target, meter, rules)
+				}
+			}
+		}
 	}
 }
 

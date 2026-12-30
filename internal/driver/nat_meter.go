@@ -35,7 +35,7 @@ func (m natMeters) markGap() {
 func (n *natTable) probeMeter() bool {
 	// Dry-run the same packet hook and named object expressions as production.
 	// Check that this nft build actually emits JSON (a build-time option).
-	probe := fmt.Sprintf("add table ip %[1]s\nadd counter ip %[1]s hx_test\nadd chain ip %[1]s hxbytes { type filter hook forward priority 110; policy accept; }\nadd rule ip %[1]s hxbytes ct status dnat ct original ip daddr 192.0.2.10 ct original proto-dst 80 ct direction reply ip saddr 192.0.2.11 tcp sport 81 counter name hx_test return\n", n.name)
+	probe := fmt.Sprintf("add table ip %[1]s\nadd counter ip %[1]s hx_test\nadd chain ip %[1]s hxbytes { type filter hook forward priority 110; policy accept; }\nadd rule ip %[1]s hxbytes ct status dnat ct original ip daddr 192.0.2.10 ct original protocol tcp ct original proto-dst 80 ct direction reply ip saddr 192.0.2.11 tcp sport 81 counter name hx_test return\n", n.name)
 	if _, err := n.run(context.Background(), probe, "-s", "-c", "-f", "-"); err != nil {
 		return false
 	}

@@ -31,7 +31,7 @@ FILES={
         selfservice_target_policy shared_budget site site_mobile source_geo stream_reconciliation support_pack ticket_resources
     """,
     "driver":"""
-        account_sessions entry_gate managed_wg protocol_filter quota_bonus reverse_wg selfservice
+        account_sessions entry_gate managed_wg nat_meter protocol_filter quota_bonus reverse_wg selfservice
         shared_budget source_exit source_stats
     """,
     "geodata":"geodata",

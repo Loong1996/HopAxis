@@ -143,11 +143,14 @@ func (n *natTable) program(set map[string]*config, counters map[string]*counter)
 			}
 			fmt.Fprintf(&b, "add rule ip %s guard %s drop\n", n.name, match)
 			fmt.Fprintf(&b, "add rule ip %s pre %s dnat to %s\n", n.name, match, dest)
-			fmt.Fprintf(&b, "add rule ip %s post ct status dnat ct original ip daddr %s ct original proto-dst %d ip daddr %s %s dport %d masquerade\n", n.name, c.address.Addr(), c.Port, dest.Addr(), proto, dest.Port())
+			// nft 1.0.x needs the transport protocol before it can type the
+			// original port. Keep the exact tuple in both NAT and accounting.
+			original := fmt.Sprintf("ct status dnat ct original ip daddr %s ct original protocol %s ct original proto-dst %d", c.address.Addr(), proto, c.Port)
+			fmt.Fprintf(&b, "add rule ip %s post %s ip daddr %s %s dport %d masquerade\n", n.name, original, dest.Addr(), proto, dest.Port())
 			if c.Meter {
 				// NAT hooks only see connection setup. In FORWARD both
 				// directions expose the backend and the original tuple.
-				key := fmt.Sprintf("add rule ip %s hxbytes ct status dnat ct original ip daddr %s ct original proto-dst %d", n.name, c.address.Addr(), c.Port)
+				key := fmt.Sprintf("add rule ip %s hxbytes %s", n.name, original)
 				fmt.Fprintf(&b, "%s ct direction original ip daddr %s %s dport %d counter name %s return\n", key, dest.Addr(), proto, dest.Port(), rx)
 				fmt.Fprintf(&b, "%s ct direction reply ip saddr %s %s sport %d counter name %s return\n", key, dest.Addr(), proto, dest.Port(), tx)
 			}
