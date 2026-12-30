@@ -1,6 +1,18 @@
 // Labels for the new administrative and customer workflows.
 // Never translate names, commands, credentials or business content.
 export const integrationEnglish = {
+  "面板运行日志":"Controller logs",
+  "仅保留当前进程最近 2048 条分类记录。隐藏请求内容和身份信息，忽略常规成功心跳与状态刷新。仅管理员可读。":"Only administrators can read the latest 2,048 entries in this process. Request content, identities, normal heartbeats and routine refreshes are excluded.",
+  "级别":"Level","HTTP 状态码":"HTTP status","开始时间":"Start time","结束时间":"End time",
+  "下载筛选结果":"Download results","清理运行日志":"Clear logs",
+  "Telegram 个人机器人接收":"Telegram customer bot delivery",
+  "切换方式":"Change mode","在线自检":"Check connection","接收方式":"Delivery mode","回调地址":"Callback URL",
+  "需要 HTTPS 端口 443、80、88 或 8443":"Use HTTPS on port 443, 80, 88 or 8443",
+  "上次轮询":"Last poll","暂无":"None yet",
+  "高位端口可使用长轮询。两种方式均需本机个人入站密钥。仅显式切换或自检会联系 Telegram，启用长轮询后将持续接收。":"For other ports use long polling. Both modes require a local secret for the customer bot. Changing modes or checking connectivity contacts Telegram. Long polling stays connected when enabled.",
+  "管理员可从私聊申请升级或节点回退。网页复核目标、版本与本机授权后，仍须在指定私聊确认。助手无权发起更新。":"An administrator can request an upgrade or node rollback in a private chat. Review the target, version and local permissions on the web, then confirm in the designated chat. The assistant cannot request updates.",
+  "允许管理员发起升级、节点回退并确认网页复核的维护任务":"Allow admins to request upgrades and node rollbacks and confirm jobs reviewed on the web",
+  "客户提醒":"Customer alerts",
   "已删除资源的 ID（可选）": "Deleted resource ID (optional)",
   "已同步": "Synced",
   "需升级": "Update required",

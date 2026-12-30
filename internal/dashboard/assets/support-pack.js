@@ -41,8 +41,8 @@ function clearLogs(){
 const root=()=>$('#support-area')
 function view(){
  return html`${title('诊断包','收集当前控制器和选定节点的运行摘要，仅供当前管理员会话下载。',button('support-refresh','刷新','refresh'))}
- <details class="surface block" id="panel-journal"><summary>面板运行日志</summary>
- <p>仅保留当前进程最近 2048 条分类记录。隐藏请求内容和身份信息，忽略常规成功心跳与状态刷新。仅管理员可读。</p>
+ <details class="surface block" id="panel-journal"><summary data-i18n>面板运行日志</summary>
+ <p data-i18n>仅保留当前进程最近 2048 条分类记录。隐藏请求内容和身份信息，忽略常规成功心跳与状态刷新。仅管理员可读。</p>
  <div class="fields">
  ${select('级别','log_level',[['','全部'],...Object.entries(levels)])}
  ${select('来源','log_area',[['','全部'],...Object.entries(areas)])}
