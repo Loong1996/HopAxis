@@ -299,8 +299,8 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 			return nil, err
 		}
 	case "realm", "gost", "nginx", "socat":
-		if c.Driver == "socat" && c.Protocol != "tcp" {
-			return nil, errors.New("socat requires TCP")
+		if c.Driver == "socat" && c.udp() && m.binaries[spec.SocatUDPFeature] == "" {
+			return nil, errors.New("socat lacks verified UDP support")
 		}
 		c.binary = m.binaries[c.Driver]
 		if c.binary == "" {

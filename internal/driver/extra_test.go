@@ -21,11 +21,8 @@ func TestOptionalLinuxWorkers(t *testing.T) {
 			}
 			s := rule(t, driver, echo(t))
 			s.Driver = driver
-			if driver == "socat" {
-				if m.Apply(t.Context(), []spec.Listener{s}) == nil {
-					t.Fatal("socat accepted UDP")
-				}
-				s.Protocol = "tcp"
+			if driver == "socat" && !slices.Contains(m.Capabilities(), spec.SocatUDPFeature) {
+				t.Fatal("socat has no datagram support")
 			}
 			apply(t, m, s)
 			verify := func() {
@@ -50,6 +47,27 @@ func TestOptionalLinuxWorkers(t *testing.T) {
 			<-p.done
 			waitFor(t, func() bool { return m.Health() == nil }, 6*time.Second)
 			verify()
+			if driver == "socat" {
+				m.mu.Lock()
+				aux := m.running[s.ID].udpChild
+				m.mu.Unlock()
+				if aux == nil {
+					t.Fatal("datagram child missing")
+				}
+				if err := aux.cmd.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				<-aux.done
+				waitFor(t, func() bool { return m.Health() == nil }, 6*time.Second)
+				verify()
+				s.Protocol = "udp"
+				apply(t, m, s)
+				c := dial(t, "udp", endpoint(s))
+				defer c.Close()
+				if err := roundtrip(c, make([]byte, 2048)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			apply(t, m)
 		})
 	}

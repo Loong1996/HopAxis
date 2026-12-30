@@ -19,7 +19,11 @@ func TestTransportEntryOnly(t *testing.T) {
 	c.Templates[0].Driver = "socat"
 	_ = must(t, c)
 	c.Templates[0].Protocol = "both"
-	reject(t, c, "socat")
+	reject(t, c, "TCP")
+	old := c.Templates[0].Transport
+	c.Templates[0].Transport = nil
+	_ = must(t, c)
+	c.Templates[0].Transport = old
 	c.Templates[0].Driver = "native"
 	reject(t, c, "TCP")
 	c.Templates[0].Protocol = "tcp"

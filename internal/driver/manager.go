@@ -129,6 +129,9 @@ func (m *Manager) Capabilities() []string {
 	if m.readInterface != nil {
 		result = append(result, spec.NICLimitFeature)
 	}
+	if m.binaries[spec.SocatUDPFeature] != "" {
+		result = append(result, spec.SocatUDPFeature)
+	}
 	if m.binaries["nginx"] != "" && streamAllowed() {
 		result = append(result, spec.StreamFeature)
 	}

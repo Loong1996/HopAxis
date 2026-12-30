@@ -99,6 +99,9 @@ func readKernelVersion(ctx context.Context, path, flag string) (string, error) {
 }
 
 func probeBinary(ctx context.Context, name, path string, managed kernelEntry) spec.KernelStatus {
+	return probeBinaryFeatures(ctx, name, path, managed, nil)
+}
+func probeBinaryFeatures(ctx context.Context, name, path string, managed kernelEntry, features map[string]string) spec.KernelStatus {
 	row := spec.KernelStatus{Driver: name, Latest: KernelVersion(name), State: "missing", Reason: "missing_binary", Managed: managed.ID != ""}
 	if path == "" {
 		path, _ = exec.LookPath(name)
@@ -171,10 +174,13 @@ func probeBinary(ctx context.Context, name, path string, managed kernelEntry) sp
 		if name == "socat" && !strings.HasPrefix(row.Version, "1.") {
 			return row
 		}
-		if name == "socat" && !strings.Contains(out, "WITH_TCP") || name == "nginx" &&
+		if name == "socat" && !strings.Contains(out, "define WITH_TCP 1") || name == "nginx" &&
 			(!strings.Contains(out, "--with-stream") || strings.Contains(out, "--with-stream=dynamic") && streamModule() == "") {
 			row.State, row.Reason = "dependency", "module"
 			return row
+		}
+		if name == "socat" && features != nil && strings.Contains(out, "define WITH_UDP 1") {
+			features[spec.SocatUDPFeature] = row.Path
 		}
 	default:
 		return row
@@ -280,7 +286,7 @@ func (k *kernelManager) scan(ctx context.Context, state kernelIndex) (map[string
 					break
 				}
 			}
-			row = probeBinary(ctx, name, path, managed)
+			row = probeBinaryFeatures(ctx, name, path, managed, found)
 			row.Previous = state.Previous[name].Version
 			if row.State == "ready" {
 				found[name] = row.Path

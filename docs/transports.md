@@ -34,10 +34,10 @@
 | 驱动 | 能力 | 部署要求 |
 | --- | --- | --- |
 | `nginx` | TCP、UDP、TCP + UDP | 安装 [Nginx Stream](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html) 模块。程序从 Node 的 `PATH` 或 `HOPAXIS_NGINX` 指定的绝对路径读取 |
-| `socat` | TCP | 安装含 TCP 功能的 [socat 1.x](https://manpages.debian.org/bookworm/socat/socat.1.en.html)，可通过 `HOPAXIS_SOCAT` 指定程序绝对路径 |
+| `socat` | TCP、UDP、TCP + UDP | 安装含相应功能的 [socat 1.x](https://manpages.debian.org/bookworm/socat/socat.1.en.html)，可通过 `HOPAXIS_SOCAT` 指定程序绝对路径 |
 | `iptables` | IPv4 TCP、UDP、TCP + UDP | 需 Linux `iptables`、`iptables-restore`、网络管理权限、已允许 IPv4 转发和对应的转发过滤策略，显式启动 Node 参数 `--enable-iptables` 或 `HOPAXIS_ENABLE_IPTABLES=1` |
 
-Nginx 使用单独配置和独立前台实例，不改系统 Nginx 配置。动态模块从常见的系统模块目录读取。域名在外置 Nginx 启动时解析，地址变更后需重启对应监听。socat 使用每连接一个子进程，应按主机容量控制并发。两者均只在回环接口随机端口监听，由 Node 在外层执行来源校验和限速。务必将外置程序、模块和所在网络命名空间置于可信管理范围。缺少依赖或实际绑定失败均拒绝该组合。默认无特权容器不包含以上可选工具。
+Nginx 使用单独配置和独立前台实例，不改系统 Nginx 配置。动态模块从常见的系统模块目录读取。域名在外置 Nginx 启动时解析，地址变更后需重启对应监听。socat 对 TCP 连接和 UDP 来源会话分别启动子进程，双协议会维护两个独立的本机进程。上线前核对进程数与文件句柄预算，UDP 会话空闲 65 秒后关闭。只有节点声明 `socat-udp-v1` 时才可下发 UDP 或双协议。任一进程意外退出会触发该监听整体恢复。两者均只在回环接口随机端口监听，由 Node 在外层执行来源校验和限速。务必将外置程序、模块和所在网络命名空间置于可信管理范围。缺少依赖或实际绑定失败均拒绝该组合。默认无特权容器不包含以上可选工具。
 
 iptables 仅允许具体的本机 IPv4 和非本机固定 IPv4 目标。[iptables](iptables-meter.md) 和 [nftables](nat-meter.md) 均可选双向 IP 层计量。两者均不支持限速或配额。仅管理以单个数据目录标识的私有链及对应钩子，使用 [iptables-restore --noflush](https://man7.org/linux/man-pages/man8/iptables-restore.8.html)，不会清空系统表。变更过程中暂时阻止受影响端口的业务。正常关闭后移除私有规则，异常退出请用原数据目录启动并核对。已建立连接可能受连接跟踪缓存影响。不要将同一端口同时分配给系统其他 NAT 工具。
 

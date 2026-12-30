@@ -35,8 +35,11 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 	return result, nil
 }
 func guardRollback(db persist.DB, target string) error {
-	if updatecenter.Newer(target, "v2.3.0") {
+	if target == "v2.4.0" || updatecenter.Newer(target, "v2.4.0") {
 		return nil
+	}
+	if err := pre24Rollback(db); err != nil {
+		return err
 	}
 	if updatecenter.Newer(target, "v2.2.0") {
 		cur, e := current(db)

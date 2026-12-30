@@ -47,6 +47,7 @@ type worker struct {
 	tcp          *net.TCPListener
 	udp          *net.UDPConn
 	child        *child
+	udpChild     *child
 	fault        atomic.Pointer[error]
 	sessionsMu   sync.Mutex
 	sessions     map[netip.AddrPort]*udpSession
@@ -103,7 +104,16 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 			return nil, err
 		}
 	} else if c.binary != "" {
-		w.child, err = launch(ctx, c, s)
+		if c.Driver == "socat" && c.Protocol == "both" {
+			tcp, udp := *c, *c
+			tcp.Protocol, udp.Protocol = "tcp", "udp"
+			w.child, err = launch(ctx, &tcp, s)
+			if err == nil {
+				w.udpChild, err = launch(ctx, &udp, s)
+			}
+		} else {
+			w.child, err = launch(ctx, c, s)
+		}
 		if err != nil {
 			w.close()
 			return nil, err
@@ -128,11 +138,11 @@ func (w *worker) serve() {
 	if w.cfg.Driver == "nftables" || w.cfg.Driver == "iptables" {
 		return
 	}
-	if w.child != nil {
-		w.wg.Go(func() {
-			<-w.child.done
-			w.serveError(fmt.Errorf("%s process exited", w.cfg.Driver))
-		})
+	for _, p := range []*child{w.child, w.udpChild} {
+		if p == nil {
+			continue
+		}
+		w.wg.Go(func() { <-p.done; w.serveError(fmt.Errorf("%s process exited", w.cfg.Driver)) })
 	}
 	if w.tcp != nil {
 		w.wg.Go(w.accept)
@@ -157,6 +167,9 @@ func (w *worker) close() {
 	if w.child != nil {
 		w.child.stop()
 	}
+	if w.udpChild != nil {
+		w.udpChild.stop()
+	}
 	w.wg.Wait()
 	w.closeBranches()
 }
@@ -165,7 +178,7 @@ func (w *worker) health() error {
 	if err := w.fault.Load(); err != nil {
 		return *err
 	}
-	if w.child != nil && !w.child.alive() {
+	if w.child != nil && !w.child.alive() || w.udpChild != nil && !w.udpChild.alive() {
 		return fmt.Errorf("%s process exited", w.cfg.Driver)
 	}
 	return w.ctx.Err()
@@ -233,11 +246,15 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 		return w.cfg.wire.DialContext(ctx, network, target)
 	}
 	dialer := net.Dialer{Timeout: dialTimeout}
-	if w.child != nil {
-		if !w.child.alive() {
+	child := w.child
+	if network == "udp" && w.udpChild != nil {
+		child = w.udpChild
+	}
+	if child != nil {
+		if !child.alive() {
 			return nil, errors.New("forwarder unavailable")
 		}
-		target = w.child.address
+		target = child.address
 	} else {
 		// Check resolved addresses as well as literals. DNS can change
 		// during a listener's lifetime.

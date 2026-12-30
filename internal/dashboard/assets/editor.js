@@ -340,7 +340,7 @@ export function updateEditor(form) {
     realm:'请先在每个相关节点安装 Realm 并检查驱动状态。',
     gost:wg?'支持 TCP 和 UDP 业务。请为每个入口指定一个固定出口或使用正向多出口策略。':
       '直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',
-    socat:'需安装 socat，仅支持 TCP。', nginx:'需安装含 Stream 模块的 Nginx。',
+    socat:'需安装 socat。使用 UDP 时节点须确认已编译数据报支持。', nginx:'需安装含 Stream 模块的 Nginx。',
     iptables:'需开启内核转发与相应授权，仅支持 IPv4 固定目标。支持 IP 层计量，不支持限速或配额。',
     nftables:'要求明确的 IPv4 监听地址、固定 IPv4 目标和 IPv4 来源，支持 IP 层计量，需要新版节点；不支持限速或配额。',
   })[driver]

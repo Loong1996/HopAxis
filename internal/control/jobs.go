@@ -242,6 +242,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if unchanged && !fxpExits[l.ID] {
 				continue
 			}
+			if l.Driver == "socat" && l.Protocol != "tcp" && !slices.Contains(n.Drivers, spec.SocatUDPFeature) {
+				return nil, problem(409, "节点 "+id+" 未确认 socat 的 UDP 支持")
+			}
 			if l.UsesAccess() && !slices.Contains(n.Drivers, spec.AccessFeature) {
 				return nil, problem(409, "节点 "+id+" 需升级后才能应用访问规则组")
 			}

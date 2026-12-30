@@ -110,7 +110,12 @@ func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
 		}
 		defer cmd.ExtraFiles[0].Close()
 	case "socat":
-		args = []string{"TCP4-LISTEN:" + strconv.Itoa(port) + ",bind=127.0.0.1,reuseaddr,fork,max-children=4096", "TCP:" + c.Target + ",connect-timeout=10"}
+		bind := strconv.Itoa(port) + ",bind=127.0.0.1,reuseaddr,fork,max-children=4096"
+		if c.Protocol == "udp" {
+			args = []string{"-T", "65", "-b", "65535", "UDP4-LISTEN:" + bind, "UDP:" + c.Target}
+		} else {
+			args = []string{"TCP4-LISTEN:" + bind, "TCP:" + c.Target + ",connect-timeout=10"}
+		}
 	case "nginx":
 		dir, err = os.MkdirTemp("", "hopaxis-stream-")
 		if err != nil {

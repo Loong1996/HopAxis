@@ -112,7 +112,7 @@ type maintenanceChecks struct {
 // New admission groups have a different version boundary from 2.2 limits.
 // Check the affected node only, at both enqueue and actual dispatch.
 func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanceChecks) error {
-	if updatecenter.Newer(target, "v2.3.0") {
+	if target == "v2.4.0" || updatecenter.Newer(target, "v2.4.0") {
 		return nil
 	}
 	if !updatecenter.Newer(target, "v2.2.0") {
@@ -134,14 +134,14 @@ func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanc
 		}
 		blocks = map[string]bool{}
 		for _, l := range cur.Plan.Listeners {
-			if l.UsesAccess() {
+			if l.Requires24() {
 				blocks[l.NodeID] = true
 			}
 		}
 		cache.access = blocks
 	}
 	if blocks[id] {
-		return problem(409, "节点 "+id+" 正在执行访问规则组，请先迁移并确认配置")
+		return problem(409, "节点 "+id+" 正在执行访问规则组或新版转发策略，请先迁移并确认配置")
 	}
 	return nil
 }

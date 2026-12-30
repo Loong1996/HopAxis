@@ -287,9 +287,6 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	}
 	switch t.Driver {
 	case "external", "native", "realm", "gost", "nginx", "socat", "fxp-v1", "fxp-v2udp", "fxp-v3":
-		if t.Driver == "socat" && t.Protocol != "tcp" {
-			return t, fmt.Errorf("socat 只支持 TCP")
-		}
 	case "nftables", "iptables":
 		for _, s := range t.Allow {
 			if strings.Contains(s, ":") {

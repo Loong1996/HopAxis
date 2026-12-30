@@ -5,6 +5,8 @@ package spec
 // This list is shared by the scheduler and both Node update paths.
 func (l Listener) LegacyBlock() string {
 	switch {
+	case l.Requires24() && !l.UsesAccess():
+		return "新版转发策略"
 	case l.UsesAccess():
 		return "访问规则组"
 	case l.SelfTargets != nil:
