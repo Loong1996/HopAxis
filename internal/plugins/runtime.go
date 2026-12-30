@@ -48,12 +48,21 @@ type ResourceData struct {
 	Records  []Record `json:"records"`
 }
 
+type Asset struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
 type Page struct {
-	Key       string   `json:"key"`
-	Title     string   `json:"title"`
-	Widgets   []string `json:"widgets,omitempty"`
-	Settings  []string `json:"settings,omitempty"`
-	Resources []string `json:"resources,omitempty"`
+	Sidebar    bool     `json:"sidebar,omitempty"`
+	Assets     []string `json:"assets,omitempty"`
+	Operations []string `json:"operations,omitempty"`
+	Key        string   `json:"key"`
+	Title      string   `json:"title"`
+	Widgets    []string `json:"widgets,omitempty"`
+	Settings   []string `json:"settings,omitempty"`
+	Resources  []string `json:"resources,omitempty"`
 }
 
 type Extension struct {
@@ -250,11 +259,31 @@ func (m Manifest) validate() error {
 		}
 		seeded[set.Resource] = true
 	}
+	assets := map[string]bool{}
+	if len(m.Assets) > 12 {
+		return errors.New("纯文本资产最多 12 项")
+	}
+	for _, a := range m.Assets {
+		if !slug.MatchString(a.Key) || assets[a.Key] || !textOnly(a.Title, 96) || len(a.Text) > 2048 || strings.TrimSpace(a.Text) == "" {
+			return errors.New("资产标识、标题或内容无效，正文最多 2048 字节")
+		}
+		for line := range strings.SplitSeq(a.Text, "\n") {
+			if line != "" && !textOnly(line, 2048) {
+				return errors.New("资产只允许纯文本，不可使用标签、控制字符或链接")
+			}
+		}
+		assets[a.Key] = true
+	}
+	operations := map[string]bool{}
+	for _, o := range m.Operations {
+		operations[o.Action] = true
+	}
 	pages := map[string]bool{}
 	for _, p := range m.Pages {
-		if !slug.MatchString(p.Key) || pages[p.Key] || !textOnly(p.Title, 96) || len(p.Widgets)+len(p.Settings)+len(p.Resources) == 0 ||
+		if !slug.MatchString(p.Key) || pages[p.Key] || !textOnly(p.Title, 96) || len(p.Widgets)+len(p.Settings)+len(p.Resources)+len(p.Assets)+len(p.Operations) == 0 ||
+			!validRefs(p.Assets, assets) || !validRefs(p.Operations, operations) ||
 			validateWidgets(p.Widgets) != nil || !validRefs(p.Settings, settings) || !validRefs(p.Resources, limits) {
-			return errors.New("请检查页面标识、标题、组件和设置或资源引用")
+			return errors.New("请检查页面标识、标题、组件、操作、资产、设置或资源引用")
 		}
 		pages[p.Key] = true
 	}

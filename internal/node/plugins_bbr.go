@@ -146,19 +146,28 @@ func (p bbrProc) snapshot(c spec.PluginCommand, j bbrJournal) spec.PluginReceipt
 	if r.Current == nil {
 		return r
 	}
-	if !c.BBRProbe && j.Original != nil && plugins.ExtendedBBR(*j.Original) {
+	if !c.BBRAdvanced && plugins.AdvancedBBR(j.Original) || !c.BBRProbe && j.Original != nil && plugins.ExtendedBBR(*j.Original) {
 		return spec.PluginReceipt{ID: c.ID, Error: "本机保留了扩展参数，请升级控制器及内置 BBR 插件后重新检查"}
 	}
 	r.Original, r.Recovery = j.Original, j.Pending != ""
 	if c.BBRProbe {
 		fields := plugins.BBRFields(r.Current)
-		for _, f := range fields[2:] {
+		end := len(fields)
+		if !c.BBRAdvanced {
+			end = plugins.LegacyBBRFields
+		}
+		for _, f := range fields[2:end] {
 			v := p.read(bbrPath(f.Key))
 			if plugins.ValidBBRValue(f.Key, v) {
 				*f.Value = v
 			}
 		}
 		r.BBR = p.config.inspect(j)
+		if !c.BBRAdvanced {
+			r.BBR.Conflicts = slices.DeleteFunc(r.BBR.Conflicts, func(k string) bool {
+				return slices.ContainsFunc(fields[end:], func(f plugins.BBRField) bool { return f.Key == k })
+			})
+		}
 	}
 	return r
 }
@@ -167,7 +176,7 @@ func (p bbrProc) snapshot(c spec.PluginCommand, j bbrJournal) spec.PluginReceipt
 // has granted write permissions. Extended details require explicit negotiation.
 func (n *Node) inspectBBR(c spec.PluginCommand, p bbrProc) spec.PluginReceipt {
 	fail := func(msg string) spec.PluginReceipt { return spec.PluginReceipt{ID: c.ID, Error: msg} }
-	if !c.IncludeBackup || (c.Action != spec.PluginInspect && c.Action != spec.PluginPlan) ||
+	if !c.IncludeBackup || !c.BBRAdvanced && plugins.AdvancedBBR(c.Target) || (c.Action != spec.PluginInspect && c.Action != spec.PluginPlan) ||
 		plugins.ValidateAction(c.Action, c.Target) != nil || c.Target != nil && plugins.ExtendedBBR(*c.Target) && !c.BBRProbe {
 		return fail("BBR 检查请求无效，请核对版本和参数")
 	}

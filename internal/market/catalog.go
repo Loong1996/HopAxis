@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Loong1996/HopAxis/v2/internal/market/archive"
 )
 
 const MaxSize = 512 << 10
@@ -221,9 +223,16 @@ func (s Source) fetch(ctx context.Context, tr http.RoundTripper) (Catalog, error
 		}
 		data, err := io.ReadAll(io.LimitReader(res.Body, MaxSize+1))
 		res.Body.Close()
-		if err != nil {
-			last = errors.New("目录读取失败")
+		if err != nil || len(data) > MaxSize {
+			last = errors.New("目录读取失败或超过 512 KiB")
 			continue
+		}
+		if bytes.HasPrefix(data, []byte("PK")) || bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
+			data, err = archive.Open(data, "market.json", MaxSize)
+			if err != nil {
+				last = err
+				continue
+			}
 		}
 		c, err := s.Verify(data)
 		if err == nil {

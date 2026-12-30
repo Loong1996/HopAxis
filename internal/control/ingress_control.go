@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/geodata"
@@ -19,6 +20,7 @@ type ingressRow struct {
 	Revision string              `json:"revision"`
 	Online   bool                `json:"online"`
 	Backends []string            `json:"backends"`
+	Access   map[string]string   `json:"access_groups,omitempty"`
 	Choices  []spec.IngressRule  `json:"choices"`
 	Active   *spec.IngressPolicy `json:"active,omitempty"`
 	Pending  bool                `json:"pending"`
@@ -98,6 +100,15 @@ func (s *Server) ingressDashboard(target pluginTarget) (ingressDashboard, error)
 				return e
 			}
 			row := ingressRow{Node: g.Node, Revision: x.Revision, Online: n.Online && !n.Diverged && n.Error == "", Backends: []string{}, Choices: ingress.Options(g.Node, cur.Plan.Listeners), Pending: x.Pending != nil, Previous: x.PreviousKnown, Error: x.Error, Updated: x.Updated}
+			if !slices.Contains(n.Drivers, spec.IngressManaged) {
+				row.Choices = slices.DeleteFunc(row.Choices, func(v spec.IngressRule) bool { return v.Driver != "" })
+			}
+			row.Access = map[string]string{}
+			for _, l := range cur.Plan.Listeners {
+				if l.NodeID == g.Node && l.Role == "entry" && l.AccessGroup != "" {
+					row.Access[l.ID] = l.AccessGroup
+				}
+			}
 			if x.Active != nil && !x.Revoking {
 				row.Active = x.Active.Policy
 			}
@@ -171,6 +182,9 @@ func (s *Server) ingressPlan(tx *sql.Tx, b ingressBatch, base int64, store bool)
 			}
 			if !n.Online || n.Diverged || n.Error != "" || !ingressSupports(n.Drivers, p.Backend) {
 				return nil, 0, problem(409, "主机尚未在线、同步或授权对应入站后端")
+			}
+			if !ingressCompatible(n.Drivers, p) {
+				return nil, 0, problem(409, "所选业务驱动需升级节点后再配置")
 			}
 			if e = ingress.Authorize(req.Node, cur.Plan.Listeners, *p); e != nil {
 				return nil, 0, problem(422, e.Error())

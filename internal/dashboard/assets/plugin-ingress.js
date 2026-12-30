@@ -22,7 +22,7 @@ Object.assign(english,{
  '本批主机':'Hosts in batch','端口优先规则':'Port overrides','预览入站策略':'Review ingress policy','确认本批同步':'Apply this batch',
  '本批没有选择主机。':'Select a host for this batch.','实际生效以逐台回执为准。某台失败不会撤销其他主机的成功操作。':'Each host confirms independently. A failure on one does not undo changes elsewhere.',
  '等候节点回执':'Awaiting node receipt','本批已排队。':'Batch queued.','同步状态':'Deployment status','刷新状态':'Refresh status',
- '没有已授权的原生业务监听。':'No eligible native business listeners.','最近确认应用':'Last applied policy','正在等待新回执':'Waiting for the next receipt',
+ '没有符合条件的业务入口。':'No eligible business listeners.','最近确认应用':'Last applied policy','正在等待新回执':'Waiting for the next receipt',
  '当前版本不允许新同步。':'No new deployments in this state.','已载入网段':'Included networks','区域和例外':'Regions and exceptions',
  '撤权后自动回收本插件规则。':'Revocation automatically releases rules owned by this plugin.',
  '不再续期并回收该主机的入站规则。':'Stop renewal and remove ingress rules on this host.',
@@ -30,7 +30,7 @@ Object.assign(english,{
 })
 const modeLabel={open:'跳过本插件',filter:'白名单',deny:'拒绝新连接'}
 const modes=()=>Object.entries(modeLabel).map(([key,label])=>[key,t(label)])
-const endpoint=v=>v.protocol.toUpperCase()+' '+(v.bind.includes(':')?'['+v.bind+']':v.bind)+':'+v.port+' · '+v.service
+const endpoint=v=>(v.driver||'native')+' · '+v.protocol.toUpperCase()+' '+(v.bind.includes(':')?'['+v.bind+']':v.bind)+':'+v.port+' · '+v.service
 const policyHead=p=>[p.mainland?t('中国大陆全域'):(p.provinces||[]).map(provinceName).join(', '),
  ...(p.asns||[]).map(v=>'AS'+v),...(p.add||[]).map(v=>'+ '+v),...(p.exclude||[]).map(v=>'− '+v)].filter(Boolean).join(' / ')||'—'
 const policyDetails=p=>p?html`<div class="ingress-summary">
@@ -99,13 +99,14 @@ export function ingressActions(binding){
    ${input(t('最后排除 CIDR'),'ingressExclude',(existing.exclude||[]).join(', '),'',t('以空格或逗号分隔。允许范围取并集，排除网段最后扣除。'))}
    <h3>${t('本批主机')} · ${t('端口优先规则')}</h3>
    ${notice(t('开放端口只跳过本插件。拒绝端口不应用白名单。环回、已建立连接和其他防火墙策略不变。'),'warn')}
+   <small>区域过滤与模板访问组同时生效。跳过本插件不会绕过访问组。非原生入口需要新版节点，仍限本机明确授权的协议和端口。</small>
    ${candidates.map((v,i)=>html`<article class="record" data-configure-host="${v.node}">
       ${check(name('nodes',v.node),'ingressHost'+i,v.node===node)}
       <div data-ingress-options>
       ${select(t('执行后端'),'ingressBackend'+i,v.backends.map(k=>[k,backendName(k)]),v.active?.backend||v.backends[0])}
-      ${!v.choices.length&&notice(t('没有已授权的原生业务监听。'),'warn')}
-      ${v.choices.map((rule,j)=>select(endpoint(rule),'ingressMode'+i+'-'+j,modes(),
-         v.active?.rules.find(x=>x.listener===rule.listener&&x.protocol===rule.protocol&&x.port===rule.port&&x.bind===rule.bind)?.mode||'open'))}
+      ${!v.choices.length&&notice(t('没有符合条件的业务入口。'),'warn')}
+      ${v.choices.map((rule,j)=>select(endpoint(rule)+(v.access_groups?.[rule.listener]?' · 访问组 '+v.access_groups[rule.listener]:''),'ingressMode'+i+'-'+j,modes(),
+         v.active?.rules.find(x=>x.listener===rule.listener&&x.driver===rule.driver&&x.service===rule.service&&x.protocol===rule.protocol&&x.port===rule.port&&x.bind===rule.bind)?.mode||'open'))}
       </div></article>`)}
    ${offlineData(data.data)}`,apply:t('预览入站策略'),confirm:async form=>{
     const mainland=form.get('regionArea')==='all'

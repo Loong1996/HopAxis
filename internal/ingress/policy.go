@@ -1,5 +1,5 @@
 // Package ingress limits the plugin's authority to this node's current
-// native business sockets. It cannot accept arbitrary packet-filter input.
+// managed business sockets. It cannot accept arbitrary packet-filter input.
 package ingress
 
 import (
@@ -27,7 +27,20 @@ func Protected(port int) bool {
 func Options(node string, listeners []spec.Listener) []spec.IngressRule {
 	result := []spec.IngressRule{}
 	for _, l := range listeners {
-		if l.NodeID != node || l.Role != "entry" || l.Driver != "native" || l.ServiceID == "" || l.ID == "" || Protected(l.Port) || l.Strategy == "reverse-exit" {
+		if l.NodeID != node || l.Role != "entry" || l.ServiceID == "" || l.ID == "" || Protected(l.Port) || l.Strategy == "reverse-exit" {
+			continue
+		}
+		// Only select the exact business tuple. A driver change must not
+		// inherit the previous socket's grant. No NAT or external profiles.
+		driver := l.Driver
+		switch driver {
+		case "native":
+			driver = ""
+		case "gost", "realm", "socat", "nginx":
+			if l.ExternalProfile != "" || l.RelayHop || l.WireGuard != "" || l.FXP != nil || l.SelfTargets != nil || len(l.Shared) > 0 || l.DrainService != "" || strings.HasPrefix(l.Strategy, "reverse") {
+				continue
+			}
+		default:
 			continue
 		}
 		a, e := netip.ParseAddr(l.Bind)
@@ -38,7 +51,7 @@ func Options(node string, listeners []spec.Listener) []spec.IngressRule {
 			if l.Protocol != "both" && l.Protocol != protocol {
 				continue
 			}
-			result = append(result, spec.IngressRule{Listener: l.ID, Service: l.ServiceID, Bind: a.String(), Port: l.Port, Protocol: protocol})
+			result = append(result, spec.IngressRule{Driver: driver, Listener: l.ID, Service: l.ServiceID, Bind: a.String(), Port: l.Port, Protocol: protocol})
 		}
 	}
 	return result

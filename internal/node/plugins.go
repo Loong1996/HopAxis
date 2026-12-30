@@ -32,12 +32,18 @@ func (n *Node) pluginReport(status *spec.NodeStatus) *spec.PluginReceipt {
 	}
 	if runtime.GOOS == "linux" && len(status.Drivers) < spec.MaxNodeCapabilities {
 		status.Drivers = append(status.Drivers, spec.PluginBBRFeature)
+		if len(status.Drivers) < spec.MaxNodeCapabilities {
+			status.Drivers = append(status.Drivers, spec.PluginBBRAdvanced)
+		}
 	}
 	if !slices.Contains(n.features, spec.PluginFeature) {
 		return nil
 	}
 	var r spec.PluginReceipt
 	if persist.Load(n.db, pluginReceiptKey, &r) != nil || r.ID == "" {
+		return nil
+	}
+	if !slices.Contains(n.features, spec.PluginBBRAdvanced) && plugins.AdvancedReceipt(r) {
 		return nil
 	}
 	// Keep a v2 receipt durable until a controller can safely interpret it.
@@ -67,6 +73,9 @@ func (n *Node) pluginReply(reply *spec.PluginReply) error {
 			return persist.Save(n.db, pluginReceiptKey, spec.PluginReceipt{})
 		}
 		return nil
+	}
+	if c.BBRAdvanced && (!slices.Contains(n.features, spec.PluginBBRAdvanced) || !c.BBRProbe || !c.IncludeBackup) || !c.BBRAdvanced && plugins.AdvancedBBR(c.Target) {
+		return n.bbrFailure(c.ID, "扩展参数未协商，请升级控制器及节点")
 	}
 	if plugins.IsWrite(c.Action) && !bbrAuthorized() {
 		return n.bbrFailure(c.ID, "节点未设置 HOPAXIS_ALLOW_BBR=1 或不是 Linux，保持只读")

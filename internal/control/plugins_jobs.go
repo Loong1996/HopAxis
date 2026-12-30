@@ -14,6 +14,7 @@ import (
 )
 
 type pluginAction struct {
+	TuningText     string              `json:"tuning_text,omitempty"`
 	Source         string              `json:"source,omitempty"`
 	ID             string              `json:"id"`
 	SHA256         string              `json:"sha256"`
@@ -35,6 +36,16 @@ type pluginPlan struct {
 
 func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 	var c spec.PluginCommand
+	if req.TuningText != "" {
+		if req.ID != plugins.BuiltinID || req.SHA256 != plugins.Builtin().SHA256 || req.Target == nil || req.Action != spec.PluginPlan {
+			return c, problem(422, "仅内置 BBR 保存方案时可用扩展文本")
+		}
+		parsed, e := plugins.ParseBBRText(*req.Target, req.TuningText)
+		if e != nil {
+			return c, problem(422, e.Error())
+		}
+		req.Target = &parsed
+	}
 	if err := plugins.ValidateAction(req.Action, req.Target); err != nil {
 		return c, problem(422, err.Error())
 	}
@@ -66,6 +77,10 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 		c = spec.PluginCommand{ID: identity.Random(), Node: req.Node, Action: req.Action, Target: req.Target, Expires: now.Add(5 * time.Minute).Truncate(time.Second)}
 		builtin := item.ID == plugins.BuiltinID && bbrWriteManifest(item.SHA256)
 		c.BBRProbe = builtin && item.SHA256 == plugins.Builtin().SHA256 && slices.Contains(n.Drivers, spec.PluginBBRFeature)
+		c.BBRAdvanced = c.BBRProbe && slices.Contains(n.Drivers, spec.PluginBBRAdvanced)
+		if plugins.AdvancedBBR(req.Target) && !c.BBRAdvanced {
+			return problem(409, "请先升级支持扩展文本参数的节点")
+		}
 		if req.Target != nil && plugins.ExtendedBBR(*req.Target) && !c.BBRProbe {
 			return problem(409, "扩展参数仅适用于新版内置 BBR 插件和支持该功能的节点，请先升级")
 		}
@@ -187,7 +202,7 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 				return nil, err
 			}
 			ready = (!plugins.IsWrite(c.Action) || slices.Contains(st.Drivers, spec.PluginBBRWrite)) &&
-				(!c.BBRProbe || slices.Contains(st.Drivers, spec.PluginBBRFeature))
+				(!c.BBRProbe || slices.Contains(st.Drivers, spec.PluginBBRFeature)) && (!c.BBRAdvanced || slices.Contains(st.Drivers, spec.PluginBBRAdvanced))
 		}
 		if ready {
 			reply.Command = &c

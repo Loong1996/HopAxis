@@ -248,11 +248,32 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		var enabled []appDefinition
+		svc := newMarketService(s)
+		affected := map[string][]string{}
+		for _, a := range appDefinitions {
+			if s.appEnabled(a.ID) {
+				for _, dep := range a.Requires {
+					affected[dep] = append(affected[dep], a.Name)
+				}
+			}
+		}
 		for id, m := range v.Modules {
-			if m.Status == "enabled" {
+			if m.Status != "enabled" {
+				continue
+			}
+			for _, dep := range m.Package.Requires {
+				if !strings.HasPrefix(dep.ID, "mod-") {
+					affected[dep.ID] = append(affected[dep.ID], m.Package.Name+" ("+id+")")
+				}
+			}
+			if svc.blocked(v, m.Package) == "" {
 				enabled = append(enabled, appDefinition{ID: id, Name: m.Package.Name, Description: m.Package.Description})
 			}
 		}
+		for _, list := range affected {
+			slices.Sort(list)
+		}
+		out["dependents"] = affected
 		if len(enabled) != 0 {
 			slices.SortFunc(enabled, func(a, b appDefinition) int { return strings.Compare(a.ID, b.ID) })
 			out["modules"] = enabled
@@ -301,10 +322,9 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 			}
 			cfg.Status[cmd.ID] = "disabled"
 		case "enable":
-			for _, dep := range appDefinitions[i].Requires {
-				cfg.Status[dep] = "enabled"
+			if err := enableAppChain(cfg.Status, cmd.ID, map[string]bool{}); err != nil {
+				return nil, err
 			}
-			cfg.Status[cmd.ID] = "enabled"
 		case "disable":
 			if cfg.Status[cmd.ID] != "enabled" {
 				return nil, problem(409, "应用未启用")
@@ -349,4 +369,21 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 	}
 	close(old.changed)
 	return appResponse(cfg), nil
+}
+
+// Validate the whole dependency chain before the transaction commits.
+func enableAppChain(status map[string]string, id string, visiting map[string]bool) error {
+	i := slices.IndexFunc(appDefinitions, func(a appDefinition) bool { return a.ID == id })
+	if i < 0 || visiting[id] {
+		return problem(409, "应用依赖缺失或形成循环 "+id)
+	}
+	visiting[id] = true
+	defer delete(visiting, id)
+	for _, dep := range appDefinitions[i].Requires {
+		if e := enableAppChain(status, dep, visiting); e != nil {
+			return e
+		}
+	}
+	status[id] = "enabled"
+	return nil
 }

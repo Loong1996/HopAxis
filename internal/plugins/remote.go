@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Loong1996/HopAxis/v2/internal/market/archive"
 )
 
 const maxRemoteSize = 2 << 20
@@ -35,7 +37,7 @@ func NewRemote(endpoint, source, publicKey string) (*Remote, error) {
 		strings.ContainsAny(endpoint, "?#") || strings.HasSuffix(u.Host, ":") || len(endpoint) > 2048 {
 		return nil, errors.New("请在控制器本机配置固定的 HTTPS 目录地址，不能含凭据、查询参数或片段")
 	}
-	r, err := newVerifier(source, publicKey)
+	r, err := NewVerifier(source, publicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +50,8 @@ func NewRemote(endpoint, source, publicKey string) (*Remote, error) {
 	return r, nil
 }
 
-func newVerifier(source, publicKey string) (*Remote, error) {
+// NewVerifier validates a local offline pin without granting network access.
+func NewVerifier(source, publicKey string) (*Remote, error) {
 	if !slug.MatchString(source) || source == BuiltinSource {
 		return nil, errors.New("请在控制器本机配置有效的非内置目录来源标识")
 	}
@@ -61,6 +64,12 @@ func newVerifier(source, publicKey string) (*Remote, error) {
 
 func (r *Remote) Source() string      { return r.source }
 func (r *Remote) Fingerprint() string { return fmt.Sprintf("%x", sha256.Sum256(r.key)) }
+func (r *Remote) EndpointPin() string {
+	if r.endpoint == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(r.endpoint.String())))
+}
 func (r *Remote) Host() string {
 	if r.endpoint == nil {
 		return ""
@@ -73,6 +82,7 @@ type Catalog struct {
 	Revision uint64
 	Digest   string
 	Packages []Package
+	Raw      string `json:"-"`
 }
 
 func (r *Remote) Fetch(ctx context.Context) (Catalog, error) {
@@ -98,6 +108,12 @@ func (r *Remote) Fetch(ctx context.Context) (Catalog, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteSize+1))
 	if err != nil || len(data) > maxRemoteSize {
 		return Catalog{}, errors.New("目录读取失败或超过 2 MiB")
+	}
+	if bytes.HasPrefix(data, []byte("PK")) || bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
+		data, err = archive.Open(data, "plugins.json", maxRemoteSize)
+		if err != nil {
+			return Catalog{}, err
+		}
 	}
 	return r.Verify(data)
 }
@@ -141,6 +157,7 @@ func (r *Remote) Verify(data []byte) (Catalog, error) {
 		format != "hopaxis.plugins.v1" || c.Source != r.source || c.Revision == 0 || c.Revision > 1<<53-1 || len(entries) == 0 || len(entries) > 100 {
 		return Catalog{}, errors.New("目录格式、来源、修订号或清单数量无效")
 	}
+	c.Raw = string(data)
 	c.Digest = fmt.Sprintf("%x", sha256.Sum256(payload))
 	seen := make(map[string]bool)
 	for i, entry := range entries {

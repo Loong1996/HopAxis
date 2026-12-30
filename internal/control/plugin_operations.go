@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -51,12 +52,14 @@ type pluginService struct {
 }
 type pluginPermissions struct {
 	pluginTarget
-	Revision     string              `json:"revision"`
-	Declarations []plugins.Operation `json:"operations"`
-	Granted      []pluginScope       `json:"granted"`
-	Stale        []pluginScope       `json:"stale"`
-	Nodes        []string            `json:"nodes"`
-	Services     []pluginService     `json:"services"`
+	Revision       string              `json:"revision"`
+	RepositoryHost string              `json:"repository_host,omitempty"`
+	RepositoryPin  string              `json:"repository_pin,omitempty"`
+	Declarations   []plugins.Operation `json:"operations"`
+	Granted        []pluginScope       `json:"granted"`
+	Stale          []pluginScope       `json:"stale"`
+	Nodes          []string            `json:"nodes"`
+	Services       []pluginService     `json:"services"`
 }
 type pluginOperationReview struct {
 	pluginScope
@@ -81,9 +84,9 @@ func (p pluginItem) publisher(db persist.DB) (string, error) {
 	if cfg.err != nil {
 		return "", problem(409, "签名来源配置无效，请先修复")
 	}
-	mark, hasMark := signed.Packages[p.ID]
-	source := cfg.byID[p.Source]
-	if source == nil && !hasMark {
+	mark, hasMark := signed.signer(p)
+	source := cfg.lookup(signed, p.Source)
+	if source == nil && !hasMark && cfg.byID[p.Source] == nil {
 		return "offline", nil
 	}
 	if source == nil || !hasMark || mark.Source != p.Source || mark.Fingerprint != source.Fingerprint() {
@@ -104,6 +107,9 @@ func (p pluginItem) trust(db persist.DB) (pluginTrust, error) {
 }
 
 func resetPluginTrust(tx *sql.Tx, p pluginItem) error {
+	if e := saveSidebar(tx, p, nil); e != nil {
+		return e
+	}
 	if e := resetWidget(tx, p.ID); e != nil {
 		return e
 	}
@@ -129,6 +135,9 @@ func (s *Server) operationItem(tx *sql.Tx, target pluginTarget) (pluginItem, err
 		return p, e
 	}
 	return p, nil
+}
+func (q pluginScope) task() bool {
+	return q.Action == plugins.NodeInformation || q.Action == plugins.NodeTCP
 }
 func (q pluginScope) panel() bool {
 	return q.Action == plugins.CrispWidget || q.Action == plugins.LiveWidget
@@ -178,7 +187,7 @@ func operationService(c spec.Catalog, q pluginScope) (int, string, error) {
 }
 func pluginSeal(db persist.DB, c spec.Catalog, q pluginScope) (pluginGrant, error) {
 	grant := pluginGrant{pluginScope: q}
-	if q.panel() {
+	if q.panel() || q.Action == plugins.CatalogCheck {
 		if q.Node != "" || q.Service != "" {
 			return grant, problem(422, "页面组件不接受节点或线路")
 		}
@@ -230,6 +239,13 @@ func checkPluginTrust(db persist.DB, p pluginItem, state pluginTrust, q pluginSc
 	if e != nil {
 		return e
 	}
+	if q.Action == plugins.CatalogCheck {
+		remote, e := pluginPublisherRemote(db, p)
+		if e != nil {
+			return e
+		}
+		grant.Shape = remote.EndpointPin()
+	}
 	if !slices.Contains(state.Grants, grant) {
 		return problem(403, "目标或身份不在当前信任范围")
 	}
@@ -267,6 +283,12 @@ func (s *Server) pluginPermissions(target pluginTarget) (pluginPermissions, erro
 			return e
 		}
 		out = pluginPermissions{pluginTarget: target, Revision: st.Revision, Declarations: p.Operations, Granted: []pluginScope{}, Stale: []pluginScope{}, Nodes: []string{}, Services: []pluginService{}}
+		if p.Declares(plugins.CatalogCheck) {
+			if remote, e := pluginPublisherRemote(tx, p); e == nil {
+				out.RepositoryHost = remote.Host()
+				out.RepositoryPin = remote.EndpointPin()
+			}
+		}
 		for _, g := range st.Grants {
 			if e = checkPluginTrust(tx, p, st, g.pluginScope, cur.Catalog); e == nil {
 				out.Granted = append(out.Granted, g.pluginScope)
@@ -329,6 +351,13 @@ func (s *Server) changePluginTrust(cmd pluginConsent) error {
 			if e != nil {
 				return e
 			}
+			if cmd.Action == plugins.CatalogCheck {
+				remote, e := pluginPublisherRemote(tx, p)
+				if e != nil {
+					return e
+				}
+				grant.Shape = remote.EndpointPin()
+			}
 			if index < 0 {
 				if len(state.Grants) >= maxPluginScopes {
 					return problem(409, "插件授权项已满，请先撤销未使用项")
@@ -353,7 +382,7 @@ func (s *Server) changePluginTrust(cmd pluginConsent) error {
 					return e
 				}
 			}
-			if cmd.Action == plugins.NodeInformation {
+			if cmd.task() {
 				if _, e = tx.Exec("UPDATE plugin_jobs SET status='cancelled' WHERE plugin=? AND status='pending' AND (?='' OR node=?)", p.ID, cmd.Node, cmd.Node); e != nil {
 					return e
 				}
@@ -385,6 +414,8 @@ func (s *Server) pluginOperationRead(req pluginBinding) (any, error) {
 			return e
 		}
 		switch req.Action {
+		case plugins.HostTraffic:
+			output = map[string]any{"online": node.Online, "last_seen": node.LastSeen, "revision": node.Revision, "rx_rate": node.RXRate, "tx_rate": node.TXRate}
 		case plugins.HostStatus:
 			output = map[string]any{"online": node.Online, "last_seen": node.LastSeen, "revision": node.Revision, "healthy": node.Online && !node.Diverged && node.Error == ""}
 		case plugins.ServiceStatus:
@@ -429,7 +460,7 @@ func (s *Server) pluginOperationPreview(req pluginBinding, session string) (plug
 		if !st.Online || st.Diverged {
 			return problem(409, "请选择已同步的在线节点")
 		}
-		if req.Action == plugins.NodeInformation && !slices.Contains(st.Drivers, spec.PluginFeature) {
+		if req.task() && !slices.Contains(st.Drivers, spec.PluginFeature) {
 			return problem(409, "节点尚未支持此动作")
 		}
 		return nil
@@ -464,7 +495,7 @@ func (s *Server) pluginOperationPreview(req pluginBinding, session string) (plug
 		}
 		result.Review = plan.ID
 		result.Changes = slices.Clone(plan.Plan.Changes)
-	case plugins.NodeInformation:
+	case plugins.NodeInformation, plugins.NodeTCP:
 		result.Review = identity.Random()
 	default:
 		return result, problem(403, "此动作不允许通过通用预览执行")
@@ -476,7 +507,7 @@ func (s *Server) pluginOperationPreview(req pluginBinding, session string) (plug
 		return result, problem(401, "登录已过期")
 	}
 	planned, exists := s.plans[result.Review]
-	if req.Action == plugins.NodeInformation {
+	if req.task() {
 		for key, x := range s.plans {
 			if time.Now().After(x.expires) {
 				delete(s.plans, key)
@@ -519,7 +550,7 @@ func (s *Server) pluginOperationExecute(req pluginRun, session string) (any, err
 		return nil, problem(409, "确认已用、已过期或所属会话不同")
 	}
 	b := *p.plugin
-	if b.Action != plugins.NodeInformation {
+	if !b.task() {
 		s.mu.Unlock()
 		job, err := s.applyInSession(p.actor, req.Review, session)
 		return map[string]any{"job": job}, err
@@ -550,6 +581,9 @@ func (s *Server) pluginOperationExecute(req pluginRun, session string) (any, err
 			return e
 		}
 		c = spec.PluginCommand{ID: identity.Random(), Node: b.Node, Action: spec.PluginInfo, Expires: now.Add(time.Minute)}
+		if b.Action == plugins.NodeTCP {
+			c.Action = spec.PluginInspect
+		}
 		raw, e := json.Marshal(c)
 		if e != nil {
 			return e
@@ -573,9 +607,13 @@ func (s *Server) pluginOperationExecute(req pluginRun, session string) (any, err
 
 func validPluginActionGrant(tx *sql.Tx, item pluginItem, c spec.PluginCommand) bool {
 	if slices.Contains(item.Actions, c.Action) {
-		return true
+		return item.checkSelection(tx) == nil
 	}
-	if c.Action != spec.PluginInfo || !item.Declares(plugins.NodeInformation) {
+	action := plugins.NodeInformation
+	if c.Action == spec.PluginInspect {
+		action = plugins.NodeTCP
+	}
+	if (c.Action != spec.PluginInfo && c.Action != spec.PluginInspect) || c.Target != nil || c.IncludeBackup || c.BBRProbe || c.BBRAdvanced || c.Approval != nil || !item.Declares(action) {
 		return false
 	}
 	state, e := item.trust(tx)
@@ -586,7 +624,7 @@ func validPluginActionGrant(tx *sql.Tx, item pluginItem, c spec.PluginCommand) b
 	if e != nil {
 		return false
 	}
-	return checkPluginTrust(tx, item, state, pluginScope{Action: plugins.NodeInformation, Node: c.Node}, cur.Catalog) == nil
+	return checkPluginTrust(tx, item, state, pluginScope{Action: action, Node: c.Node}, cur.Catalog) == nil
 }
 
 func pluginRollbackWarnings(db persist.DB) ([]string, error) {
@@ -600,7 +638,7 @@ func pluginRollbackWarnings(db persist.DB) ([]string, error) {
 		if e != nil {
 			return nil, e
 		}
-		if len(m.Operations) > 0 {
+		if len(m.Operations) > 0 || len(m.Assets) > 0 || slices.ContainsFunc(m.Pages, func(page plugins.Page) bool { return page.Sidebar || len(page.Assets)+len(page.Operations) > 0 }) {
 			warnings = append(warnings, "请先停用和卸载操作插件并移除旧版无法解析的商店清单 "+m.ID)
 		}
 	}
@@ -639,10 +677,67 @@ func init() {
 					return nil, e
 				}
 				if path == "read" {
+					if b.Action == plugins.CatalogCheck {
+						return s.pluginCatalogCheck(r.Context(), b)
+					}
 					return s.pluginOperationRead(b)
 				}
 				return s.pluginOperationPreview(b, pluginSession(r))
 			})
 		}
 	}})
+}
+
+// Check only this signed plugin's own catalog. GET has no request body,
+// credentials, custom headers, redirects or interpolation from the manifest.
+func (s *Server) pluginCatalogCheck(ctx context.Context, b pluginBinding) (any, error) {
+	var remote *pluginCatalog
+	var version string
+	verify := func(final bool) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.db.Update(func(tx *sql.Tx) error {
+			cur, e := current(tx)
+			if e != nil {
+				return e
+			}
+			p, e := s.requirePluginBinding(tx, b, cur)
+			if e != nil {
+				return e
+			}
+			source, e := pluginPublisherRemote(tx, p)
+			if e != nil {
+				return e
+			}
+			if final {
+				if remote.EndpointPin() != source.EndpointPin() || remote.Fingerprint() != source.Fingerprint() {
+					return problem(409, "签名来源已变化")
+				}
+				return audit(tx, "admin", "plugin_read", p.reference()+" "+b.description())
+			}
+			remote = source
+			version = p.Version
+			return nil
+		})
+	}
+	if e := verify(false); e != nil {
+		return nil, e
+	}
+	c, e := remote.Fetch(ctx)
+	if e != nil {
+		return nil, problem(502, e.Error())
+	}
+	result, e := s.processCatalog(c, remote.Fingerprint(), pluginCatalogPreview, remote.pin)
+	if e != nil {
+		return nil, e
+	}
+	if e = verify(true); e != nil {
+		return nil, e
+	}
+	for _, entry := range result.Items {
+		if entry.ID == b.ID {
+			return map[string]any{"revision": result.Revision, "version": entry.Version, "installed": version, "update": plugins.Newer(entry.Version, version)}, nil
+		}
+	}
+	return nil, problem(409, "目录未包含当前插件")
 }

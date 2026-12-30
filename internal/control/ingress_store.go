@@ -153,6 +153,9 @@ func (s *Server) ingressTrusted(tx *sql.Tx, x ingressState, node string) bool {
 	}
 	return slices.Contains(grants.Grants, pluginGrant{pluginScope: pluginScope{Action: plugins.IngressPolicy, Node: node}, Identity: key})
 }
+func ingressCompatible(drivers []string, p *spec.IngressPolicy) bool {
+	return slices.Contains(drivers, spec.IngressManaged) || !slices.ContainsFunc(p.Rules, func(rule spec.IngressRule) bool { return rule.Driver != "" })
+}
 func (s *Server) ingressExchange(tx *sql.Tx, r spec.Report, reply *spec.Reply) error {
 	id, receipt := r.Status.ID, r.Ingress
 	if !slices.Contains(r.Status.Drivers, spec.IngressFeature) {
@@ -251,7 +254,7 @@ func (s *Server) ingressExchange(tx *sql.Tx, r spec.Report, reply *spec.Reply) e
 		return nil
 	}
 	index, indexErr := geodata.Ingress()
-	if indexErr != nil || index.Metadata().Digest != cmd.Policy.Digest || !ingressSupports(r.Status.Drivers, cmd.Policy.Backend) {
+	if !ingressCompatible(r.Status.Drivers, cmd.Policy) || indexErr != nil || index.Metadata().Digest != cmd.Policy.Digest || !ingressSupports(r.Status.Drivers, cmd.Policy.Backend) {
 		return revokeIngress(tx, id)
 	}
 	if x.Applied != r.Applied || x.Pending != nil || receipt == nil || receipt.Active != cmd.ID {

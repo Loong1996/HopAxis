@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/Loong1996/HopAxis/v2/internal/market/archive"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/plugins"
 )
 
@@ -32,9 +34,20 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	s.pluginRuntimeRoutes(mux)
 	s.adminRoute(mux, "GET /plugins", func(*http.Request) (any, error) { return s.pluginStore() })
 	s.adminRoute(mux, "POST /plugins/sources", func(r *http.Request) (any, error) {
-		var p plugins.Package
-		if err := decode(r, &p); err != nil {
+		var upload struct {
+			plugins.Package
+			Archive string `json:"archive"`
+		}
+		if err := pluginRequest(r, &upload, 256<<10); err != nil {
 			return nil, err
+		}
+		p := upload.Package
+		if upload.Archive != "" {
+			raw, e := archive.Upload(p.Manifest, upload.Archive, "plugin.json", 32<<10)
+			if e != nil {
+				return nil, problem(422, e.Error())
+			}
+			p.Manifest = string(raw)
 		}
 		if catalogs.err != nil {
 			return nil, problem(409, "请先修复签名来源配置，再导入离线清单")
@@ -75,6 +88,7 @@ type pluginItem struct {
 	Installed   *pluginItem        `json:"installed,omitempty"`
 	Enabled     bool               `json:"enabled"`
 	Blocked     string             `json:"blocked,omitempty"`
+	Sidebar     []string           `json:"sidebar,omitempty"`
 	DataSummary *pluginDataSummary `json:"data_summary,omitempty"`
 }
 
@@ -256,8 +270,17 @@ func (s *Server) changePlugin(req pluginChange) error {
 				if err != nil {
 					return err
 				}
-				if mark, signed := state.Packages[item.ID]; signed && !mark.matches(item) {
-					return problem(409, "商店清单与已验签的来源或版本不符，请刷新签名目录")
+				if mark, signed := state.Packages[item.ID]; signed {
+					if !mark.matches(item) {
+						return problem(409, "商店清单与已验签的来源或版本不符，请刷新签名目录")
+					}
+					if state.Installed == nil {
+						state.Installed = map[string]remoteVersion{}
+					}
+					state.Installed[item.ID] = mark
+					if err = persist.Save(tx, remotePluginsKey, state); err != nil {
+						return err
+					}
 				}
 			}
 			raw, err := json.Marshal(source)

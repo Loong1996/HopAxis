@@ -1,14 +1,17 @@
 package spec
 
-// Only native entry sockets that already belong to this Node can be selected.
+// Only managed business entry sockets that already belong to this Node can be selected.
 // Neither a plugin manifest nor a controller can supply firewall commands.
 const (
 	IngressFeature  = "ingress-v1"
+	IngressManaged  = "ingress-managed-v1"
 	IngressNFT      = "ingress-nft-v1"
 	IngressIPTables = "ingress-iptables-v1"
 )
 
 type IngressRule struct {
+	// Empty means native for compatibility with v1 policy snapshots.
+	Driver   string `json:"driver,omitempty"`
 	Listener string `json:"listener"`
 	Service  string `json:"service"`
 	Bind     string `json:"bind"`

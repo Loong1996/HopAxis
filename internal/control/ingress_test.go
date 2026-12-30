@@ -11,6 +11,12 @@ import (
 )
 
 func TestIngressPermissionsPreviewAndLease(t *testing.T) {
+	testIngressPermissionsPreviewAndLease(t, false)
+}
+func TestIngressManagedDriverAndAccessGroup(t *testing.T) {
+	testIngressPermissionsPreviewAndLease(t, true)
+}
+func testIngressPermissionsPreviewAndLease(t *testing.T, managed bool) {
 	s, c := fixture(t)
 	edge := join(t, s, "a")
 	web := testConsole(t, s)
@@ -69,11 +75,20 @@ func TestIngressPermissionsPreviewAndLease(t *testing.T) {
 		t.Fatal("legacy protocol extension")
 	}
 	report.Status.Drivers = append(report.Status.Drivers, spec.IngressFeature, spec.IngressNFT)
+	if managed {
+		report.Status.Drivers = append(report.Status.Drivers, "realm", spec.IngressManaged, spec.AccessFeature)
+	}
 	if !slices.Contains(exchange().Features, spec.IngressFeature) {
 		t.Fatal("missing negotiation")
 	}
 	c.Templates = []spec.Template{{ID: "tpl", Driver: "native", Protocol: "both", Allow: []string{"127.0.0.1"}, Paths: []spec.Path{{Entry: "a"}}}}
 	c.Services = []spec.Service{{ID: "line", Name: "managed", TemplateID: "tpl", Target: "127.0.0.1:24440", Port: 24441}}
+	if managed {
+		c.Templates[0].Driver = "realm"
+		c.Templates[0].Allow = nil
+		c.Templates[0].AccessGroup = "office"
+		c.AccessGroups = []spec.AccessGroup{{ID: "office", Name: "值班来源", Default: "deny", Rules: []spec.AccessRule{{Action: "allow", Sources: []string{"192.0.2.1"}}}}}
+	}
 	submit(t, s, c, 1)
 	assigned := exchange().Target
 	if assigned == nil {
@@ -95,6 +110,9 @@ func TestIngressPermissionsPreviewAndLease(t *testing.T) {
 		t.Fatal("expected explicit TCP and UDP options", row)
 	}
 	rule := row.Choices[0]
+	if managed && (rule.Driver != "realm" || row.Access[rule.Listener] != "office" || len(assigned.AccessGroups) != 1) {
+		t.Fatal("lost access group or driver", row)
+	}
 	rule.Mode = "filter"
 	p := spec.IngressPolicy{Backend: "nft", Digest: geodata.BuiltinDigest, Add: []string{"192.0.2.1/32"}, Rules: []spec.IngressRule{rule}}
 	preview := func(host string, p spec.IngressPolicy, want int) pluginRun {
@@ -112,6 +130,14 @@ func TestIngressPermissionsPreviewAndLease(t *testing.T) {
 		return pluginRun{Review: review.Review, Confirm: true}
 	}
 	preview("ix", p, 403)
+	if managed {
+		p.Rules[0].Driver = "native"
+		preview("a", p, 422)
+		p.Rules[0] = rule
+		if ingressCompatible([]string{spec.IngressFeature}, &p) {
+			t.Fatal("accepted legacy agent")
+		}
+	}
 	p.Rules[0].Port = 22
 	preview("a", p, 422)
 	p.Rules[0] = rule

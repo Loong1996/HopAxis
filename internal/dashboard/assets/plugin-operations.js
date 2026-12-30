@@ -1,6 +1,6 @@
 import {configureWidget} from './plugin-widget-settings.js'
 import {ingressActions} from './plugin-ingress.js'
-import {html,$,button,notice,status,select,details,stamp} from './ui.js'
+import {html,$,button,notice,status,select,input,details,stamp} from './ui.js'
 import {request,name} from './state.js'
 import {open,close,ask,notify} from './sheet.js'
 import {english} from './i18n-en.js'
@@ -42,12 +42,14 @@ Object.assign(english,{
  '线路值班台':'Service operations','在指定节点查看健康状态，核对平台与单条线路。暂停、恢复和重启均需单独信任和预览。':'Check one host, its platform and a service. Pause, resume and restart have separate grants and previews.',
 })
 const actionLabels={
+ 'host.traffic':'读取节点收发速率','host.snapshot':'保存上报快照','node.tcp':'读取节点 TCP 算法与队列','catalog.check':'检查本插件签名来源',
  'host.status':'读取节点概况','service.status':'读取线路状态','service.pause':'暂停指定线路','service.resume':'恢复指定线路',
  'service.restart':'重启指定线路','node.info':'检查节点平台','ingress.manage':'管理入站白名单',
  'widget.crisp':'引入 Crisp 客服','widget.live2d':'显示 Live2D 组件'
 }
 const access={read:'读取',write:'写入',execute:'执行'}
-const label=key=>t(actionLabels[key]||key)
+export const operationLabel=key=>t(actionLabels[key]||key)
+const label=operationLabel
 const identify=p=>({id:p.id,source:p.source,sha256:p.sha256})
 const endpoint='/plugins/'
 const call=(part,body)=>request(endpoint+part,body)
@@ -105,26 +107,29 @@ export function pluginOperations(find,mount,add){
   let selected=action||data.operations[0].action
   let host=node||data.nodes[0]||''
   function controls(){
-   const panel=selected.startsWith('widget.')
+   const widget=selected.startsWith('widget.')
+   const panel=widget||selected==='catalog.check'
    const line=selected.startsWith('service.')
    const services=data.services.filter(x=>x.node===host)
    if(!services.some(v=>v.id===service))service=services[0]?.id||''
    const scope={action:selected,node:panel?'':host,service:line?service:''}
    const trusted=data.granted.some(g=>scopeValue(g)===scopeValue(scope))
-   const supported=panel||host&&(!line||service)
+   const supported=selected==='catalog.check'?!!data.repository_host:panel||host&&(!line||service)
    const perm=data.operations.find(v=>v.action===selected)
    const target=$('#plugin-binding')
    if(!target)return
    target.innerHTML=html`
     ${select(t('受控业务动作'),'operation',data.operations.map(o=>[o.action,label(o.action)]),selected)}
+    ${selected==='catalog.check'&&(supported?
+      details([['本机固定 HTTPS 主机',text(data.repository_host)],['地址 SHA-256',text(data.repository_pin)]]):notice('只允许检查本插件已验签并固定的 HTTPS 来源。','warn'))}
     ${!panel&&select(t('选择主机'),'boundNode',data.nodes.map(id=>[id,name('nodes',id)]),host)}
     ${line&&(services.length?select(t('绑定线路'),'boundService',services.map(v=>[v.id,v.name||v.id]),service):notice(t('当前主机没有可用线路。'),'warn'))}
     <div class="between"><span>${t('许可类型')} · ${t(access[perm.access])}</span>${status(t(trusted?'已信任':'未授权'),trusted?'ok':'muted')}</div>
     <div class="inline">
      ${supported&&button('plugin-trust',t(trusted?'撤销此项':'授权此项'),'lock',trusted?'small red':'small primary',scopeValue(scope))}
-     ${supported&&trusted&&panel&&button('plugin-widget-config',t('配置组件'),'settings','primary',scopeValue(scope))}
+     ${supported&&trusted&&widget&&button('plugin-widget-config',t('配置组件'),'settings','primary',scopeValue(scope))}
      ${supported&&trusted&&selected==='ingress.manage'&&button('ingress-open',t('管理入站策略'),'lock','primary',scopeValue(scope))}
-     ${supported&&trusted&&!panel&&selected!=='ingress.manage'&&button('plugin-operation',t(perm.access==='read'?'读取结果':'操作预览'),perm.access==='read'?'eye':'pulse','primary',scopeValue(scope))}
+     ${supported&&trusted&&!widget&&selected!=='ingress.manage'&&button('plugin-operation',t(perm.access==='read'?'读取结果':'操作预览'),perm.access==='read'?'eye':'pulse','primary',scopeValue(scope))}
     </div>`
   }
   open({title:t('操作与信任')+' · '+t(p.name),body:html`
@@ -165,10 +170,24 @@ export function pluginOperations(find,mount,add){
  async function execute(key){
   const b=binding(key)
   const permission=record.operations.find(x=>x.action===b.action)
+  if(b.action==='host.snapshot'){
+   const d=await call('runtime',identify(active))
+   open({title:'保存上报快照',push:true,apply:'确认新增',body:html`${describe(b)}
+    ${notice('将提交时的节点上报时间、版本和收发速率存入本插件 snapshots 集合。不会覆盖已有记录。')}
+    ${input('新记录标识','key','',html`required maxlength="48" pattern="[a-z][a-z0-9\\-]{0,47}"`)}`,
+    confirm:async f=>{
+     const row=await call('operations/snapshot',{...b,key:f.get('key'),resource_revision:d.revision,confirm:true})
+     open({title:'已保存快照',body:details([[row.key,row.value]])})
+     await mount()
+    }})
+   return
+  }
   if(permission.access==='read'){
    const v=await call('operations/read',b)
+   if(b.action==='catalog.check')return open({title:'签名来源检查',push:true,body:details([['目录修订',v.revision],['已安装',v.installed],['已验签',v.version],['可升级',v.update?'是':'否']])})
    open({title:t('读取结果'),push:true,body:html`${describe(b)}
     ${details([[t('目录版本'),v.revision],[t('主机状态'),t(v.online?'在线':'离线')],
+      ...(b.action==='host.traffic'?[['接收 B/s',v.rx_rate],['发送 B/s',v.tx_rate]]:[]),
       ...(v.last_seen?[[t('上次上报'),stamp(v.last_seen)]]:[]),
       ...(v.service?[[t('业务状态'),t(v.disabled?'已停用':'已启用')],[t('控制器已分配'),t(v.assigned?'是':'否')]]:[])])}`})
    return
@@ -188,7 +207,7 @@ export function pluginOperations(find,mount,add){
      if(task&&!['pending','rolling_back'].includes(task.status)){
        const ok=task.status==='succeeded'
        target.innerHTML=html`${status(t(ok?'已确认':'任务失败'),ok?'ok':'bad')}
-        ${details([[t('任务 ID'),text(task.id)],...(task.receipt?.os?[[t('平台与架构'),task.receipt.os+' / '+task.receipt.arch]]:[])])}
+        ${details([[t('任务 ID'),text(task.id)],...(task.receipt?.current?[['拥塞算法',task.receipt.current.algorithm],['默认队列',task.receipt.current.qdisc]]:[]),...(task.receipt?.os?[[t('平台与架构'),task.receipt.os+' / '+task.receipt.arch]]:[])])}
         ${(task.error||task.receipt?.error)&&notice(task.error||task.receipt.error,'bad')}`
        await mount()
        return
@@ -199,5 +218,5 @@ export function pluginOperations(find,mount,add){
    },true)
  }
  return {...ingressActions(binding),'plugin-widget-config':key=>configureWidget(binding(key)),'plugin-market':browse,'plugin-acquire':acquire,'plugin-permissions':id=>permissions(id),
-   'plugin-trust':key=>change(key),'plugin-revoke-operation':key=>change(key,true),'plugin-operation':execute}
+   'plugin-page-operation':key=>{const [id,action]=key.split('/');return permissions(id,'',action)},'plugin-trust':key=>change(key),'plugin-revoke-operation':key=>change(key,true),'plugin-operation':execute}
 }

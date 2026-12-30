@@ -46,7 +46,7 @@ func (d pluginRuntime) summary() *pluginDataSummary {
 func (p pluginItem) runtimeKey() string { return "plugin.runtime.v1/" + p.Source + "/" + p.ID }
 func (p pluginItem) hasData() bool      { return len(p.Settings)+len(p.Resources) > 0 }
 func (p pluginItem) extended() bool {
-	return p.hasData() || len(p.Operations) != 0 || len(p.Pages)+len(p.Guide)+len(p.Requires) > 0 || p.MinController != ""
+	return p.hasData() || len(p.Assets) > 0 || len(p.Operations) != 0 || len(p.Pages)+len(p.Guide)+len(p.Requires) > 0 || p.MinController != ""
 }
 
 func (p pluginItem) loadRuntime(tx *sql.Tx) (pluginRuntime, error) {
@@ -167,10 +167,12 @@ func (r pluginResourceRequest) apply(p pluginItem, d *pluginRuntime) error {
 }
 
 func runtimeRequest(r *http.Request, dst any) error {
-	const maxSize = 16 << 10
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxSize+1))
+	return pluginRequest(r, dst, 16<<10)
+}
+func pluginRequest(r *http.Request, dst any, maxSize int) error {
+	b, err := io.ReadAll(io.LimitReader(r.Body, int64(maxSize+1)))
 	if err != nil || r.URL.RawQuery != "" || len(b) > maxSize || !plugins.DecodeStrict(b, dst) {
-		return problem(400, "请求须为 16 KiB 以内的单个 JSON 对象，字段不能重复或扩展")
+		return problem(400, fmt.Sprintf("请求须为 %d KiB 以内的单个 JSON 对象，字段不能重复或扩展", maxSize>>10))
 	}
 	return nil
 }

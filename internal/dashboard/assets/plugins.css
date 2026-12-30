@@ -47,3 +47,16 @@
 .geo-data summary,#ingress-provinces summary{cursor:pointer;padding-block:8px}
 [data-ingress-options]:not([hidden]){display:grid;gap:10px;margin-top:10px}
 [data-ingress-options] .field>span{overflow-wrap:anywhere}
+
+hopaxis-plugin-links:not([hidden]){display:contents}
+hopaxis-plugin-links button span{overflow-wrap:anywhere;white-space:normal;min-width:0}
+.sheet-body .check.record{display:flex;align-items:flex-start}
+.sheet-body .check.record>span{min-width:0;overflow-wrap:anywhere}
+.sheet-body .check.record .plugin-digest{display:block;white-space:normal;margin-top:4px}
+#plugin-center>.actions,#module-market>.actions{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+
+#bbr-text{min-width:0;overflow-wrap:anywhere}
+#bbr-text summary{cursor:pointer;font-weight:600}
+#bbr-text textarea{width:100%;font-family:monospace}
+#bbr-text code{white-space:normal}
+#bbr-text small{display:block;margin-top:8px}

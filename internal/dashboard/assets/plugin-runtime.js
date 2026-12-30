@@ -1,8 +1,41 @@
-import {html, button, check, input, select, details, notice, tabs} from './ui.js'
+import {html, icon, button, check, input, select, details, notice, tabs} from './ui.js'
 import {request} from './state.js'
+import {operationLabel} from './plugin-operations.js'
 import {open, ask, close, notify} from './sheet.js'
 import {renderWidgets,widgetNames} from './plugin-widgets.js'
 
+// Entries are recomputed from enabled installation snapshots. The server
+// rechecks target, digest and dependencies before returning any runtime data.
+let pending
+async function sidebar(){
+ if(!pending)pending=request('/plugins/sidebar').finally(()=>{pending=null})
+ return pending
+}
+if(globalThis.customElements&&!customElements.get('hopaxis-plugin-links')){
+ customElements.define('hopaxis-plugin-links',class extends HTMLElement{
+  connectedCallback(){
+   this.hidden=true
+   sidebar().then(items=>{
+    if(!this.isConnected||!items.length)return
+    const mobile=this.hasAttribute('mobile')
+    this.innerHTML=html`<section class="${mobile?'surface block module-group':'nav-group'}">
+     <h2>插件页面</h2>
+     ${items.map(x=>html`<button type="button" class="${mobile?'module-link':''}" data-do="plugin-sidebar-open"
+      data-id="${x.id}/${x.page}/${x.sha256}" data-keywords="${x.source} ${x.id} ${x.page}">
+      ${icon('package')}<span translate="no">${x.name} · ${x.title}</span></button>`)}</section>`
+    this.hidden=false
+   }).catch(()=>{this.hidden=true})
+  }
+ })
+}
+export function refreshSidebar(){
+ for(const el of document.querySelectorAll('hopaxis-plugin-links'))el.replaceWith(el.cloneNode(false))
+}
+function asset(a,p){
+ return html`<section class="plugin-collection block"><h3 translate="no">${a.title}</h3>
+  <p translate="no">${a.text}</p>
+  ${p&&button('plugin-asset-save','保存为文本','down','small',p.id+'/'+a.key)}</section>`
+}
 const types={boolean:'开关',text:'文本',integer:'整数',select:'单选'}
 const text=value=>html`<span translate="no">${typeof value==='boolean'?(value?'开启':'关闭'):value}</span>`
 const target=p=>({id:p.id,source:p.source,sha256:p.sha256})
@@ -16,7 +49,8 @@ export function runtimeDetails(p,sections){
   for(const s of p.settings||[])rows.push(['设置 · '+types[s.type],html`${text(s.label)} · 默认 ${text(s.default)}
     ${s.type==='integer' && html`（${s.min} 至 ${s.max}）`}${s.options && text(' · '+s.options.join(' / '))}`])
   for(const r of p.resources||[])rows.push(['数据资源',text(r.label+' · 最多 '+r.limit+' 条')])
-  for(const page of p.pages||[])rows.push(['页面',text([page.title,widgetNames(page),...page.settings||[],...page.resources||[]].filter(Boolean).join(' · '))])
+  for(const a of p.assets||[])rows.push(['文本资产',html`<details class="plugin-guide"><summary>${text(a.title)}</summary>${asset(a)}</details>`])
+  for(const page of p.pages||[])rows.push(['页面',text([page.title,widgetNames(page),...page.settings||[],...page.resources||[],...page.assets||[],...page.operations||[],page.sidebar?'可固定到侧栏':''].filter(Boolean).join(' · '))])
   for(const e of p.extensions||[])rows.push(['扩展入口',text(sections[e.point]+' → '+p.pages.find(x=>x.key===e.page).title)])
   if(p.data_summary){
     const d=p.data_summary
@@ -33,6 +67,8 @@ export function runtimeDetails(p,sections){
 
 export function runtimeButtons(p){
   return html`${p.pages?.length>0 && button('plugin-page','打开页面','rows','small primary',p.id)}
+    ${p.pages?.some(x=>x.sidebar)&&button('plugin-sidebar','侧栏设置','rows','small',p.id)}
+    ${p.assets?.length>0&&button('plugin-assets','文本资产','stack','small',p.id)}
     ${p.settings?.length>0 && button('plugin-settings','插件设置','settings','small',p.id)}
     ${p.resources?.length>0 && button('plugin-records','数据资源','stack','small',p.id)}`
 }
@@ -95,9 +131,12 @@ export function runtimeActions(findPlugin,mount){
     const [id,selected]=key.split('/')
     const [p,data]=await load(id)
     const active=selected?p.pages.find(x=>x.key===selected):p.pages[0]
+    if(!active)throw new Error('插件页面已变化，请重新打开。')
     const labels=Object.fromEntries(p.pages.map(x=>[id+'/'+x.key,text(x.title)]))
     open({title:p.name,wide:true,body:html`${identity(p)}
       <div class="plugin-pages">${tabs('plugin-page',labels,id+'/'+active.key,'插件页面')}</div>
+      ${active.assets?.map(k=>asset(p.assets.find(a=>a.key===k),p))}
+      ${active.operations?.length>0&&html`<div class="inline">${active.operations.map(op=>button('plugin-page-operation',operationLabel(op),'lock','small',id+'/'+op))}</div>`}
       ${active.settings && html`<section><div class="between"><h3>插件设置</h3>${button('plugin-settings','修改设置','settings','small',id)}</div>
         ${details(active.settings.map(k=>[text(p.settings.find(s=>s.key===k).label),text(data.values[k])]))}</section>`}
       ${active.widgets && renderWidgets(active.widgets)}
@@ -145,6 +184,33 @@ export function runtimeActions(findPlugin,mount){
   }
 
   return {
+    'plugin-sidebar':async id=>{
+      const [p]=await load(id)
+      const pages=p.pages.filter(x=>x.sidebar)
+      open({title:'侧栏设置',body:html`${identity(p)}
+       ${notice('仅主管理员可见。停用、升级或卸载会清除固定入口。')}
+       ${pages.map(x=>check(text(x.title),'s-'+x.key,p.sidebar?.includes(x.key)))}`,apply:'保存入口',
+       confirm:async f=>{
+        await request('/plugins/sidebar',{...target(p),pages:pages.filter(x=>f.has('s-'+x.key)).map(x=>x.key)})
+        close()
+        await mount()
+        refreshSidebar()
+       }})
+    },
+    'plugin-assets':async id=>{
+      const [p]=await load(id)
+      open({title:'文本资产',body:html`${identity(p)}${p.assets.map(a=>asset(a,p))}`})
+    },
+    'plugin-asset-save':async key=>{
+      const [id,k]=key.split('/')
+      const [p]=await load(id)
+      const a=p.assets.find(x=>x.key===k)
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([a.text],{type:'text/plain;charset=utf-8'}))
+      link.download=p.id+'-'+a.key+'.txt'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    },
     'plugin-page':page,'plugin-settings':settings,'plugin-records':async id=>records(...await load(id),true),
     'plugin-edit-record':key=>editRecord(key),'plugin-delete-record':key=>editRecord(key,true),
   }

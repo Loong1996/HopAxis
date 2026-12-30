@@ -18,19 +18,35 @@ type BBRField struct {
 	Value *string
 }
 
-func BBRFields(p *spec.BBRParameters) [6]BBRField {
-	return [6]BBRField{
+func BBRFields(p *spec.BBRParameters) [10]BBRField {
+	return [10]BBRField{
 		{"net.core.default_qdisc", &p.Qdisc},
 		{"net.ipv4.tcp_congestion_control", &p.Algorithm},
 		{"net.ipv4.tcp_rmem", &p.TCPRmem},
 		{"net.ipv4.tcp_wmem", &p.TCPWmem},
 		{"net.ipv4.tcp_mtu_probing", &p.TCPMTUProbing},
 		{"net.ipv4.tcp_fastopen", &p.TCPFastOpen},
+		{"net.ipv4.tcp_keepalive_time", &p.TCPKeepaliveTime},
+		{"net.ipv4.tcp_keepalive_intvl", &p.TCPKeepaliveIntvl},
+		{"net.ipv4.tcp_keepalive_probes", &p.TCPKeepaliveProbes},
+		{"net.ipv4.tcp_slow_start_after_idle", &p.TCPSlowStart},
 	}
 }
 
 func ValidBBRValue(key, value string) bool {
+	bounded := func(lo, hi int) bool {
+		n, e := strconv.Atoi(value)
+		return e == nil && n >= lo && n <= hi && strconv.Itoa(n) == value
+	}
 	switch key {
+	case "net.ipv4.tcp_keepalive_time":
+		return bounded(30, 32767)
+	case "net.ipv4.tcp_keepalive_intvl":
+		return bounded(1, 32767)
+	case "net.ipv4.tcp_keepalive_probes":
+		return bounded(1, 127)
+	case "net.ipv4.tcp_slow_start_after_idle":
+		return bounded(0, 1)
 	case "net.core.default_qdisc":
 		return ValidQdisc(value)
 	case "net.ipv4.tcp_congestion_control":
@@ -60,8 +76,51 @@ func ValidBBRValue(key, value string) bool {
 	return false
 }
 
+const LegacyBBRFields = 6
+
+func AdvancedBBR(p *spec.BBRParameters) bool {
+	if p == nil {
+		return false
+	}
+	fields := BBRFields(p)
+	return slices.ContainsFunc(fields[LegacyBBRFields:], func(f BBRField) bool { return *f.Value != "" })
+}
+func AdvancedReceipt(r spec.PluginReceipt) bool {
+	if AdvancedBBR(r.Current) || AdvancedBBR(r.Original) {
+		return true
+	}
+	if r.BBR == nil {
+		return false
+	}
+	fields := BBRFields(&spec.BBRParameters{})
+	return AdvancedBBR(r.BBR.Stored) || slices.ContainsFunc(fields[LegacyBBRFields:], func(f BBRField) bool { return slices.Contains(r.BBR.Conflicts, f.Key) })
+}
+
+// ParseBBRText turns an editor submission into typed optional parameters.
+// Only canonical integers and explicitly supported keys survive this step.
+func ParseBBRText(p spec.BBRParameters, text string) (spec.BBRParameters, error) {
+	bad := errors.New("扩展参数须为白名单键名 = 十进制整数，每项一行，不得重复、越界或包含命令")
+	if len(text) > 512 || strings.ContainsAny(text, "\r\x00") {
+		return p, bad
+	}
+	fields := BBRFields(&p)
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.Trim(line, " \t")
+		if line == "" {
+			continue
+		}
+		key, v, ok := strings.Cut(line, "=")
+		key, v = strings.Trim(key, " \t"), strings.Trim(v, " \t")
+		idx := slices.IndexFunc(fields[:], func(f BBRField) bool { return f.Key == key })
+		if !ok || idx < LegacyBBRFields || *fields[idx].Value != "" || !ValidBBRValue(key, v) {
+			return spec.BBRParameters{}, bad
+		}
+		*fields[idx].Value = v
+	}
+	return p, nil
+}
 func ExtendedBBR(p spec.BBRParameters) bool {
-	return p.Persist || p.TCPRmem != "" || p.TCPWmem != "" || p.TCPMTUProbing != "" || p.TCPFastOpen != ""
+	return AdvancedBBR(&p) || p.Persist || p.TCPRmem != "" || p.TCPWmem != "" || p.TCPMTUProbing != "" || p.TCPFastOpen != ""
 }
 
 func validTuning(p spec.BBRParameters) bool {
@@ -182,6 +241,9 @@ func validBBRApproval(c spec.PluginCommand) bool {
 		return false
 	}
 	a := c.Approval
+	if c.BBRAdvanced && !c.BBRProbe || !c.BBRAdvanced && (AdvancedBBR(c.Target) || AdvancedBBR(&a.Expected)) {
+		return false
+	}
 	if !a.Confirmed || !ValidBBR(a.Expected) || a.Expected.Persist {
 		return false
 	}
@@ -208,6 +270,9 @@ func validBBRApproval(c spec.PluginCommand) bool {
 }
 
 func validBBRReceipt(c spec.PluginCommand, r spec.PluginReceipt) bool {
+	if c.BBRAdvanced && (!c.BBRProbe || !c.IncludeBackup) || !c.BBRAdvanced && (AdvancedBBR(c.Target) || AdvancedReceipt(r)) {
+		return false
+	}
 	if r.Error != "" || c.Action == spec.PluginInfo {
 		return r.BBR == nil
 	}

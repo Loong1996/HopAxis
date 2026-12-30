@@ -25,11 +25,12 @@ function list(){
    [a.name,a.id,a.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  $('.app-rows',el).innerHTML=html`${apps.map(a=>{
   const state=d.status[a.id]||'available',on=state==='enabled',off=state==='disabled'
-  const deps=describe(d,a)
+  const deps=describe(d,a),dependents=d.dependents?.[a.id]||[]
   return html`<article data-component="${a.id}" class="app-row">
    ${symbol(glyphs[a.id]||'grid')}
    <div class="app-copy"><h3><span data-i18n>${a.name}</span> ${status(filters[state],on?'ok':'muted')}</h3>
-   <p data-i18n>${a.description}</p>${deps&&html`<small><span data-i18n>依赖</span> · ${deps}</small>`}</div>
+   <p data-i18n>${a.description}</p>${deps&&html`<small><span data-i18n>依赖</span> · ${deps}</small>`}
+   ${dependents.length>0&&html`<small>已启用的依赖方 · ${dependents.join('、')}</small>`}</div>
    <div class="actions">
    ${on&&a.pages?.length>0&&button('page','打开','next','small plain',a.pages[0])}
    ${off&&button('apps-remove','卸载','','small red',a.id)}
@@ -79,9 +80,10 @@ function confirmAction(action,id){
   action==='install'?'从本机随附组件安装，应用会保持停用。':'立即启用对应菜单、接口与后台任务。'
  if((id==='sources'&&action==='disable')||action==='light')text+=' 来源分析的内存记录将被清空。'
  const required=a&&enabled&&describe(d,a)
- const dependent=a&&d.apps.filter(b=>d.status[b.id]==='enabled'&&b.requires?.includes(id)).map(b=>b.name).join('、')
+ const dependent=a&&d.dependents?.[id]?.join('、')
+ if(!enabled&&dependent)return open({title:subject,body:notice('请先停用 '+dependent,'warn')})
  open({title:subject,apply:'确认',danger:!enabled&&action!=='install',
-  body:html`${notice(text,enabled?'':'warn')}${action==='light'&&notice('切换时会停用独立模块并保留记录。')}${required&&notice('同时启用依赖应用 '+required)}${dependent&&!enabled&&notice('请先停用 '+dependent,'warn')}`,
+  body:html`${notice(text,enabled?'':'warn')}${action==='light'&&notice('切换时会停用独立模块并保留记录。')}${required&&notice('同时启用依赖应用 '+required)}${action==='light'&&d.modules?.length>0&&notice('同步停用 '+d.modules.map(m=>m.name).join('、'))}`,
   confirm:()=>save({revision:d.revision,action,id:id||''},subject+' · 已完成')})
 }
 function preferences(){

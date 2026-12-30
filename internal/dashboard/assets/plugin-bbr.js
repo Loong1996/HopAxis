@@ -9,6 +9,13 @@ const keys=[
   ['tcp_rmem','TCP 接收缓冲'],['tcp_wmem','TCP 发送缓冲'],
   ['tcp_mtu_probing','MTU 探测'],['tcp_fastopen','TCP Fast Open'],
 ]
+const advanced=[
+ ['tcp_keepalive_time','保活空闲秒数',30,32767],
+ ['tcp_keepalive_intvl','保活间隔秒数',1,32767],
+ ['tcp_keepalive_probes','保活探测次数',1,127],
+ ['tcp_slow_start_after_idle','空闲后慢启动',0,1],
+]
+const allKeys=[...keys,...advanced]
 const modes={
   tcp_mtu_probing:['关闭','检测到黑洞时启用','始终启用'],
   tcp_fastopen:['关闭','客户端','服务端','客户端和服务端'],
@@ -29,12 +36,19 @@ export function bbrForm(p) {
       ${select('MTU 探测','tcp_mtu_probing',choice('tcp_mtu_probing'),'')}
       ${select('TCP Fast Open','tcp_fastopen',choice('tcp_fastopen'),'')}
     </div>
+    <details id="bbr-text"><summary>扩展文本参数</summary>
+      <label class="field"><span>每行一项，留空保持原值</span>
+       <textarea name="tuning_text" rows="5" maxlength="512" spellcheck="false" placeholder="net.ipv4.tcp_keepalive_time = 7200"></textarea></label>
+      ${details(advanced.map(([key,label,min,max])=>[label,html`<code>net.ipv4.${key}</code> · ${min} 至 ${max}`]))}
+      <button class="btn small" type="button" id="bbr-measured">填入最近实测值</button>
+      <small id="bbr-text-note">只支持列出的四个键，节点须能读回可恢复的原值。重复项和命令会被拒绝。</small>
+    </details>
     ${check('将方案写入启动配置','persist',false,'应用时同步写入专用文件。节点还需授权 HOPAXIS_ALLOW_BBR_PERSIST=1。')}
   </div>
   <small id="bbr-legacy" hidden>该节点只能核对算法和队列。请先升级节点再使用扩展参数和启动配置。</small>`
 }
 
-export function bindBBRForm() {
+export function bindBBRForm(jobs) {
   const extra=$('#bbr-extra')
   if(!extra)return
   const selector=$('#sheet select[name=node]')
@@ -43,6 +57,15 @@ export function bindBBRForm() {
     extra.hidden=!active
     $('#bbr-legacy').hidden=active
     for(const field of extra.querySelectorAll('input,select'))field.disabled=!active
+    const supported=active&&node(selector.value).drivers?.includes('bbr-tuning-v2')
+    const text=$('#bbr-text textarea')
+    text.disabled=!supported
+    text.value=''
+    $('#bbr-text').hidden=!supported
+    const measured=jobs.find(j=>j.node===selector.value&&j.plugin==='bbr'&&j.receipt?.current)?.receipt.current
+    const lines=advanced.filter(([key])=>measured?.[key]).map(([key])=>'net.ipv4.'+key+' = '+measured[key])
+    $('#bbr-measured').disabled=!lines.length
+    $('#bbr-measured').onclick=()=>{text.value=lines.join('\n');text.focus()}
   }
   const clearValidation=()=>{
     const error=$('#sheet-error')
@@ -73,7 +96,7 @@ export function bbrTarget(form) {
 
 export function bbrParams(v,action='') {
   const values=[v.algorithm+' / '+v.qdisc]
-  for(const [key,label] of keys)if(v[key])values.push(t(label)+' '+v[key])
+  for(const [key,label] of allKeys)if(v[key])values.push(t(label)+' '+v[key])
   if(v.persist)values.push(t(action==='bbr.restore'?'移除专用启动文件':'写入启动配置'))
   return values.join(' · ')
 }
@@ -87,7 +110,7 @@ export function bbrJob(job) {
   const r=job.receipt
   const s=r.bbr
   const live=[['拥塞控制',r.current.algorithm],['默认队列',r.current.qdisc]]
-  for(const [k,label] of keys)if(r.current[k])live.push([label,show(k,r.current[k])])
+  for(const [k,label] of allKeys)if(r.current[k])live.push([label,show(k,r.current[k])])
   const rows=[['可用算法',r.available.join(' · ')]]
   if(job.target)rows.push(['目标方案',bbrParams(job.target,job.action)])
   if(job.approval)rows.push(['变更前',bbrParams(job.approval.expected)])
@@ -105,7 +128,7 @@ export function bbrReview(p,label,expires) {
   const restore=p.action==='bbr.restore'
   const stored=p.bbr?.stored
   const rows=[['节点',label],['确认有效期至',expires]]
-  const fields=[['algorithm','拥塞控制'],['qdisc','默认队列'],...keys]
+  const fields=[['algorithm','拥塞控制'],['qdisc','默认队列'],...allKeys]
   for(const [key,name] of fields) {
     if(!p.target[key])continue
     const old=show(key,p.current[key]), value=show(key,p.target[key])

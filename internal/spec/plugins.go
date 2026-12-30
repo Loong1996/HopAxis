@@ -3,14 +3,15 @@ package spec
 import "time"
 
 const (
-	PluginFeature    = "plugins-v1"
-	PluginInfo       = "node.info"
-	PluginInspect    = "bbr.inspect"
-	PluginPlan       = "bbr.plan"
-	PluginApply      = "bbr.apply"
-	PluginRestore    = "bbr.restore"
-	PluginBBRWrite   = "bbr-write-v1"
-	PluginBBRFeature = "bbr-tuning-v1"
+	PluginFeature     = "plugins-v1"
+	PluginInfo        = "node.info"
+	PluginInspect     = "bbr.inspect"
+	PluginPlan        = "bbr.plan"
+	PluginApply       = "bbr.apply"
+	PluginRestore     = "bbr.restore"
+	PluginBBRWrite    = "bbr-write-v1"
+	PluginBBRFeature  = "bbr-tuning-v1"
+	PluginBBRAdvanced = "bbr-tuning-v2"
 )
 
 // The wire format has no extension payload, executable, path or URL.
@@ -18,10 +19,14 @@ type BBRParameters struct {
 	Algorithm string `json:"algorithm"`
 	Qdisc     string `json:"qdisc"`
 	// Empty strings leave optional parameters untouched. "0" is explicit.
-	TCPRmem       string `json:"tcp_rmem,omitempty"`
-	TCPWmem       string `json:"tcp_wmem,omitempty"`
-	TCPMTUProbing string `json:"tcp_mtu_probing,omitempty"`
-	TCPFastOpen   string `json:"tcp_fastopen,omitempty"`
+	TCPRmem            string `json:"tcp_rmem,omitempty"`
+	TCPWmem            string `json:"tcp_wmem,omitempty"`
+	TCPMTUProbing      string `json:"tcp_mtu_probing,omitempty"`
+	TCPFastOpen        string `json:"tcp_fastopen,omitempty"`
+	TCPKeepaliveTime   string `json:"tcp_keepalive_time,omitempty"`
+	TCPKeepaliveIntvl  string `json:"tcp_keepalive_intvl,omitempty"`
+	TCPKeepaliveProbes string `json:"tcp_keepalive_probes,omitempty"`
+	TCPSlowStart       string `json:"tcp_slow_start_after_idle,omitempty"`
 	// On a restore target, Persist means undo the owned startup file.
 	Persist bool `json:"persist,omitempty"`
 }
@@ -51,6 +56,7 @@ type PluginCommand struct {
 	Expires       time.Time      `json:"expires"`
 	Approval      *BBRApproval   `json:"approval,omitempty"`
 	IncludeBackup bool           `json:"include_backup,omitempty"`
+	BBRAdvanced   bool           `json:"bbr_advanced,omitempty"`
 	BBRProbe      bool           `json:"bbr_probe,omitempty"`
 }
 

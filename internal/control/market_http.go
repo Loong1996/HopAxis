@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/Loong1996/HopAxis/v2/internal/market"
+	"github.com/Loong1996/HopAxis/v2/internal/market/archive"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
@@ -18,9 +19,11 @@ func init() {
 		svc := newMarketService(s)
 		s.adminRoute(mux, "GET /market", svc.list)
 		s.adminRoute(mux, "GET /market/export/{source}", svc.export)
-		for _, action := range []string{"check", "import", "refresh"} {
+		for _, action := range []string{"check", "import", "refresh", "inspect"} {
 			s.adminRoute(mux, "POST /market/"+action, func(r *http.Request) (any, error) { return svc.receive(r, action) })
 		}
+		s.adminRoute(mux, "POST /market/sources", svc.selectSources)
+		s.adminRoute(mux, "POST /market/download", svc.download)
 		s.adminRoute(mux, "POST /market/manage", svc.manage)
 		s.adminRoute(mux, "GET /market/records/{id}", svc.records)
 		s.adminRoute(mux, "POST /market/records/{id}", svc.records)
@@ -37,13 +40,14 @@ type marketSourceInfo struct {
 }
 
 type marketListing struct {
-	Host     string                  `json:"host"`
-	Error    string                  `json:"error,omitempty"`
-	Revision int64                   `json:"revision"`
-	Sources  []marketSourceInfo      `json:"sources"`
-	Catalog  []market.Package        `json:"catalog"`
-	Modules  map[string]marketModule `json:"modules"`
-	Blocked  map[string]string       `json:"blocked"`
+	Candidates []market.Candidate      `json:"candidates"`
+	Host       string                  `json:"host"`
+	Error      string                  `json:"error,omitempty"`
+	Revision   int64                   `json:"revision"`
+	Sources    []marketSourceInfo      `json:"sources"`
+	Catalog    []market.Package        `json:"catalog"`
+	Modules    map[string]marketModule `json:"modules"`
+	Blocked    map[string]string       `json:"blocked"`
 }
 
 func (svc *marketService) list(_ *http.Request) (any, error) {
@@ -53,13 +57,13 @@ func (svc *marketService) list(_ *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := marketListing{Host: svc.host, Revision: v.Revision, Error: svc.configError, Modules: v.Modules, Blocked: map[string]string{}}
+	out := marketListing{Candidates: candidates(svc.registry, v.Selected), Host: svc.host, Revision: v.Revision, Error: svc.configError, Modules: v.Modules, Blocked: map[string]string{}}
 	check := func(p market.Package) {
 		if why := svc.blocked(v, p); why != "" {
 			out.Blocked[p.SHA256] = why
 		}
 	}
-	for _, source := range svc.sources {
+	for _, source := range svc.active(v) {
 		info := marketSourceInfo{ID: source.ID, Fingerprint: source.Fingerprint(), Mirrors: len(source.Mirrors)}
 		c, e := svc.catalog(v, source)
 		if e != nil {
@@ -80,13 +84,13 @@ func (svc *marketService) list(_ *http.Request) (any, error) {
 }
 
 func (svc *marketService) export(r *http.Request) (any, error) {
-	source, ok := svc.source(r.PathValue("source"))
-	if !ok {
-		return nil, problem(404, "签名来源不存在")
-	}
 	v, err := loadMarket(svc.server.db)
 	if err != nil {
 		return nil, err
+	}
+	source, ok := svc.source(v, r.PathValue("source"))
+	if !ok {
+		return nil, problem(404, "签名来源不存在")
 	}
 	c, err := svc.catalog(v, source)
 	if err != nil {
@@ -126,19 +130,25 @@ func (svc *marketService) receive(r *http.Request, action string) (any, error) {
 		Revision int64  `json:"revision"`
 		Source   string `json:"source"`
 		Bundle   string `json:"bundle"`
+		Archive  string `json:"archive"`
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, 2<<20)
-	if err := decode(r, &req); err != nil {
+	if err := pluginRequest(r, &req, 2<<20); err != nil {
 		return nil, err
 	}
-	source, ok := svc.source(req.Source)
+	v, err := loadMarket(svc.server.db)
+	if err != nil {
+		return nil, err
+	}
+	if v.Revision != req.Revision {
+		return nil, problem(409, "市场内容已更新，请刷新")
+	}
+	source, ok := svc.source(v, req.Source)
 	if !ok || r.URL.RawQuery != "" {
 		return nil, problem(422, "请指定本机已配置的签名来源")
 	}
 	var c market.Catalog
-	var err error
-	if action == "refresh" {
-		if req.Bundle != "" || len(source.Mirrors) == 0 {
+	if action == "refresh" || action == "inspect" {
+		if req.Bundle != "" || req.Archive != "" || len(source.Mirrors) == 0 {
 			return nil, problem(422, "刷新只接受已配置镜像的来源标识")
 		}
 		c, err = source.Fetch(r.Context())
@@ -146,17 +156,24 @@ func (svc *marketService) receive(r *http.Request, action string) (any, error) {
 			return nil, problem(502, err.Error())
 		}
 	} else {
-		c, err = source.Verify([]byte(req.Bundle))
+		raw, e := archive.Upload(req.Bundle, req.Archive, "market.json", market.MaxSize)
+		if e != nil {
+			return nil, problem(422, e.Error())
+		}
+		c, err = source.Verify(raw)
 		if err != nil {
 			return nil, problem(422, err.Error())
 		}
 	}
 	err = svc.transaction(req.Revision, func(tx *sql.Tx, v *marketState) error {
-		if e := svc.merge(v, c); e != nil || action == "check" {
+		if e := svc.merge(v, c); e != nil || action == "check" || action == "inspect" {
 			return e
 		}
 		return v.save(tx, action, fmt.Sprintf("%s@%d %s", c.Source, c.Revision, c.Digest))
 	})
+	if action == "inspect" && err == nil {
+		return map[string]any{"catalog": c, "bundle": c.Raw}, nil
+	}
 	return c, err
 }
 

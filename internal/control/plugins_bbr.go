@@ -190,6 +190,9 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 			}
 			p.Target = plans[index].Target
 		}
+		if (plugins.AdvancedBBR(&p.Target) || plugins.AdvancedReceipt(r)) && !slices.Contains(n.Drivers, spec.PluginBBRAdvanced) {
+			return problem(409, "节点扩展能力已变化，请重新检查")
+		}
 		if plugins.ExtendedBBR(p.Target) && !probe {
 			return problem(409, "请先升级内置 BBR 插件和节点，再重新检查")
 		}

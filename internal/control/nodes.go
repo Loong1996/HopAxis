@@ -365,7 +365,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			}
 		}
 		reply.Features = []string{"limits-v1", "maint-v1", spec.UpdateStateFeature, spec.PluginFeature, spec.NICLimitFeature, spec.PluginBBRFeature}
-		for _, feature := range []string{spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.SelfTargetFeature} {
+		for _, feature := range []string{spec.PluginBBRAdvanced, spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.SelfTargetFeature} {
 			if slices.Contains(st.Drivers, feature) {
 				reply.Features = append(reply.Features, feature)
 			}

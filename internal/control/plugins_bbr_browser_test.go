@@ -22,6 +22,9 @@ func TestPluginBBRBrowser(t *testing.T) {
 		t.Skip("set HOPAXIS_TEST_BBR_UI=webkit or chromium with Python Playwright")
 	}
 	f := newBBRTestPeer(t)
+	f.report.Status.Drivers = append(f.report.Status.Drivers, spec.PluginBBRAdvanced)
+	f.current.TCPKeepaliveTime = "7200"
+	f.exchange(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", bbrBrowserScript)
@@ -111,6 +114,8 @@ with sync_playwright() as p:
         loc('#sheet [name=node]').select_option('a')
         expect(loc('#bbr-extra')).to_be_visible()
         expect(loc('#sheet [name=persist]')).not_to_be_checked()
+        click('#bbr-text summary')
+        loc('#sheet [name=tuning_text]').fill('net.ipv4.tcp_keepalive_time = 600')
         loc('#sheet [name=tcp_rmem]').fill('4096 1 4096')
         submit()
         expect(loc('#sheet-error')).to_contain_text('4096')
@@ -128,6 +133,7 @@ with sync_playwright() as p:
         receipt('专用启动文件尚未创建')
         tab('plans')
         expect(loc('#plugin-center')).to_contain_text('TCP Fast Open 0')
+        expect(loc('#plugin-center')).to_contain_text('保活空闲秒数 600')
         expect(loc('#plugin-center')).to_contain_text('写入启动配置')
         fit()
         for action,title,result in [('apply','创建专用文件','已核验专用启动文件'),('restore','还原至无专用文件','专用启动文件尚未创建')]:
@@ -138,6 +144,7 @@ with sync_playwright() as p:
             expect(loc('#sheet')).to_contain_text('/etc/sysctl.d/99-hopaxis-bbr.conf')
             expect(loc('#sheet')).to_contain_text('16777216')
             expect(loc('#sheet')).to_contain_text('TCP Fast Open')
+            expect(loc('#sheet')).to_contain_text('保活空闲秒数')
             fit()
             shot(action+'-mobile')
             loc('#sheet [name=confirm_node]').fill('a')

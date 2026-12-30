@@ -85,7 +85,7 @@ func TestPluginOfflineBundle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r, e := newVerifier("example", hex.EncodeToString(pub))
+	r, e := NewVerifier("example", hex.EncodeToString(pub))
 	if e != nil {
 		t.Fatal(e)
 	}

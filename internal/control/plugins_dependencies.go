@@ -101,6 +101,9 @@ func (s *Server) checkPluginRuntime(tx *sql.Tx, p pluginItem) error {
 		}
 		index = installed
 	}
+	if e := p.checkSelection(tx); e != nil {
+		return e
+	}
 	if msg := index.check(p, s.options.Version); msg != "" {
 		return problem(409, msg)
 	}
@@ -112,6 +115,23 @@ func (s *Server) describePlugins(tx *sql.Tx) ([]pluginItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	sidebar, e := loadSidebar(tx)
+	if e != nil {
+		return nil, e
+	}
+	signed, e := loadRemotePlugins(tx)
+	if e != nil {
+		return nil, e
+	}
+	cfg := configuredPluginCatalogs()
+	blocked := func(p pluginItem) string {
+		if p.Source != plugins.BuiltinSource && p.Source != plugins.LocalSource {
+			if e := p.selected(cfg, signed); e != nil {
+				return e.Error()
+			}
+		}
+		return index.check(p, s.options.Version)
+	}
 	for i := range items {
 		p := &items[i]
 		d, err := p.loadRuntime(tx)
@@ -120,9 +140,12 @@ func (s *Server) describePlugins(tx *sql.Tx) ([]pluginItem, error) {
 		}
 		p.DataSummary = d.summary()
 		if p.Installed != nil {
-			p.Installed.Blocked = index.check(*p.Installed, s.options.Version)
+			p.Installed.Blocked = blocked(*p.Installed)
+			if p.Enabled && p.Installed.Blocked == "" {
+				p.Installed.Sidebar = sidebar.selected(*p.Installed)
+			}
 		}
-		p.Blocked = index.check(*p, s.options.Version)
+		p.Blocked = blocked(*p)
 		if p.Blocked == "" && p.Installed != nil {
 			p.Blocked = index.reverse(*p, "upgrade")
 		}
@@ -155,6 +178,9 @@ func (s *Server) applyPluginLifecycle(tx *sql.Tx, req pluginChange, p pluginItem
 			return "", problem(409, msg)
 		}
 		if op == "install" || op == "upgrade" || op == "enable" {
+			if e := p.checkSelection(tx); e != nil {
+				return "", e
+			}
 			if msg := index.check(p, s.options.Version); msg != "" {
 				return "", problem(409, msg)
 			}

@@ -3,6 +3,7 @@ import {ui,request} from './state.js'
 import {open,close,notify,ask} from './sheet.js'
 import {refreshBrand} from './i18n.js'
 import './market-en.js'
+import {sourceActions,sourceButtons,uploadBody} from './market-sources.js'
 
 const labels={install:'安装',upgrade:'升级',enable:'启用',disable:'停用',uninstall:'卸载保留数据',purge:'卸载并清理'}
 const rights={'records.read':'查看记录','records.create':'新增记录','records.update':'编辑记录','records.transition':'变更状态','records.delete':'删除记录'}
@@ -73,7 +74,7 @@ function catalog(d){
  const ordered=[...all].sort(([a],[b])=>Number(!!d.modules[b])-Number(!!d.modules[a]))
  return html`<div class="between"><h2 data-i18n>模块与主题</h2>
    <small translate="no">HopAxis ${d.host} · Ed25519 / SHA-256</small></div>
-  ${sources(d)}
+  ${sourceButtons("market")}${sources(d)}
   ${ordered.map(([id,latest])=>{
    const m=d.modules[id],p=m?.package||latest,state=m?.status||'available'
    const on=state==='enabled',off=state==='disabled',kept=state==='retained'
@@ -140,12 +141,11 @@ function upload(){
  if(!d)return
  open({title:'导入签名包',apply:'校验并预览',body:html`
   <label class="field"><span>签名来源</span><select name="source">${options(d.sources.map(s=>[s.id,s.id]),d.sources[1]?.id)}</select></label>
-  <label class="field"><span>离线目录文件</span><input type="file" accept=".json,application/json" name="bundle" required></label>
-  ${notice('导入只更新目录，不会安装或启用模块。')}`,
+  <label class="field"><span>离线目录文件</span><input type="file" accept=".json,.zip,.tgz,.tar.gz,application/json" name="bundle" required></label>
+  ${notice('选择签名 JSON 或仅含 market.json 的 ZIP / TGZ，解压后最多 512 KiB。导入只更新目录，不会安装或启用模块。')}`,
   confirm:async f=>{
    const file=f.get('bundle')
-   if(!file.size||file.size>524288)throw new Error('请选择 512 KiB 以内的签名目录。')
-   const args={revision:d.revision,source:f.get('source'),bundle:await file.text()}
+   const args={revision:d.revision,source:f.get('source'),...await uploadBody(file,524288)}
    const c=await request('/market/check',args)
    open({title:'校验通过',apply:'导入目录',push:true,body:html`
     <strong translate="no">${c.source} · #${c.revision}</strong>
@@ -238,6 +238,7 @@ function transition(key){
 }
 
 export const marketActions={
+ ...sourceActions('market',current,mountMarket),
  'market-home':()=>show(''),'market-exit':()=>show(null),'market-open':id=>show(id),'market-reload':mountMarket,
  'market-info':info,'market-upload':upload,'market-download':download,'market-theme':installTheme,
  'market-sync':source=>{

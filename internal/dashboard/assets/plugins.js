@@ -1,3 +1,4 @@
+import {sourceActions,sourceButtons,uploadBody} from './market-sources.js'
 import {pluginOperations,permissionButtons,permissionSummary,permissionLifecycle} from './plugin-operations.js'
 import {html, $, button, title, status, notice, details, input, select, empty, stamp, tabs, symbol, check} from './ui.js'
 import {catalog, name, node, request, ui} from './state.js'
@@ -5,7 +6,7 @@ import {open, ask, close, notify} from './sheet.js'
 
 import {bbrForm,bindBBRForm,bbrTarget,bbrParams as params,bbrJob,bbrReview} from './plugin-bbr.js'
 import {widgetNames,showWidgets} from './plugin-widgets.js'
-import {runtimeActions,runtimeButtons,runtimeDetails,extensionBar} from './plugin-runtime.js'
+import {refreshSidebar,runtimeActions,runtimeButtons,runtimeDetails,extensionBar} from './plugin-runtime.js'
 const labels = {'node.info':'读取平台信息','bbr.inspect':'检查网络参数','bbr.plan':'核对并保存方案','bbr.apply':'应用到节点','bbr.restore':'恢复原参数'}
 const changesNetwork = action=>action==='bbr.apply'||action==='bbr.restore'
 const operations = {install:'安装',upgrade:'升级',enable:'启用',disable:'停用',uninstall:'卸载',remove:'移除来源',clear:'清除方案',purge:'清理数据'}
@@ -47,7 +48,7 @@ const catalogSummary = result=>'目录修订号 '+result.revision+' · 新增或
 function remoteBar() {
   const {error,sources}=data.remote
   if(error)return notice(error,'warn')
-  if(!sources.length)return html`<small>远程目录未启用。仅可在控制器本机配置受信来源、HTTPS 地址和公钥。</small>`
+  if(!sources.length)return html`<small>暂无签名目录，可在「管理可信来源」选择本机已核准的仓库。</small>`
   const visible=sources.filter(r=>!filters.source||filters.source===r.source)
   if(!visible.length)return ''
   const rows=visible.map(r=>html`<div class="record between plugin-remote-row"><div>
@@ -85,22 +86,17 @@ function refreshRemote(id) {
     '获取并验签',()=>acceptCatalog('refresh',{source:r.source}),false)
 }
 
-async function fileText(file,max) {
-  if(!file?.size || file.size>max)throw new Error('请选择 1 至 '+max+' 字节的 JSON 文件。')
-  try {return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer())}
-  catch {throw new Error('无法读取文件，请检查 UTF-8 编码。')}
-}
 
 function importSigned(id) {
   const r=selectedRemote(id)
   if(!r)return
   open({title:'导入签名包',apply:'验签并预览',body:html`
     ${publisher(r)}
-    <label class="field"><span>离线签名包</span><input type="file" name="file" accept=".json,application/json" required>
-      <small>选择发布方签名的单个 JSON 文件，最多 2 MiB。公钥取自控制器本机。</small></label>
+    <label class="field"><span>离线签名包</span><input type="file" name="file" accept=".json,.zip,.tgz,.tar.gz,application/json" required>
+      <small>选择签名 JSON，或只含 plugins.json 的 ZIP / TGZ。解压后最多 2 MiB。</small></label>
     ${notice('预览会核对签名、来源、修订号和插件版本，不联网，也不会修改商店。')}`,
     confirm:async form=>{
-      const payload={source:r.source,bundle:await fileText(form.get('file'),2<<20)}
+      const payload={source:r.source,...await uploadBody(form.get('file'),2<<20)}
       const result=await request('/plugins/remote/check',payload)
       if(result.source!==r.source || result.fingerprint!==r.fingerprint)throw new Error('签名来源或公钥已变化，请刷新本地后重试。')
       const changes={add:'新增',update:'更新',unchanged:'未变'}
@@ -110,7 +106,7 @@ function importSigned(id) {
         <div class="plugin-review">${result.items.map(p=>html`<div>
           <div class="between"><strong>${p.name}</strong>${status(changes[p.change],p.change==='unchanged'?'muted':'ok')}</div>
           <small>${p.id} · v${p.version} · ${p.actions.map(a=>labels[a]).join('、')}</small>
-          ${runtimeDetails(p,sections)}
+          ${permissionSummary(p)}${runtimeDetails(p,sections)}
         </div>`)}</div>
         ${notice('确认时将重新验签和检查版本。导入只更新商店，不会自动安装、升级或下发任务。')}`,
         '确认导入',()=>acceptCatalog('import',payload),false)
@@ -209,7 +205,7 @@ function filterBar() {
     ${select('来源','source',[['','全部来源'],...options],filters.source,html`id="plugin-source"`)}
     ${select('状态','state',[['','全部状态'],['installed','已安装'],['new','未安装'],['update','可升级'],['signed','已验签']],filters.state,html`id="plugin-state"`)}
   </div>
-  <div id="plugin-remotes">${remoteBar()}</div>
+  ${sourceButtons("plugin")}<div id="plugin-remotes">${remoteBar()}</div>
   <div id="plugin-list"></div>`
 }
 
@@ -278,6 +274,7 @@ function focusPackage(id) {
 async function submit(path,payload,text,page) {
   const market=path==='sources'&&$('#module-market')
   await request('/plugins/'+path,payload)
+  if(path==='manage')refreshSidebar()
   if(market) {
     if(!market.isConnected)return
     focusPackage(JSON.parse(payload.manifest).id)
@@ -294,13 +291,13 @@ async function submit(path,payload,text,page) {
 function importPackage() {
   open({title:'导入离线清单',apply:'校验并加入商店',body:html`
     ${input('来源标识','source','',html`required maxlength="48" pattern="[a-z][a-z0-9\\-]{0,47}" placeholder="example"`,'使用小写字母开头，可含数字和短横线。升级时须与原来源一致。')}
-    <label class="field"><span>JSON 清单</span><input type="file" name="file" accept=".json,application/json" required>
-    <small>UTF-8 清单最多 8 KiB，含说明与数据的 JSON 离线包最多 32 KiB。请使用整个文件的摘要。</small></label>
+    <label class="field"><span>JSON 清单或 ZIP / TGZ</span><input type="file" name="file" accept=".json,.zip,.tgz,.tar.gz,application/json" required>
+    <small>UTF-8 清单最多 8 KiB，含说明与数据的 JSON 离线包最多 32 KiB。归档只能包含 plugin.json，填写该 JSON 原文的摘要。</small></label>
     ${input('固定 SHA-256','sha256','',html`required pattern="[0-9A-Fa-f]{64}" maxlength="64" spellcheck="false"`,'请从独立可信渠道获取 64 位十六进制摘要。')}
     ${notice('导入只更新商店。安装或升级前，请核对来源和允许的动作。')}`,
     confirm:async form=>{
-      const manifest=await fileText(form.get('file'),32<<10)
-      await submit('sources',{source:form.get('source'),sha256:form.get('sha256').toLowerCase(),manifest},'清单已校验并导入','store')
+      const upload=await uploadBody(form.get('file'),32<<10,'manifest')
+      await submit('sources',{source:form.get('source'),sha256:form.get('sha256').toLowerCase(),...upload},'清单已校验并导入','store')
     }})
 }
 
@@ -373,14 +370,24 @@ function run(key) {
     ${plan && bbrForm(p)}
     ${notice(plan?'只核对并保存方案。节点网络和启动配置都不会改变。':'仅从所选节点读取信息。任务将在 5 分钟后过期。')}`,
     confirm:form=>submit('actions',{id,source:p.source,sha256:p.sha256,action,node:form.get('node'),
-      target:plan?bbrTarget(form):undefined},
+      target:plan?bbrTarget(form):undefined,tuning_text:form.get('tuning_text')||undefined},
       '已提交，等待节点回执','jobs')})
-  if(plan)bindBBRForm()
+  if(plan)bindBBRForm(data.jobs)
 }
 
+const runtime=runtimeActions(findPlugin,mount)
+async function sidebarOpen(key){
+ const [id,page,digest]=key.split('/')
+ const result=await request('/plugins')
+ const p=result.items.find(x=>x.id===id)?.installed
+ if(!p?.enabled||p.sha256!==digest||!p.sidebar?.includes(page))throw new Error('插件入口已变化，请刷新。')
+ data={...result,remote:await request('/plugins/remote')}
+ await runtime['plugin-page'](id+'/'+page)
+}
 export default {id:'plugins',label:'插件商店',group:'运行与维护',icon:'package',view,mount,
   actions:{
-    ...runtimeActions(findPlugin,mount),
+    ...sourceActions('plugin',()=>data,mount),
+    ...runtime,'plugin-sidebar-open':sidebarOpen,
     ...pluginOperations(findPlugin,mount,submit),
     'plugin-focus':focusPackage,
     'plugin-tab':id=>{section=id;draw()},

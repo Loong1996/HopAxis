@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/market"
+	"github.com/Loong1996/HopAxis/v2/internal/market/archive"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/plugins"
 )
@@ -39,15 +41,18 @@ type remoteVersion struct {
 // Retain both high-water marks through source removal, key rotation and
 // restarts. A new catalog may omit entries that have not changed.
 type remotePlugins struct {
-	Heads    map[string]remoteHead
-	Packages map[string]remoteVersion
+	Installed map[string]remoteVersion
+	Selected  map[string]string
+	Revision  int64
+	Heads     map[string]remoteHead
+	Packages  map[string]remoteVersion
 }
 
 func loadRemotePlugins(db persist.DB) (remotePlugins, error) {
 	var state remotePlugins
 	err := persist.Load(db, remotePluginsKey, &state)
 	if errors.Is(err, sql.ErrNoRows) {
-		return remotePlugins{make(map[string]remoteHead), make(map[string]remoteVersion)}, nil
+		return remotePlugins{Heads: make(map[string]remoteHead), Packages: make(map[string]remoteVersion)}, nil
 	}
 	if err == nil && (state.Heads == nil || state.Packages == nil) {
 		err = errors.New("签名目录记录不完整")
@@ -62,12 +67,14 @@ func (v remoteVersion) matches(item pluginItem) bool {
 type pluginCatalog struct {
 	*plugins.Remote
 	refreshing sync.Mutex
+	pin        string
 }
 
 type pluginCatalogs struct {
-	ordered []*pluginCatalog
-	byID    map[string]*pluginCatalog
-	err     error
+	registry []market.Repository
+	ordered  []*pluginCatalog
+	byID     map[string]*pluginCatalog
+	err      error
 }
 
 func configuredPluginCatalogs() pluginCatalogs {
@@ -78,6 +85,9 @@ func configuredPluginCatalogs() pluginCatalogs {
 		c := &pluginCatalog{Remote: remote}
 		catalogs.ordered = append(catalogs.ordered, c)
 		catalogs.byID[c.Source()] = c
+	}
+	if err == nil {
+		catalogs.registrySources()
 	}
 	return catalogs
 }
@@ -92,23 +102,27 @@ type pluginCatalogStatus struct {
 type remotePluginStatus struct {
 	// Keep the original fields for single-source clients.
 	pluginCatalogStatus
-	Enabled  bool                     `json:"enabled"`
-	Error    string                   `json:"error,omitempty"`
-	Sources  []pluginCatalogStatus    `json:"sources"`
-	Packages map[string]remoteVersion `json:"packages"`
+	Candidates []market.Candidate       `json:"candidates"`
+	Revision   int64                    `json:"revision"`
+	Enabled    bool                     `json:"enabled"`
+	Error      string                   `json:"error,omitempty"`
+	Sources    []pluginCatalogStatus    `json:"sources"`
+	Packages   map[string]remoteVersion `json:"packages"`
 }
 
 func (s *Server) pluginRemoteRoutes(mux *http.ServeMux, catalogs pluginCatalogs) {
+	s.adminRoute(mux, "POST /plugins/remote/sources", func(r *http.Request) (any, error) { return s.selectPluginSources(catalogs, r) })
+	s.adminRoute(mux, "POST /plugins/remote/download", func(r *http.Request) (any, error) { return s.downloadPlugins(catalogs, r) })
 	s.adminRoute(mux, "GET /plugins/remote", func(*http.Request) (any, error) {
 		state, err := loadRemotePlugins(s.db)
 		if err != nil {
 			return nil, err
 		}
-		out := remotePluginStatus{Packages: state.Packages, Sources: []pluginCatalogStatus{}}
+		out := remotePluginStatus{Revision: state.Revision, Candidates: candidates(catalogs.registry, state.Selected), Packages: state.Packages, Sources: []pluginCatalogStatus{}}
 		if catalogs.err != nil {
 			out.Error = catalogs.err.Error()
 		}
-		for _, remote := range catalogs.ordered {
+		for _, remote := range catalogs.active(state) {
 			v := pluginCatalogStatus{Source: remote.Source(), Host: remote.Host(), Fingerprint: remote.Fingerprint()}
 			if h, ok := state.Heads[v.Source]; ok {
 				v.Last = &h
@@ -122,60 +136,83 @@ func (s *Server) pluginRemoteRoutes(mux *http.ServeMux, catalogs pluginCatalogs)
 		return out, nil
 	})
 
-	s.adminRoute(mux, "POST /plugins/remote/refresh", func(r *http.Request) (any, error) {
-		var req *struct {
-			Source string `json:"source"`
-		}
-		if err := decode(r, &req); err != nil {
-			return nil, err
-		}
-		if req == nil || r.URL.RawQuery != "" {
-			return nil, problem(400, "刷新目录只接受来源标识")
-		}
-		if req.Source == "" && len(catalogs.ordered) == 1 {
-			req.Source = catalogs.ordered[0].Source()
-		}
-		remote := catalogs.byID[req.Source]
-		if remote == nil || remote.Host() == "" {
-			return nil, problem(409, "请指定本机已配置 HTTPS 地址和公钥的签名来源")
-		}
-		if !remote.refreshing.TryLock() {
-			return nil, problem(409, "正在刷新该签名目录")
-		}
-		defer remote.refreshing.Unlock()
-		// Never hold the server lock during a fetch or signature check.
-		c, err := remote.Fetch(r.Context())
-		if err != nil {
-			return nil, problem(502, err.Error())
-		}
-		changed, err := s.mergeRemotePlugins(c, remote.Fingerprint())
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"source": c.Source, "revision": c.Revision, "changed": changed, "unchanged": len(c.Packages) - changed}, nil
-	})
-
+	for _, route := range []string{"refresh", "inspect"} {
+		s.adminRoute(mux, "POST /plugins/remote/"+route, func(r *http.Request) (any, error) {
+			var req *struct {
+				Source string `json:"source"`
+			}
+			if err := runtimeRequest(r, &req); err != nil {
+				return nil, err
+			}
+			if req == nil || r.URL.RawQuery != "" {
+				return nil, problem(400, "刷新目录只接受来源标识")
+			}
+			state, e := loadRemotePlugins(s.db)
+			if e != nil {
+				return nil, e
+			}
+			active := catalogs.active(state)
+			if req.Source == "" && len(active) == 1 {
+				req.Source = active[0].Source()
+			}
+			remote := catalogs.lookup(state, req.Source)
+			if remote == nil || remote.Host() == "" {
+				return nil, problem(409, "请指定本机已配置 HTTPS 地址和公钥的签名来源")
+			}
+			if !remote.refreshing.TryLock() {
+				return nil, problem(409, "正在刷新该签名目录")
+			}
+			defer remote.refreshing.Unlock()
+			// Never hold the server lock during a fetch or signature check.
+			c, err := remote.Fetch(r.Context())
+			if err != nil {
+				return nil, problem(502, err.Error())
+			}
+			if route == "inspect" {
+				result, e := s.processCatalog(c, remote.Fingerprint(), pluginCatalogPreview, remote.pin)
+				if e != nil {
+					return nil, e
+				}
+				return map[string]any{"catalog": result, "bundle": c.Raw}, nil
+			}
+			result, err := s.processCatalog(c, remote.Fingerprint(), pluginCatalogRefresh, remote.pin)
+			changed := result.Changed
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"source": c.Source, "revision": c.Revision, "changed": changed, "unchanged": len(c.Packages) - changed}, nil
+		})
+	}
 	signedFile := func(action string) func(*http.Request) (any, error) {
 		return func(r *http.Request) (any, error) {
 			var req struct {
-				Source string `json:"source"`
-				Bundle string `json:"bundle"`
+				Source  string `json:"source"`
+				Bundle  string `json:"bundle"`
+				Archive string `json:"archive"`
 			}
-			if err := decode(r, &req); err != nil {
+			if err := pluginRequest(r, &req, 8<<20); err != nil {
 				return nil, err
 			}
-			if req.Source == "" || req.Bundle == "" || r.URL.RawQuery != "" {
+			if req.Source == "" || req.Bundle == "" && req.Archive == "" || r.URL.RawQuery != "" {
 				return nil, problem(400, "请指定来源和单个 JSON 签名包")
 			}
-			remote := catalogs.byID[req.Source]
+			state, e := loadRemotePlugins(s.db)
+			if e != nil {
+				return nil, e
+			}
+			remote := catalogs.lookup(state, req.Source)
 			if remote == nil {
 				return nil, problem(409, "请先在控制器本机配置该来源的公钥")
 			}
-			c, err := remote.Verify([]byte(req.Bundle))
+			raw, e := archive.Upload(req.Bundle, req.Archive, "plugins.json", 2<<20)
+			if e != nil {
+				return nil, problem(422, e.Error())
+			}
+			c, err := remote.Verify(raw)
 			if err != nil {
 				return nil, problem(422, err.Error())
 			}
-			return s.processCatalog(c, remote.Fingerprint(), action)
+			return s.processCatalog(c, remote.Fingerprint(), action, remote.pin)
 		}
 	}
 	s.adminRoute(mux, "POST /plugins/remote/check", signedFile(pluginCatalogPreview))
@@ -205,7 +242,7 @@ func (s *Server) mergeRemotePlugins(c plugins.Catalog, fingerprint string) (int,
 // The signature covers the source, revision and exact manifest bytes. Both
 // delivery paths share the same two high-water marks. Check every item before
 // writing anything, and repeat the full check when committing a preview.
-func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string) (catalogResult, error) {
+func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string, pin ...string) (catalogResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := catalogResult{Source: c.Source, Revision: c.Revision, Digest: c.Digest, Fingerprint: fingerprint}
@@ -213,6 +250,9 @@ func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string) (
 		state, err := loadRemotePlugins(tx)
 		if err != nil {
 			return err
+		}
+		if len(pin) > 0 && pin[0] != "" && state.Selected[c.Source] != pin[0] {
+			return problem(409, "来源已移除，请重新登记")
 		}
 		last := state.Heads[c.Source]
 		if c.Revision < last.Revision || c.Revision == last.Revision && c.Digest != last.Digest {
@@ -228,6 +268,14 @@ func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string) (
 				return problem(409, "清单来源与签名来源不符")
 			}
 			if old, ok := state.Packages[item.ID]; ok {
+				// Retain the verified signer of an existing installation across
+				// later directory changes, including pre-v2.4 installation records.
+				if state.Installed == nil {
+					state.Installed = map[string]remoteVersion{}
+				}
+				if _, exists := state.Installed[item.ID]; !exists {
+					state.Installed[item.ID] = old
+				}
 				if old.Source != item.Source {
 					return problem(409, "插件 "+item.ID+" 已绑定签名来源 "+old.Source+"，不能由 "+item.Source+" 替换")
 				}
@@ -264,6 +312,11 @@ func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string) (
 		}
 		result.Items = nil
 		state.Heads[c.Source] = remoteHead{Revision: c.Revision, Digest: c.Digest, Checked: time.Now().UTC(), Fingerprint: fingerprint, Offline: action == pluginCatalogImport}
+		if c.Raw != "" {
+			if err = persist.Save(tx, remoteBundleKey(c.Source), c.Raw); err != nil {
+				return err
+			}
+		}
 		if err = persist.Save(tx, remotePluginsKey, state); err != nil {
 			return err
 		}
@@ -273,4 +326,40 @@ func (s *Server) processCatalog(c plugins.Catalog, fingerprint, action string) (
 		return catalogResult{}, err
 	}
 	return result, nil
+}
+
+// Never let a signing-key rotation attribute an older installed snapshot
+// to the publisher of the newest catalog entry. The current mark may only
+// attest the exact bytes it covers.
+func (v remotePlugins) signer(p pluginItem) (remoteVersion, bool) {
+	mark, ok := v.Packages[p.ID]
+	if ok && !mark.matches(p) {
+		if installed, known := v.Installed[p.ID]; known && installed.matches(p) {
+			return installed, true
+		}
+		return remoteVersion{}, true
+	}
+	return mark, ok
+}
+func (p pluginItem) checkSelection(db persist.DB) error {
+	if p.Source == plugins.BuiltinSource || p.Source == plugins.LocalSource {
+		return nil
+	}
+	cs := configuredPluginCatalogs()
+	v, e := loadRemotePlugins(db)
+	if e != nil {
+		return e
+	}
+	return p.selected(cs, v)
+}
+func (p pluginItem) selected(cs pluginCatalogs, v remotePlugins) error {
+	c := cs.byID[p.Source]
+	mark, known := v.signer(p)
+	if known || c != nil {
+		remote := cs.lookup(v, p.Source)
+		if remote == nil || !known || mark.Source != p.Source || mark.Fingerprint != remote.Fingerprint() {
+			return problem(409, "签名来源已移除或公钥已变化，请重新登记并验签")
+		}
+	}
+	return nil
 }

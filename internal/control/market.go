@@ -29,6 +29,7 @@ type marketModule struct {
 	Status  string         `json:"status"`
 }
 type marketState struct {
+	Selected map[string]string
 	Revision int64
 	Heads    map[string]marketHead
 	Pins     map[string]marketPin
@@ -39,7 +40,7 @@ func loadMarket(db persist.DB) (marketState, error) {
 	var v marketState
 	err := persist.Load(db, marketKey, &v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return marketState{1, map[string]marketHead{}, map[string]marketPin{}, map[string]marketModule{}}, nil
+		return marketState{Revision: 1, Heads: map[string]marketHead{}, Pins: map[string]marketPin{}, Modules: map[string]marketModule{}}, nil
 	}
 	if err == nil && (v.Heads == nil || v.Pins == nil || v.Modules == nil || v.Revision < 1) {
 		err = errors.New("应用市场库存损坏")
@@ -101,6 +102,7 @@ type marketService struct {
 	server      *Server
 	host        string
 	sources     []market.Source
+	registry    []market.Repository
 	example     market.Catalog
 	configError string
 }
@@ -128,11 +130,23 @@ func newMarketService(s *Server) *marketService {
 		}
 	}
 	svc.sources = append(svc.sources, sources...)
+	rows, e := market.Repositories(os.Getenv("HOPAXIS_MARKET_REGISTRY"), "market")
+	if e != nil {
+		svc.configError = e.Error()
+		return svc
+	}
+	for _, r := range rows {
+		if slices.ContainsFunc(svc.sources, func(s market.Source) bool { return s.ID == r.ID }) {
+			svc.configError = "本机市场来源重复 " + r.ID
+			return svc
+		}
+	}
+	svc.registry = rows
 	return svc
 }
 
-func (svc *marketService) source(id string) (market.Source, bool) {
-	for _, s := range svc.sources {
+func (svc *marketService) source(v marketState, id string) (market.Source, bool) {
+	for _, s := range svc.active(v) {
 		if s.ID == id {
 			return s, true
 		}
@@ -227,7 +241,7 @@ func (svc *marketService) available(v marketState, id string) (market.Package, e
 	if pin, ok := v.Pins[id]; ok {
 		source = pin.Source
 	}
-	s, ok := svc.source(source)
+	s, ok := svc.source(v, source)
 	if !ok {
 		return market.Package{}, problem(409, "请先恢复该来源的公钥配置")
 	}
@@ -259,7 +273,7 @@ func (svc *marketService) blocked(v marketState, p market.Package) string {
 		if !q.Compatible(svc.host) {
 			return "控制器版本不符合要求 " + q.ID
 		}
-		source, ok := svc.source(q.Source)
+		source, ok := svc.source(v, q.Source)
 		if !ok || source.Fingerprint() != q.Fingerprint {
 			return "缺少原签名来源公钥 " + q.Source
 		}

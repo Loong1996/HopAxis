@@ -37,7 +37,7 @@ func ParseSources(config, endpoint, source, publicKey string) ([]*Remote, error)
 		case remoteObject(entry, map[string]any{"source": &id, "key": &key, "url": &url}):
 			r, err = NewRemote(url, id, key)
 		case remoteObject(entry, map[string]any{"source": &id, "key": &key}):
-			r, err = newVerifier(id, key)
+			r, err = NewVerifier(id, key)
 		default:
 			return nil, fmt.Errorf("第 %d 个签名来源仅接受 source、key 和可选的 url，不得重复", i+1)
 		}

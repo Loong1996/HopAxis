@@ -21,6 +21,10 @@ type Operation struct {
 
 const (
 	HostStatus      = "host.status"
+	HostTraffic     = "host.traffic"
+	CatalogCheck    = "catalog.check"
+	NodeTCP         = "node.tcp"
+	SyncStatus      = "host.snapshot"
 	ServiceStatus   = "service.status"
 	ServicePause    = "service.pause"
 	ServiceResume   = "service.resume"
@@ -34,11 +38,11 @@ const (
 
 func (o Operation) valid() bool {
 	switch o.Action {
-	case HostStatus, ServiceStatus:
+	case HostStatus, ServiceStatus, HostTraffic, CatalogCheck:
 		return o.Access == "read"
-	case ServicePause, ServiceResume, CrispWidget, LiveWidget:
+	case ServicePause, ServiceResume, CrispWidget, LiveWidget, SyncStatus:
 		return o.Access == "write"
-	case ServiceRestart, NodeInformation, IngressPolicy:
+	case ServiceRestart, NodeInformation, IngressPolicy, NodeTCP:
 		return o.Access == "execute"
 	}
 	return false
@@ -59,6 +63,10 @@ func (m Manifest) verifyOperations(pkg Package) error {
 			return errors.New("操作未开放、权限类别不符或声明重复")
 		}
 		switch o.Action {
+		case SyncStatus:
+			if !slices.ContainsFunc(m.Resources, func(r Resource) bool { return r.Key == "snapshots" }) {
+				return errors.New("同步状态需声明 snapshots 资源")
+			}
 		case CrispWidget, LiveWidget, IngressPolicy:
 			if !LocalPackage(pkg) {
 				return errors.New("此操作仅限随控制器提供并核对摘要的应用")

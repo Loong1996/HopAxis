@@ -86,7 +86,7 @@ func (n *Node) ingressReport(r *spec.Report) {
 	if len(x.available) == 0 || len(r.Status.Drivers) > spec.MaxNodeCapabilities-4 {
 		return
 	}
-	r.Status.Drivers = append(r.Status.Drivers, spec.IngressFeature)
+	r.Status.Drivers = append(r.Status.Drivers, spec.IngressFeature, spec.IngressManaged)
 	for _, backend := range x.available {
 		if backend == "nft" {
 			r.Status.Drivers = append(r.Status.Drivers, spec.IngressNFT)

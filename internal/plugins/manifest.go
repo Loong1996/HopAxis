@@ -35,6 +35,7 @@ type Manifest struct {
 }
 
 type Declaration struct {
+	Assets        []Asset      `json:"assets,omitempty"`
 	Operations    []Operation  `json:"operations,omitempty"`
 	Settings      []Setting    `json:"settings,omitempty"`
 	Resources     []Resource   `json:"resources,omitempty"`
@@ -170,6 +171,9 @@ func ValidateAction(action string, target *spec.BBRParameters) error {
 			return errors.New("请选择 bbr、cubic 或 reno 和 fq 或 fq_codel")
 		}
 		if !validTuning(*target) {
+			if AdvancedBBR(target) {
+				return errors.New("请核对保活时间、间隔、探测次数、慢启动和其余 TCP 参数的允许范围")
+			}
 			return errors.New("TCP 缓冲须为递增或相等的三项字节值（4096 至 134217728），MTU 探测限 0 至 2，Fast Open 限 0 至 3")
 		}
 	} else if target != nil {

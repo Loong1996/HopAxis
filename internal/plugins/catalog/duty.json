@@ -1,0 +1,19 @@
+{
+  "id": "duty-console",
+  "version": "1.0.0",
+  "name": "节点交接台",
+  "description": "核对选定节点的实时速率和 TCP 配置，按需把节点上报摘要存入本插件的交接记录。",
+  "actions": [],
+  "operations": [
+    {"action":"host.traffic","access":"read"},
+    {"action":"host.snapshot","access":"write"},
+    {"action":"node.tcp","access":"execute"}
+  ],
+  "resources": [{"key":"snapshots","label":"交接快照","limit":12}],
+  "assets": [
+    {"key":"guide","title":"交班核对","text":"先检查上报时间，再查看收发速率。\n按需读取 TCP 算法和队列。确认记录后再交班。"}
+  ],
+  "pages": [
+    {"key":"duty","title":"值班交接","sidebar":true,"assets":["guide"],"resources":["snapshots"],"operations":["host.traffic","host.snapshot","node.tcp"]}
+  ]
+}

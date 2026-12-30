@@ -510,7 +510,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
 				switch d {
 				case spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
-					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature,
+					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature, spec.PluginBBRAdvanced, spec.IngressManaged,
 					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,
 					spec.ManagedWGFeature, spec.ForwardxWGFeature, spec.MimicFeature, spec.HealthFeature, spec.CarrierFeature:
 					return true
