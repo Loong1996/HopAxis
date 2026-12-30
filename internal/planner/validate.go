@@ -185,6 +185,9 @@ func inspect(c spec.Catalog) (*inventory, error) {
 			}
 			inv.services[i].Targets = pool
 		}
+		if e := inv.checkFamilies(t, &inv.services[i]); e != nil {
+			return nil, fmt.Errorf("线路 %s · %w", s.ID, e)
+		}
 		if kernelNAT(t.Driver) && !fixedIPv4(target) {
 			return nil, fmt.Errorf("线路 %s 采用 %s，落地需要固定 IPv4 地址", s.ID, t.Driver)
 		}
@@ -266,6 +269,9 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	}
 	if !validProtocol(t.Protocol) {
 		return t, fmt.Errorf("协议必须为 tcp、udp 或 both")
+	}
+	if e := checkFamilyShape(t); e != nil {
+		return t, e
 	}
 	if err = checkStream(t); err != nil {
 		return t, err
@@ -370,12 +376,14 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 		if slices.Contains(chain[:i], id) {
 			return fmt.Errorf("节点 %s 重复，线路形成循环", id)
 		}
-		if i == 0 && t.Transport != nil && t.Transport.ProxyReceive {
-			if !slices.ContainsFunc(t.Transport.ProxyTrusted, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
-				return fmt.Errorf("可信代理未匹配监听地址族")
+		if i == 0 {
+			bind, e := entryBinding(n, t.ListenFamily)
+			if e != nil {
+				return e
 			}
-		} else if i == 0 && t.AccessGroup == "" && !slices.ContainsFunc(t.Allow, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
-			return fmt.Errorf("允许来源中没有与监听地址 %s 匹配的地址族", n.Bind)
+			if e = checkListenSources(t, bind); e != nil {
+				return e
+			}
 		}
 		if kernelNAT(t.Driver) && (n.UpMbps > 0 || n.DownMbps > 0) {
 			return fmt.Errorf("节点 %s 已开启限速，无法使用 %s", id, t.Driver)

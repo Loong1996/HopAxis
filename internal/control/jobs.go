@@ -242,6 +242,12 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if unchanged && !fxpExits[l.ID] {
 				continue
 			}
+			if (l.DrainService != "" || l.Targets.Timed()) && !slices.Contains(n.Drivers, spec.TargetProbeFeature) {
+				return nil, problem(409, "节点 "+id+" 需要升级以使用落地健康检查和保留会话")
+			}
+			if l.HasFamily() && !slices.Contains(n.Drivers, spec.AddressFamilyFeature) {
+				return nil, problem(409, "节点 "+id+" 需升级后才能按指定地址族转发")
+			}
 			if l.Driver == "socat" && l.Protocol != "tcp" && !slices.Contains(n.Drivers, spec.SocatUDPFeature) {
 				return nil, problem(409, "节点 "+id+" 未确认 socat 的 UDP 支持")
 			}

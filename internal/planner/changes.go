@@ -95,7 +95,9 @@ func label(l spec.Listener) string {
 			}
 		} else {
 			next = fmt.Sprintf("共享隧道（%d 个目标）", len(t.Targets))
-			if t.WireGuardCarrier() {
+			if l.DrainService != "" {
+				next = fmt.Sprintf("保留已有连接的专用出口（%d 个目标）", len(t.Targets))
+			} else if t.WireGuardCarrier() {
 				next = fmt.Sprintf("WireGuard 专用出口（%d 个目标）", len(t.Targets))
 			} else if l.Strategy == "reverse-accept" {
 				next = "反向隧道承载口"
@@ -193,6 +195,17 @@ func difference(old, l spec.Listener) string {
 		fields = append(fields, "FXP 连接类型调整 "+fxpV3Label(old.FXP)+" → "+fxpV3Label(l.FXP))
 	} else if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) || !reflect.DeepEqual(withoutCredentials(old).FXPAlternates, l.FXPAlternates) {
 		fields = append(fields, "FXP 承载地址调整")
+	}
+	if old.TargetFamily != l.TargetFamily || old.ListenFamily != l.ListenFamily {
+		fields = append(fields, "监听与回源地址族变更")
+	}
+	if l.Targets.Timed() && !reflect.DeepEqual(old.Targets, l.Targets) {
+		if l.Targets.ProbeSeconds > 0 {
+			fields = append(fields, fmt.Sprintf("每 %d 秒对 %d 个落地尝试 TCP 连接", l.Targets.ProbeSeconds, len(l.Targets.Addresses)))
+		}
+		if l.Targets.KeepSessions {
+			fields = append(fields, "单独换目标时保留已有 TCP 会话")
+		}
 	}
 	old = withoutCredentials(old)
 	if old.ExternalProfile != l.ExternalProfile {

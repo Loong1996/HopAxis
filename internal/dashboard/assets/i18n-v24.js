@@ -1,0 +1,23 @@
+// Literal interface text only. Customer-provided values stay in their original language.
+export const v24English={
+  '监听与回源地址族':'Listener and destination IP families',
+  '沿用模板':'From template',
+  '仅 IPv4':'IPv4 only',
+  '仅 IPv6':'IPv6 only',
+  '入口监听':'Listener',
+  '目标连接':'Destination',
+  '用于用户态直连。模板固定的地址族不可放宽。入口须有同族对外 IP 或域名。目标域名没有所选类型时会拒绝连接。':'For direct forwarding. Template restrictions apply. Use a matching public IP or hostname. A connection fails if the destination has no address in the chosen family.',
+  'TCP 主备健康检查':'TCP failover health checks',
+  '留空时仅在建连失败后尝试备用落地。启用后，入口沿原路径定期尝试连接每个落地，不发送业务内容。':'Leave the interval blank to try backups only after a connection failure. Otherwise the entry periodically connects to each destination over the configured route without sending application data.',
+  '探测间隔（秒）':'Check interval (s)',
+  '连续失败（秒）':'Failure window (s)',
+  '连续恢复（秒）':'Recovery window (s)',
+  '主落地恢复后继续用备用落地':'Keep using the backup after the primary recovers',
+  '替换落地时保留已建立的连接':'Keep established connections on destination changes',
+  '新会话只使用新目标。GOST 会分配专用出口，首次启用或更改其他配置可能重连。':'New sessions use only current destinations. GOST allocates a dedicated exit. Enabling this or changing other settings can interrupt active connections.',
+  '当前首选':'Preferred destination',
+  '暂停选择':'Unavailable',
+  '上次探测':'Last check',
+  '数据库与备份':'Databases and backups',
+  '线路和操作始终保留在两侧。拖动表头分隔线可调整宽度，双击可恢复。主管理员的调整会同步到账户，其他设置保存在当前浏览器。':'The service and action columns stay pinned. Drag a header divider to resize or double-click to reset. The primary administrator’s preferences sync to their account. Other preferences stay in this browser.',
+}

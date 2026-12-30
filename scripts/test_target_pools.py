@@ -78,7 +78,7 @@ def sample(port, count=1, udp=False):
 def exercise(binary, browser):
     with contextlib.ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hopaxis-targets-")))
-        ctl, direct, relay, dynamic, ix, ix2, iy, first, second, refused = ports(10)
+        ctl, direct, relay, dynamic, ix, ix2, iy, first, second, refused, probing = ports(11)
         for tag, port in [(b"A", first), (b"B", second)]:
             for cls in (socketserver.ThreadingTCPServer, socketserver.UDPServer):
                 srv = stack.enter_context(cls((HOST, port), Echo))
@@ -140,7 +140,7 @@ def exercise(binary, browser):
         page.fill("#password", secret)
         click('#login [type="submit"]')
         expect(loc(".welcome")).to_be_visible()
-        pools = {"entry": [direct, relay, dynamic], "x": [ix, ix2], "y": [iy]}
+        pools = {"entry": [direct, relay, dynamic, probing], "x": [ix, ix2], "y": [iy]}
         catalog = {
             "nodes": [dict(id=n, name=n, address=HOST, bind=HOST, egress_ip=HOST,
                            pool=",".join(map(str, values))) for n, values in pools.items()],
@@ -153,8 +153,15 @@ def exercise(binary, browser):
                 ]
             ],
         }
+        catalog["templates"].append(dict(id="health", name="health", driver="native",
+                                         protocol="tcp", paths=[dict(entry="entry")], allow=[HOST]))
         plan = api("plans", dict(revision=0, catalog=catalog))
         assert api("plans/" + plan["id"] + "/apply", {})["job"]["status"] == "succeeded"
+        # Explicit short upload intervals keep the isolated fixture independent
+        # of a production preset's one-to-five-minute idle upload schedule.
+        api("management-traffic", dict(action="default", revision=1, policy=dict(
+            mode="custom", heartbeat=2, idle=3, idle_after=60, reconcile=60,
+            inventory=600, resources=30, meter=5, usage=5, idle_usage=5)))
         pin = api("state")["fingerprint"]
         for name in pools:
             token = root / (name + ".token")
@@ -187,6 +194,14 @@ def exercise(binary, browser):
                     loc("#sheet summary").filter(has_text="多落地").click()
                 field("target_strategy").select_option(strategy)
                 field("other_targets").fill(backup)
+            if key=="health":
+                field("probe_seconds").fill("5")
+                field("recover_seconds").fill("10")
+                field("no_failback").check()
+                field("keep_sessions").check()
+                loc("#sheet summary").filter(has_text="监听与回源").last.click()
+                field("listen_family").select_option("ipv4")
+                field("target_family").select_option("ipv4")
             submit()
             expect(loc("#sheet-title")).to_have_text("变更预览")
             if backup:
@@ -209,7 +224,11 @@ def exercise(binary, browser):
                 for address in (primary, backup):
                     expect(loc(f'.station.target[data-id="{address}"]')).to_be_visible()
                     expect(loc(".service .route-line")).to_contain_text(address)
-                assert service["targets"] == dict(strategy=strategy, addresses=[primary, backup])
+                want = dict(strategy=strategy, addresses=[primary, backup])
+                if key == "health":
+                    assert service["listen_family"] == service["target_family"] == "ipv4"
+                    want.update(probe_seconds=5, recover_seconds=10, no_failback=True, keep_sessions=True)
+                assert service["targets"] == want
             else:
                 assert "targets" not in service
             click("[data-do=dismiss-result]")
@@ -242,6 +261,13 @@ def exercise(binary, browser):
         configure("fixed", relay, "failover", bad, b, edit=True)
         assert sample(relay) == b"B"
         print("PASS fixed GOST TCP/UDP rotation and TCP fallback", flush=True)
+        sid = configure("health", probing, "failover", bad, b)
+        wait("entry target report", lambda: any(v.get("failed_targets")==1 and v.get("preferred_target")==2
+            for n in api("state")["nodes"] for v in n.get("exits",[]) if v.get("service_id")==sid))
+        click("[data-do=refresh]")
+        expect(loc(".service")).to_contain_text("暂停选择")
+        assert sample(probing)==b"B"
+        print("PASS target health, retained sessions and IPv4 family policy", flush=True)
         sid = configure("dynamic", dynamic, "", a)
         verify_dispatch(api, click, field, submit, loc, dynamic, relay, sid)
         assert not errors, errors

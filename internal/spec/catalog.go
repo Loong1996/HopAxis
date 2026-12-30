@@ -66,6 +66,8 @@ type Mapping struct {
 	Sources   []string  `json:"sources"`
 }
 type Template struct {
+	ListenFamily    string      `json:"listen_family,omitempty"`
+	TargetFamily    string      `json:"target_family,omitempty"`
 	AccessGroup     string      `json:"access_group,omitempty"`
 	StreamProfile   string      `json:"stream_profile,omitempty"`
 	FXPV3Transport  string      `json:"fxp_v3_transport,omitempty"`
@@ -96,10 +98,17 @@ type Path struct {
 // TargetPool contains the primary Service.Target followed by authorized
 // alternatives. A nil pool preserves the original fixed destination.
 type TargetPool struct {
-	Strategy  string   `json:"strategy"`
-	Addresses []string `json:"addresses"`
+	ProbeSeconds   int      `json:"probe_seconds,omitempty"`
+	FailSeconds    int      `json:"fail_seconds,omitempty"`
+	RecoverSeconds int      `json:"recover_seconds,omitempty"`
+	NoFailback     bool     `json:"no_failback,omitempty"`
+	KeepSessions   bool     `json:"keep_sessions,omitempty"`
+	Strategy       string   `json:"strategy"`
+	Addresses      []string `json:"addresses"`
 }
 type Service struct {
+	ListenFamily  string         `json:"listen_family,omitempty"`
+	TargetFamily  string         `json:"target_family,omitempty"`
 	Self          *SelfRule      `json:"self,omitempty"`
 	SharedQuota   *SharedQuota   `json:"shared_quota,omitempty"`
 	GrantQuota    *SharedQuota   `json:"grant_quota,omitempty"`
@@ -173,6 +182,9 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
+	DrainService    string          `json:"drain_service,omitempty"`
+	ListenFamily    string          `json:"listen_family,omitempty"`
+	TargetFamily    string          `json:"target_family,omitempty"`
 	AccessGroup     string          `json:"access_group,omitempty"`
 	AccessRevision  string          `json:"access_revision,omitempty"`
 	Stream          *StreamLink     `json:"stream,omitempty"`

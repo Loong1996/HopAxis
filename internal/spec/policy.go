@@ -64,12 +64,15 @@ type RelayPath struct {
 // ExitStatus describes the last successful selection, not a claim that an
 // arbitrary downstream application is currently reachable.
 type ExitStatus struct {
-	State      string `json:"state,omitempty"`
-	Retried    bool   `json:"retried,omitempty"`
-	ListenerID string `json:"listener_id"`
-	ServiceID  string `json:"service_id"`
-	Connected  bool   `json:"connected"`
-	Branch     int    `json:"branch"`
-	RelayPath  int    `json:"relay_path,omitempty"`
-	LatencyMS  int64  `json:"latency_ms"`
+	PreferredTarget int    `json:"preferred_target,omitempty"`
+	FailedTargets   uint16 `json:"failed_targets,omitempty"`
+	CheckedTargets  int64  `json:"checked_targets,omitempty"`
+	State           string `json:"state,omitempty"`
+	Retried         bool   `json:"retried,omitempty"`
+	ListenerID      string `json:"listener_id"`
+	ServiceID       string `json:"service_id"`
+	Connected       bool   `json:"connected"`
+	Branch          int    `json:"branch"`
+	RelayPath       int    `json:"relay_path,omitempty"`
+	LatencyMS       int64  `json:"latency_ms"`
 }

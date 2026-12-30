@@ -41,6 +41,9 @@ func resolveSelfDestination(ctx context.Context, resolver selfResolver, p *spec.
 }
 
 func resolveSelfAccess(ctx context.Context, resolver selfResolver, p *spec.SelfDialPolicy, target string, groups *access.Runtime, guards ...*managementPeers) (string, error) {
+	return resolveSelfFamily(ctx, resolver, p, target, groups, "", guards...)
+}
+func resolveSelfFamily(ctx context.Context, resolver selfResolver, p *spec.SelfDialPolicy, target string, groups *access.Runtime, family string, guards ...*managementPeers) (string, error) {
 	if p == nil {
 		return target, nil
 	}
@@ -64,7 +67,7 @@ func resolveSelfAccess(ctx context.Context, resolver selfResolver, p *spec.SelfD
 		return "", err
 	}
 	if ip, e := netip.ParseAddr(host); e == nil {
-		if local[ip.Unmap()] || p.AccessGroup != "" && !groups.AllowsAll(p.AccessGroup, []netip.Addr{ip}) {
+		if !familyMatch(ip, family) || local[ip.Unmap()] || p.AccessGroup != "" && !groups.AllowsAll(p.AccessGroup, []netip.Addr{ip}) {
 			return "", spec.ErrSelfTarget
 		}
 		return target, nil
@@ -95,9 +98,12 @@ func resolveSelfAccess(ctx context.Context, resolver selfResolver, p *spec.SelfD
 		if e != nil {
 			return "", spec.ErrSelfTarget
 		}
-		if chosen == "" {
+		if chosen == "" && familyMatch(ip.Unmap(), family) {
 			chosen = value
 		}
+	}
+	if chosen == "" {
+		return "", spec.ErrSelfTarget
 	}
 	return chosen, nil
 }

@@ -10,23 +10,27 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
-	entries   entryBlocks
-	protocols protocolCounts
-	sources   sourceMeter
-	dispatch  dispatchMask
-	reverse   reverseHub
-	tcp, udp  chan struct{}
-	queued    atomic.Int64
-	opened    atomic.Uint64
-	changed   chan struct{}
+	entries      entryBlocks
+	protocols    protocolCounts
+	sources      sourceMeter
+	dispatch     dispatchMask
+	reverse      reverseHub
+	tcp, udp     chan struct{}
+	targetChecks chan struct{}
+	targetRate   *rate.Limiter
+	queued       atomic.Int64
+	opened       atomic.Uint64
+	changed      chan struct{}
 }
 
 func newSlots() *slots {
-	return &slots{changed: make(chan struct{}, 1), tcp: make(chan struct{}, 32768), udp: make(chan struct{}, 4096)}
+	return &slots{targetRate: rate.NewLimiter(64, 32), targetChecks: make(chan struct{}, 16), changed: make(chan struct{}, 1), tcp: make(chan struct{}, 32768), udp: make(chan struct{}, 4096)}
 }
 
 type worker struct {
@@ -37,6 +41,7 @@ type worker struct {
 	private      net.Listener
 	exits        *exitSet
 	cursor       targetCursor
+	targets      targetHealth
 	cfg          *config
 	policy       atomic.Pointer[config]
 	flow         flow
@@ -123,6 +128,10 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 }
 
 func (w *worker) serve() {
+	if v := w.policy.Load(); v.Targets != nil && v.Targets.ProbeSeconds > 0 {
+		w.targets.changed = make(chan struct{}, 1)
+		w.wg.Go(w.observeTargets)
+	}
 	for _, p := range w.paths {
 		w.wg.Go(func() { w.watchBranch(p) })
 	}
@@ -233,7 +242,7 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 		return w.dialPath(ctx, network, source)
 	}
 	if policy := w.policy.Load(); policy != nil && policy.SelfTargets != nil {
-		addr, err := resolveSelfAccess(ctx, selfDNS, policy.SelfTargets, target, policy.targetAccess, policy.selfPeers)
+		addr, err := resolveSelfFamily(ctx, selfDNS, policy.SelfTargets, target, policy.targetAccess, policy.TargetFamily, policy.selfPeers)
 		if err != nil {
 			return nil, err
 		}
@@ -277,6 +286,9 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 	}
 	if w.cfg.Tunnel != nil && !w.cfg.exit() && w.cfg.Strategy != "reverse-exit" {
 		return w.cfg.dialRelay(ctx, &dialer, network, target)
+	}
+	if child == nil {
+		network = familyNetwork(network, w.cfg.TargetFamily)
 	}
 	return dialer.DialContext(ctx, network, target)
 }

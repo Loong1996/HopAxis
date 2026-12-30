@@ -347,7 +347,9 @@ func (m *Manager) ExitStatus() []spec.ExitStatus {
 			out = append(out, spec.ExitStatus{ListenerID: id, ServiceID: w.cfg.ServiceID, Branch: -1, Connected: index == 4, State: label})
 			continue
 		}
-		if w.cfg.Role != "entry" || w.exits == nil && w.cfg.Strategy != "reverse" {
+		pool := w.policy.Load().Targets
+		checking := pool != nil && pool.ProbeSeconds > 0
+		if w.cfg.Role != "entry" || !checking && w.exits == nil && w.cfg.Strategy != "reverse" {
 			continue
 		}
 		st := spec.ExitStatus{ListenerID: id, ServiceID: w.cfg.ServiceID, Branch: -1}
@@ -363,6 +365,9 @@ func (m *Manager) ExitStatus() []spec.ExitStatus {
 			if st.Connected {
 				st.Branch = 0
 			}
+		}
+		if checking {
+			w.targets.report(pool, &st)
 		}
 		out = append(out, st)
 	}

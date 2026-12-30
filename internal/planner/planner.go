@@ -146,6 +146,11 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 	}
 	policy := identity(s.Owner, t.Driver, t.Protocol, scope, fmt.Sprint(t.TransitMeter))
 	policy = selfServiceScope(policy, s)
+	if t.Driver == "gost" && s.Targets != nil && s.Targets.KeepSessions {
+		// Never carry a drained connection across owners or services. Opting
+		// in allocates a separate relay even on an otherwise shared exit.
+		policy = identity(policy, "retain", s.ID)
+	}
 	if t.WireGuard != "" {
 		policy = identity(policy, "wireguard", t.WireGuard)
 	}
@@ -171,9 +176,13 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 			dest = m.Endpoint
 		}
 		n := b.nodes[p.Entry]
+		bind, err := entryBinding(n, s.ListenFamily)
+		if err != nil {
+			return err
+		}
 		id := identity("entry", s.Owner, s.ID, n.ID)
 		l := &spec.Listener{
-			ExternalProfile: t.ExternalProfile, Targets: s.Targets, WireGuard: t.WireGuard, RestartToken: s.RestartToken, ID: id, Role: "entry", ServiceID: s.ID, NodeID: n.ID, Bind: n.Bind,
+			ExternalProfile: t.ExternalProfile, Targets: s.Targets, WireGuard: t.WireGuard, RestartToken: s.RestartToken, ID: id, Role: "entry", ServiceID: s.ID, NodeID: n.ID, Bind: bind, ListenFamily: s.ListenFamily, TargetFamily: s.TargetFamily,
 			Driver: t.Driver, Protocol: t.Protocol, Allow: slices.Clone(t.Allow), Meter: t.Meter, Target: dest,
 			AccessGroup: t.AccessGroup, AccessRevision: b.accessRevisions[t.AccessGroup],
 			UpMbps: s.UpMbps, DownMbps: s.DownMbps, NodeUpMbps: n.UpMbps, NodeDownMbps: n.DownMbps,

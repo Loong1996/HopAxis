@@ -166,6 +166,9 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 			}
 		}
 		if l.Targets != nil {
+			if l.Targets.KeepSessions {
+				b.listeners[relayID].DrainService = l.ServiceID
+			}
 			tunnel := b.listeners[relayID].Tunnel
 			tunnel.Targets = append(tunnel.Targets, l.Targets.Addresses[1:]...)
 		}

@@ -130,6 +130,7 @@ function templateFields(item, inline) {
     ${pathFields(item)}
     <div id="external-config" hidden>${input('传输配置名','external_profile',item.external_profile,html`maxlength="63" autocomplete="off"`,'只使用入口节点预先授权的本地固定目标服务。')}</div>
     ${accessFields(item)}
+    ${familyForm(item,"tpl_")}
     ${select('流量统计','meter',[['host','仅网卡'],['entry','网卡与入口'],['transit','网卡、入口及自管中转']],meter)}
     ${transportFields(item)}
     ${policyFields(item)}
@@ -137,6 +138,20 @@ function templateFields(item, inline) {
     ${!inline && item.id && notice('修改后，引用此模板的线路会一并更新。确认前请核对影响范围。')}`
 }
 
+function familyForm(item,prefix=""){
+ const values=[['',prefix?'自动':'沿用模板'],['ipv4','仅 IPv4'],['ipv6','仅 IPv6']]
+ return html`<details class="fold" ${(item.listen_family||item.target_family)?'open':''}>
+   <summary>监听与回源地址族</summary>
+   <div class="fields">
+    ${select('入口监听',prefix+'listen_family',values,item.listen_family)}
+    ${select('目标连接',prefix+'target_family',values,item.target_family)}
+   </div>
+   <small>用于用户态直连。模板固定的地址族不可放宽。入口须有同族对外 IP 或域名。目标域名没有所选类型时会拒绝连接。</small>
+  </details>`
+}
+function familyData(d,prefix=""){
+ return {listen_family:d.get(prefix+'listen_family')||undefined,target_family:d.get(prefix+'target_family')||undefined}
+}
 function serviceFields(item) {
   const templates = catalog().templates
   const chosen = item.template_id || templates[0]?.id || ''
@@ -157,7 +172,19 @@ function serviceFields(item) {
         <textarea name="other_targets" placeholder="backup.example.org:443" rows="3">${item.targets?.addresses?.slice(1).join('\n')||''}</textarea>
         <small>上面填写首个落地，其他地址每行一个，最多 10 个。支持内置直连（无 WireGuard）或正向 GOST 自管隧道，可组合固定多跳、备选中转和多出口。不可同时使用商家映射或落地资源。只对新连接和新 UDP 会话选路。</small>
       </label>
+      <fieldset id="target-checks" hidden disabled>
+        <legend>TCP 主备健康检查</legend>
+        <small>留空时仅在建连失败后尝试备用落地。启用后，入口沿原路径定期尝试连接每个落地，不发送业务内容。</small>
+        <div class="fields">
+          ${input('探测间隔（秒）','probe_seconds',item.targets?.probe_seconds||'',html`type="number" min="5" max="3600" step="1" inputmode="numeric" placeholder="关闭"`)}
+          ${input('连续失败（秒）','fail_seconds',item.targets?.fail_seconds||'',html`type="number" min="0" max="86400" step="1" inputmode="numeric" placeholder="0"`)}
+          ${input('连续恢复（秒）','recover_seconds',item.targets?.recover_seconds||'',html`type="number" min="0" max="86400" step="1" inputmode="numeric" placeholder="0"`)}
+        </div>
+        ${check('主落地恢复后继续用备用落地','no_failback',item.targets?.no_failback)}
+        ${check('替换落地时保留已建立的连接','keep_sessions',item.targets?.keep_sessions,'新会话只使用新目标。GOST 会分配专用出口，首次启用或更改其他配置可能重连。')}
+      </fieldset>
     </details>
+    ${familyForm(item)}
     ${input('线路名称','name',item.name,html`${maxName} placeholder="留空以落地地址命名"`)}
     ${input('线路分组','groups',item.groups?.join('，')||'',html`placeholder="可选，用逗号分隔"`)}
     ${limits(item,false)}
@@ -197,7 +224,7 @@ function parseTemplate(form, data, draft) {
   }
   const access = readAccess(form,data,draft)
   return {
-    ...paths, stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
+    ...paths,...familyData(data,'tpl_'), stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
     ...access, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
@@ -251,8 +278,14 @@ export function readFields(kind, form, data, draft) {
       if(strategy&&(!others.length||others.length>10||destination_id))throw new Error('使用多落地时请直接填写主落地，并补充 1 至 10 个其他落地。')
       if (strategy && !supportsTargets(template,draft)) throw new Error('多落地需要内置直连或正向 GOST 自管隧道，不能使用商家映射。')
       const targets=strategy?{strategy,addresses:[text('target'),...others]}:undefined
+      if (strategy==='failover'&&template.protocol==='tcp'){
+        const probe_seconds=+text('probe_seconds')
+        if (!probe_seconds && (+text('fail_seconds')||+text('recover_seconds')||data.has('no_failback'))) throw new Error('请填写 5–3600 秒的探测间隔，或取消故障、恢复与回切设置。')
+        if(probe_seconds)Object.assign(targets,{probe_seconds,fail_seconds:+text('fail_seconds'),recover_seconds:+text('recover_seconds'),no_failback:data.has('no_failback')})
+        if(data.has('keep_sessions'))targets.keep_sessions=true
+      }
       if(!strategy&&others.length)throw new Error('请为其他落地选择调度策略，或清空其他落地。')
-      return {targets,destination_id,groups,name:name || find('destinations',destination_id)?.name || text('target'), template_id, limits:readLimits(data,kind), shared_quota:readSharedQuota(data), port:+text('port'), target:text('target'),
+      return {...familyData(data),targets,destination_id,groups,name:name || find('destinations',destination_id)?.name || text('target'), template_id, limits:readLimits(data,kind), shared_quota:readSharedQuota(data), port:+text('port'), target:text('target'),
         owner:text('owner'), warn_bytes, ...rates}
     }
   }
@@ -279,6 +312,8 @@ export function updateEditor(form) {
     target.readOnly=!!resource
     const current = find('templates',form.elements.template_id.value)
     inline.disabled = inline.hidden = !!current
+    const checks = $('#target-checks',form)
+    if(checks) checks.hidden=checks.disabled=form.elements.target_strategy.value!=='failover'||(current?.protocol||form.elements.protocol?.value)!=='tcp'
     const hint = $('.template-info',form)
     hint.hidden = !current
     if (current) {

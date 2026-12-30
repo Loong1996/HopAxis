@@ -160,6 +160,22 @@ export function routeList(routes, getName, nodeName=id=>name('nodes',id), pool=r
   })}</div>`
 }
 
+function targetHealth(service,routes){
+  const pool=service.targets
+  if (!pool?.probe_seconds) return []
+  return routes.map(r=>{
+    const entry=node(r.entry)
+    const v=exitReport(service,entry,r)
+    const label=name('nodes',r.entry)
+    if (!entry.online) return [label,'入口离线']
+    if (entry.diverged || entry.error || !v?.checked_targets) return [label,'等待上报']
+    const preferred=pool.addresses[v.preferred_target-1]
+    const down=pool.addresses.filter((_,i)=>v.failed_targets & (1<<i))
+    return [label,html`<span data-i18n>当前首选</span> <strong translate="no">${preferred||'—'}</strong>
+        ${down.length>0&&html`<small><span data-i18n>暂停选择</span> <span translate="no">${down.join('、')}</span></small>`}
+        <small><span data-i18n>上次探测</span> ${new Date(v.checked_targets*1000).toLocaleString()}</small>`]
+  })
+}
 function managementAction(service,compact=false){
   const section=managedBy(service)
   if (!canOpen(section)) return ''
@@ -204,7 +220,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
             return [name('nodes',r.entry)+' 出口',html`<span data-i18n>${last}</span>${state?.retried&&template.policy.strategy!=='reverse'?html` <small data-i18n>首选失败后重选</small>`:''}`]
           })
         ])}
-        ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')]])}
+        ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')],...targetHealth(service,routes)])}
         ${limitStatus('services',service)}`,
       summary:html`<div class="service-summary">
         ${themeParts('route_fields',{

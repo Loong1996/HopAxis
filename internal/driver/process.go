@@ -77,6 +77,11 @@ func privateAddr(c *config) (string, int, error) {
 }
 
 func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
+	selected, selErr := c.childTarget(ctx)
+	if selErr != nil {
+		return nil, selErr
+	}
+	c = selected
 	var bridge *worker
 	if c.FXP != nil && c.Role == "entry" && (c.udp() || c.Driver == "fxp-v2udp") {
 		var err error

@@ -122,7 +122,7 @@ func (m *Manager) GOSTWGGrants() map[string]string {
 func (m *Manager) Capabilities() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := []string{spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
+	result := []string{spec.TargetProbeFeature, spec.AddressFamilyFeature, spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
 	if m.limitDB != nil {
 		result = append(result, spec.SharedFeature, spec.BonusFeature)
 	}
@@ -447,7 +447,13 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 	}
 	m.activateWallets(next)
 	for id, w := range kept {
-		w.policy.Store(next[id])
+		prev := w.policy.Swap(next[id])
+		if w.targets.changed != nil && !reflect.DeepEqual(prev.Targets, next[id].Targets) {
+			select {
+			case w.targets.changed <- struct{}{}:
+			default:
+			}
+		}
 	}
 	for id, w := range stage {
 		w.serve()

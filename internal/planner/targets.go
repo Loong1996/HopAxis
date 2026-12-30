@@ -9,6 +9,9 @@ import (
 
 func validateTargetPool(s spec.Service, t spec.Template, primary string) (*spec.TargetPool, error) {
 	p := *s.Targets
+	if e := p.CheckProbes(t.Protocol, t.Driver, s.Self != nil); e != nil {
+		return nil, e
+	}
 	if s.DestinationID != "" || t.Policy != nil && t.Policy.Strategy == "reverse" ||
 		(t.Driver != "native" && t.Driver != "gost") || (t.Driver == "native" && t.WireGuard != "") {
 		return nil, fmt.Errorf("目标组仅支持内置直连或正向 GOST 自管隧道，不能同时引用固定落地")

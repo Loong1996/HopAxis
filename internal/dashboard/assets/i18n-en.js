@@ -4,7 +4,9 @@ import {installLabels} from './install-en.js'
 import {integrationEnglish,formatIntegration} from './i18n-integration.js'
 import {nextEnglish, formatNext} from './i18n-next.js'
 import {loginEnglish} from './console-login-en.js'
+import {v24English} from './i18n-v24.js'
 export const english = {
+  ...v24English,
   ...integrationEnglish,
   ...nextEnglish,
   ...installLabels,

@@ -55,7 +55,8 @@ func (c *config) accepts(addr netip.Addr) bool {
 }
 
 // Growing the set of authorized peers or targets must not evict existing
-// users. Shrinking either requires retiring old sessions.
+// users. Narrowing rights normally retires old sessions. Only explicit
+// retention permits existing TCP streams on a dedicated target pool.
 func (c *config) canKeep(next *config) bool {
 	if c.Driver == "external" && !reflect.DeepEqual(c.targets, next.targets) {
 		return false
@@ -77,7 +78,12 @@ func (c *config) canKeep(next *config) bool {
 		}
 	}
 	a.Allow = b.Allow
-	if b.Targets != nil {
+	if (a.Targets != nil && a.Targets.ProbeSeconds > 0) != (b.Targets != nil && b.Targets.ProbeSeconds > 0) {
+		return false
+	}
+	if b.Targets != nil && b.Targets.KeepSessions && (a.Driver == "native" || a.Driver == "gost") && a.Protocol == "tcp" && a.SelfTargets == nil && b.SelfTargets == nil {
+		a.Target, a.Targets = b.Target, b.Targets
+	} else if b.Targets != nil {
 		previous := []string{a.Target}
 		if a.Targets != nil {
 			previous = a.Targets.Addresses
@@ -92,7 +98,9 @@ func (c *config) canKeep(next *config) bool {
 	}
 	if c.exit() && next.exit() {
 		for target := range c.targets {
-			if !next.targets[target] {
+			// New requests, including streams on an existing mux, always
+			// authorize against the latest target set in w.policy.
+			if !next.targets[target] && (a.DrainService == "" || a.DrainService != b.DrainService) {
 				return false
 			}
 		}
@@ -188,6 +196,9 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 	return m.prepareAccess(s, nil)
 }
 func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*config, error) {
+	if s.DrainService != "" && (s.Driver != "gost" || s.Role != "transit" || s.RelayHop || s.Strategy != "" || s.Tunnel == nil || s.Tunnel.Endpoint != "" || s.Tunnel.Protocol != "tcp" || len(s.Tunnel.Targets) < 2 || len(s.Tunnel.Targets) > 11 || s.SelfTargets != nil) {
+		return nil, errors.New("session retention requires a dedicated TCP relay exit")
+	}
 	c := &config{Listener: s}
 	if s.AccessGroup != "" || s.AccessRevision != "" {
 		if s.Role != "entry" || s.Driver == "nftables" || s.Driver == "iptables" || len(s.Allow) != 0 || !groups.Valid(s.AccessGroup, s.AccessRevision) {
@@ -226,6 +237,9 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 		return nil, errors.New("bind must be a local IPv4 or IPv6 literal")
 	}
 	c.address = netip.AddrPortFrom(ip, uint16(c.Port))
+	if err := c.validateFamilies(); err != nil {
+		return nil, err
+	}
 	if err := prepareTransport(c); err != nil {
 		return nil, err
 	}

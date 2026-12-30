@@ -29,6 +29,9 @@ func (c *config) prepareTargets() error {
 		return errors.New("target pool requires a direct native entry or a forward GOST tunnel")
 	}
 	p := *c.Targets
+	if e := p.CheckProbes(c.Protocol, c.Driver, c.SelfTargets != nil); e != nil {
+		return e
+	}
 	switch p.Strategy {
 	case "failover", "round_robin", "random", "ip_hash":
 	default:
@@ -106,6 +109,12 @@ func (w *worker) dialTarget(parent context.Context, network string, source netip
 		return w.dialContext(ctx, network, policy.Target, source)
 	}
 	order := w.cursor.order(p, network, source)
+	if p.ProbeSeconds > 0 {
+		order = w.targets.rank(p, order)
+		if len(order) == 0 {
+			return nil, errors.New("no eligible TCP destination")
+		}
+	}
 	deadline, _ := ctx.Deadline()
 	var err error
 	for i, index := range order {

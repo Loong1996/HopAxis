@@ -14,7 +14,9 @@ func pre24Rollback(db persist.DB) error {
 	if len(cur.Catalog.AccessGroups) > 0 {
 		return problem(409, accessRollbackWarning)
 	}
-	if slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool { return t.Driver == "socat" && t.Protocol != "tcp" }) {
+	if slices.ContainsFunc(cur.Catalog.Services, func(s spec.Service) bool { return s.Targets.Timed() || s.ListenFamily != "" || s.TargetFamily != "" }) || slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool {
+		return t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
+	}) {
 		return problem(409, "请先迁移旧节点不支持的转发设置并核对回执")
 	}
 	rules, e := list[dnsState](db, "SELECT body FROM ddns")
