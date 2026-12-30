@@ -1,3 +1,4 @@
+import {profileActions} from './dns-credentials.js'
 import {html,$,title,icon,button,tool,select,input,check,notice,empty,stamp,details,size} from './ui.js'
 import {ui,catalog,node,name,request,find} from './state.js'
 import {open,close,ask,notify} from './sheet.js'
@@ -15,7 +16,7 @@ export function getLocation(d){
 }
 let cfg
 function dnsView(){
- return html`${title('动态 DNS','按优先级发布入口地址。绑定线路后，依据已应用的监听、现有探测结果和额度筛选节点。',button('new-dns','新建记录','add','primary'))}
+ return html`${title('动态 DNS','按优先级发布入口地址。绑定线路后，依据已应用的监听、现有探测结果和额度筛选节点。',html`<div class="actions">${button('dns-profiles','服务商配置','settings')}${button('new-dns','新建记录','add','primary')}</div>`)}
  <section class="surface block" id="dns-list">正在载入…</section>`
 }
 function dnsRecord({rule:r,last,checked,address,error,results,active_member}){
@@ -26,6 +27,7 @@ function dnsRecord({rule:r,last,checked,address,error,results,active_member}){
  const rows=[['状态',r.enabled?'已启用':'未启用'],['地址来源',label+order.map(id=>name('nodes',id)).join(' → ')],
   ['健康依据',probe],['每类地址上限',r.max_answers||1],['观察窗口','故障 '+(r.fail_seconds||0)+' 秒 · 恢复 '+(r.recover_seconds||0)+' 秒'],
   ['优先级',r.no_failback?'保留可用成员，不主动回切':'恢复后优先回切'],['最近检查',stamp(checked||last)]]
+ if (r.ttl||r.line||r.line_id)rows.push(['TTL 与解析线路',[r.ttl?r.ttl+' 秒':'默认',r.line||'默认线路',r.line_id||''].filter(Boolean).join(' · ')])
  rows.push(['取址顺序',r.interfaces_only?'仅网卡公网候选':'手填对外 IP 优先，再取网卡公网候选'],
    ['成员地址',r.all_addresses?'按上限同步全部匹配地址':'每台每族取一个地址'])
  if(r.family==='A+AAAA')rows.push(['双栈策略',r.same_member?'跟随同一活动成员':'按地址族独立选择'])
@@ -54,11 +56,11 @@ async function mountDNS(){
  const data=await request('/dns')
  if(!el.isConnected)return
  cfg=data
- el.innerHTML=html`${Object.keys(data.profiles).length===0&&notice('控制器未配置凭据。请先配置 HOPAXIS_DNS_FILE。支持 Cloudflare、阿里云、腾讯云 DNSPod、华为云与 HTTPS Webhook。','warn')}
+ el.innerHTML=html`${Object.keys(data.profiles).length===0&&notice('请到「服务商配置」添加凭据，或在控制器配置 HOPAXIS_DNS_FILE。','warn')}
  ${data.rules?.length?data.rules.map(dnsRecord):empty('globe','暂无记录','为专用域名创建单值、双栈或多值同步任务。')}`
 }
 function editDNS(id){
- if(!cfg||!Object.keys(cfg.profiles).length)throw new Error('请先配置 DNS 凭据文件。')
+ if(!cfg||!Object.keys(cfg.profiles).length)throw new Error('请先添加服务商配置。')
  const item=cfg.rules?.find(x=>x.rule.id===id)?.rule||{}
  const nodes=catalog().nodes
  const groups=catalog().entry_groups||[]
@@ -79,7 +81,7 @@ function editDNS(id){
    const group=groups.find(g=>g.id===groupField.value)
    if(group){
      el.innerHTML=html`${group.nodes.map((id,i)=>html`<div class="dns-choice"><small>${i+1}</small><span>${describe(id)}</span></div>`)}
-      ${notice('授权跟随入口组的成员和排序。仅已绑定所选线路的入口可发布。最多 16 个成员。')}`
+      ${notice('跟随入口组成员和排序，最多 16 个节点。绑定业务线路后会核对实际监听。')}`
      return
    }
    const rest=nodes.filter(n=>!picked.includes(n.id))
@@ -106,6 +108,10 @@ function editDNS(id){
  ${input('记录名','record',item.name||'@',html`required`)}</div>
  <div class="fields">${select('记录类型','family',[['A','IPv4 · A'],['AAAA','IPv6 · AAAA'],['A+AAAA','双栈 · A + AAAA']],item.family)}
  ${input('每类地址上限','max_answers',item.max_answers||1,html`type="number" required min="1" max="16"`,'填 1 只发布首选。按成员和地址顺序选取，最多 16 个。')}</div>
+ <details class="fold" ${(item.line||item.line_id||item.ttl)?'open':''}><summary>TTL 与解析线路</summary>
+ <div class="fields">${input('TTL（秒）','ttl',item.ttl||'',html`type="number" min="1" max="86400" placeholder="300"`,'留空使用默认值或沿用原记录。')}
+ ${input('解析线路','line',item.line||'',html`maxlength="48"`,'阿里云、华为云填线路代码。DNSPod 填线路名称。')}
+ ${input('解析线路 ID','line_id',item.line_id||'',html`maxlength="64"`,'仅 DNSPod 或 Webhook。填写后优先使用 ID。')}</div></details>
  <div id="dns-dual">
    ${check('双栈跟随同一活动成员','same_member',!!item.same_member,'按节点优先级选择，两个地址族不从不同入口拼接。单族监听只发布匹配的一族。')}
    <div id="dns-clear">${check('清理活动成员缺少的地址族','clear_missing',!!item.clear_missing,'仅在另一族已确认后，清理本任务登记的旧值。Webhook 须支持条件清理。')}</div>
@@ -116,9 +122,9 @@ function editDNS(id){
  ${select('入口优先级','entry_group',[['','手动选择节点'],...groups.map(g=>[g.id,(g.name||g.id)+' · '+g.nodes.length+' 台'])],item.entry_group)}
  <small data-i18n>首选节点排在最上面。只选一台时不切换。</small>
  <div id="dns-priority"></div></div>
- <div class="fields">${select('绑定线路','service_id',[['','仅在线状态（兼容单值）'],...services.map(s=>[s.id,(s.name||s.id)+' · '+s.id])],item.service_id)}
+ <div class="fields">${select('绑定线路','service_id',[['','仅节点在线状态'],...services.map(s=>[s.id,(s.name||s.id)+' · '+s.id])],item.service_id)}
  ${select('已有探测结果','probe',[['tcp','TCPing'],['ping','Ping']],item.probe)}</div>
- ${notice('双栈、多值和入口组需绑定线路。请先在「监控与测速」为每个入口配置相应探测。DNS 只读取当前路径已有的结果。')}
+ ${check('独立发布节点地址，无需绑定线路','address_only',!!item.address_only,'仅核对已登记节点的在线与额度状态。支持多值、双栈或入口组。无业务监听证明时不自动清理缺少的地址族。')}
  <div class="fields">${input('故障观察（秒）','fail_seconds',item.fail_seconds||0,html`type="number" required min="0" max="86400"`)}
  ${input('恢复观察（秒）','recover_seconds',item.recover_seconds||0,html`type="number" required min="0" max="86400"`)}</div>
  ${check('保留可用成员，不主动回切','no_failback',!!item.no_failback,'默认恢复后按优先级回切。每分钟检查一次，0 秒表示无需等待。')}
@@ -132,10 +138,10 @@ function editDNS(id){
   if(same_member&&max_answers>1&&!all_addresses)throw new Error('同一活动成员每族默认只发布一个地址，请把上限改为 1 或勾选同步全部匹配地址。')
   if(!entry_group&&!picked.length)throw new Error('请选择至少一台节点。')
   if(entry_group&&groups.find(g=>g.id===entry_group).nodes.length>16)throw new Error('动态 DNS 最多可使用 16 个入口，请选择较小的组。')
-  if((entry_group||managed)&&!service_id)throw new Error('请绑定入口对应的业务线路。')
-  if(managed&&!['cloudflare','webhook'].includes(cfg.profiles[profile]))throw new Error('双栈与多值仅支持 Cloudflare 或 HTTPS Webhook。')
+  const ttl=Number(d.get('ttl')),line=(d.get('line')||'').trim(),line_id=(d.get('line_id')||'').trim(),address_only=d.has('address_only')
+  if((entry_group||managed||line||line_id)&&!service_id&&!address_only)throw new Error('请绑定业务线路，或明确选择独立发布节点地址。')
   await request('/dns',{id:item.id||'',profile,zone:d.get('zone').trim().toLowerCase(),name:d.get('record').trim().toLowerCase(),
-    family,max_answers,...(same_member&&{same_member}),...(clear_missing&&{clear_missing}),
+    family,max_answers,...(ttl&&{ttl}),...(line&&{line}),...(line_id&&{line_id}),...(address_only&&{address_only}),...(same_member&&{same_member}),...(clear_missing&&{clear_missing}),
     ...(all_addresses&&{all_addresses}),...(d.has('interfaces_only')&&{interfaces_only:true}),entry_group,nodes:entry_group?[]:picked,service_id,probe:service_id?d.get('probe'):'',
     fail_seconds:+d.get('fail_seconds'),recover_seconds:+d.get('recover_seconds'),no_failback:d.has('no_failback'),enabled:d.has('enabled')})
   close();notify('DNS 设置已保存');await mountDNS()
@@ -144,24 +150,31 @@ function editDNS(id){
  const groupField=field('entry_group')
  groupField.onchange=()=>choices()
  function scope(){
-   field('probe').disabled=!field('service_id').value
+   const bound=!!field('service_id').value
+   field('probe').disabled=bound===false
+   field('address_only').disabled=bound
+   if(bound)field('address_only').checked=false
+   const provider=cfg.profiles[field('profile').value]
+   for(const [key,allowed] of [['line',provider!=='cloudflare'],['line_id',['dnspod','webhook'].includes(provider)]]){
+    field(key).disabled=field(key).closest('label').hidden=!allowed
+   }
    const dual=field('family').value==='A+AAAA',multiple=+field('max_answers').value>1
    $('#dns-dual').hidden=field('same_member').disabled=!dual
    if(!dual)field('same_member').checked=false
    const same=dual&&field('same_member').checked
-   if(!same)field('clear_missing').checked=false
-   $('#dns-clear').hidden=field('clear_missing').disabled=!same
+   if(!same||!bound)field('clear_missing').checked=false
+   $('#dns-clear').hidden=field('clear_missing').disabled=!same||!bound
    $('#dns-all').hidden=field('all_addresses').disabled=!multiple
    if(!multiple)field('all_addresses').checked=false
    $('#dns-scope').innerHTML=notice(same?
      (field('clear_missing').checked?
       '授权清理本任务缺少的地址族。先确认活动成员的新值，再校验并删除上一成员的旧记录。所有成员不可用时不清理。':
       '双栈只选择一个活动成员。若它只监听一族，另一族会保留旧记录，可能继续指向其他入口。'):
-     dual||multiple?
-     '双栈与多值限 Cloudflare 或支持记录集的 HTTPS Webhook。请使用专用空记录。每个地址族独立同步，无可用地址时保留该族原值。':
+     dual||multiple||field('address_only').checked||field('line').value||field('line_id').value?
+     '请使用专用空记录。各地址族独立更新，遇到未知记录或没有可用地址时保留原值。':
      '只授权专用单值记录。启用后允许替换对应类型的原地址，无可用地址时保留原值。','warn')
  }
- for(const key of ['family','max_answers','service_id','same_member','clear_missing'])field(key).oninput=scope
+ for(const key of ['profile','line','line_id','address_only','family','max_answers','service_id','same_member','clear_missing'])field(key).oninput=scope
  scope()
  const priority=$('#dns-priority')
  priority.addEventListener('click',e=>{
@@ -179,6 +192,7 @@ function editDNS(id){
  choices()
 }
 export const dns={id:'dns',label:'动态 DNS',icon:'dns',group:'网络资源',view:dnsView,mount:mountDNS,actions:{
+ ...profileActions(()=>cfg,mountDNS),
  'new-dns':()=>editDNS(),'edit-dns':editDNS,
  'delete-dns':id=>ask('移除同步任务','这会停止后续同步，已有 DNS 记录保持不变。','确认移除',async()=>{await request('/dns/'+id,undefined,'DELETE');close();notify('任务已移除');await mountDNS()}),
  'sync-dns':id=>ask('同步 DNS',cfg?.rules?.find(x=>x.rule.id===id)?.rule?.clear_missing?

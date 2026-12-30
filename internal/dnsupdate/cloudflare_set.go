@@ -77,6 +77,7 @@ func reconcileCloudflare(ctx context.Context, client *http.Client, c Credential,
 	}
 	path := "/" + zones[0].ID + "/dns_records"
 	owner := "hopaxis:" + r.ID + ":"
+	ttls := map[netip.Addr]int{}
 	load := func() (map[netip.Addr]string, error) {
 		var rows []cfRecord
 		if err := cfRequest(ctx, client, c.Secret, "GET", path+"?per_page=100&name="+url.QueryEscape(r.FQDN()), nil, &rows); err != nil {
@@ -112,6 +113,7 @@ func reconcileCloudflare(ctx context.Context, client *http.Client, c Credential,
 				}
 			}
 			records[ip] = v.ID
+			ttls[ip] = v.TTL
 		}
 		if clear != nil && len(confirmed) != len(clear.active) {
 			return nil, errors.New("活动地址未全部确认，停止清理")
@@ -124,11 +126,22 @@ func reconcileCloudflare(ctx context.Context, client *http.Client, c Credential,
 	}
 	changed := false
 	for _, ip := range ips {
-		if before[ip] != "" {
-			continue
+		method, target := "POST", path
+		if id := before[ip]; id != "" {
+			if r.TTL == 0 || ttls[ip] == r.TTL {
+				continue
+			}
+			current, e := load()
+			if e != nil {
+				return e
+			}
+			if current[ip] != id {
+				return errOwnership
+			}
+			method, target = "PATCH", path+"/"+id
 		}
-		row := cfRecord{Name: r.FQDN(), Type: family, Content: ip.String(), Comment: owner + ip.String(), TTL: 300}
-		if err := cfRequest(ctx, client, c.Secret, "POST", path, &row, nil); err != nil {
+		row := cfRecord{Name: r.FQDN(), Type: family, Content: ip.String(), Comment: owner + ip.String(), TTL: r.ttl()}
+		if err := cfRequest(ctx, client, c.Secret, method, target, &row, nil); err != nil {
 			return err
 		}
 		changed = true
@@ -141,7 +154,7 @@ func reconcileCloudflare(ctx context.Context, client *http.Client, c Credential,
 			return nil, err
 		}
 		for _, ip := range ips {
-			if after[ip] == "" {
+			if after[ip] == "" || (r.TTL != 0 && ttls[ip] != r.TTL) {
 				return nil, errors.New("Cloudflare 新地址尚未生效，保留旧记录")
 			}
 		}

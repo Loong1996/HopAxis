@@ -62,7 +62,7 @@ func init() {
 				case <-ctx.Done():
 					return
 				case <-tick.C:
-					profiles, err := dnsupdate.Profiles()
+					profiles, _, err := s.dnsProfiles(s.db)
 					if err != nil {
 						continue
 					}
@@ -88,14 +88,23 @@ func saveDNS(tx *sql.Tx, d dnsState) error {
 	return err
 }
 func (s *Server) dnsRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "POST /dns/profiles", s.saveDNSProfile)
 	s.adminRoute(mux, "GET /dns", func(r *http.Request) (any, error) {
 		rows, e := list[dnsState](s.db, "SELECT body FROM ddns ORDER BY rowid")
-		profiles, _ := dnsupdate.Profiles()
+		profiles, vault, problem := s.dnsProfiles(s.db)
+		if problem != nil {
+			return nil, problem
+		}
+		editable := make([]string, 0, len(vault.Secrets))
+		for k := range vault.Secrets {
+			editable = append(editable, k)
+		}
+		slices.Sort(editable)
 		visible := map[string]string{}
 		for k, v := range profiles {
 			visible[k] = v.Provider
 		}
-		return map[string]any{"profiles": visible, "rules": rows}, e
+		return map[string]any{"profiles": visible, "rules": rows, "profile_revision": vault.Version, "editable": editable}, e
 	})
 	s.adminRoute(mux, "POST /dns", func(r *http.Request) (any, error) {
 		var rule dnsupdate.Rule
@@ -103,17 +112,17 @@ func (s *Server) dnsRoutes(mux *http.ServeMux) {
 			return nil, e
 		}
 		if !rule.Valid() {
-			return nil, problem(422, "请检查域名、节点来源、地址数量和观察窗口。双栈、多值或入口组需绑定线路及 TCPing 或 Ping 结果")
-		}
-		profiles, e := dnsupdate.Profiles()
-		if e != nil || profiles[rule.Profile].Secret == "" {
-			return nil, problem(422, "请先在控制器配置对应的 DNS 凭据")
-		}
-		if p := profiles[rule.Profile].Provider; rule.ManagedSet() && p != "webhook" && p != "cloudflare" {
-			return nil, problem(422, "双栈与多值仅支持 Cloudflare 或 HTTPS Webhook")
+			return nil, problem(422, "请检查域名、线路代码、TTL 和地址来源。独立发布须明确选择仅按节点在线状态，缺族清理须绑定业务监听。")
 		}
 		dnsLock.Lock()
 		defer dnsLock.Unlock()
+		profiles, _, e := s.dnsProfiles(s.db)
+		if e != nil || profiles[rule.Profile].Secret == "" {
+			return nil, problem(422, "请先在控制器配置对应的 DNS 凭据")
+		}
+		if err := profiles[rule.Profile].Check(rule); err != nil {
+			return nil, problem(422, err.Error())
+		}
 		e = s.db.Update(func(tx *sql.Tx) error {
 			cur, e := current(tx)
 			if e != nil {
@@ -153,8 +162,14 @@ func (s *Server) dnsRoutes(mux *http.ServeMux) {
 				rule.ID = identity.Random()
 			} else if prior.Rule.ID == "" {
 				return problem(404, "未找到 DNS 任务")
-			} else if p := prior.Rule; p.Profile == rule.Profile && p.Zone == rule.Zone && p.Name == rule.Name && p.Family == rule.Family && p.ManagedSet() == rule.ManagedSet() && p.ServiceID == rule.ServiceID && p.Probe == rule.Probe && p.Enabled && rule.Enabled {
+			} else if p := prior.Rule; p.Profile == rule.Profile && p.Zone == rule.Zone && p.Name == rule.Name && p.Family == rule.Family && p.ManagedSet() == rule.ManagedSet() && p.ServiceID == rule.ServiceID && p.Probe == rule.Probe && p.Line == rule.Line && p.LineID == rule.LineID && p.AddressOnly == rule.AddressOnly && p.Enabled && rule.Enabled {
 				next = prior
+				if p.TTL != rule.TTL {
+					for family, state := range next.Results {
+						state.Last = time.Time{}
+						next.Results[family] = state
+					}
+				}
 				if p.SameMember != rule.SameMember || p.AllAddresses != rule.AllAddresses || p.InterfacesOnly != rule.InterfacesOnly {
 					// Re-observe the new source policy without losing known ownership
 					// of a previously published address.
@@ -188,7 +203,7 @@ func (s *Server) dnsRoutes(mux *http.ServeMux) {
 		return nil, audit(s.db, "admin", "ddns_remove", r.PathValue("id"))
 	})
 	s.adminRoute(mux, "POST /dns/{id}/sync", func(r *http.Request) (any, error) {
-		profiles, e := dnsupdate.Profiles()
+		profiles, _, e := s.dnsProfiles(s.db)
 		if e != nil {
 			return nil, problem(409, e.Error())
 		}
@@ -564,6 +579,12 @@ func (s *Server) runDNS(ctx context.Context, id string, profiles map[string]dnsu
 	}
 	if !x.Rule.Enabled {
 		return problem(409, "任务未启用")
+	}
+	if strings.HasPrefix(x.Rule.Profile, dnsProfilePrefix) {
+		profiles, _, e = s.dnsProfiles(s.db)
+		if e != nil {
+			return e
+		}
 	}
 	now := time.Now().UTC()
 	var sources []dnsSource

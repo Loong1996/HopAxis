@@ -1,5 +1,5 @@
 // Package dnsupdate updates explicitly delegated A and AAAA records.
-// Provider secrets live outside the database and never travel to Nodes.
+// Credentials come from private files or controller-sealed records. Nodes never receive them.
 package dnsupdate
 
 import (
@@ -24,12 +24,19 @@ import (
 )
 
 type Credential struct {
-	Provider string `json:"provider"`
-	Key      string `json:"key"`
-	Secret   string `json:"secret"`
-	Region   string `json:"region"`
+	Provider string            `json:"provider"`
+	Key      string            `json:"key"`
+	Secret   string            `json:"secret"`
+	Region   string            `json:"region"`
+	ZoneID   string            `json:"zone_id,omitempty"`
+	Method   string            `json:"method,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
 }
 type Rule struct {
+	AddressOnly    bool     `json:"address_only,omitempty"`
+	TTL            int      `json:"ttl,omitempty"`
+	Line           string   `json:"line,omitempty"`
+	LineID         string   `json:"line_id,omitempty"`
 	SameMember     bool     `json:"same_member,omitempty"`
 	ClearMissing   bool     `json:"clear_missing,omitempty"`
 	AllAddresses   bool     `json:"all_addresses,omitempty"`
@@ -68,7 +75,9 @@ func (r Rule) Families() []string {
 	}
 	return []string{r.Family}
 }
-func (r Rule) ManagedSet() bool { return r.MaxAnswers > 1 || r.Family == "A+AAAA" }
+func (r Rule) ManagedSet() bool {
+	return r.MaxAnswers > 1 || r.Family == "A+AAAA" || r.Line != "" || r.LineID != "" || r.AddressOnly
+}
 
 func (r Rule) Valid() bool {
 	if r.Profile == "" || (len(r.Nodes) == 0) != (r.EntryGroup != "") || len(r.Nodes) > 16 ||
@@ -76,7 +85,8 @@ func (r Rule) Valid() bool {
 		r.MaxAnswers < 0 || r.MaxAnswers > 16 || r.FailSeconds < 0 || r.FailSeconds > 86400 || r.RecoverSeconds < 0 || r.RecoverSeconds > 86400 ||
 		(r.SameMember && (r.Family != "A+AAAA" || r.MaxAnswers > 1 && !r.AllAddresses)) ||
 		(r.ClearMissing && !r.SameMember) || (r.AllAddresses && r.MaxAnswers < 2) ||
-		(r.ServiceID == "" && (r.ManagedSet() || r.Probe != "" || r.EntryGroup != "")) ||
+		!r.validOptions() || (r.AddressOnly && (r.ServiceID != "" || r.Probe != "" || r.ClearMissing)) ||
+		(r.ServiceID == "" && (r.Probe != "" || (!r.AddressOnly && (r.ManagedSet() || r.EntryGroup != "")))) ||
 		(r.ServiceID != "" && r.Probe != "tcp" && r.Probe != "ping") {
 		return false
 	}
@@ -121,11 +131,14 @@ func ApplySet(ctx context.Context, c Credential, r Rule, family string, ips []ne
 			return errors.New("地址族不符、地址无效或重复")
 		}
 	}
+	if e := c.Check(r); e != nil {
+		return e
+	}
 	if r.ManagedSet() && c.Provider != "webhook" {
-		if c.Provider != "cloudflare" {
-			return errors.New("双栈与多值仅支持 Cloudflare 或 HTTPS Webhook")
+		if c.Provider == "cloudflare" {
+			return syncCloudflare(ctx, dnsClient(), c, r, family, ips)
 		}
-		return syncCloudflare(ctx, dnsClient(), c, r, family, ips)
+		return syncCloudSet(ctx, dnsClient(), c, r, family, ips, nil)
 	}
 	ip := ips[0]
 	var p provider
@@ -175,6 +188,9 @@ func ClearMissing(ctx context.Context, c Credential, r Rule, family string, expe
 		!valid(expected, family) || !valid(active, other) || len(active) > max(1, r.MaxAnswers) {
 		return errors.New("缺少清理授权、原值或已确认的新地址")
 	}
+	if err := c.Check(r); err != nil {
+		return err
+	}
 	guard := &clearGuard{expected: expected, family: other, active: active}
 	switch c.Provider {
 	case "cloudflare":
@@ -182,7 +198,7 @@ func ClearMissing(ctx context.Context, c Credential, r Rule, family string, expe
 	case "webhook":
 		return sendWebhook(ctx, c, r, family, []netip.Addr{}, guard)
 	default:
-		return errors.New("该供应商不支持缺族清理")
+		return syncCloudSet(ctx, dnsClient(), c, r, family, nil, guard)
 	}
 }
 
@@ -204,14 +220,30 @@ func sendWebhook(ctx context.Context, c Credential, r Rule, family string, ips [
 	} else {
 		payload["address"] = ips[0].String()
 	}
+	if r.TTL > 0 {
+		payload["ttl"] = r.TTL
+	}
+	if r.Line != "" {
+		payload["line"] = r.Line
+	}
+	if r.LineID != "" {
+		payload["line_id"] = r.LineID
+	}
+	method := c.Method
+	if method == "" {
+		method = "POST"
+	}
 	body, _ := json.Marshal(payload)
-	req, e := http.NewRequestWithContext(ctx, "POST", u.String(), bytes.NewReader(body))
+	req, e := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if e != nil {
 		return errors.New("Webhook 地址错误")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	for k, v := range c.Headers {
+		req.Header.Set(k, v)
 	}
 	rsp, e := dnsClient().Do(req)
 	if e != nil {
@@ -233,9 +265,10 @@ func syncRecord(ctx context.Context, p provider, r Rule, ip netip.Addr) error {
 	if e != nil {
 		return errors.New("读取 DNS 记录失败，请核对区域和授权")
 	}
-	next := libdns.Address{Name: r.Name, TTL: 300 * time.Second, IP: ip}
+	next := libdns.Address{Name: r.Name, TTL: time.Duration(r.ttl()) * time.Second, IP: ip}
 	matches := 0
 	current := ""
+	var currentTTL time.Duration
 	for _, item := range list {
 		rr := item.RR()
 		if !strings.EqualFold(rr.Name, r.Name) && !(r.Name == "@" && rr.Name == "") {
@@ -249,15 +282,18 @@ func syncRecord(ctx context.Context, p provider, r Rule, ip netip.Addr) error {
 		}
 		matches++
 		current = rr.Data
+		currentTTL = rr.TTL
 		if v, ok := item.(libdns.Address); ok {
 			next.ProviderData = v.ProviderData
-			next.TTL = v.TTL
+			if r.TTL == 0 {
+				next.TTL = v.TTL
+			}
 		}
 	}
 	if matches > 1 {
 		return errors.New("同名记录有多个值，拒绝覆盖")
 	}
-	if current == ip.String() {
+	if current == ip.String() && (r.TTL == 0 || currentTTL == next.TTL) {
 		return nil
 	}
 	_, e = p.SetRecords(ctx, zone, []libdns.Record{next})

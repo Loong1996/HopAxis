@@ -18,6 +18,8 @@ def exercise(browser, width):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     rules = []
+    sources = {'test': 'webhook'}
+    vault = []
     catalog = {
         "nodes": [
             {"id": "a", "name": "上海", "address": "192.0.2.1"},
@@ -38,9 +40,22 @@ def exercise(browser, width):
             return route.fulfill(path=DASHBOARD / path[1:])
         if path == "/api/v2/state":
             return route.fulfill(json={"catalog": catalog, "revision": 1, "version": "test"})
+        if path == "/api/v2/dns/profiles" and req.method == "POST":
+            data = req.post_data_json
+            key = 'panel/' + data['name']
+            assert data['confirm'] and key == 'panel/office'
+            if data.get('delete'):
+                assert data['version'] == 1 and not rules
+                del sources[key]
+            else:
+                assert data['version'] == 0
+                assert data['credential'] == {'provider': 'dnspod', 'key': 'mock-key', 'secret': 'mock-value'}
+                sources[key] = 'dnspod'
+            vault.append(key)
+            return route.fulfill(json={'version':len(vault)})
         if path == "/api/v2/dns":
             if req.method == "GET":
-                return route.fulfill(json={"profiles": {"test": "webhook"}, "rules": rules})
+                return route.fulfill(json={"profiles":sources,"rules":rules,"editable":[k for k in sources if k.startswith('panel/')],"profile_revision":len(vault)})
             rule = {**req.post_data_json, "id": "unit"}
             rules[:] = [{"rule": rule}]
             return route.fulfill(json=rule)
@@ -109,7 +124,42 @@ def exercise(browser, width):
     loc("[data-do=delete-dns]").click()
     submit.click()
     expect(loc("#dns-list")).to_contain_text("暂无记录")
-    assert not rules and not errors, errors
+    loc('[data-do=dns-profiles]').click()
+    loc('[data-do=new-dns-profile]').click()
+    field('provider').select_option('dnspod')
+    field('profile_name').fill('office')
+    field('key').fill('mock-key')
+    field('secret').fill('mock-value')
+    check_layout(page)
+    submit.click()
+    expect(loc('#sheet')).not_to_be_visible()
+    assert vault == ['panel/office']
+    loc('[data-do=new-dns]').click()
+    field('profile').select_option('panel/office')
+    field('zone').fill('example.org')
+    field('record').fill('dual')
+    field('family').select_option('A+AAAA')
+    field('max_answers').fill('4')
+    field('entry_group').select_option('east')
+    field('address_only').check()
+    loc('#sheet summary',has_text='TTL').click()
+    field('ttl').fill('600')
+    field('line').fill('默认')
+    field('line_id').fill('0')
+    check_layout(page)
+    submit.click()
+    expect(loc('#dns-list')).to_contain_text('dual.example.org')
+    assert rules[0]['rule']['address_only'] and not rules[0]['rule']['service_id']
+    assert rules[0]['rule']['ttl']==600 and rules[0]['rule']['line_id']=='0'
+    assert 'mock-key' not in page.content() and 'mock-value' not in page.content()
+    loc('[data-do=delete-dns]').click()
+    submit.click()
+    expect(loc('#dns-list')).to_contain_text('暂无记录')
+    loc('[data-do=dns-profiles]').click()
+    loc('[data-do=delete-dns-profile]').click()
+    submit.click()
+    expect(loc('#sheet')).not_to_be_visible()
+    assert len(vault)==2 and len(sources)==1 and not rules and not errors, errors
     page.close()
     print(f"DNS groups dashboard {width}px passed")
 

@@ -1,6 +1,13 @@
 // Additional console labels. Theme, market, stock and portal dictionaries
 // are registered by their own modules. Keep this file free of DOM dependencies.
 export const nextEnglish = {
+  '服务商配置':'Provider profiles','面板配置':'Controller profiles','本机授权':'Local authorization','更换凭据':'Replace credentials','新建 DNS 配置':'New DNS profile','更换 DNS 凭据':'Change DNS credentials',
+  '移除 DNS 配置':'Remove DNS profile','服务商配置已保存':'Provider profile saved','服务区域（可选）':'Region (optional)','密钥或 API Token':'Secret or API token','已授权的目标':'Authorized endpoint','请求方式':'Request method','自定义请求头（可选）':'Extra headers (optional)',
+  'TTL 与解析线路':'TTL and DNS view','TTL（秒）':'TTL (seconds)','解析线路':'DNS view','解析线路 ID':'DNS view ID','仅节点在线状态':'Node availability only','独立发布节点地址，无需绑定线路':'Publish node addresses independently of services',
+  '请使用专用空记录。各地址族独立更新，遇到未知记录或没有可用地址时保留原值。':'Start with an empty, dedicated record. Each address family updates separately. Existing values remain when no address is available or ownership is unclear.',
+  '仅核对已登记节点的在线与额度状态。支持多值、双栈或入口组。无业务监听证明时不自动清理缺少的地址族。':'Use enrolled node status and quota. Supports multiple records, dual stack and entry groups. Missing records will be kept.',
+  '请到「服务商配置」添加凭据，或在控制器配置 HOPAXIS_DNS_FILE。':'Add a provider profile or set HOPAXIS_DNS_FILE on the controller.',
+  '跟随入口组成员和排序，最多 16 个节点。绑定业务线路后会核对实际监听。':'Follow entry group membership and priority (up to 16). Linked services require active listeners.',
   // Ticket drafts, attachment checks and retries
   '有未发送草稿':'Unsent draft', '未发送草稿':'Unsent draft', '放弃草稿':'Discard draft', '回复':'Reply',
   '刚处理的工单不在当前页，单独显示在这里。':'The ticket you just updated is outside this page. It appears separately here.',
