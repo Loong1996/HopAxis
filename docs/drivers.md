@@ -13,7 +13,7 @@
 | `nginx` | `nginx` | Linux Nginx Stream，TCP 与 UDP |
 | `socat` | `socat` | Linux 外置 socat，TCP、UDP 或双协议。UDP 需节点声明 `socat-udp-v1` |
 | `iptables` | `iptables`，可选 `ipt-meter-v1` | Linux IPv4 NAT，支持[双向计量](iptables-meter.md)，不支持限速或配额 |
-| `fxp-v1`、`fxp-v3` | 对应的 FXP 驱动名 | [已授权的外部 FXP 程序](fxp.md)，Linux 单跳。V3 的 TCP 默认 TLS，可选两端明确授权的 HTTP 或 WebSocket 明文握手 |
+| `fxp-v1`、`fxp-v3` | 对应的 FXP 驱动名 | [已授权的外部 FXP 程序](fxp.md)，Linux 支持固定路径、多跳和多出口。V3 的 TCP 默认 TLS，可选两端明确授权的 HTTP 或 WebSocket 明文握手 |
 | `fxp-v2udp` | `fxp-v2udp` | 外置 FXP 的 UDP 纠错模式，TCP 与双协议要求两端 `fxp-v2-stream-v1`，见 [FXP](fxp.md) |
 | `external` | `external` | [本机固定传输服务](managed-transport.md)，按本机清单精确授权目标、协议和回环端口 |
 

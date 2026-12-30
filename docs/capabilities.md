@@ -1,8 +1,14 @@
-# HopAxis v2.3.0 功能与验证范围
+# HopAxis v2.4.0 功能与验证范围
 
-本文记录 v2.3.0 的发布范围。参阅[本版发布说明](releases/v2.3.0.md)和[逐项验证与限制](next-progress.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。不要让两个控制器同时管理同一套数据。
+本版参阅[发布说明](releases/v2.4.0.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。不要让两个控制器同时管理同一套数据。
 
-## v2.3.0 新增与扩展
+## v2.4.0 新增与扩展
+
+- 管理员一次发布[自助套餐](selfservice.md)，客户购买后可自选目标和随机换端口。新增[账户资料](customer-accounts.md)、[订阅合同](subscription-contracts.md)、[客户网络测试](customer-network.md)及[Xboard 风格](themes.md)。
+- [统一访问控制](access-control.md)支持域名、双栈、地域、运营商和 ASN。[转发链与主备组](forward-groups.md)复用已核准路径。[主机清单](host-inventory.md)与[监控记录](monitoring-v24.md)提供分组、趋势和可用性日历。
+- [首次设置](panel-setup.md)、[主库切换](databases.md)、[历史版本](update-center.md)和[受控交接](handoff.md)均有审批与恢复流程。另提供[精简发行包](lite.md)、签名市场及离线手册。
+
+## 延续 v2.3.0 的主要功能
 
 - [管理通信](next-traffic.md)支持轻量心跳、SSE 通知、仅轮询和按需采集。旧节点继续使用原协议。
 - [客户自助](next-selfservice.md)可明确授予自选落地 IP 与端口、域名或多个目标，支持权益与按量产品、批量编辑和端口预留。
@@ -31,34 +37,34 @@
 | [SSH 自动部署](ssh-install.md)与[管理中继](management-relay.md) | 有本机授权后可经直连或单级跳板接入。IX 支持内网前置或受限反向 SSH，管理主备不改变业务路径。 |
 | [内核管理](kernels.md)与[更新中心](update-center.md) | 线路预览可按需补装 Realm 和 GOST。原生和 Compose 的程序升级与回滚由宿主机按角色单独授权。 |
 | [批量管理](batch.md)与[大目录](large-lists.md) | 搜索、筛选、分组、复制、切换落地、重启、启停、导入导出。ny 支持多目标和 TCP PROXY 配置匹配，导入保持停用。每批最多 5,000 条，目录最多 12,000 条，另有请求体大小上限。受管线路由相应业务模块操作。 |
-| [多落地](targets.md) | 一条线路配置 2–11 个目标，支持主备、轮询、随机和来源 IP 哈希。支持内置直连和经过自管出口的正向 GOST，含多跳和多出口。仅建连失败时重试其他目标。 |
+| [多落地](targets.md) | 一条线路配置 2–11 个目标，支持主备、轮询、随机和来源 IP 哈希。支持内置直连和经过自管出口的正向 GOST，含多跳和多出口。普通 TCP 主备组可选探测、恢复窗口和替换落地时保留已建立的连接。 |
 | [多出口和反向连接](policies.md) | GOST 正向可为每个入口配置 0–8 级固定中转和 2–8 个候选出口，支持主备、轮询、低延迟、随机和来源 IP 哈希。反向连接支持多个入口和一个能主动回连的出口。反向模式限单个经授权的目标。正向支持固定多级中转和显式备用组合，详见 [GOST 承载](gost-carriers.md)。 |
 | [转发驱动](drivers.md)与[传输](transports.md) | 内置、Realm、GOST、Nginx Stream、socat、nftables、iptables。按驱动选用 PROXY v1/v2、目标 TLS/WSS、Fast Open 或[用户态 WireGuard](wireguard.md)。[FXP](fxp.md) 需另装外置程序。 |
 | [固定限速](shaping.md)与[动态限速](limits.md) | 节点和线路上限叠加，分别限制上传与下载。可按持续负载降速和恢复，支持指定网卡反馈、突发控制及分级调整。UDP 超额丢包，不能保证运营商不会触发 QoS。 |
 | [来源分析](source-stats.md)与[禁止转发目标](target-policy.md) | 来源 IP 默认不采集，授权后在内存中限时汇总。全局禁止项精确匹配目标与端口，已运行线路须单独预览并确认停用。 |
-| [计量与配额](limits.md) | 网卡、业务入口、中转分别累计。入口支持额度、周期、倍率、有效期、连接数与来源限制。[nftables](nat-meter.md) 与 [iptables](iptables-meter.md) 按 IP 字节计量，内核 NAT 不执行限速和配额。 |
-| [调度额度](dispatch-quota.md)与[动态 DNS](automation.md#动态-dns) | 按已上报网卡用量将节点移出动态出口和多节点 DDNS，换期后重新判断。默认关闭。固定 IX、已有连接和未绑定线路的单节点记录保持原样。[双栈多值](dns-groups.md)支持 Cloudflare 和记录集 Webhook。 |
+| [计量与配额](limits.md) | 网卡、业务入口、中转分别累计。入口支持额度、周期、倍率、有效期、连接数与来源限制。[nftables](nat-meter.md) 与 [iptables](iptables-meter.md) 按 IP 字节计量，普通 NAT 不执行限速和配额。另选[计费转发](drivers.md)时，入口由用户态执行限速与配额。 |
+| [调度额度](dispatch-quota.md)与[动态 DNS](automation.md#动态-dns) | 按已上报网卡用量将节点移出动态出口和多节点 DDNS，换期后重新判断。默认关闭。固定 IX、已有连接和未绑定线路的单节点记录保持原样。[双栈多值](dns-groups.md)支持 Cloudflare、阿里云、腾讯云 DNSPod、华为云和记录集 Webhook。 |
 | [诊断与测速](observe.md)、[状态看板](status.md) | 主机趋势、Ping、TCPing、延迟历史、成功率、双向测速和匿名看板。相邻节点诊断和独立客户测试台分别授权，Traceroute 与 MTR 需 Linux 本机许可。 |
-| [节点维护](automation.md)和[服务管理](manage.md) | 批量接入、管理代理、升级和回退。[控制器交接](handoff.md)保留身份。默认 SQLite，可选 [MySQL 或 PostgreSQL 主库](databases.md)，均为单写。外部主库须用原生工具备份。 |
+| [节点维护](automation.md)和[服务管理](manage.md) | 批量接入、管理代理、升级和回退。[控制器交接](handoff.md)保留身份。默认 SQLite，可选 [MySQL 或 PostgreSQL 主库](databases.md)，均为单写。支持主库加密快照和空目标恢复。 |
 | [管理员权限](staff.md)与[两步验证](admin-factor.md) | 超级管理员分配只读模块、审计和有效期。线路运维员按指定线路和动作启停或重启，最多授权 128 条，影响共享中转的操作会被拒绝。 |
 | [客户登录](federation.md)与[自助转发](selfservice.md) | 门户独立会话，可绑定 Google、Telegram。按账户授权模板、落地别名或客户自填范围、端口和规则数。停用授权后需显式暂停或回收已有规则。 |
 | [账户共享额度](account-limits.md)与[客户公告](bulletins.md) | 按账户汇总计量入口和动态限速，按上报批次生效。离线节点沿用上次策略，可能存在超额。可定时全员或定向发布公告。 |
 | [套餐](commerce.md)、[续费与加量](renewals.md) | 余额、券码、邀请、提现、订阅、赠送、工单。双方开启后，到期前 6 小时内可自动续费。[多周期与多份购买](plan-periods.md)、多档流量包与每日签到。加量绑定当期有效期。购买、赠送和停用校验确认时的订阅版本。 |
-| [经营概览](commerce.md#经营概览与历史账目)与[工单](tickets.md) | 按日查看充值、扣款、退款和用量排行。订单与流水按账户翻页核对。工单可关联订阅、指派、筛选、加内部备注和关闭评价。支持多附件、批量关闭、重开、快捷回复、文字评价和服务端分页。 |
-| [按流量收费](metered.md)与[支付](payments.md) | 授权独立线路，按 UTC 日累计差额结算，缺报暂停计费，支持欠费停服和充值恢复。收银台支持 Stripe、PayPal、支付宝、微信、易支付和托管 USDT。提现由运营方付款。 |
+| [经营概览](commerce.md#经营概览与历史账目)与[工单](tickets.md) | 按日查看充值、扣款、退款和用量排行。订单与流水按账户翻页核对。工单可关联订阅、指派、筛选、加内部备注和关闭评价。支持多附件、内部备注附件、批量解决与关闭、重开后再评价、快捷回复和服务端分页。 |
+| [按流量收费](metered.md)与[支付](payments.md) | 授权独立线路，按 UTC 日累计差额结算，缺报暂停计费，支持欠费停服和充值恢复。收银台支持 Stripe、PayPal、支付宝、微信、易支付和七种网络的 USDT。提现由运营方付款。 |
 | [通知与日报](notifications.md)和[客户站内消息](customer-notices.md) | 邮件、HTTPS Webhook、Telegram、Discord 独立重试。客户可开启站内提醒，在门户刷新时查看最近 100 条和未读数。 |
 | [Telegram](telegram.md)和[Discord](discord.md) | 私聊绑定与本人查询。Telegram 可单独授权二次确认后启停自助线路。Discord 支持用量、套餐和工单查询。管理员命令另行授权。 |
-| [插件商店](plugins.md)与[运维助手](assistant.md) | 离线清单、最多 16 个签名来源、只读面板、受控 BBR 检查和恢复。助手支持周期追问、指标对比和告警分类。普通线路变更须由管理员预览并确认，MCP 保持只读。 |
+| [插件商店](plugins.md)与[运维助手](assistant.md) | 离线清单、最多 16 个签名来源、侧栏页面、表单记录及受控 BBR 检查和恢复。助手支持周期追问、指标对比和告警分类。普通线路变更须由管理员预览并确认，MCP 保持只读。 |
 | [界面](languages.md)与[移动端](mobile.md) | 常用界面中英文、明暗主题、本地品牌和 16 套本机主题方案，支持 JSON 导入导出。Android 和 iOS 使用同源 HTTPS 面板，支持命名收藏、切换会话隔离、离线重试。两端可选设备锁。[主题市场](themes.md)支持全局品牌和导航布局。[OpenWrt](openwrt.md) 提供 Node 和 LuCI 包。 |
 | [API 与 SDK](api.md) | OpenAPI 3.1、Python、PHP、TypeScript。密钥可访问 7 个公开接口，读写范围覆盖整个控制器。管理、门户和支付另行鉴权。 |
 
 ## 从 ForwardX 迁移前
 
 - 双方的 Agent、数据库、证书、用户凭据和 API 不能直接替换。先用独立测试端口验证，再分批切换。ny 导入仅迁移可映射的规则，需重新确认授权和模板。
-- [FXP 独立程序](fxp.md) 的 V1、V3 已验证 TCP、UDP 和双协议，V2 UDP 在两端通过运行时匹配后可承载 TCP 与双协议。实测官方 2.2.126 Linux ARM64。程序需自行合法取得并校验，发布包不附带。出口需自行限制出站范围，仅授权互信节点。
-- 支持标准 WireGuard，以及[独立授权的 ForwardxWG 和 Mimic 适配](next-network.md)。外部组件需另行准备。Mimic 仅验证了组件识别和环境不满足时的阻断。已有的独立固定端口服务可以按[外部服务接入说明](managed-transport.md)登记。本机白名单核对目标与协议，外部程序的真实身份和最终去向仍由管理员核实。
-- 客户自助只能使用授权的模板和目标。工单指派不会额外授予管理员权限，附件按照类型和大小校验。独立赠量需对应节点支持，按授权周期和失效批次执行。主题使用本机 JSON 配置，插件限声明式清单和已授权动作。
-- 测试使用回环、临时数据库、模拟外部服务和隔离容器。真实支付到账、第三方消息投递、云 DNS、跨公网质量、商家 IX、内核差异、手机和路由器实机需在授权环境核对。Android 开发签名包仅供测试，iOS 包尚未签名。未做应用商店发布。
+- [FXP 独立程序](fxp.md) 的 V1、V3 已验证 TCP、UDP 和双协议，V2 UDP 在两端通过运行时匹配后可承载 TCP 与双协议。另用上游 v2.3.314 在 Linux ARM64 和跨架构 AMD64 容器验收固定路径、多跳、专网和回连。程序需自行合法取得并校验，发布包不附带。出口需自行限制出站范围，仅授权互信节点。
+- 支持标准 WireGuard，以及[独立授权的 ForwardxWG 和 Mimic 适配](next-network.md)。ForwardxWG 另有[独立发布归档与源码](optional-transports.md)，本机授权后启用。Mimic 仅验证了组件识别和环境不满足时的阻断。已有的独立固定端口服务可以按[外部服务接入说明](managed-transport.md)登记。本机白名单核对目标与协议，外部程序的真实身份和最终去向仍由管理员核实。
+- 客户自助只能使用授权的模板和目标。工单指派不会额外授予管理员权限，附件按照类型和大小校验。独立赠量需对应节点支持，按授权周期和失效批次执行。主题可用本机方案、受限主题包或签名市场内容，插件限声明式清单和已授权动作。
+- 测试使用回环、临时数据库、模拟外部服务和隔离容器。真实支付到账、第三方消息投递、云 DNS、跨公网质量、商家 IX、内核差异、手机和路由器实机需在授权环境核对。Android 和 iOS 正式下载项均为未签名包，不能直接安装到真机。未做应用商店发布。
 
 ## 验收与性能记录
 

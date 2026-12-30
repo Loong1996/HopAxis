@@ -2,23 +2,25 @@
 
 用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
+[中文手册](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.4.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-> **HopAxis v2.3.0** · [发布说明](docs/releases/v2.3.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
+> **HopAxis v2.4.0** · [发布说明](docs/releases/v2.4.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
 
-**v2.3.0 新功能**　[一键安装面板](#一键安装-docker-面板) · [总报告](docs/next-integration.md) · [逐项验收与限制](docs/next-progress.md) · [通信实测](docs/next-traffic.md) · [用户自选落地](docs/next-selfservice.md) · [转发与额度](docs/next-network.md) · [主机运维](docs/next-operations.md) · [排障与测速](docs/next-diagnostics.md) · [交易和工单](docs/next-commerce.md) · [机器人与助手](docs/next-guides.md) · [插件](docs/next-plugins.md) · [增量合并](docs/next-merge.md) · [移动端图标](docs/next-mobile-icons.md)。
+**v2.4.0**　[一键安装](#一键安装-docker-面板) · [首次设置](docs/panel-setup.md) · [177 项功能对照](docs/comparison-v24.md) · [统一访问控制](docs/access-control.md) · [转发链与主备组](docs/forward-groups.md) · [主机清单](docs/host-inventory.md) · [监控与日志](docs/monitoring-v24.md) · [Xboard 布局](docs/themes.md) · [精简控制器](docs/lite.md) · [离线文档](https://github.com/Loong1996/HopAxis/releases/download/v2.4.0/HopAxis-docs.zip)
+
+**购买后自行建线**　在「用户与套餐」新建[自助转发权益套餐](docs/selfservice.md)，一次设置入口模板、可用目标和端口、规则上限与随机选号。公开上架后，用户购买即获权限，可在 `/portal` 填写落地 IP 和端口、换号并确认，无须管理员逐户授权。固定线路套餐继续交付指定线路。
 
 **新机接入**　先在[节点安装包](docs/node-packages.md)核验一次版本和下载源。新增节点时复制[一键安装命令](docs/onboarding.md)，或通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[查看实测和限制](docs/node-installation-validation.md)。
 
 **维护与使用**　[更新中心](docs/update-center.md)支持已授权的 Linux 原生服务和 Docker Compose 升级、回滚。可在本机[演练升级与回滚](docs/update-center.md#在本地试用升级与回滚)。[客户门户](docs/portal.md)提供订阅概览、账单导出和自助转发。
 
-**只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。旧数据库保留已有功能。内置功能随程序升级，外部插件可独立安装、更新和停用。
+**只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。已有数据库保留原来的应用设置。外部插件可独立安装、更新和停用。选择 [Linux 精简版](docs/lite.md)时可在应用中心按需安装 DNS、通知和模型连接组件。
 
 [管理功能验证](docs/next-validation.md) · [v2.1.0 交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
 
 ![转发线路，按模板分组的九条示例线路与共享 IX 拓扑](docs/images/routes.png)
 
-[控制台操作说明](docs/console.md) · [轻量模式](docs/images/app-center.png) · [全部功能](docs/images/features.png) · [线路列表](docs/images/route-list.png) · [移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
+[控制台操作说明](docs/console.md) · [Xboard 用户中心](docs/images/xboard-portal.png) · [轻量模式](docs/images/app-center.png) · [全部功能](docs/images/features.png) · [线路列表](docs/images/route-list.png) · [移动端](docs/images/mobile.png) · [深色界面](docs/images/dark.png) · [开通预览](docs/images/preview.png) · [用量核对](docs/images/traffic.png)
 
 **本地构建**　运行 `make -j3 VERSION=dev linux build` 和 `sh scripts/package.sh dev` 即可生成三架构镜像、原生包、SDK 和 OpenWrt 包，默认输出到空目录 `bin/hopaxis-cn`。可用 `HOPAXIS_DEV_DIST` 另选新目录。首次构建需有 Go 依赖、Buildx 和可获取的基础镜像与驱动。国内服务器可直接用已校验的离线包和 `--pull never` 运行，无需在本机构建。
 
@@ -26,7 +28,7 @@
 
 | 任务 | 使用说明 |
 | --- | --- |
-| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [统一访问控制（开发版）](docs/access-control.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
+| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [统一访问控制](docs/access-control.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
 | 控制带宽与用量 | [固定限速](docs/shaping.md) · [动态限速、配额与有效期](docs/limits.md) · [nftables](docs/nat-meter.md) · [iptables](docs/iptables-meter.md) · [调度额度](docs/dispatch-quota.md) · [传输选项](docs/transports.md) · [WireGuard](docs/wireguard.md) · [FXP](docs/fxp.md) · [外部服务](docs/managed-transport.md) |
 | 节点与安装源 | [安装与中断恢复](docs/join-recovery.md) · [接入接口](docs/node-installation-api.md) · [离线实测](docs/linux-node-lab.md) · [受限 SSH 验收](docs/linux-ssh-lab.md) · [中继验收](docs/linux-relay-lab.md) |
 | 安装、更新和恢复 | [首次接入和换机](docs/onboarding.md) · [控制器及节点升级与回滚](docs/update-center.md) · [节点镜像和签名](docs/node-mirrors.md) · [原生 Node 中断恢复](docs/node-update-recovery.md) · [版本兼容性](docs/compatibility.md) |
@@ -55,7 +57,7 @@ Controller 只负责管理。需要在管理机上转发时，另外运行一个
 
 ## 一键安装 Docker 面板
 
-在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。默认安装 v2.3.0 控制器，只监听本机 9810，并打印 HTTPS 地址与首次密码文件位置。
+在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。默认安装 v2.4.0 控制器，只监听本机 9810，并打印 HTTPS 地址与首次密码文件位置。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
@@ -89,7 +91,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 
 ```sh
 umask 077
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.3.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.4.0
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/load-image.sh" -o load-image.sh
 sh load-image.sh
@@ -120,7 +122,7 @@ docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 
 | 目录 | 内容 |
 | --- | --- |
-| `cmd/hopaxis`、`internal/cli` | 唯一程序入口和角色命令 |
+| `cmd/hopaxis`、`internal/cli` | 标准程序入口和角色命令 |
 | `internal/control`、`internal/dashboard` | 单写控制器、HTTPS API 与内嵌管理面板 |
 | `internal/node`、`internal/driver` | 节点同步、计量、监听和转发进程 |
 | `internal/spec`、`internal/planner` | 资源契约、校验、依赖顺序和端口规划 |
