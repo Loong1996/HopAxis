@@ -230,6 +230,9 @@ func (s *Server) changeStaff(r *http.Request, action string) (any, error) {
 				return problem(409, "账号已变更，请刷新后重试")
 			}
 		}
+		if a.Profile.Customer != "" && action == "mfa" && mfa != nil && !*mfa {
+			return problem(403, "关联客户的管理员账号必须使用独立验证器")
+		}
 		if hash != nil {
 			a.Hash = hash
 		}
@@ -275,10 +278,6 @@ func (s *Server) changeStaff(r *http.Request, action string) (any, error) {
 		return nil, err
 	}
 	// Invalidate all sessions before allowing the next authentication.
-	for k := range s.sessions {
-		if strings.HasPrefix(k, "staff:"+name+":") {
-			delete(s.sessions, k)
-		}
-	}
+	s.revokeStaffSessions(name)
 	return result, nil
 }

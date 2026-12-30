@@ -40,6 +40,15 @@ var operations = []Operation{
 	{"revoke", "撤销套餐授权", "grants", []string{"account", "plan"}},
 	{"host", "节点改名", "hosts", []string{"node", "name"}},
 	{"host-rate", "节点限速", "hosts", []string{"node", "up", "down"}},
+	{"create-template", "创建隧道", "templates", []string{"name", "node", "transport", "cidr", "switch"}},
+	{"create-group", "创建分组", "groups", []string{"name", "side", "members"}},
+	{"create-plan", "创建套餐", "plans", []string{"name", "tunnel", "target", "days", "price", "stock"}},
+	{"plan-price", "修改套餐价格", "plans", []string{"plan", "price"}},
+	{"meter-policy", "调整按量计费", "plans", []string{"metered", "stock", "limit", "double"}},
+	{"meter-grant", "授权按量线路", "grants", []string{"account", "line", "unitPrice", "multiple"}},
+	{"meter-stop", "停止按量授权", "grants", []string{"account", "meterGrant"}},
+	{"resource-grant", "授权自助资源", "grants", []string{"account", "tunnel", "target", "first", "last", "limit", "expires"}},
+	{"resource-revoke", "收回自助资源", "grants", []string{"account"}},
 	{"template", "隧道改名", "templates", []string{"tunnel", "name"}},
 	{"template-meter", "隧道入口计量", "templates", []string{"tunnel", "switch"}},
 	{"group", "分组改名", "groups", []string{"group", "name"}},
@@ -100,7 +109,7 @@ func parseOne(raw string, admin bool) (Intent, error) {
 	if len(words) == 0 {
 		return Intent{}, badIntent
 	}
-	aliases := map[string]string{"续费": "renew", "续订": "renew", "查账": "ledger", "查询余额": "ledger", "账户调账": "adjust", "创建自助规则": "create", "创建规则": "create", "新建规则": "create"}
+	aliases := map[string]string{"创建模板": "create-template", "新建隧道": "create-template", "创建组": "create-group", "新建分组": "create-group", "新建套餐": "create-plan", "续费": "renew", "续订": "renew", "查账": "ledger", "查询余额": "ledger", "账户调账": "adjust", "创建自助规则": "create", "创建规则": "create", "新建规则": "create"}
 	key := strings.ToLower(words[0])
 	if v, ok := aliases[key]; ok {
 		key = v

@@ -53,6 +53,13 @@ func (s *Server) guideBusiness(tx *sql.Tx, a chatActor, p botPolicy, step *guide
 	}
 	evidence = append(evidence, cur.Revision)
 	switch kind {
+	case "create-plan", "plan-price", "meter-policy", "meter-grant", "meter-stop", "resource-grant", "resource-revoke":
+		if a.Channel != "web" {
+			return d, problem(403, "此操作只能在管理网页预览确认")
+		}
+		result, e := guideProduct(tx, cur, step, user)
+		result.Proof = memberHash([]any{step.Input, evidence, result.Proof})
+		return result, e
 	case "ledger":
 		var n, in, out int64
 		if e = tx.QueryRow("SELECT COUNT(*),COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0),COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) FROM commerce_ledger WHERE account=?", user.ID).Scan(&n, &in, &out); e != nil {

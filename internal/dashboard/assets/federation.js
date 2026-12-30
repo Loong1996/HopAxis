@@ -62,7 +62,7 @@ export async function loadSecurity(){
  available=data.providers
  return data
 }
-export function callback(data,refresh){
+export function callback(data,refresh,invite=''){
  const hash=location.hash
  if(hash!=='#auth-confirm'&&hash!=='#auth-failed')return
  history.replaceState(null,'','/portal')
@@ -71,10 +71,17 @@ export function callback(data,refresh){
  open({title:data.signup?'通过 Google 注册':link?'确认绑定 '+labels[data.pending]:labels[data.pending]+' 登录',apply:data.signup?'确认注册':link?'确认绑定':'继续登录',
   body:html`${link&&password()}
     ${data.signup?html`<p>已验证邮箱 · ${data.email}</p>
-     ${input('设置登录密码','password','',html`type="password" autocomplete="new-password" minlength="12" maxlength="72" required`)}
-     ${input('邀请码（可选）','invite')}`:link?data.totp&&code():html`<p>若已开启两步验证，请填写验证码。未开启时留空即可。</p>${code(true)}`}
+     ${notice('首次注册需设置独立登录密码。已有同邮箱账户请先用原方式登录，再到「账户安全」绑定 Google。')}
+     ${input('设置登录密码','password','',html`type="password" autocomplete="new-password" minlength="12" maxlength="72" required`,'12–72 字节')}
+     ${input('邀请码（可选）','invite',invite,html`maxlength="96" autocomplete="off"`,'提交前可修改或清空。')}`:link?data.totp&&code():html`<p>若已开启两步验证，请填写验证码。未开启时留空即可。</p>${code(true)}`}
     ${notice('确认请求有效期为 2 分钟。验证失败后需重新授权。')}`,
   confirm:async d=>{
+   if(data.signup){
+    const value=d.get('password')
+    if(!value.trim()||new TextEncoder().encode(value).length>72)throw new Error('请设置 12–72 字节的非空密码。')
+    d.set('invite',d.get('invite').trim())
+    if(d.get('invite')&&!/^[A-Za-z0-9_-]{12,96}$/.test(d.get('invite')))throw new Error('邀请码无效')
+   }
    await api('finish',{...Object.fromEntries(d),link,...(data.signup?{signup:true}:{})})
    close()
    await refresh()

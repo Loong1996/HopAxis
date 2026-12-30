@@ -3,6 +3,7 @@ import { canOpen } from './navigation.js'
 import { ui, request } from './state.js'
 import { open, close, ask, notify, guarded, copyField } from './sheet.js'
 import {guideCard,openGuided} from './assistant-steps.js'
+import {assistantAdminActions} from './assistant-admin.js'
 import { planTools, planActions } from './assistant-plans.js'
 
 const examples = ['运行概览', '线路健康定位', '节点调度额度', '节点在线情况', '今天的入口流量', '近 7 天流量', '线路与监听', '最近变更']
@@ -220,13 +221,19 @@ async function settings() {
   const tools=Object.entries(config.mcp_catalog || {})
   open({title:'模型与 MCP', apply:'保存设置',body:html`
     <h3>OpenAI 兼容模型</h3>
+    ${config.providers?.map(p=>html`<div class="assistant-profile">
+      <span translate="no">${p.id} · ${p.host}<small>${p.model}</small></span>
+      ${button('assistant-profile-edit',p.id===config.provider?'配置当前模型':'配置并切换','settings','small',p.id)}
+    </div>`)}
+    ${!config.providers?.length&&notice('可由部署人员通过 HOPAXIS_AI_PROFILES 添加多个供应商。')}
     ${config.host ? html`${details([['目标主机',config.host]])}
       ${check('允许 AI 分析','enabled',config.enabled,'仅点击 AI 分析时发送查询时间、版本号及相关统计。不会发送原始问题、名称、地址或错误文本。')}`
-      : notice('未配置可用模型。请在控制器环境中设置 HOPAXIS_AI_ENDPOINT、HOPAXIS_AI_MODEL 和可选的 HOPAXIS_AI_API_KEY，重启后在此启用。')}
+      : config.providers?.length ? notice('请选择供应商并确认模型设置，再启用分析。') : notice('未配置可用模型。请在控制器环境中设置 HOPAXIS_AI_ENDPOINT、HOPAXIS_AI_MODEL 和可选的 HOPAXIS_AI_API_KEY，重启后在此启用。')}
     <h3>只读 MCP</h3>
+    ${button('assistant-clients','管理独立客户端','key','small')}
     ${config.mcp ? html`${copyField('assistant-mcp-url','服务地址',location.origin+'/api/v2/mcp')}
         <p>客户端使用控制器环境中的独立 HOPAXIS_MCP_TOKEN，以 Bearer 方式鉴权。MCP 不会调用模型。</p>`
-      : notice('服务未启用。请为控制器配置至少 32 字符的独立随机 HOPAXIS_MCP_TOKEN 并重启。')}
+      : notice('旧版 HOPAXIS_MCP_TOKEN 未配置。可直接创建限期客户端，无需重启。')}
     ${tools.length>0 && html`<h3>MCP 可用工具</h3>
       <p>只开放勾选的工具，取消全部将禁止查询。概览需要同时勾选节点、线路、作业和流量。健康定位与额度只返回计数。</p>
       ${tools.map(([name,description])=>check(name,name,config.mcp_tools.includes(name),description))}`}
@@ -236,10 +243,16 @@ async function settings() {
     if (tools.some(([name])=>data.has(name)!==config.mcp_tools.includes(name))) {
       update.mcp_tools=tools.map(([name])=>name).filter(name=>data.has(name))
     }
-    if (Object.keys(update).length) await request('/assistant/config',update)
-    close()
-    notify('助手设置已保存')
-    await mount()
+    if (!Object.keys(update).length) return close()
+    ask('核对授权变更',html`
+      ${update.enabled!=null&&details([['目标主机',config.host],['模型分析',update.enabled?'启用':'关闭']])}
+      ${update.mcp_tools&&details([['允许的工具',update.mcp_tools.join('、')||'全部关闭']])}
+    `,'确认保存',async()=>{
+      await request('/assistant/config',update)
+      close()
+      notify('助手设置已保存')
+      await mount()
+    },false)
   } : undefined})
 }
 
@@ -247,6 +260,7 @@ export default {
   id:'assistant',label:'AI 运维助手',group:'运行与维护',icon:'assistant',view,mount,
   actions:{
     ...planActions,
+    ...assistantAdminActions(mount,settings),
     'guide-open':()=>openGuided(),
     'assistant-settings':settings,
     'assistant-export':exportReport,

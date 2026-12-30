@@ -21,6 +21,7 @@ const staffKey = "staff/v1"
 var staffName = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,31}$`)
 
 type staffProfile struct {
+	Customer    string                `json:"customer,omitempty"`
 	Username    string                `json:"username"`
 	Role        string                `json:"role"`
 	Permissions []string              `json:"permissions"`
@@ -33,11 +34,12 @@ type staffProfile struct {
 
 // Only staffProfile is ever returned to a browser.
 type staffAccount struct {
-	Profile  staffProfile
-	Hash     []byte
-	Secret   string
-	LastStep int64
-	Bindings map[string]string `json:",omitempty"`
+	CustomerGeneration string `json:",omitempty"`
+	Profile            staffProfile
+	Hash               []byte
+	Secret             string
+	LastStep           int64
+	Bindings           map[string]string `json:",omitempty"`
 }
 
 func readStaff(db persist.DB) (map[string]staffAccount, error) {
@@ -59,6 +61,28 @@ func (a staffAccount) active(name string, now time.Time) bool {
 	u := a.Profile
 	return validStaffName(name) && u.Username == name && u.Version > 0 && !u.Disabled &&
 		(u.Expires == nil || now.Before(*u.Expires)) && u.MFA == (a.Secret != "") && a.LastStep >= 0 && len(a.Hash) > 0
+}
+
+// Re-enabling a customer must not reactivate old staff sessions. Only a new
+// independent password and TOTP login can bind the new customer generation.
+func (a staffAccount) customerGeneration(db persist.DB) (string, error) {
+	if a.Profile.Customer == "" {
+		return "", nil
+	}
+	if !a.Profile.MFA {
+		return "", problem(403, "关联管理员必须启用验证器")
+	}
+	_, generation, err := portalSecurity(db, a.Profile.Customer)
+	return generation, err
+}
+
+// Caller holds s.mu.
+func (s *Server) revokeStaffSessions(name string) {
+	for k := range s.sessions {
+		if strings.HasPrefix(k, "staff:"+name+":") {
+			delete(s.sessions, k)
+		}
+	}
 }
 
 type principalKey struct{}
@@ -179,6 +203,9 @@ func (s *Server) staffPrincipal(token string) (principal, bool) {
 	if err != nil || !a.active(name, time.Now()) {
 		return principal{}, false
 	}
+	if generation, e := a.customerGeneration(s.db); e != nil || generation != a.CustomerGeneration {
+		return principal{}, false
+	}
 	return principal{actor: "staff:" + name, scope: "staff", staff: &a.Profile}, true
 }
 
@@ -234,7 +261,8 @@ func (s *Server) staffLogin(w http.ResponseWriter, ip, name, password, otp strin
 		}
 		a := current[name]
 		// Password hashing ran outside the lock. Reject concurrent credential changes.
-		if !a.active(name, time.Now()) || a.Profile.Version != candidate.Profile.Version {
+		generation, e := a.customerGeneration(tx)
+		if e != nil || !a.active(name, time.Now()) || a.Profile.Version != candidate.Profile.Version || !identity.Matches(string(a.Hash), string(candidate.Hash)) {
 			return denied
 		}
 		if a.Profile.MFA {
@@ -247,6 +275,10 @@ func (s *Server) staffLogin(w http.ResponseWriter, ip, name, password, otp strin
 				return problem(403, "动态码无效或已使用，请等待刷新")
 			}
 			a.LastStep = step
+			if generation != a.CustomerGeneration {
+				s.revokeStaffSessions(name)
+				a.CustomerGeneration = generation
+			}
 			current[name] = a
 			if err := persist.Save(tx, staffKey, current); err != nil {
 				return err

@@ -14,6 +14,9 @@ test('assistant keeps text and comparisons in memory and enforces page permissio
   globalThis.window={addEventListener(){}}
   globalThis.matchMedia=()=>({matches:false,addEventListener(){}})
   globalThis.ResizeObserver=class{}
+  globalThis.MutationObserver=class{observe(){}}
+  globalThis.HTMLElement=class{}
+  globalThis.customElements={get(){},define(){}}
   Object.defineProperty(globalThis,'localStorage',{value:{getItem:()=>null}})
   const calls=[]
   let period='today',day='2026-12-28',rx='9007199254740993',incomplete=false

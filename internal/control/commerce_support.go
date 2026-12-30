@@ -42,8 +42,18 @@ func supportSelfAction(tx *sql.Tx, r *http.Request, action, service string) erro
 	if claim == nil {
 		return nil
 	}
+	// Never accept payment, credential or bulk operations even if a stale
+	// claim or restored configuration were to contain an extra action.
+	switch action {
+	case "create", "update", "start", "stop", "restart", "copy", "delete":
+	default:
+		return problem(403, "支持会话只可代办已授权的单条规则操作")
+	}
 	if claim.Expires <= time.Now().Unix() || !slices.Contains(claim.Actions, action) {
 		return problem(403, "当前支持会话未获此项代操作授权")
+	}
+	if _, err := supportPrincipal(tx, *claim); err != nil {
+		return err
 	}
 	return audit(tx, "admin", "support_self_"+action, claim.Account+"/"+service)
 }

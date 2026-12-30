@@ -23,6 +23,7 @@ function summary(a) {
   return html`<div class="staff-identity"><div class="inline"><strong>${a.username}</strong>
     ${a.disabled ? status('已停用','muted') : expired ? status('已到期','warn') : status('已启用','ok')}
     <span>${roles[a.role]}</span></div>
+    ${a.customer&&html`<small>关联客户 · <span translate="no">${a.customer}</span> · 必须启用独立验证器</small>`}
     <p>${scope(a)}</p><small>${a.mfa?'已启用动态码':'仅密码登录'} · ${a.expires_at?'到期于 '+stamp(a.expires_at):'长期有效'}</small></div>`
 }
 
@@ -254,8 +255,8 @@ const actions={
   'staff-factor':id=>{
     const a=account(id)
     open({title:'验证器 · '+id,apply:'确认并撤销会话',body:html`
-      ${select('操作','mode',a.mfa?[['on','重新生成密钥'],['off','关闭动态码']]:[['on','启用动态码']],'on')}
-      ${notice('原密钥立即失效。关闭动态码后，仅凭密码即可登录。','warn')}`,
+      ${select('操作','mode',a.customer?[['on','重新生成密钥']]:a.mfa?[['on','重新生成密钥'],['off','关闭动态码']]:[['on','启用动态码']],'on')}
+      ${notice(a.customer?'原密钥立即失效。关联客户的管理员必须保留独立验证器。':'原密钥立即失效。关闭动态码后，仅凭密码即可登录。','warn')}`,
       confirm:form=>save(a,'mfa',{mfa:form.get('mode')==='on'})})
   },
   'staff-self-password':()=>open({title:'修改我的密码',apply:'保存并退出登录',

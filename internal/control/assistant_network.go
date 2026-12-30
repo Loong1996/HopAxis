@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
@@ -53,6 +54,51 @@ func guideChange(cur snapshot, step *guideStep) (spec.Catalog, string, string, e
 	}
 	var title string
 	switch x.Kind {
+	case "create-template":
+		entry := stringValue(a[1])
+		if nodeByID(c, entry) < 0 || !slices.Contains([]string{"tcp", "udp", "both"}, a[2]) || !selfName(a[0]) {
+			return c, "", "", bad
+		}
+		for _, v := range c.Templates {
+			if v.Name == a[0] || v.ID == a[0] {
+				return c, "", "", problem(409, "隧道名称已使用")
+			}
+		}
+		prefix, e := netip.ParsePrefix(a[3])
+		if e != nil || prefix.Bits() == 0 || prefix.Masked() != prefix {
+			return c, "", "", problem(422, "请填写精确且不含 /0 的来源网段")
+		}
+		meter, e := guideBool(a[4])
+		if e != nil {
+			return c, "", "", e
+		}
+		v := spec.Template{ID: "t" + step.Key, Name: a[0], Driver: "native", Protocol: a[2], Paths: []spec.Path{{Entry: entry}}, Allow: []string{prefix.String()}, Meter: meter}
+		c.Templates = append(slices.Clone(c.Templates), v)
+		title = fmt.Sprintf("创建直连隧道 %s #%s · 入口 #%s · native / %s · 来源 %s · 入口计量 %s。尚未创建线路。", v.Name, v.ID, entry, v.Protocol, prefix, guideSwitch(meter))
+	case "create-group":
+		if !selfName(a[0]) || !slices.Contains([]string{"in", "out"}, a[1]) {
+			return c, "", "", bad
+		}
+		list, label := &c.EntryGroups, "入口"
+		if a[1] == "out" {
+			list = &c.ExitGroups
+			label = "出口"
+		}
+		for _, v := range *list {
+			if v.Name == a[0] || v.ID == a[0] {
+				return c, "", "", problem(409, "分组名称已使用")
+			}
+		}
+		g := spec.EntryGroup{ID: "g" + step.Key, Name: a[0]}
+		for _, val := range strings.Split(strings.ReplaceAll(a[2], "，", ","), ",") {
+			id := stringValue(strings.TrimSpace(val))
+			if nodeByID(c, id) < 0 || slices.Contains(g.Nodes, id) {
+				return c, "", "", bad
+			}
+			g.Nodes = append(g.Nodes, id)
+		}
+		*list = append(slices.Clone(*list), g)
+		title = fmt.Sprintf("创建%s组 %s #%s · 成员 %s。", label, g.Name, g.ID, strings.Join(g.Nodes, "、"))
 	case "host", "host-rate":
 		index := nodeByID(c, a[0])
 		if index < 0 {

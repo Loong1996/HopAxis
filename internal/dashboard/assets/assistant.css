@@ -35,3 +35,7 @@
 .assistant-review {padding:14px 16px;border-radius:14px;background:var(--recess)}
 .assistant-review p {margin:0;color:var(--accent);font-weight:600}
 .assistant-review + .details dd {overflow-wrap:anywhere}
+.assistant-client,.assistant-profile {overflow-wrap:anywhere;padding:12px 0;border-bottom:1px solid var(--line)}
+.assistant-profile {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.assistant-profile small {display:block;margin-top:4px;color:var(--hint)}
+#assistant-profile {display:grid;gap:12px;overflow-wrap:anywhere}

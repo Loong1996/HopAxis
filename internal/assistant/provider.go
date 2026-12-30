@@ -21,9 +21,13 @@ import (
 // The deployment operator fixes the only possible destination. The controller
 // administrator explicitly opts in to this exact endpoint and model.
 type Provider struct {
-	endpoint string
-	model    string
-	key      string
+	endpoint    string
+	model       string
+	key         string
+	profile     string
+	temperature *float64
+	maxTokens   int
+	secrets     []string
 }
 
 var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$`)
@@ -34,6 +38,10 @@ func FromEnvironment() Provider {
 		model:    os.Getenv("HOPAXIS_AI_MODEL"),
 		key:      os.Getenv("HOPAXIS_AI_API_KEY"),
 	}
+	return p.validated()
+}
+
+func (p Provider) validated() Provider {
 	u, err := url.Parse(p.endpoint)
 	if err != nil || len(p.endpoint) > 2048 || u.User != nil || u.Hostname() == "" || strings.ContainsAny(p.endpoint, "?#") || !strings.HasSuffix(u.Path, "/chat/completions") || !modelName.MatchString(p.model) {
 		return Provider{}
@@ -55,7 +63,7 @@ func FromEnvironment() Provider {
 			return Provider{}
 		}
 	}
-	if mcp != "" && mcp == p.key {
+	if mcp != "" && mcp == p.key || strings.HasPrefix(p.key, ClientPrefix) || !p.safe(p.model+"\n"+u.Host+"\n"+u.Path+"\n"+p.profile) {
 		return Provider{}
 	}
 	return p
@@ -65,7 +73,12 @@ func (p Provider) Binding() string {
 	if p.endpoint == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(p.endpoint + "\n" + p.model))
+	raw := p.endpoint + "\n" + p.model
+	if p.temperature != nil {
+		settings, _ := json.Marshal([]any{p.profile, *p.temperature, p.maxTokens})
+		raw += "\n" + string(settings)
+	}
+	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -109,13 +122,18 @@ func (p Provider) ExplainStep(ctx context.Context, kinds []string, step int) (st
 }
 
 func (p Provider) explain(ctx context.Context, instructions string, facts []byte) (string, error) {
-	payload, err := json.Marshal(map[string]any{
+	body := map[string]any{
 		"model": p.model, "max_tokens": 512, "stream": false,
 		"messages": []map[string]string{
 			{"role": "system", "content": instructions},
 			{"role": "user", "content": string(facts)},
 		},
-	})
+	}
+	if p.temperature != nil {
+		body["temperature"] = *p.temperature
+		body["max_tokens"] = p.maxTokens
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", unavailable
 	}
@@ -124,6 +142,32 @@ func (p Provider) explain(ctx context.Context, instructions string, facts []byte
 		return "", unavailable
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return p.send(req)
+}
+
+func (p Provider) send(req *http.Request) (string, error) {
+	b, err := p.request(req, 64<<10)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(b, &result) != nil || len(result.Choices) == 0 {
+		return "", unavailable
+	}
+	answer := strings.TrimSpace(result.Choices[0].Message.Content)
+	if answer == "" || len(answer) > 8192 || !p.safe(answer) {
+		return "", unavailable
+	}
+	return answer, nil
+}
+
+func (p Provider) request(req *http.Request, limit int64) ([]byte, error) {
 	if p.key != "" {
 		req.Header.Set("Authorization", "Bearer "+p.key)
 	}
@@ -133,27 +177,15 @@ func (p Provider) explain(ctx context.Context, instructions string, facts []byte
 	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", unavailable
+		return nil, unavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", unavailable
+		return nil, unavailable
 	}
-	const limit = 64 << 10
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	var result struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
+	if err != nil || int64(len(b)) > limit {
+		return nil, unavailable
 	}
-	if err != nil || len(b) > limit || json.Unmarshal(b, &result) != nil || len(result.Choices) == 0 {
-		return "", unavailable
-	}
-	answer := strings.TrimSpace(result.Choices[0].Message.Content)
-	if answer == "" || len(answer) > 8192 || (p.key != "" && strings.Contains(answer, p.key)) {
-		return "", unavailable
-	}
-	return answer, nil
+	return b, nil
 }

@@ -194,6 +194,15 @@ func (s *Server) guideAllowed(a chatActor, p botPolicy, op assistant.Operation) 
 	if !p.AdminGuide || !slices.Contains(p.Scopes, op.Scope) || op.Scope == assistant.Personal {
 		return false
 	}
+	switch op.Kind {
+	case "create-template", "create-group", "create-plan", "plan-price", "meter-policy", "meter-grant", "meter-stop", "resource-grant", "resource-revoke":
+		if a.Channel != "web" {
+			return false
+		}
+		if strings.HasPrefix(op.Kind, "meter-") && (!slices.Contains(p.Scopes, "plans") || !slices.Contains(p.Scopes, "grants")) {
+			return false
+		}
+	}
 	if op.Scope == "bulletins" {
 		return s.appEnabled("bulletins")
 	}

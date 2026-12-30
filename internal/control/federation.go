@@ -142,7 +142,8 @@ func (l *loginServices) routes(s *Server, mux *http.ServeMux) {
 				write(w, nil, problem(415, "需要 JSON"))
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 4096)
+			// Cap challenge answers can be up to 8192 bytes, plus the JSON envelope.
+			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 			var req loginRequest
 			if e := decode(r, &req); e != nil {
 				write(w, nil, e)

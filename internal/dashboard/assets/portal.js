@@ -9,6 +9,7 @@ import {accessOptions,accessActions,emailAction,challenge,loginExtras,supportSta
 import {subscriptionExtensions,billingExtensions,supportExtensions} from './portal-extensions.js'
 import {mountTickets,newTicket} from './tickets.js'
 import { loginActions, securityActions, loadSecurity, callback } from './federation.js'
+import { editProfile, showProfile } from './customer-profile.js'
 import { html, $, icon, button, notice, input, select, details } from './ui.js'
 import { open, close, notify, copyFrom, back, guarded } from './sheet.js'
 import {ui} from './state.js'
@@ -44,6 +45,7 @@ function header(signedIn=false){
   ${signedIn&&html`<div class="actions">
    ${button('refresh','刷新','refresh','small plain')}
    ${!data.support&&emailAction(data.accounts[0])}
+   ${!data.support&&button('customer-profile','个人资料','people','small plain')}
    ${!data.support&&button('security','账户安全','lock','small plain')}
    ${!data.support&&button('password','改密','key','small plain')}
    ${!data.support&&button('logout','退出','logout','small plain')}
@@ -217,6 +219,7 @@ function draw(previous,quiet){
     </div>
    </section>`
  }
+ if(!previous&&!data.support)showProfile(account.id)
  showSupport(data)
  $('#portal-balance').textContent=money(account.cents)
  $('#portal-bulletin').innerHTML=bulletins.banner(data)
@@ -313,11 +316,7 @@ async function start(){
   // The federation callback can also confirm a login with no existing cookie.
   if(await refresh()===undefined)return
   const afterLogin=()=>{sessions?.postMessage(null);return refresh()}
-  callback(security,afterLogin)
-  if(security.signup){
-   const field=$('#sheet [name=invite]')
-   if(field&&!field.value)field.value=readInvite()
-  }
+  callback(security,afterLogin,security.signup?readInvite():'')
   loginOnce(afterLogin)
  }catch(e){
   if(version===session)unavailable(e)
@@ -358,6 +357,7 @@ function signOut(path,payload,message){
 const commerceActions=commonActions(()=>data,(payload,msg)=>send({...payload,account:data.accounts[0].id},msg),false,historySearch)
 const actions={
  ...securityActions,
+ 'customer-profile':()=>!data.support&&editProfile(data.accounts[0].id),
  ...commissionActions,
  ...accessActions(()=>data,(message,email)=>{sessions?.postMessage(null);create=false;login(message,true,email)}),
  ...Object.assign({},...modules.map(item=>item.actions)),

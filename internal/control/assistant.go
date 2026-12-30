@@ -19,8 +19,11 @@ const assistantBindingKey = "assistant-provider"
 const assistantToolsKey = "assistant-mcp-tools"
 
 func (s *Server) assistantTools() ([]string, error) {
+	return assistantToolsFrom(s.db)
+}
+func assistantToolsFrom(db persist.DB) ([]string, error) {
 	var names []string
-	err := persist.Load(s.db, assistantToolsKey, &names)
+	err := persist.Load(db, assistantToolsKey, &names)
 	if errors.Is(err, sql.ErrNoRows) {
 		return assistant.DefaultTools(), nil
 	}
@@ -45,12 +48,31 @@ func (s *Server) assistantEnabled(provider assistant.Provider) (bool, error) {
 
 func (s *Server) assistantRoutes(mux *http.ServeMux) {
 	s.assistantPlanRoutes(mux)
-	provider := assistant.FromEnvironment()
-	s.adminRoute(mux, "POST /assistant/steps/advice", func(r *http.Request) (any, error) { return s.explainStep(r, provider) })
+	pool := assistant.EnvironmentProviders()
+	currentProvider := s.modelRoutes(mux, pool)
+	s.adminRoute(mux, "POST /assistant/steps/advice", func(r *http.Request) (any, error) {
+		provider, e := currentProvider()
+		if e != nil {
+			return nil, e
+		}
+		return s.explainStep(r, provider)
+	})
 	mcp := assistant.NewMCP(s.assistantQuery)
 	mcp.Selection = s.assistantTools
+	mcp.Authorize = s.mcpAuthorize
+	mcp.Details = s.mcpDetails
+	s.adminRoute(mux, "GET /assistant/clients", s.mcpManagement)
+	s.adminRoute(mux, "POST /assistant/clients", s.mcpManagement)
 	mux.Handle("/api/v2/mcp", mcp)
 	s.adminRoute(mux, "GET /assistant/config", func(r *http.Request) (any, error) {
+		prefs, err := assistantPreferences(s.db)
+		if err != nil {
+			return nil, err
+		}
+		provider := pool[prefs.Selected]
+		if g, ok := prefs.Profiles[prefs.Selected]; ok {
+			provider = provider.Tune(g)
+		}
 		enabled, err := s.assistantEnabled(provider)
 		if err != nil {
 			return nil, err
@@ -60,7 +82,7 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		return map[string]any{
-			"enabled": enabled, "host": provider.Host(), "binding": provider.Binding(), "mcp": mcp.Enabled(),
+			"providers": prefs.list(pool), "provider": prefs.Selected, "provider_version": prefs.Version, "enabled": enabled, "host": provider.Host(), "binding": provider.Binding(), "mcp": mcp.Enabled(),
 			"keywords": assistant.Keywords, "mcp_tools": selection, "mcp_catalog": assistant.Catalog(),
 		}, nil
 	})
@@ -80,6 +102,10 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 		selection, ok := assistant.ToolSelection(req.Tools)
 		if !ok {
 			return nil, problem(422, "请勿选择重复或未知工具。启用概览须同时启用节点、线路、作业和流量。")
+		}
+		provider, e := currentProvider()
+		if e != nil {
+			return nil, e
 		}
 		value, action := "", "disable"
 		if req.Enabled != nil && *req.Enabled {
@@ -152,6 +178,10 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 		}
 		if !req.Analyze {
 			return answer, nil
+		}
+		provider, e := currentProvider()
+		if e != nil {
+			return nil, e
 		}
 		enabled, err := s.assistantEnabled(provider)
 		if err != nil {

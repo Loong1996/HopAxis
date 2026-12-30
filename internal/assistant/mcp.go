@@ -24,12 +24,16 @@ type MCP struct {
 	// Read authorization on every list/call, so removing a tool also blocks
 	// clients that have cached an earlier listing.
 	Selection func() ([]string, error)
+	// Authorize accepts only independently issued credentials. The legacy
+	// deployment token cannot opt into per-object details.
+	Authorize func(context.Context, string) (Access, bool, bool)
+	Details   func(context.Context, string, Detail) (any, error)
 }
 
 func NewMCP(query func(context.Context, Query) (Report, error)) MCP {
 	key := os.Getenv("HOPAXIS_MCP_TOKEN")
 	return MCP{
-		enabled:   len(key) >= 32 && len(key) <= 512 && strings.IndexFunc(key, func(r rune) bool { return r < 33 || r > 126 }) < 0 && key != os.Getenv("HOPAXIS_AI_API_KEY"),
+		enabled:   len(key) >= 32 && len(key) <= 512 && strings.IndexFunc(key, func(r rune) bool { return r < 33 || r > 126 }) < 0 && key != os.Getenv("HOPAXIS_AI_API_KEY") && !strings.HasPrefix(key, ClientPrefix) && !sharedProfileKey(key),
 		tokenHash: sha256.Sum256([]byte(key)),
 		query:     query,
 		slots:     make(chan struct{}, 2),
@@ -73,6 +77,11 @@ func ToolSelection(names []string) ([]string, bool) {
 			selected = append(selected, name)
 		}
 	}
+	for _, v := range details {
+		if slices.Contains(names, v.name) {
+			selected = append(selected, v.name)
+		}
+	}
 	if len(selected) != len(names) {
 		return nil, false
 	}
@@ -90,6 +99,9 @@ func Catalog() map[string]string {
 	out := map[string]string{}
 	for _, v := range topics {
 		out["hopaxis_"+string(v.topic)] = v.description
+	}
+	for _, v := range details {
+		out[v.name] = v.description
 	}
 	return out
 }
@@ -109,6 +121,11 @@ func tools(selection []string) []object {
 			"inputSchema": object{"type": "object", "properties": properties, "additionalProperties": false},
 			"annotations": object{"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false, "idempotentHint": true},
 		})
+	}
+	for _, v := range details {
+		if slices.Contains(selection, v.name) {
+			result = append(result, object{"name": v.name, "description": v.description, "inputSchema": object{"type": "object", "properties": detailSchema(v.fields), "additionalProperties": false}, "annotations": object{"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false, "idempotentHint": true}})
+		}
 	}
 	return result
 }
@@ -175,17 +192,23 @@ func (m MCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(data)
 		}
 	}
-	if !m.enabled {
-		send(404, object{"error": "MCP 未启用"})
-		return
-	}
 	if len(r.Header.Values("Origin")) != 0 {
 		send(403, object{"error": "MCP 仅允许非浏览器客户端"})
 		return
 	}
 	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	hash := sha256.Sum256([]byte(key))
-	if !ok || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(m.tokenHash[:], hash[:]) != 1 {
+	legacy := m.enabled && subtle.ConstantTimeCompare(m.tokenHash[:], hash[:]) == 1
+	var access Access
+	var valid, configured bool
+	if !legacy && m.Authorize != nil {
+		access, valid, configured = m.Authorize(r.Context(), key)
+	}
+	if !m.enabled && !configured {
+		send(404, object{"error": "MCP 未启用"})
+		return
+	}
+	if !ok || len(r.Header.Values("Authorization")) != 1 || !legacy && !valid {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="HopAxis MCP"`)
 		send(401, object{"error": "需要 MCP 专用令牌"})
 		return
@@ -266,16 +289,25 @@ func (m MCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		selection = slices.DeleteFunc(slices.Clone(selection), func(name string) bool {
+			if legacy {
+				return DetailTool(name)
+			}
+			return !slices.Contains(access.Tools, name)
+		})
 		if req.Method == "tools/list" {
 			reply["result"] = object{"tools": tools(selection)}
 			break
 		}
-		q, ok := toolQuery(req.Params)
-		if !ok || !slices.Contains(selection, "hopaxis_"+string(q.Topic)) {
+		var facts any
+		if q, ok := toolQuery(req.Params); ok && slices.Contains(selection, "hopaxis_"+string(q.Topic)) {
+			facts, err = m.query(r.Context(), q)
+		} else if detail, ok := detailQuery(req.Params); ok && m.Details != nil && slices.Contains(selection, detail.Name) {
+			facts, err = m.Details(r.Context(), access.Owner, detail)
+		} else {
 			fail(-32602, "Unknown tool or invalid arguments")
 			return
 		}
-		facts, err := m.query(r.Context(), q)
 		if err != nil {
 			fail(-32603, "Operational data unavailable")
 			return
@@ -285,6 +317,15 @@ func (m MCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(-32601, "Method not found")
 		return
+	}
+	if !legacy {
+		// Recheck after reading the request and data. Revoked credentials
+		// must not finish a call held open across a role or policy change.
+		live, ok, _ := m.Authorize(r.Context(), key)
+		if !ok || live.Owner != access.Owner || !slices.Equal(live.Tools, access.Tools) {
+			send(401, object{"error": "MCP 授权已变化"})
+			return
+		}
 	}
 	send(200, reply)
 }

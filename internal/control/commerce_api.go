@@ -56,6 +56,9 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 		if cmd.Action != "purchase" && cmd.commerceSelection != (commerceSelection{}) {
 			return nil, problem(422, "只有手动购买可选择周期和数量")
 		}
+		if cmd.Action == "password" && admin {
+			return nil, problem(403, "请通过账户恢复页面复核管理身份后重设客户密码")
+		}
 		if cmd.Action == "password" {
 			if !admin {
 				if cmd.Account != "" && cmd.Account != actor {

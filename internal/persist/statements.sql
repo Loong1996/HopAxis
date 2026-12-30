@@ -489,3 +489,18 @@ DELETE FROM observe_samples WHERE minute<=?
 -- health_calendar.go, support_pack_logs.go
 SELECT k FROM kv WHERE k LIKE 'quality/v1/%' AND k<? ORDER BY k LIMIT 512
 SELECT id,cert,status FROM nodes WHERE cert<>''
+
+-- customer_directory.go, customer_operations.go
+SELECT id,email,enabled,cents,created FROM commerce_accounts WHERE id=?
+SELECT a.id,a.email,a.enabled,a.cents,a.created,p.v,COUNT(*) OVER (),SUM(a.enabled) OVER (), (SELECT COALESCE(MAX(seq),0) FROM commerce_ledger WHERE account=a.id), EXISTS(SELECT 1 FROM commerce_subscriptions WHERE account=a.id AND expires>?) FROM commerce_accounts a LEFT JOIN kv p ON p.k='customer/profile/' || a.id WHERE (?=0 OR a.enabled=1) AND (?=0 OR a.cents>0) AND (?='' OR LOWER(a.id) LIKE ? ESCAPE '!' OR LOWER(a.email) LIKE ? ESCAPE '!' OR LOWER(json_extract(CAST(p.v AS TEXT),'$.name')) LIKE ? ESCAPE '!' OR LOWER(json_extract(CAST(p.v AS TEXT),'$.note')) LIKE ? ESCAPE '!') ORDER BY a.rowid DESC LIMIT ? OFFSET ?
+  mysql SELECT a.id,a.email,a.enabled,a.cents,a.created,p.v,COUNT(*) OVER (),SUM(a.enabled) OVER (), (SELECT COALESCE(MAX(seq),0) FROM commerce_ledger WHERE account=a.id), EXISTS(SELECT 1 FROM commerce_subscriptions WHERE account=a.id AND expires>?) FROM commerce_accounts a LEFT JOIN kv p ON p.k=CONCAT('customer/profile/',a.id) WHERE (?=0 OR a.enabled=1) AND (?=0 OR a.cents>0) AND (?='' OR LOWER(a.id) LIKE ? ESCAPE '!' OR LOWER(a.email) LIKE ? ESCAPE '!' OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(p.v USING utf8mb4),'$.name'))) LIKE ? ESCAPE '!' OR LOWER(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(p.v USING utf8mb4),'$.note'))) LIKE ? ESCAPE '!') ORDER BY a.rowid DESC LIMIT ? OFFSET ?
+  postgres SELECT a.id,a.email,a.enabled,a.cents,a.created,p.v,COUNT(*) OVER (),SUM(a.enabled) OVER (), (SELECT COALESCE(MAX(seq),0) FROM commerce_ledger WHERE account=a.id), EXISTS(SELECT 1 FROM commerce_subscriptions WHERE account=a.id AND expires>?) FROM commerce_accounts a LEFT JOIN kv p ON p.k='customer/profile/' || a.id WHERE (?=0 OR a.enabled=1) AND (?=0 OR a.cents>0) AND (?='' OR LOWER(a.id) LIKE ? ESCAPE '!' OR LOWER(a.email) LIKE ? ESCAPE '!' OR LOWER(convert_from(p.v,'UTF8')::json->>'name') LIKE ? ESCAPE '!' OR LOWER(convert_from(p.v,'UTF8')::json->>'note') LIKE ? ESCAPE '!') ORDER BY a.rowid DESC LIMIT ? OFFSET ?
+SELECT EXISTS(SELECT 1 FROM commerce_ledger WHERE account=?), EXISTS(SELECT 1 FROM commerce_orders WHERE account=?), EXISTS(SELECT 1 FROM commerce_withdrawals WHERE account=?), EXISTS(SELECT 1 FROM pay_orders WHERE account=?), EXISTS(SELECT 1 FROM commerce_code_uses WHERE account=?), EXISTS(SELECT 1 FROM commerce_grants WHERE account=?), EXISTS(SELECT 1 FROM commerce_subscriptions WHERE account=?), EXISTS(SELECT 1 FROM commerce_tickets WHERE account=?), EXISTS(SELECT 1 FROM commerce_accounts WHERE sponsor=?)
+SELECT EXISTS(SELECT 1 FROM kv WHERE k NOT IN (?,?,?,?,?) AND (instr(k,?)>0 OR instr(CAST(v AS TEXT),?)>0))
+  mysql SELECT EXISTS(SELECT 1 FROM kv WHERE k NOT IN (?,?,?,?,?) AND (instr(k,?)>0 OR instr(CONVERT(v USING utf8mb4),?)>0))
+  postgres SELECT EXISTS(SELECT 1 FROM kv WHERE k NOT IN (?,?,?,?,?) AND (strpos(k,?)>0 OR strpos(convert_from(v,'UTF8'),?)>0))
+DELETE FROM commerce_accounts WHERE id=? AND enabled=0 AND cents=0
+
+-- assistant_details.go, assistant_business.go
+SELECT id,email,enabled,cents FROM commerce_accounts WHERE ?='' OR id=? ORDER BY id
+SELECT account,plan,service,expires FROM commerce_subscriptions WHERE ?='' OR account=? ORDER BY expires DESC,account,plan

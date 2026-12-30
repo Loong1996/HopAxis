@@ -13,6 +13,7 @@ import (
 )
 
 var guideLabels = map[string]string{
+	"transport": "选择隧道协议。", "cidr": "填写一个允许访问的来源网段，如 192.0.2.10/32，不允许 /0。", "side": "选择入口组或出口组。", "members": "选择一个成员或用英文逗号分隔多个节点 ID。", "target": "选择已有的固定落地。", "days": "每期多少天？请填 1 至 3650。", "price": "每期价格为多少分？请输入非负整数。", "stock": "填写库存，0 表示不限。", "limit": "每位用户的规则数上限是多少？", "metered": "选择已开启入口计量的模板。", "double": "新授权是否按双倍总量计费？", "line": "选择未归属且开启入口计量的普通线路。", "unitPrice": "每 GiB 的单价是多少毫分？1000 毫分等于 1 分。", "multiple": "填写倍率千分数，1000 表示一倍。", "meterGrant": "选择该账户的在用按量授权。", "first": "允许的首个入口端口。", "last": "允许的最后一个入口端口。", "expires": "授权到何时截止？填写带时区的时间，如 2027-12-31T23:59:59+08:00。",
 	"rule": "选择一条本人可修改的普通规则。", "name": "新名称是什么？", "source": "选择可用授权。", "template": "选择该授权下的模板。", "port": "选择入口端口。可手填时请输入端口号。", "destination": "选择固定落地，或按授权输入主机与端口。IPv6 用 [地址]:端口。", "protocol": "使用哪种协议？", "proxy": "请选择向目标发送的 PROXY Protocol 方式。", "account": "选择账户，或输入完整的客户 ID 或邮箱。", "plan": "选择套餐。", "subscription": "选择需要续期的原订阅。本次赠送一期，不扣余额。", "switch": "选择开启或关闭。", "cents": "请用带正负号的整数分填写调账金额。", "reason": "请填写调账原因，不含密码、令牌或收款信息。", "title": "请填写公告标题。", "body": "请输入公告正文，仅限纯文本，向全部客户发布。", "notice": "选择要撤回的公告。", "change": "请描述一条普通线路的变更，如“重启线路 #ID”。", "node": "请选择已登记的节点。", "up": "上行限速为多少 Mbit/s？0 表示移除固定上限。", "down": "下行限速为多少 Mbit/s？0 表示移除固定上限。", "group": "请选择入口组或出口组。", "entry": "选择本次需要变更的入口。", "tunnel": "请选择线路模板。", "hops": "按顺序输入自管节点 ID，用英文逗号分隔。不能跳过已配置的固定中转或变更商家映射。",
 }
 
@@ -68,7 +69,31 @@ func guideQuestion(tx *sql.Tx, a chatActor, op assistant.Operation, s *guideStep
 		return ""
 	}
 	switch v.Field {
-	case "switch":
+	case "side":
+		add("in", "入口组")
+		add("out", "出口组")
+	case "transport":
+		add("tcp", "TCP")
+		add("udp", "UDP")
+		add("both", "TCP 和 UDP")
+	case "meterGrant":
+		user, err := accountRef(tx, field("account"))
+		if err != nil {
+			return v, err
+		}
+		grants, err := meteredLoad(tx)
+		if err != nil {
+			return v, err
+		}
+		for _, g := range grants {
+			if g.Account == user.ID && !g.Stop && g.End == "" && g.State != "failed" {
+				add(g.ID, g.Service+" · "+g.ID)
+			}
+		}
+	case "switch", "double":
+		if op.Kind == "create-template" {
+			v.Prompt = "是否启用入口计量？"
+		}
 		add("on", "开启")
 		add("off", "关闭")
 	case "rule", "port", "source", "template", "protocol", "destination", "proxy":
@@ -217,13 +242,29 @@ func guideQuestion(tx *sql.Tx, a chatActor, op assistant.Operation, s *guideStep
 		if e = rows.Err(); e != nil {
 			return v, e
 		}
-	case "node", "group", "tunnel", "entry":
+	case "node", "group", "tunnel", "entry", "members", "target", "line", "metered":
 		cur, e := current(tx)
 		if e != nil {
 			return v, e
 		}
 		switch v.Field {
-		case "node":
+		case "target":
+			for _, x := range cur.Catalog.Destinations {
+				add(x.ID, x.Name+" · "+x.ID)
+			}
+		case "line":
+			for _, x := range cur.Catalog.Services {
+				if meteredEligible(cur.Catalog, x) {
+					add(x.ID, x.Name+" · "+x.ID)
+				}
+			}
+		case "metered":
+			for _, x := range cur.Catalog.Templates {
+				if x.Meter {
+					add(x.ID, x.Name+" · "+x.ID)
+				}
+			}
+		case "node", "members":
 			for _, x := range cur.Catalog.Nodes {
 				add(x.ID, x.Name+" · "+x.ID)
 			}

@@ -1,18 +1,83 @@
 package control
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/federation"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/bcrypt"
 )
+
+func TestCustomerGoogleChallenge(t *testing.T) {
+	h := accessFixture(t)
+	file := filepath.Join(t.TempDir(), "oidc.json")
+	settlementCheck(t, os.WriteFile(file, []byte(`{"origin":"https://portal.test","google":{"client_id":"synthetic","client_secret":"synthetic"}}`), 0600))
+	providers, e := federation.Load(file)
+	settlementCheck(t, e)
+	login := loginServices{providers: providers}
+	mux := http.NewServeMux()
+	login.routes(h.Server, mux)
+	// Only the authorization URL is inspected. No client follows it.
+	browser := identity.Random()
+	challenge := identity.Random()
+	answer := strings.Repeat("x", 8192)
+	start := func(status int) *httptest.ResponseRecorder {
+		t.Helper()
+		in := loginRequest{Provider: "google", Signup: true, portalChallenge: portalChallenge{Challenge: challenge, Answer: answer}}
+		r := httptest.NewRequest("POST", "https://portal.test"+federation.Path+"start", strings.NewReader(accessJSON(in)))
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: portalBrowserCookie, Value: browser})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("got %d, want %d", w.Code, status)
+		}
+		return w
+	}
+	start(403)
+	h.config.GoogleRegistration = true
+	h.config.RegisterChallenge = true
+	h.config.Captcha = "cap"
+	settlementCheck(t, persist.Save(h.db, accessPolicyKey, h.config))
+	start(403)
+	h.portalAuth.verify = func(_ context.Context, binding, proof string) error {
+		if binding != "register.synthetic" || proof != answer {
+			t.Fatal("wrong challenge")
+		}
+		return nil
+	}
+	settlementCheck(t, h.portalAuth.issue("captcha/"+challenge, portalProof{Browser: identity.Hash(browser), Purpose: "register", Channel: "cap", Version: h.config.Revision, Binding: "register.synthetic", Expires: time.Now().Unix() + 60}))
+	w := start(200)
+	u, err := url.Parse(accessRead[struct{ URL string }](t, w.Body.Bytes()).URL)
+	settlementCheck(t, err)
+	if u.Host != "accounts.google.com" || u.Query().Get("scope") != "openid email" || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatal("wrong registration scope")
+	}
+	start(403)
+	f, ok := login.pending.take(u.Query().Get("state"), true)
+	if !ok || !f.Signup || f.Policy != h.config.Revision {
+		t.Fatal("registration policy not bound")
+	}
+	f.Subject = "synthetic-first"
+	f.Email = "new@example.test"
+	h.config.Revision++
+	settlementCheck(t, persist.Save(h.db, accessPolicyKey, h.config))
+	if err = h.finishGoogleSignup(httptest.NewRecorder(), f, loginRequest{Signup: true, Password: accessPassword}); err == nil {
+		t.Fatal("accepted stale challenge policy")
+	}
+}
 
 func TestPortalFactorsAndAccountBinding(t *testing.T) {
 	t.Setenv("HOPAXIS_FEDERATION_FILE", "")

@@ -9,6 +9,8 @@ import {grantTraffic} from './renewals-admin.js'
 import {voucherActions,discountLabel,usesLabel} from './commerce-vouchers.js'
 import {selfProductFields,bindSelfProduct,readSelfProduct,selfProductSummary} from './self-product.js'
 import {nextAccountActions} from './commerce-next.js'
+import {mountDirectory} from './customer-directory.js'
+import {customerActions} from './customer-operations.js'
 import {mountTickets} from './tickets.js'
 import { html,$,button,check,details,input,select,status,notice,tabs,title } from './ui.js'
 import {catalog,ui} from './state.js'
@@ -21,7 +23,6 @@ let section='accounts',data
 const integer=html`type="number" min="0" step="1"`
 const password=html`type="password" minlength="12" autocomplete="new-password" required`
 const labels=items=>items.map(i=>[i.id,i.name||i.id])
-const accountOptions=()=>data.accounts.map(a=>[a.id,a.email])
 const planOptions=account=>data.plans.filter(p=>p.enabled&&p.valid&&(p.inventory?.remaining!==0||
  data.subscriptions.some(s=>s.account===account&&s.plan===p.id&&(p.inventory.mode==='subscription'?s.expires>0:p.inventory.mode==='active'&&s.expires>Date.now()/1000)))).map(p=>[p.id,p.body.name])
 function view(){
@@ -32,18 +33,18 @@ function view(){
 async function mount(){
  const container=$('#commerce')
  if (!container) return
- const result=await request('/commerce/state')
- if (container.isConnected) {data=result;draw()}
+ const current=section
+ const first=current==='accounts'?await request('/commerce/directory',{size:20}):null
+ const result=first?{accounts:first.items,apps:first.apps}:await request('/commerce/state')
+ if (container.isConnected&&section===current) {data=result;draw(first)}
 }
-function draw(){
+function draw(first){
  const root=$('#commerce')
  if(!root||!data)return
- if(section==='tickets'&&data.apps?.tickets===false)section='accounts'
+ if(section==='tickets'&&data.apps?.tickets===false){section='accounts';return mount()}
  const show={
-  accounts:()=>html`<div class="between"><h3>${data.accounts.length} 个账户</h3>${button('biz-new','添加用户','add','primary')}</div>
-    ${data.accounts.map(a=>row(html`${a.email}　${status(a.enabled?'可登录':'已禁用',a.enabled?'ok':'warn')}`,
-      '余额 '+money(a.cents)+' · '+when(a.created),html`${a.enabled&&button('access-support','进入门户','eye','small plain',a.id)}${button('biz-adjust','调账','edit','small',a.id)}
-      ${data.traffic_grants&&a.enabled&&data.subscriptions.some(s=>s.account===a.id&&s.expires>Date.now()/1000)&&button('biz-traffic','补流量','add','small',a.id)}${button('biz-account','管理','next','small',a.id)}`))}
+  accounts:()=>html`<div class="between"><h3>${first.total} 个账户</h3>${button('biz-new','添加用户','add','primary')}</div>
+    <div id="customer-directory"></div>
     ${!data.accounts.length&&empty(tr('先添加用户，或在设置中开放注册。'))}`,
   plans:()=>html`<div class="between"><h3 data-i18n>销售方案</h3><div class="actions">${button('biz-store','商店开关与排序','settings')}${button('biz-offer','新建套餐','add','primary')}</div></div>
     ${data.store_closed&&notice('商店已关闭，已暂停用户购买和续费。','warn')}
@@ -65,6 +66,13 @@ function draw(){
   withdrawals:()=>html`${commissionPanel(data)}${data.commissions_enabled&&html`<h3 data-i18n>原有余额返佣</h3>`}${notice(html`<span data-i18n>这里只记录人工结算结果。请在线下完成付款并核对申请人后确认。</span>`)}${withdrawals(data,true)}`,
  }
  root.innerHTML=html`${tabs('biz-section',data.apps?.tickets===false?Object.fromEntries(Object.entries(sections).filter(([key])=>key!=='tickets')):sections,section,'账户管理内容')}${show[section]()}`
+ if(section==='accounts'){
+  mountDirectory($('#customer-directory',root),{multiple:true,initial:first,onPage:accounts=>{data={accounts,apps:first.apps}},render:(a,choice)=>{
+   return row(choice,html`${status(a.enabled?'可登录':'已禁用',a.enabled?'ok':'warn')} 余额 ${money(a.cents)} · ${when(a.created)}`,
+    html`${a.enabled&&button('access-support','进入门户','eye','small plain',a.id)}${button('biz-adjust','调账','edit','small',a.id)}
+    ${a.enabled&&a.subscribed&&button('biz-traffic','补流量','add','small',a.id)}${button('biz-account','管理','next','small',a.id)}`)
+  }})
+ }
  if(section==='withdrawals'&&data.commissions_enabled){
   const panel=$('#commission-panel')
   mountCommissions(data,mount,true).catch(e=>{if(panel?.isConnected)panel.textContent=e.message})
@@ -81,12 +89,21 @@ async function send(payload,message){
  await mount()
  return result
 }
-function account(id){
+async function account(id){
+ const container=$('#commerce')
+ const result=await request('/commerce/state')
+ if(!container?.isConnected)return
+ data=result
  const a=data.accounts.find(a=>a.id===id)
+ if(!a)throw new Error('客户已移除，请刷新。')
  const privateList=data.plans.filter(p=>!p.body.public)
  open({title:a.email,body:html`
   ${details([['账户 ID',id],['余额',money(a.cents)],['邀请码',a.invite],['邀请人',a.sponsor?person(data,a.sponsor):'无']])}
-  <div class="actions">${button('biz-reset','重设密码','key','small',id)}${button('biz-lock',a.enabled?'禁用登录':'启用登录','lock','small',id)}
+  <div class="actions">${button('customer-edit','资料与头像','people','small',id)}
+   ${button('biz-reset','重设密码','key','small',id)}
+   ${button('customer-manage','管理身份与账户恢复','key','small',id)}
+   ${a.enabled&&button('customer-mail','发送邮件','next','small',id)}
+   ${button('biz-lock',a.enabled?'禁用登录':'启用登录','lock','small',id)}
    ${a.enabled&&button('biz-gift','赠送套餐','add','small',id)}</div>
   <h3 data-i18n>专属套餐购买权限</h3>
   ${privateList.map(p=>{
@@ -97,15 +114,17 @@ function account(id){
 }
 const actions={
  ...nextAccountActions(()=>data),
+ ...customerActions(mount),
  ...commissionActions,
  'statement-open':()=>statementDialog(data,true),
  ...voucherActions(()=>data,mount),
  ...syncActions(()=>data,mount),
  ...commonActions(()=>data,send,true),
  'biz-subscriptions':()=>{section='orders';ui.navigate('commerce')},
- 'biz-section':id=>{section=id;draw()},
+ 'biz-section':id=>{section=id;return mount()},
  'biz-account':account,
- 'biz-settings':()=>{
+ 'biz-settings':async()=>{
+  if(!data?.settings)data=await request('/commerce/state')
   const c=data.settings
   open({title:'用户中心设置',apply:'保存',body:html`
    ${data.commission_mode==='online_cny'&&notice(html`<span data-i18n>独立佣金按人民币在线套餐实付计入。下方原返佣比例仅在切回原有模式后用于新订单。</span>`)}
@@ -117,7 +136,6 @@ const actions={
  'biz-new':()=>open({title:'添加用户',apply:'创建账户',body:html`${input('邮箱','email','',html`type="email" required`)}
   ${input('初始密码','password','',password,'12–72 字节，请安全交付。')}${input('邀请码（可选）','invite')}`,
   confirm:async d=>{await request('/commerce/accounts',Object.fromEntries(d));close();notify(tr('用户已创建'));await mount()}}),
- 'biz-reset':account=>open({title:'重设密码',apply:'重设并注销现有会话',body:input('新密码','password','',password),confirm:d=>send({action:'password',account,password:d.get('password')},'密码已重设')}),
  'biz-lock':account=>{
   const enabled=!data.accounts.find(a=>a.id===account).enabled
   ask(enabled?'允许登录':'禁用登录',notice(html`<span data-i18n>禁用登录会注销当前会话。现有线路保持原有期限，如需停用请在「订阅与订单」单独操作。</span>`),'确认',()=>send({action:'account',account,enabled},'登录权限已更新'))

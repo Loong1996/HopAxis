@@ -8,6 +8,15 @@ import (
 )
 
 func pre24Rollback(db persist.DB) error {
+	staff, err := readStaff(db)
+	if err != nil {
+		return err
+	}
+	for _, a := range staff {
+		if a.Profile.Customer != "" {
+			return problem(409, "旧版不能校验关联客户，请先撤销相应管理身份")
+		}
+	}
 	groups, err := readForwardBook(db)
 	if err != nil {
 		return err
