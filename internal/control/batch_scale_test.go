@@ -68,6 +68,30 @@ func TestBatchTaskScale(t *testing.T) {
 				}
 				seen[r.Service.ID] = true
 			}
+			// Verify paging and persisted order across the full directory.
+			q := batchDirectoryQuery{Action: "page", Size: 25, Kind: "ordinary", Page: count / 25}
+			var window struct {
+				Rules []struct{ ID string }
+				Total int
+				Stamp string
+			}
+			raw := inventoryPost(t, f.admin, "/batch-directory", q, 200)
+			settlementCheck(t, json.Unmarshal(raw, &window))
+			if window.Total != count+2 || len(window.Rules) != 2 {
+				t.Fatal("bad final page")
+			}
+			q.Move = window.Rules[1].ID
+			q.Position = 1
+			q.Stamp = window.Stamp
+			q.Action = "move"
+			inventoryPost(t, f.admin, "/batch-directory", q, 200)
+			q.Action = "page"
+			q.Page = 0
+			settlementCheck(t, json.Unmarshal(inventoryPost(t, f.admin, "/batch-directory", q, 200), &window))
+			if len(window.Rules) != 25 || window.Rules[0].ID != q.Move {
+				t.Fatal("cross-page move lost")
+			}
+			t.Logf("directory total=%d last page bytes=%d", window.Total, len(raw))
 			var size int64
 			files, _ := filepath.Glob(filepath.Join(f.s.options.DataDir, "controller.db*"))
 			for _, path := range files {

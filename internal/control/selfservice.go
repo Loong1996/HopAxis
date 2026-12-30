@@ -26,6 +26,7 @@ type selfOption struct {
 	Label string `json:"label"`
 }
 type selfRecord struct {
+	ManualReview int64                   `json:",omitempty"`
 	DisplayDates map[string]time.Time    `json:",omitempty"`
 	ManualEpoch  string                  `json:",omitempty"`
 	Baselines    map[string]selfBaseline `json:",omitempty"`

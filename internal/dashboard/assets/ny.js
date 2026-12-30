@@ -36,7 +36,7 @@ function records(text,limit) {
 
 // The server skips allocation for disabled services. Check current reservations
 // and the shared local pool here. The planner re-checks on explicit activation.
-function availablePorts(template,catalog,assigned,listeners) {
+export function availablePorts(template,catalog,assigned,listeners) {
   const entries=new Set(template.paths.map(p=>p.entry))
   const intersects=proto=>proto==='both'||template.protocol==='both'||proto===template.protocol
   const free=new Uint8Array(65536).fill(1,1)

@@ -1,10 +1,12 @@
 import {html,$,$$,button,input,select,check,empty,size,notice,makeID} from './ui.js'
-import {open,ask} from './sheet.js'
+import {open,notify} from './sheet.js'
 import {t} from './i18n.js'
 import {enumSelect} from './self-grant.js'
 import {rowCard,waiting} from './self-list.js'
 import {targetLabel,sourceName} from './self-editor.js'
-import {bulkEdit,importRules,exportRules,continueImport,canContinue,resetImports,batchHistory,correctPreview} from './self-bulk.js'
+import {request} from './localized-request.js'
+import {bindOrder} from './batch-order.js'
+import {taskHistory,starBatch,bulkEdit,importRules,exportRules,continueImport,canContinue,resetImports,batchHistory,correctPreview} from './self-bulk.js'
 
 const fields={name:'规则名称',port:'入口端口',target:'最终目标',status:'状态',usage:'入口用量',endpoints:'对外入口'}
 const defaults=()=>Object.keys(fields).map((id,i)=>({id,width:[180,105,230,125,140,210][i],hidden:false}))
@@ -13,13 +15,32 @@ let local
 function session(data){
   if(!local || local.account!==data.account){
     resetImports(data.account)
-    local={account:data.account,checked:new Set(),group:'all',filter:'all',query:'',page:0}
+    local={account:data.account,checked:new Set(),group:'all',filter:'all',kind:'',source:'',template:'',entry:'',mark:false,query:'',page:0}
   }
   return local
 }
 window.addEventListener('session-expired',()=>{local=null})
-const editable = data => data.rules.filter(r=>!r.readonly)
-const selected = data => editable(data).filter(r=>session(data).checked.has(r.id))
+const directory='/portal/selfservice/directory'
+function scope(view) {
+  return {account:view.account,query:view.query,group:view.group==='all'?'':view.group,
+    kind:view.kind,source:view.source,template:view.template,entry:view.entry,state:view.filter==='all'?'':view.filter}
+}
+export async function directoryPage(account){
+  const view=session({account})
+  const data=await request(directory,{action:'page',...scope(view),page:view.page,size:perPage,ids:[...view.checked]})
+  if(view.group.startsWith('g:')&&!data.groups?.some(g=>'g:'+g.name===view.group)&&local===view){
+    view.group='all'
+    return directoryPage(account)
+  }
+  return data
+}
+async function selected(data){
+  const state=session(data)
+  const response=await request(directory,{action:'fetch',account:data.account,ids:[...state.checked]})
+  if(local!==state||response.revision!==data.revision||response.version!==data.version||response.rules.some(r=>r.readonly&&!state.mark))
+    throw new Error(t('规则已经变化，请刷新。'))
+  return response.rules
+}
 const groups = data => data.groups||[]
 const toolbarChoice = (label,name,entries,value) =>
   html`<label class="field"><span data-i18n>${label}</span><select name="${name}">
@@ -28,15 +49,22 @@ const toolbarChoice = (label,name,entries,value) =>
 
 export function workspace(data) {
   const view=session(data)
-  if(!['all','ungrouped'].includes(view.group)&&!groups(data).some(g=>g.id===view.group))view.group='all'
-  const groupEntries=[['all',t('全部')],['ungrouped',t('未分组')],...groups(data).map(g=>[g.id,g.name])]
+  view.page=data.page
+  if(data.valid_ids)view.checked=new Set(data.valid_ids)
+  const groupEntries=[['all',t('全部')],['ungrouped',t('未分组')],...groups(data).map(g=>['g:'+g.name,g.name])]
   return html`<section class="self-work">
     <div class="self-tools">
       ${input('查找规则、目标或端口','self_search',view.query,html`type="search" maxlength="254"`)}
       ${toolbarChoice('个人分组','self_filter_group',groupEntries,view.group)}
-      ${enumSelect('状态','self_filter_state',[['all','全部'],['on','已启用'],['off','已停用'],['protected','只读规则']],view.filter)}
+      ${enumSelect('状态','self_filter_state',[['all','全部'],['on','已启用'],['off','已停用'],['protected','只读规则'],['star','已收藏']],view.filter)}
+      ${toolbarChoice('规则类型','self_kind',[['','全部'],['self','自助'],['managed','管理员代建'],['subscription','固定订阅'],['metered','按量线路']],view.kind)}
+      ${toolbarChoice('授权来源','self_source',[['','全部'],...data.sources.map(v=>[v.id,sourceName(v)])],view.source)}
+      ${toolbarChoice('模板','self_template',[['','全部'],...new Map(data.sources.flatMap(s=>s.templates.map(v=>[v.id,v.label])))],view.template)}
+      ${input('对外入口（精确匹配）','self_entry',view.entry,html`maxlength="300"`)}
     </div>
     <div class="actions self-actions">
+      ${button('self-tasks','后台任务','layers','small')}
+      ${button('self-mark',view.mark?'返回规则操作':'批量收藏','settings','small plain')}
       ${button('self-folders','管理分组','settings','small plain')}
       ${button('self-layout','显示与排序','settings','small plain')}
       ${!waiting(data)&&button('self-import','导入','add','small plain')}
@@ -46,12 +74,14 @@ export function workspace(data) {
     <div class="self-selection">
       <label class="check"><input type="checkbox" name="self_page"><span data-i18n>本页</span></label>
       <span data-self-count></span>
-      ${button('self-select-all','选择全部匹配项','','small plain')}
+      ${!view.mark&&button('self-select-all','选择全部匹配项','','small plain')}
+      ${view.mark&&html`${button('self-star','加入收藏','','small')}${button('self-unstar','取消收藏','','small')}`}
       ${button('self-clear','清空选择','','small plain')}
-      ${!waiting(data)&&button('self-assign','调整分组','','small')}
-      ${!waiting(data)&&button('self-bulk','批量操作','','small')}
-      ${button('self-export','导出','','small')}
+      ${!view.mark&&!waiting(data)&&button('self-assign','调整分组','','small')}
+      ${!view.mark&&button('self-bulk','批量操作','','small')}
+      ${!view.mark&&button('self-export','导出','','small')}
     </div>
+    <small>清除筛选后可在分类内拖动序号，或点击序号移到任意页。收藏只改变个人目录。</small>
     <div data-self-view></div>
     <div class="self-pages" data-self-pages></div>
   </section>`
@@ -60,10 +90,10 @@ export function workspace(data) {
 function cells(row,src,cols){
   const checked=local.checked.has(row.id)
   const values={name:html`<button type="button" class="btn small plain" data-do="self-detail" data-id="${row.id}" data-i18n-skip>${row.name}</button>`,
-    target:targetLabel(row,src),port:row.port,status:t(row.disabled?'已停用':row.phase==='confirmed'?'已确认':row.phase==='restricted'?'额度受限':row.phase==='expired'?'授权已过期':'状态未知'),
-    usage:html`${size(row.usage.rx+row.usage.tx)} <small data-live-usage></small>`,
+    target:row.business?'由订阅管理':targetLabel(row,src),port:row.port,status:t(row.disabled?'已停用':row.phase==='confirmed'?'已确认':row.phase==='restricted'?'额度受限':row.phase==='expired'?'授权已过期':'状态未知'),
+    usage:row.business?'—':html`${size(row.usage.rx+row.usage.tx)} <small data-live-usage></small>`,
     endpoints:row.endpoints?.join(' · ')||'—'}
-  return html`<tr ${row.live_allowed===true?html`data-live-service="${row.id}"`:''}><td>${!row.readonly&&tick(row,checked)}</td>
+  return html`<tr data-self-id="${row.id}" ${row.live_allowed===true?html`data-live-service="${row.id}"`:''}><td>${(!row.readonly||local.mark)&&tick(row,checked)}</td>
     ${cols.map(col=>html`<td data-i18n-skip>${values[col.id]}</td>`)}</tr>`
 }
 function tick(row,selected) {
@@ -73,13 +103,12 @@ function tick(row,selected) {
 export function bindWorkspace(root,data) {
   const state=session(data),box=$('.self-work',root)
   const sources=new Map(data.sources.map(s=>[s.id,s]))
-  const eligible=new Set(editable(data).map(r=>r.id))
-  for(const id of state.checked)if(!eligible.has(id))state.checked.delete(id)
+  const eligible=r=>state.mark||!r.readonly
   const $field=k=>$('[name='+k+']',box)
-  let page=[],filtered=[]
+  let page=[],turn=0,timer
   function recount(){
-    $('[data-self-count]',box).textContent=t('已选')+' '+state.checked.size+' · '+t('匹配')+' '+filtered.length
-    const valid=page.filter(v=>!v.readonly)
+    $('[data-self-count]',box).textContent=t('已选')+' '+state.checked.size+' · '+t('匹配')+' '+data.total
+    const valid=page.filter(eligible)
     const count=valid.filter(r=>state.checked.has(r.id)).length
     $field('self_page').checked=!!count&&count===valid.length
     $field('self_page').indeterminate=!!count&&count!==valid.length
@@ -90,21 +119,8 @@ export function bindWorkspace(root,data) {
     }
   }
   function render(){
-    const group=groups(data).find(g=>g.id===state.group)
-    const members=new Set(group?.rules||[])
-    const q=state.query.trim().toLowerCase()
-    filtered=data.rules.filter(r=>{
-      if(group&&!members.has(r.id)||state.group==='ungrouped'&&r.groups?.length)return false
-      if(state.filter==='on'&&r.disabled||state.filter==='off'&&!r.disabled||state.filter==='protected'&&!r.readonly)return false
-      return !q||[r.name,r.port,sourceName(sources.get(r.source)),targetLabel(r,sources.get(r.source)),
-        ...r.endpoints||[],...r.groups||[]].some(value=>String(value).toLowerCase().includes(q))
-    })
-    const compare={port:(a,b)=>a.port-b.port,name:(a,b)=>a.name.localeCompare(b.name),
-      usage:(a,b)=>b.usage.rx+b.usage.tx-a.usage.rx-a.usage.tx,phase:(a,b)=>a.phase.localeCompare(b.phase)}
-    if(compare[data.layout?.sort])filtered.sort(compare[data.layout.sort])
-    const n=Math.max(1,Math.ceil(filtered.length/perPage))
-    state.page=Math.max(0,Math.min(n-1,state.page))
-    page=filtered.slice(state.page*perPage,(state.page+1)*perPage)
+    const n=Math.max(1,Math.ceil(data.total/perPage))
+    page=data.rules
     const target=$('[data-self-view]',box)
     if(!page.length){
       target.innerHTML=empty('route',data.rules.length?'没有匹配的规则':'暂无规则',
@@ -117,17 +133,41 @@ export function bindWorkspace(root,data) {
       </table></div>`
     }else{
       target.innerHTML=html`<div class="self-rule-grid">${page.map(row=>
-        rowCard(row,sources.get(row.source),false,waiting(data),row.readonly?'':tick(row,state.checked.has(row.id))))}</div>`
+        rowCard(row,sources.get(row.source),false,waiting(data),!eligible(row)?'':tick(row,state.checked.has(row.id))))}</div>`
     }
     $('[data-self-pages]',box).innerHTML=n>1?html`
       ${state.page>0&&button('self-page','上一页','back','small',String(state.page-1))}
       <span>${state.page+1} / ${n}</span>
       ${state.page+1<n&&button('self-page','下一页','next','small',String(state.page+1))}`:''
+    if((data.layout?.sort||'catalog')==='catalog'&&!state.query&&state.filter==='all'&&state.group==='all'&&!state.source&&!state.template&&!state.entry){
+      const prev=$('[data-do=self-page][data-id="'+(state.page-1)+'"]',box)
+      const next=$('[data-do=self-page][data-id="'+(state.page+1)+'"]',box)
+      if(prev)prev.dataset.position=state.page*perPage
+      if(next)next.dataset.position=(state.page+1)*perPage+1
+      bindOrder(box,$$('[data-self-id]',target),state.page*perPage,data.total,async(move,position)=>{
+        await request(directory,{action:'move',...scope(state),move,position,stamp:data.stamp})
+        state.page=Math.floor((position-1)/perPage)
+        return load
+      })
+    }
     recount()
   }
-  $field('self_search').oninput=event=>{state.query=event.target.value;state.page=0;render()}
-  $field('self_filter_group').onchange=event=>{state.group=event.target.value;state.page=0;render()}
-  $field('self_filter_state').onchange=event=>{state.filter=event.target.value;state.page=0;render()}
+  async function load(){
+    const token=++turn
+    const next=await directoryPage(data.account)
+    if(!box.isConnected||local!==state||token!==turn)return
+    if(next.revision!==data.revision||next.version!==data.version)throw new Error(t('规则已经变化，请刷新。'))
+    Object.assign(data,next)
+    state.page=data.page
+    render()
+  }
+  const search=()=>{
+    clearTimeout(timer);turn++;state.page=0
+    timer=setTimeout(()=>{if(box.isConnected)load().catch(e=>notify(e.message,true))},180)
+  }
+  for(const [field,key] of Object.entries({self_search:'query',self_filter_group:'group',self_filter_state:'filter',self_kind:'kind',self_template:'template',self_source:'source',self_entry:'entry'})){
+    $field(field).oninput=event=>{state[key]=event.target.value;search()}
+  }
   box.onchange=event=>{
     if(event.target.matches('[data-self-tick]')){
       const id=event.target.dataset.selfTick
@@ -136,13 +176,18 @@ export function bindWorkspace(root,data) {
       recount()
     }
     if(event.target.name==='self_page'){
-      for(const r of page)if(!r.readonly)event.target.checked?state.checked.add(r.id):state.checked.delete(r.id)
+      for(const r of page)if(eligible(r))event.target.checked?state.checked.add(r.id):state.checked.delete(r.id)
       render()
     }
   }
-  state.toPage=page=>{state.page=page;render()}
+  state.toPage=page=>{state.page=page;return load()}
   state.clear=()=>{state.checked.clear();render()}
-  state.all=()=>{for(const r of filtered)if(!r.readonly)state.checked.add(r.id);render()}
+  state.all=async()=>{
+    const result=await request(directory,{...scope(state),action:'select'})
+    if(result.stamp!==data.stamp)throw new Error(t('规则已经变化，请刷新。'))
+    for(const id of result.ids)state.checked.add(id)
+    render()
+  }
   render()
 }
 
@@ -151,7 +196,7 @@ function editLayout(data,save) {
   open({title:'显示与排序',apply:'保存布局',body:html`
     <div class="fields">
     ${enumSelect('显示方式','mode',[['cards','卡片'],['list','列表']],layout.mode)}
-    ${enumSelect('排序','sort',[['catalog','原始顺序'],['port','入口端口'],['name','规则名称'],['usage','入口用量'],['phase','状态']],layout.sort)}
+    ${enumSelect('排序','sort',[['catalog','分类手工排序'],['port','入口端口'],['name','规则名称'],['usage','入口用量'],['phase','状态']],layout.sort)}
     </div>
     <small data-i18n>列表可调整列顺序与宽度。点击名称查看详细信息。</small>
     <div class="self-columns">${layout.columns.map(c=>html`<div class="self-column" data-column="${c.id}">
@@ -195,9 +240,9 @@ function folders(data,save,op='create'){
   field('op').onchange=field('group').onchange=refresh
   refresh()
 }
-function assign(data,save) {
+async function assign(data,save) {
   if(!groups(data).length)return folders(data,save)
-  const rules=selected(data).map(r=>r.id)
+  const rules=(await selected(data)).map(r=>r.id)
   const key=makeID('grp')
   open({title:t('调整分组')+' · '+rules.length,apply:'更新分组',body:html`
     ${enumSelect('操作','op',[['add','批量加入'],['remove','批量移出'],['replace','替换全部归属']])}
@@ -213,9 +258,13 @@ export function workspaceActions(get,save,refresh) {
     'self-folders':()=>folders(get(),save),'self-assign':()=>assign(get(),save),
     'self-layout':()=>editLayout(get(),save),
     'self-import':()=>importRules(get(),refresh),'self-continue':()=>continueImport(get(),refresh),
-    'self-bulk':()=>bulkEdit(get(),selected(get()),refresh),'self-review-failures':correctPreview,
+    'self-tasks':()=>taskHistory(get(),refresh),
+    'self-mark':()=>{local.checked.clear();local.mark=!local.mark;return refresh()},
+    'self-star':async()=>starBatch(get(),await selected(get()),'star',refresh),
+    'self-unstar':async()=>starBatch(get(),await selected(get()),'unstar',refresh),
+    'self-bulk':async()=>bulkEdit(get(),await selected(get()),refresh),'self-review-failures':correctPreview,
     'self-results':()=>batchHistory(get(),refresh),
-    'self-export':()=>exportRules(get(),selected(get())),
+    'self-export':async()=>exportRules(get(),await selected(get())),
     'self-detail':id=>{
       const data=get(),row=data.rules.find(r=>r.id===id)
       if(!row)throw new Error(t('规则已经变化，请刷新。'))

@@ -104,6 +104,7 @@ func (s *Server) batchRoutes(mux *http.ServeMux) {
 		})
 		return result, err
 	})
+	s.adminRoute(mux, "POST /batch-tasks/{id}/trial", s.confirmTrial)
 	s.adminRoute(mux, "POST /batch-tasks/preview", s.previewBatch)
 	s.adminRoute(mux, "POST /batch-tasks/{id}/retry", s.previewBatch)
 	s.adminRoute(mux, "POST /batch-tasks/apply", s.applyBatch)
@@ -145,6 +146,9 @@ func (s *Server) batchInputs(r *http.Request, t *batchTicket, cur snapshot, rese
 		if err != nil {
 			return err
 		}
+		if t.Operation == "trial" && len(t.Items) > 0 && t.Items[0].Service.TemplateID != rec.Service.TemplateID {
+			return problem(422, "请在同一模板内试跑")
+		}
 		t.Items = append(t.Items, rec)
 	}
 	return nil
@@ -171,6 +175,9 @@ func (s *Server) batchRetryInputs(r *http.Request, t *batchTicket) error {
 			return problem(409, "批量任务仍在执行或记录已更新，请刷新")
 		}
 		b := list[i]
+		if b.Trial != nil {
+			return problem(409, "试跑失败项须重新选择并预览")
+		}
 		t.ID, t.Operation, t.Run = b.ID, b.Operation, b.Run
 		rows, err := b.records(tx)
 		if err != nil {
@@ -236,6 +243,14 @@ func (s *Server) previewBatch(r *http.Request) (any, error) {
 			out.Items[i].batchItem = t.Items[i].batchItem
 		}
 		i = end
+	}
+	if t.Operation == "trial" {
+		if !s.appEnabled("observe") {
+			return nil, problem(409, "请先启用监控自测")
+		}
+		if len(t.Items) < 2 || t.Items[0].State != "queued" || !slices.ContainsFunc(t.Items[1:], func(r batchRecord) bool { return r.State == "queued" }) {
+			return nil, problem(422, "至少两条（含试跑行）须通过预检且有实际变更")
+		}
 	}
 	out.Requirements, err = s.reviewBatchKernels(cur.Catalog, &t)
 	if err != nil {
@@ -349,6 +364,9 @@ func (t batchTicket) admit(tx *sql.Tx, list batchIndex) (batchIndex, []batchReco
 	}
 	b := batchEntry{batchSummary: batchSummary{ID: t.ID, Operation: t.Operation, CreatedAt: time.Now().UTC()}}
 	rows := t.Items
+	if t.Operation == "trial" {
+		b.Trial = &batchTrial{Service: rows[0].Service.ID, Phase: "deploy", Approved: rows[0].Service.ID}
+	}
 	if t.Run != 0 {
 		i := list.find(t.ID)
 		if i < 0 || list[i].Run != t.Run {

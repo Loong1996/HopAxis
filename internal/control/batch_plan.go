@@ -57,8 +57,8 @@ func batchManaged(reserved map[string]bool, v spec.Service) bool {
 func newBatchRecord(cur snapshot, op string, in batchInput, reserved map[string]bool, newID string) (batchRecord, error) {
 	var rec batchRecord
 	if (in.Add != nil) != (op == "add") || (in.ID == "") != (op == "add") ||
-		(in.Edit != nil) != (op == "edit" || op == "copy") || (in.Groups != nil) != (op == "group") ||
-		in.Edit != nil && (in.Edit.Port != nil) != (op == "copy") {
+		(in.Edit != nil) != (op == "edit" || op == "copy" || op == "trial") || (in.Groups != nil) != (op == "group") ||
+		in.Edit != nil && op != "trial" && (in.Edit.Port != nil) != (op == "copy") {
 		return rec, problem(422, "操作与线路参数不匹配")
 	}
 	src, ok := meteredService(cur.Catalog, in.ID)
@@ -73,7 +73,19 @@ func newBatchRecord(cur snapshot, op string, in batchInput, reserved map[string]
 			return rec, problem(422, "导入不能指定线路 ID 或重启标识")
 		}
 		v.ID = newID
-	case "edit", "copy":
+	case "edit", "copy", "trial":
+		if op == "trial" {
+			tpl := selfTemplateByID(cur.Catalog, src.TemplateID)
+			if src.Disabled || in.Edit.TemplateID != src.TemplateID || tpl.Protocol != "tcp" || !selfFamilyAvailable(tpl) || src.Targets != nil || src.NextStage != "" {
+				return rec, problem(422, "试跑仅支持同一模板、已启用的 TCP 单目标直连线路，不能替换模板")
+			}
+			if in.Edit.Port != nil {
+				if *in.Edit.Port < 1 || *in.Edit.Port > 65535 {
+					return rec, problem(422, "请指定有效入口端口")
+				}
+				v.Port = *in.Edit.Port
+			}
+		}
 		if src.Targets != nil && (in.Edit.Target != src.Target || in.Edit.DestinationID != src.DestinationID) {
 			return rec, problem(422, "多落地线路需单独核对整个目标组")
 		}

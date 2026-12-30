@@ -1,5 +1,6 @@
 // Import is a projection into customer-visible fields. Never forward a
 // parsed object verbatim or accept a catalog, account or billing record.
+import {ruleV2} from './batch-transfer.js'
 const format='hopaxis.selfservice'
 const maxUTF8=4*1024*1024
 const maxRows=5000
@@ -42,6 +43,8 @@ export function fromRule(row) {
   limited(!row.readonly,'只读规则不能导出或复制。')
   const item={name:row.name,source:row.source,template:row.template,port:row.port,protocol:row.protocol,
     destination_mode:row.destination_mode,proxy:row.proxy||'inherit'}
+  if(row.listen_family)item.listen_family=row.listen_family
+  if(row.target_family)item.target_family=row.target_family
   if(item.destination_mode==='fixed')item.destination=row.destination
   else if(item.destination_mode==='multi')item.targets={version:1,strategy:row.targets.strategy,
     items:row.targets.items.map(({host,port})=>({host,port}))}
@@ -51,7 +54,7 @@ export function fromRule(row) {
 
 function readExportRow(row,line) {
   keys(row,['name','source','template','port','protocol','destination_mode','destination','target_host','target_port',
-            'targets','proxy','groups','paused','destination_label','template_label'])
+            'listen_family','target_family','random','auto','targets','proxy','groups','paused','destination_label','template_label'])
   const {groups=[],paused=false,destination_label,template_label,...rule}=row
   limited(Array.isArray(groups)&&groups.length<=32&&groups.every(v=>typeof v==='string')&&typeof paused==='boolean',
     '无效的分组或初始状态。')
@@ -89,7 +92,10 @@ export function exportParts(rows,type,sources=[],transfer=Date.now().toString(36
       if(item.destination_mode==='fixed')item.destination_label=src?.grant?.destinations?.find(d=>d.id===row.destination)?.label
       return item
     })
-    const body=type==='txt'?data.join('\n')+'\n':JSON.stringify(type==='ny'?data:
+    if(type==='json2'){
+      for(const item of data)limited(item.destination_mode==='custom'&&item.proxy==='inherit'&&!item.listen_family&&!item.target_family,'JSON v2 只支持普通单目标，请改用原生 JSON。')
+    }
+    const body=type==='json2'?JSON.stringify({version:2,rules:data.map(v=>({name:v.name,sourcePort:v.port,targetIp:v.target_host,targetPort:v.target_port,protocol:v.protocol,isEnabled:!v.paused}))},null,2):type==='txt'?data.join('\n')+'\n':JSON.stringify(type==='ny'?data:
       {format,version:1,transfer,part,parts:count,rows:data},null,2)+'\n'
     limited(new TextEncoder().encode(body).length<=maxUTF8,'单片文件过大，请缩小导出范围。')
     out.push({name:'hopaxis-'+type+'-'+part+'-of-'+count+(type==='txt'?'.txt':'.json'),body})
@@ -135,8 +141,18 @@ export function importParts(texts,type,config={}) {
     sources.reduce((n,s)=>n+new TextEncoder().encode(s).length,0)<=maxUTF8,'文件总计最多 4 MiB，最多 10 片。')
   const cfg={source:config.source,template:config.template,protocol:config.protocol}
   let rows=[]
-  if(type==='json'){
+  if(type==='json'||type==='json2'){
     const pieces=sources.map(parseJSON)
+    if(pieces.length===1&&pieces[0]?.version===2&&Array.isArray(pieces[0].rules)){
+      const rules=pieces[0].rules
+      limited(rules.length>0&&rules.length<=maxRows,'请导入 1–5000 条规则。')
+      const chunks=[]
+      for(let i=0;i<rules.length;i+=partSize)chunks.push(rules.slice(i,i+partSize).map((r,j)=>{
+        try{return {line:i+j+1,paused:!r.isEnabled,rule:{...cfg,...ruleV2(r,cfg.protocol),action:'create'}}}
+        catch(e){throw new Error('第 '+(i+j+1)+' 项，'+e.message)}
+      }))
+      return chunks
+    }
     const seen=new Set()
     for(const p of pieces){
       keys(p,['format','version','part','parts','transfer','rows'])

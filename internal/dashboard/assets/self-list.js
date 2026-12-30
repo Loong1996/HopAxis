@@ -29,6 +29,10 @@ export function confirmRule(data,action,id,save) {
 }
 
 export function rowCard(rule,src,admin,busy,selector='') {
+  if(rule.business)return html`<article class="self-rule" data-self-id="${rule.id}">
+    <div class="self-rulehead"><div class="inline">${selector}<strong>${rule.star?'★ ':''}${rule.name}</strong></div></div>
+    <small>${rule.business==='subscription'?'固定订阅':'按量线路'} · 只读，可排序和收藏。请到对应业务页面核对有效期与可用入口。</small>
+    </article>`
   const canEdit=admin||!rule.readonly,mutable=canEdit&&src?.valid
   const action=op=>admin?'self-admin-rule-'+op:'self-'+op
   const label=src?.templates.find(v=>v.id===rule.template)?.label||t('原授权已失效')
@@ -38,7 +42,7 @@ export function rowCard(rule,src,admin,busy,selector='') {
   const left=rule.shared_quota?.quota_bytes
   const live=!admin&&src?.valid&&rule.live_allowed!==false
   return html`<article class="self-rule" data-self-id="${rule.id}" ${live?html`data-live-service="${rule.id}"`:''}>
-    <div class="self-rulehead"><div class="inline">${selector}<strong data-i18n-skip>${rule.name}</strong></div>
+    <div class="self-rulehead"><div class="inline">${selector}<strong data-i18n-skip>${rule.star?'★ ':''}${rule.name}</strong></div>
       ${status(t(phase[rule.phase]||'状态未知'),rule.phase==='confirmed'?'ok':rule.disabled?'muted':'warn')}</div>
     <div class="self-path">
       <div><small data-i18n>入口端口</small><b>${rule.port}</b><span data-i18n-skip>${rule.protocol==='both'?'TCP + UDP':rule.protocol.toUpperCase()}</span></div>

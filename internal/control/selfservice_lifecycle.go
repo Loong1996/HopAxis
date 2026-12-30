@@ -109,6 +109,9 @@ func (s *Server) selfGrantWrite(r *http.Request, cmd selfCommand) (any, error) {
 			result = map[string]any{"count": count, "active": len(active), "rules": ids, "status": "preview"}
 			return nil
 		}
+		// Revoking and subsequently reissuing an identical grant must not
+		// revive previously queued approvals.
+		rec.ManualReview = rec.Version + 1
 		if e := updateSelfDeadline(tx, cmd.Account, rec, policy); e != nil {
 			return e
 		}

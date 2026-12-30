@@ -8,6 +8,9 @@ import (
 )
 
 func pre24Rollback(db persist.DB) error {
+	if err := guardBatchRollback(db); err != nil {
+		return err
+	}
 	staff, err := readStaff(db)
 	if err != nil {
 		return err

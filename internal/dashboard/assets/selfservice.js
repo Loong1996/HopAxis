@@ -10,6 +10,12 @@ import {resetUsage} from './self-usage.js'
 import {offers,offerEditor} from './self-metered.js'
 const path='/selfservice'
 let selected,state,catalog,serial=0,timer
+document.addEventListener('click',event=>{
+  if(event.target.closest('#batch-protected [data-do=page][data-id=selfservice]')){
+    const owner=$('#batch [name=filterOwner]')?.value
+    if(owner&&!owner.startsWith('owner/'))selected=owner
+  }
+},true)
 function view(){
   return html`${title('自助转发','分配客户可用的线路与落地权限，查看规则和实际入口。',button('self-admin-refresh','刷新','refresh'))}
     <section class="surface block" id="self-admin">正在读取账户…</section>`

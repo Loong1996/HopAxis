@@ -130,6 +130,42 @@ def exercise(args, engine, playwright):
         page.goto(url)
         page.wait_for_load_state("networkidle")
 
+        if args.trial:
+            editor()
+            field("addTemplate", "first")
+            loc('#batch [name=text]').fill(f"{port}-{port+1} → {target} 试跑")
+            submit()
+            submit()
+            expect(loc(".job-result.success")).to_be_visible(timeout=30000)
+            for p in (port, port+1):
+                verify(p)
+            rows = api("state")["catalog"]["services"]
+            editor()
+            click('#batch [data-batch=all]')
+            field("operation", "trial")
+            field("trialFirst", rows[1]["id"])
+            loc('#batch [name=trialPorts]').fill(f"{port+2},{port+3}")
+            submit()
+            expect(loc("#sheet-title")).to_have_text("后台任务预览")
+            submit()
+            expect(loc("[data-task=next-line]")).to_be_visible(timeout=45000)
+            proof = latest()
+            assert proof["trial"]["service"] == rows[1]["id"], proof
+            assert len(proof["trial"]["checks"]) == 1 and proof["trial"]["checks"][0]["passed"], proof
+            assert proof["counts"] == {"queued": 1, "succeeded": 1}, proof
+            verify(port)
+            verify(port+3)
+            page.reload(wait_until="networkidle")
+            editor()
+            click('#batch [data-batch=tasks]')
+            click('[data-task=next-line]')
+            assert done()["counts"] == {"succeeded": 2}
+            verify(port+2)
+            verify(port+3)
+            assert not errors, errors
+            print(f"PASS {engine} controller and Node applied the selected trial, verified TCP and resumed after reload")
+            return
+
         if args.scale:
             editor()
             field("addTemplate", "first")
@@ -270,6 +306,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--browser", choices=["chromium", "webkit", "both"], default="both")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--trial", action="store_true", help="verify the port trial with a loopback TCP echo")
     parser.add_argument("--scale", action="store_true", help="test a 5000-service disabled import")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)

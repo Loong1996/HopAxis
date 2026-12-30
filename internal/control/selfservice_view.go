@@ -199,6 +199,7 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		return nil, e
 	}
 	policy := policies[account]
+	groups := directoryGroups(rec)
 	rules := []map[string]any{}
 	for _, v := range cur.Catalog.Services {
 		if !rec.owns(account, v) {
@@ -325,7 +326,7 @@ func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admi
 		}
 		row["phase"] = phase
 		row["live_allowed"] = available[source.ID] && !expired && !v.Disabled && !exhausted
-		row["groups"] = selfGroupNames(rec.Groups, v.ID)
+		row["groups"] = groups[v.ID]
 		rules = append(rules, row)
 	}
 	return map[string]any{"no_create": policy.Enabled && (policy.NoCreate || policy.expired(time.Now())), "account": account, "version": rec.Version, "revision": cur.Revision, "grant": selfGrantView(account, g, admin),

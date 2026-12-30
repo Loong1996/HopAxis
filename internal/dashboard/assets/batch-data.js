@@ -1,6 +1,7 @@
 // Client-side checks improve row-level feedback. Only the controller planner
 // can authorize a draft and allocate actual Node / IX ports.
-import { readNY } from './ny.js'
+import {ruleV2,exportV2,exportNY} from './batch-transfer.js'
+import { availablePorts, readNY } from './ny.js'
 import { makeID } from './ui.js'
 import { managedBy } from './service-index.js'
 
@@ -49,6 +50,40 @@ function ports(raw,limit=capacity,reason='展开后的线路数量超过上限�
     for (let i=lo;i<=hi;i++) result.push(i)
   }
   return result
+}
+
+// The final allocation remains subject to the planner and to the ticket.
+export function mixedPorts(text,items,catalog,assigned,listeners){
+  const values=[]
+  for(const part of text.split(/[,，]/)){
+    if(part.trim()==='*')values.push(0)
+    else values.push(...ports(part,items.length-values.length))
+    ensure(values.length<=items.length,'端口数量不能超过待分配行数。')
+  }
+  ensure(values.length===items.length,'端口数量应等于待分配行数。')
+  const free=new Map(),used=new Set(values)
+  for(const s of catalog.services)if(s.port)used.add(s.port)
+  return values.map((port,i)=>{
+    if(port)return port
+    const id=items[i].template_id
+    if(!free.has(id)){
+      const t=catalog.templates.find(t=>t.id===id)
+      ensure(t,'请核对模板。')
+      const pool=availablePorts(t,catalog,assigned,listeners)
+      ensure(pool.automatic,'随机选号需要所有入口配置可用端口池。')
+      const options=[]
+      for(let p=1;p<=65535;p++)if(pool.free[p]&&!used.has(p))options.push(p)
+      free.set(id,options)
+    }
+    const options=free.get(id)
+    while(options.length){
+      const j=crypto.getRandomValues(new Uint32Array(1))[0]%options.length
+      const chosen=options[j]
+      options[j]=options.at(-1);options.pop()
+      if(!used.has(chosen)){used.add(chosen);return chosen}
+    }
+    throw new Error('所有入口的公共空闲端口不足。')
+  })
 }
 
 function splitTarget(raw) {
@@ -116,10 +151,18 @@ function normalizeItem(record, config, templates, destinations) {
   return item
 }
 
-function parseJSON(text) {
+function parseJSON(text,templates,config) {
   let value
   try { value=JSON.parse(text) } catch { throw new Error('JSON 格式有误，请检查引号、逗号和括号。') }
   if (!Array.isArray(value)) {
+    if(value?.version===2&&Array.isArray(value.rules)){
+      ensure(value.rules.length<=importLimit,'导入超过 5000 项。')
+      const t=templates.find(t=>t.id===config.template)
+      return value.rules.map((r,i)=>{
+        try{return ruleV2(r,t?.protocol,true,t?.paths?.length)}
+        catch(e){throw new Error('第 '+(i+1)+' 项，'+e.message)}
+      })
+    }
     ensure(value?.format==='hopaxis-services' && value.version===1,'只支持 HopAxis 线路导出文件或线路数组。')
     value=value.services
   }
@@ -150,7 +193,7 @@ function readImport(text,config,catalog,assigned,listeners) {
     }
     return {added,labels,merged}
   }
-  const rows = json ? parseJSON(raw) : text.split(/\r?\n/)
+  const rows = json ? parseJSON(raw,catalog.templates,config) : text.split(/\r?\n/)
   const limit=Math.min(importLimit,remaining)
   const limitMessage=remaining<importLimit?quota:'单次导入最多 '+importLimit+' 条线路，请分批导入。'
   for (const [index,value] of rows.entries()) {
@@ -161,7 +204,7 @@ function readImport(text,config,catalog,assigned,listeners) {
       if (json && value && typeof value==='object' && ('listen_port' in value || 'dest' in value)) {
         throw new Error('请将导入格式切换为 ny / Nyanpass。')
       }
-      const parsed = json?[value]:expandLine(value.trim(),limit-added.length,limitMessage)
+      const parsed = json?[value]:expandLine(value.trim().replace(/^(\d{1,5}):(?=\[|[a-zA-Z0-9.-]+:\d)/,'$1 → '),limit-added.length,limitMessage)
       for (const row of parsed) {
         const item=normalizeItem(row,config,templates,destinations)
         item.id=makeID('s')
@@ -175,15 +218,28 @@ function readImport(text,config,catalog,assigned,listeners) {
   }
   ensure(!issues.length,issues.join(' '))
   ensure(added.length,'没有可导入的线路。')
+  if(config.addPorts?.trim()){
+    const blank=added.filter(v=>!v.port)
+    const mixed=mixedPorts(config.addPorts,blank,{...catalog,services:[...catalog.services,...added]},assigned,listeners)
+    blank.forEach((v,i)=>{v.port=mixed[i]})
+  }
   return {added,labels}
 }
 
-export function exportPayload(selected,format,assigned) {
+export function exportPayload(selected,format,assigned,templates=[]) {
   ensure(selected.length,'请先选择要导出的线路。')
   selected.forEach(requireEditable)
   if (format==='txt') {
     ensure(!selected.some(s=>s.targets),'TXT 无法保留多目标和调度策略，请选择 JSON 导出。')
     return selected.map(s=>(assigned.get(s.id)||s.port||0)+' → '+s.target+(s.name?' '+s.name:'')).join('\n')+'\n'
+  }
+  if(format==='ny'||format==='json2'){
+    const convert=format==='ny'?exportNY:exportV2
+    const rules=selected.map((s,i)=>{
+      try{return convert(s,templates.find(t=>t.id===s.template_id),assigned.get(s.id)||s.port||0)}
+      catch(e){throw new Error('第 '+(i+1)+' 项，'+e.message)}
+    })
+    return JSON.stringify(format==='ny'?rules:{format:'hopaxis-services',version:2,rules},null,2)+'\n'
   }
   const services=selected.map(s=>{
     const copy={...s}
@@ -261,7 +317,9 @@ export function buildBatch(catalog,selected,config,assigned,listeners=[]) {
     const chosen=new Set(selected.map(s=>s.id))
     const copies=config.op==='copy'
     if (copies) ensure(draft.services.length+chosen.size<=capacity,'复制后超过 '+capacity+' 条线路上限，请减少选择。')
-    const assignedPorts=copies && config.copyMode==='list' ? ports(config.copyPorts) : []
+    const trial=config.op==='trial'
+    const assignedPorts=copies && config.copyMode==='list' ? mixedPorts(config.copyPorts,selected.map(s=>({...s,template_id:config.template||s.template_id})),catalog,assigned,listeners)
+      :trial&&config.trialPorts?.trim()?mixedPorts(config.trialPorts,selected,catalog,assigned,listeners):[]
     if (assignedPorts.length) ensure(assignedPorts.length===selected.length,'端口数量应等于已选线路数量。')
     const next=[]
     for (const s of draft.services) {
@@ -273,6 +331,10 @@ export function buildBatch(catalog,selected,config,assigned,listeners=[]) {
       }
       const item={...s}
       switch (config.op) {
+        case 'trial':
+          if(assignedPorts.length)item.port=assignedPorts[changed.length]
+          modifyTarget(item,config,draft.destinations)
+          break
         case 'edit':
         case 'copy':
           if (config.template) {

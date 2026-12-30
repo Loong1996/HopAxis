@@ -1,3 +1,4 @@
+import {policySummary} from './batch-transfer.js'
 import {accessName,accessBroad} from './access-fields.js'
 import { $, html, icon, notice, select, options, stamp, status, empty } from './ui.js'
 import { ui, request, find, name, protocolName, limitText } from './state.js'
@@ -8,7 +9,7 @@ import { routeList, pathChain } from './routes.js'
 import { jobMessage } from './feedback.js'
 
 const base='/batch-tasks'
-const operations={add:'新增线路',copy:'复制线路',edit:'修改模板或落地',group:'调整分组',
+const operations={trial:"试跑并逐项改端口",add:'新增线路',copy:'复制线路',edit:'修改模板或落地',group:'调整分组',
   enable:'启用线路',pause:'停用线路',restart:'重启入口',delete:'删除线路'}
 const states={
   queued:['等待下发','muted'],applying:['下发中','warn'],rolling_back:['回退中','warn'],
@@ -28,20 +29,25 @@ export function executionOptions() {
 
 // Existing selection and import validation stay shared with atomic changes.
 // A task sends only the edited fields for each selected ID, never a catalog.
-export async function previewTask(operation, selected, result, ny, onApplied) {
+export async function previewTask(operation, selected, result, ny, onApplied, trialFirst) {
   const {changed,draft,ignored}=result
   const byID=new Map(draft.services.map(s=>[s.id,s]))
   const items=operation==='add' ? changed.map(({id,restart_token,...add})=>({add})) :
     selected.map(({id},i)=>{
       const v=operation==='copy'?changed[i]:byID.get(id)
       if (operation==='group') return {id,groups:v.groups||[]}
-      if (operation==='edit'||operation==='copy') {
+      if (['edit','copy','trial'].includes(operation)) {
         const {template_id,target,destination_id}=v
-        return {id,edit:{template_id,target,destination_id,port:operation==='copy'?v.port:undefined}}
+        return {id,edit:{template_id,target,destination_id,port:operation==='copy'?v.port:operation==='trial'?v.port||undefined:undefined}}
       }
       return {id}
     })
   if (!items.length || items.length>5000) throw new Error('后台任务每次可处理 1 至 5000 条线路，请分批选择或使用整批下发。')
+  if(operation==='trial'){
+    const pos=items.findIndex(v=>v.id===trialFirst)
+    if(pos<0||items.length<2)throw new Error('请至少选择两条，并指定试跑线路。')
+    items.unshift(...items.splice(pos,1))
+  }
   const payload={revision:ui.state.revision,operation,items}
   if (new Blob([JSON.stringify(payload)]).size>8*1024*1024) throw new Error('后台任务展开后超过 8 MiB，请分批操作。')
   const rerun=()=>request(base+'/preview',payload)
@@ -67,6 +73,7 @@ function reviewItem(r,op,readable) {
     ${s.targets && html`<small>${s.targets.strategy} · ${s.targets.addresses.join('、')}</small>`}
     ${['add','copy','edit','enable'].includes(op) && html`
       <small>归属 · ${s.owner||'未指定'}　${limitText(s)} · ${t?.meter?'计量':'不计量'}</small>
+      ${s.limits&&html`<small>${policySummary(s)}</small>`}
       <small class="${openACL?'warn':''}">允许来源 · ${accessName(t)} ${openACL && (t?.access_group?'（请核对默认动作）':'（含全部来源）')}</small>`}
     ${r.reason && html`<p class="batch-reason">${readable(r.reason)}</p>`}
     ${(paths.length>0||r.changes?.length>0) && html`<details class="log-details">
@@ -84,7 +91,7 @@ function reviewTask(data,{retry=false,ny=false,ignored=0,onApplied,rerun,replace
   const readable=describe(items)
   const ready=items.filter(r=>r.state==='queued').length
   const failed=items.filter(r=>r.state==='failed').length
-  const warnings={delete:'成功删除的线路不会随其他失败项恢复。',pause:'停用后对应线路将断开。',restart:'重建入口监听可能中断已有连接。'}
+  const warnings={trial:'仅先下发第一条并授权对该规则的所有入口逐一进行 TCP 目标自测，其他线路等待逐条确认。',delete:'成功删除的线路不会随其他失败项恢复。',pause:'停用后对应线路将断开。',restart:'重建入口监听可能中断已有连接。'}
   open({
     wide:true,push:!replace,replace,danger:danger(op),title:retry?'重试预览':'后台任务预览',
     body:html`<div class="batch-stack">
@@ -102,7 +109,7 @@ function reviewTask(data,{retry=false,ny=false,ignored=0,onApplied,rerun,replace
       </div>
       <small>预览有效至 ${stamp(data.expires_at)}。实际端口或线路配置变化后不会按旧预览下发。</small>
     </div>`,
-    apply:ready?retry?'确认重试':'确认后台执行':'保存记录',
+    apply:op==='trial'?'确认试跑首条并自测':ready?retry?'确认重试':'确认后台执行':'保存记录',
     confirm:async()=>{
       const task=await request(base+'/apply',{ticket:data.ticket})
       onApplied?.()
@@ -171,6 +178,7 @@ function taskBody() {
     <div class="batch-task-picker">${select('最近的任务','taskID',[])}
       ${action('refresh',html`${icon('refresh')}刷新`)}</div>
     <div id="batch-progress" aria-live="polite" class="batch-progress"></div>
+    <div id="batch-trial"></div>
     <div class="between" id="batch-running" hidden>
       <small>关闭窗口后继续执行，可从「批量管理 → 后台任务」查看。</small>
       ${action('background','转到后台','primary')}
@@ -221,9 +229,22 @@ export async function openTasks(initial) {
     const rows=filter.value?task.items.filter(r=>r.state===filter.value):task.items
     const pages=Math.max(1,Math.ceil(rows.length/pageSize))
     page=Math.max(0,Math.min(page,pages-1))
-    const retry=!task.active && !!task.counts.failed
+    const retry=!task.trial&&!task.active && !!task.counts.failed
     const readable=describe(task.items)
     $('#batch-progress',root).innerHTML=heading(task)
+    const tr=task.trial
+    const next=task.items.find(row=>row.state==='queued')
+    const canTest=tr?.phase==='blocked'&&task.items[0].state==='succeeded'
+    $('#batch-trial',root).innerHTML=tr?html`<div class="batch-stack">
+      <strong>试跑 · ${label(task.items[0].service)} · ${!task.active?'结束':({checking:'核验所有入口',deploy:'等待下发回执',blocked:'已暂停',confirm:'等待逐项确认'})[tr.phase]}</strong>
+      ${tr.checks?.map(c=>html`<small>${name('nodes',c.entry)} · 运行版本 ${c.generation} · TCP ${c.passed?'通过':c.probe?'自测中':'等待检测'} ${c.probe}</small>`)}
+      ${tr.reason&&notice(tr.reason,'warn')}
+      ${task.active&&canTest&&action('test','重新核验全部入口并授权 TCP 自测','primary')}
+      ${task.active&&next&&tr.phase==='confirm'&&html`
+        <p>下一条 · ${label(next.service)} · ${next.port} → ${next.service.target}</p>
+        ${action('next-line','仅确认下发这一条','primary')}`}
+      ${!task.active&&!!task.counts.failed&&notice('请在目录重新选择失败项并预览。')}
+    </div>`:''
     $('#batch-running',root).hidden=!task.active
     $('#batch-stop',root).hidden=!task.counts.queued
     $('#batch-retry-actions',root).hidden=!retry
@@ -296,6 +317,17 @@ export async function openTasks(initial) {
       case 'clear': selected.clear(); break
       case 'all': for (const r of task.items) if (r.state==='failed') selected.add(r.service.id); break
       case 'background': close(); return guarded(()=>ui.refresh())
+      case 'test':
+      case 'next-line':return guarded(async()=>{
+        const service=key==='test'?task.trial.service:task.items.find(r=>r.state==='queued').service.id
+        const id=task.id
+        ++ticket
+        clearTimeout(timer)
+        try{
+          const updated=await request(taskPath(id)+'/trial',{action:key==='test'?'test':'next',version:task.version,service})
+          if(root.isConnected&&picker.value===id){task=updated;draw()}
+        }finally{schedule()}
+      })
       case 'stop': return guarded(()=>reload(true))
       case 'refresh': return guarded(()=>reload())
       case 'retry': return guarded(async()=>{

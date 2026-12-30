@@ -6,7 +6,7 @@ import {openRule, sourceCard} from './self-editor.js'
 import {waiting,feedback,confirmRule,copyAddresses} from './self-list.js'
 
 import {offers,submitOffer} from './self-metered.js'
-import {workspace,bindWorkspace,workspaceActions} from './self-workspace.js'
+import {directoryPage,workspace,bindWorkspace,workspaceActions} from './self-workspace.js'
 const path='/portal/selfservice'
 let current, timer, serial=0
 
@@ -36,7 +36,7 @@ async function mount() {
   const account=box.dataset.account
   if(current?.account!==account)current=null
   try{
-    const data=await request(path+'?account='+encodeURIComponent(account))
+    const data=await directoryPage(account)
     if(token!==serial||!box.isConnected)return
     if(data.account!==account)throw Object.assign(new Error(t('登录状态已变更')),{status:401})
     current=data

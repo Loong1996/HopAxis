@@ -62,6 +62,7 @@ type batchRecord struct {
 }
 
 type batchSummary struct {
+	Trial     *batchTrial    `json:"trial,omitempty"`
 	ID        string         `json:"id"`
 	Operation string         `json:"operation"`
 	Revision  int64          `json:"revision"`
@@ -338,6 +339,9 @@ func (s *Server) batchStep() error {
 			return err
 		}
 		b := list[0]
+		if b.Trial != nil {
+			return s.trialStep(tx, list)
+		}
 		index := slices.IndexFunc(b.Parts, batchPart.pending)
 		if index < 0 {
 			return errors.New("找不到待处理的批量任务分块")

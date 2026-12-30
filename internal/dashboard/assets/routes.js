@@ -1,5 +1,6 @@
 import {accessName} from './access-fields.js'
 import { themeParts } from './theme-runtime.js'
+import {serverDirectory} from './batch-directory.js'
 import { routeTable } from './route-columns.js'
 import { bindPages, pageControls, positionPage, servicePage } from './route-pages.js'
 import { indexServices, matchServices, groupRows, isSubscription, managedBy } from './service-index.js'
@@ -290,6 +291,7 @@ function listView(sorted) {
   })
 }
 function routeResults(all) {
+  if(ui.routeView==='directory'&&!ui.state.staff)return serverDirectory(all,listView)
   const {rows, groups} = matchServices(all)
   const {visible,selected,start} = servicePage(rows,!!groups)
   if (!rows.length) return html`<div class="empty no-matches">${symbol('search')}<h2>没有匹配的线路</h2>
@@ -325,7 +327,7 @@ export function routesPage() {
   return html`
     ${title('转发线路',subtitle,html`<div class="page-actions">
       <div class="tabs view-switch" role="group" aria-label="显示方式">
-        ${[['map','拓扑','diagram'],['list','列表','rows']].map(([id,caption,glyph])=>html`<button type="button" data-do="route-view" data-id="${id}" aria-pressed="${ui.routeView===id}">${icon(glyph)}<span>${caption}</span></button>`)}
+        ${[['map','拓扑','diagram'],['list','列表','rows'],...ui.state.staff?[]:[['directory','分类目录','layers']]].map(([id,caption,glyph])=>html`<button type="button" data-do="route-view" data-id="${id}" aria-pressed="${ui.routeView===id}">${icon(glyph)}<span>${caption}</span></button>`)}
       </div>
       ${button('batch','批量管理','layers')}
       ${button('new-services','新建线路','add','primary')}

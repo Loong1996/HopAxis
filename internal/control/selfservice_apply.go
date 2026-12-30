@@ -47,7 +47,7 @@ func (cmd selfCommand) check(db persist.DB, r *http.Request, admin bool) (snapsh
 	if err != nil {
 		return cur, rec, err
 	}
-	if d.Job.ID != "" && cmd.Action != "disable" {
+	if d.Job.ID != "" && cmd.Action != "disable" && !(cmd.Action == "batch" && cmd.Batch != nil && cmd.Batch.Background && !admin && r != nil) {
 		return cur, rec, problem(409, "变更处理中，请稍后刷新")
 	}
 	return cur, rec, nil
