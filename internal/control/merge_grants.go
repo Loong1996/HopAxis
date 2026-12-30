@@ -28,6 +28,7 @@ func (p *mergePlan) sourceID(account, id string) string {
 	return "im-" + p.stable("source", account+"/"+id)[:24]
 }
 func (p *mergePlan) applyGrant(g selfGrant) selfGrant {
+	g.TargetGroup = p.name("access", g.TargetGroup)
 	g.Templates = slices.Clone(g.Templates)
 	for i, t := range g.Templates {
 		g.Templates[i].ID = p.name("template", t.ID)

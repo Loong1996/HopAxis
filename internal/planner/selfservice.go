@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -64,7 +65,7 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 		if s.DestinationID != "" || r.Policy.Validate() != nil || r.Policy.CheckAddress(s.Target) != nil {
 			return t, spec.ErrSelfTarget
 		}
-		if err := SelfTemplateSupport(t, len(r.Policy.Domains) > 0, s.Targets != nil); err != nil {
+		if err := SelfTemplateSupport(t, len(r.Policy.Domains) > 0 || r.Policy.AccessGroup != "", s.Targets != nil); err != nil {
 			return t, err
 		}
 		if s.Targets != nil {
@@ -93,7 +94,7 @@ func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
 		}
 		managed := t.Driver == "gost" && (len(path.Hops) > 0 || t.Policy != nil)
 		if domains && t.Driver != "native" && !managed {
-			return errors.New("域名只适用于内置转发或受管 GOST 出口")
+			return errors.New("域名和落地访问规则组只适用于内置转发或受管 GOST 出口")
 		}
 		if multi && !(t.Driver == "native" && len(path.Hops) == 0 && t.WireGuard == "" || managed && (t.Policy == nil || t.Policy.Strategy != "reverse")) {
 			return errors.New("多目标需要内置直连或正向受管 GOST 出口")
@@ -116,10 +117,26 @@ func selfServiceScope(scope string, s spec.Service) string {
 // Do not constrain the operator's private transport endpoints as if they were
 // business destinations. Distinct services may share one protected exit.
 func applySelfDestinations(c spec.Catalog, plan *spec.Plan) error {
+	revisions := map[string]string{}
+	for _, g := range c.AccessGroups {
+		revisions[g.ID] = access.Revision(g)
+	}
 	byID := map[string]*spec.SelfDialPolicy{}
 	var protected []string
 	for _, s := range c.Services {
-		if s.Self == nil || s.Self.Policy == nil || s.Disabled {
+		if s.Self == nil || s.Self.Policy == nil {
+			continue
+		}
+		p := s.Self.Policy
+		if p.AccessGroup != "" {
+			if revisions[p.AccessGroup] == "" {
+				return errors.New("自助落地仍在使用访问规则组，请先重新授权或回收相关规则")
+			}
+			policy := *p
+			policy.AccessRevision = revisions[p.AccessGroup]
+			p = &policy
+		}
+		if s.Disabled {
 			continue
 		}
 		// An unrelated node or mapping can be added after initial approval.
@@ -129,7 +146,6 @@ func applySelfDestinations(c spec.Catalog, plan *spec.Plan) error {
 		if protected == nil {
 			protected = SelfProtectedHosts(c)
 		}
-		p := s.Self.Policy
 		hasName := false
 		check := func(target string) error {
 			host, _, err := net.SplitHostPort(target)

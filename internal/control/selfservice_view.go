@@ -17,6 +17,7 @@ func selfGrantView(account string, g selfGrant, admin bool) selfGrant {
 	if admin {
 		return g
 	}
+	g.TargetGroup = "" // Group IDs and policy definitions stay in administration.
 	if g.Limits != nil && g.Limits.Bonus != nil {
 		limits := *g.Limits
 		limits.Bonus = nil

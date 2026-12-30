@@ -1,4 +1,4 @@
-import {html, input, notice, check} from './ui.js'
+import {html, input, notice, check, select} from './ui.js'
 import {t} from './i18n.js'
 import './selfservice-en.js'
 
@@ -20,6 +20,7 @@ export const strategies = [['failover','主备'],['round_robin','轮询'],['rand
 
 export function grantFields(g={}, catalog={}, prefix='', product=false) {
   const key = field => prefix + field
+  const access=(catalog.access_groups||[]).map(v=>[v.id,v.label||v.name])
   function options(kind) {
     const entries = catalog[kind] || []
     return html`<section class="self-options" data-self-options="${kind}">
@@ -60,8 +61,13 @@ export function grantFields(g={}, catalog={}, prefix='', product=false) {
     <div class="self-checks">${protocols.map(([value,label])=>check(label,key('allow_'+value),!g.protocols?.length||g.protocols.includes(value)))}</div>
     <div data-self-custom>
       <div class="fields">
-        ${enumSelect('允许的目标地址',key('address_mode'),[['allow','仅明确允许的 IP 或 CIDR'],['public','安全策略允许的公网 IP']],g.address_mode||'allow')}
+        ${enumSelect('允许的目标地址',key('address_mode'),[['allow','仅明确允许的 IP 或 CIDR'],['group','使用访问规则组'],['public','安全策略允许的公网 IP']],g.address_mode||'allow')}
         ${input('目标端口范围',key('target_ports'),g.target_ports,html`placeholder="443,8443,9000-9010" maxlength="2048"`,'目标端口独立于入口端口。')}
+      </div>
+      <div data-self-access>
+        ${select(t('落地访问规则组'),key('target_access_group'),[['',t('请选择规则组')],...access],g.target_access_group||'')}
+        ${!access.length&&notice(t('请先到转发管理的访问控制中新建规则组。'),'warn')}
+        <small>${t('仅允许规则组命中的安全公网地址。客户填写域名时，仍须授权下方域名并核验全部解析地址。')}</small>
       </div>
       <div data-self-list>${input('允许的 IP 或 CIDR',key('addresses'),g.addresses?.join(','),html`spellcheck="false"`,'用英文逗号分隔。拒绝私网、回环、管理端点和保留地址。')}</div>
       <div class="fields">
@@ -108,6 +114,8 @@ export function bindGrant(section) {
     visible('[data-self-options="destinations"]',mode!=='custom')
     visible('[data-self-custom]',custom)
     visible('[data-self-list]',custom && field('address_mode').value==='allow')
+    visible('[data-self-access]',custom && field('address_mode').value==='group')
+    field('target_access_group').required=custom && field('address_mode').value==='group'
     field('target_ports').required = custom
     field('addresses').required = custom && field('address_mode').value==='allow'
     for(const el of section.querySelectorAll('.self-option')){
@@ -139,6 +147,10 @@ export function readGrant(form,prefix='',product=false) {
   if(mode!=='custom'&&!grant.destinations.length)throw new Error(t('本模式需要至少一项固定落地。'))
   if(mode!=='fixed')Object.assign(grant,{address_mode:text('address_mode'),target_ports:text('target_ports'),
     addresses:list(text('addresses')),max_targets:+text('max_targets'),domains:list(text('domains'))})
+  if(grant.address_mode==='group'){
+    grant.target_access_group=text('target_access_group')
+    if(!grant.target_access_group)throw new Error(t('请选择规则组'))
+  }
   grant.restrictions = indices('templates').map(i=>({template:text('templatesRef'+i),
     addresses:list(text('narrowIP'+i)),ports:text('narrowPorts'+i),protocols:list(text('narrowMode'+i))}))
     .filter(r=>r.addresses.length||r.ports||r.protocols.length)

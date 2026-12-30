@@ -1,3 +1,5 @@
+import { accessName, accessBroad, accessGroups } from './access-fields.js'
+import { policyList } from './access-rules.js'
 import { html, $, button, details, notice, makeID, select } from './ui.js'
 import { ui, node, labels, name, find, catalog, request, normalizePlan, activeJob, limitText } from './state.js'
 import { open, close } from './sheet.js'
@@ -14,7 +16,7 @@ import { openSSH } from './ssh-installs.js'
 import { manageConnection } from './maintenance.js'
 
 const plural = { nodes:'n', destinations:'d', mappings:'m', templates:'t', services:'s' }
-const token = /\b[nmdtsgx][0-9a-f]{18}\b/g
+const token = /\b[nmdtsgxa][0-9a-f]{18}\b/g
 function index(c) {
   return new Map(Object.values(c).flat().filter(Boolean).map(item=>[item.id,item.name]))
 }
@@ -45,6 +47,7 @@ function compactPreview(plan, ctx, requirements=[]) {
   const changed = new Set(plan.order)
   const unavailable = new Set(plan.listeners.filter(l=>changed.has(l.node_id) && node(l.node_id).online &&
     (!node(l.node_id).drivers?.includes(l.tunnel ? 'gost-relay' : l.driver) ||
+      l.access_group && !node(l.node_id).drivers?.includes('access-groups-v1') ||
       l.driver==='nftables' && l.meter && !node(l.node_id).drivers?.includes('nft-meter-v1') ||
       l.driver==='iptables' && l.meter && !node(l.node_id).drivers?.includes('ipt-meter-v1') ||
       l.targets && !node(l.node_id).drivers?.includes('targets-v1') ||
@@ -66,7 +69,9 @@ function compactPreview(plan, ctx, requirements=[]) {
       prior.has(l.id) && prior.get(l.id).restart_token!==l.restart_token && !node(l.node_id).drivers?.includes('restart-v1'))).map(l => nodeName(l.node_id)))
   for(const item of requirements||[])unavailable.delete(nodeName(item.node))
   const allowed = plan.listeners.filter(l=>involved.has(l.id) && l.role === 'entry')
-  const broad = allowed.some(l=>l.allow?.some(a=>a.endsWith('/0')))
+  const broad = allowed.some(l=>!l.access_group && accessBroad(l,draft))
+  const groupBroad=allowed.some(l=>l.access_group && accessBroad(l,draft))
+  const newGroups=kind==='access_groups'?[]:accessGroups(draft).filter(g=>!accessGroups().some(old=>old.id===g.id))
   const oldCount = ui.state.plan.listeners.filter(l=>!byListener.has(l.id)).length
   const newCount = plan.listeners.filter(l=>!prior.has(l.id)).length
   const transit = new Map()
@@ -86,10 +91,12 @@ function compactPreview(plan, ctx, requirements=[]) {
       ${kind === 'nodes' && item.limits?.dynamic?.interface && html`<p><span data-i18n>反馈网卡</span>　${item.limits.dynamic.interface} · ${(item.limits.dynamic.direction||'tx').toUpperCase()} · ${item.limits.dynamic.trigger_mbps} → ${item.limits.dynamic.limit_mbps} Mbit/s</p>`}
       ${kind === 'services' && html`<p>${item.target}　${limitText(item)}</p>`}
       ${kind === 'destinations' && html`<p>${item.target} · 关联 ${draft.services.filter(s=>s.destination_id===item.id).length} 条线路</p>`}
-      ${kind === 'templates' && html`<p>允许来源　${item.allow.join('、')}</p>`}
+      ${kind === 'templates' && html`<p>允许来源　${accessName(item,draft)}</p>`}
       ${kind === 'mappings' && pathChain([item.endpoint,item.target])}
     </div>`}
     ${ctx.groupSummary}
+    ${newGroups.map(g=>html`<section class="ac-review"><h3><span data-i18n>同时保存规则组</span> · <span data-i18n-skip>${g.name}</span></h3>${policyList(g)}</section>`)}
+    ${groupBroad && notice('访问规则可能放行较大范围，请核对规则顺序和默认动作。','warn')}
     ${template && templatePreview(template,draft,find('templates',template.id))}
     ${fxpV3Preview(template,draft,plan.listeners,involved,nodeName)}
     ${missing.length > 0 && notice('这些节点未连接，请先完成接入并重新预览。' + missing.map(nodeName).join('、'),'warn')}
@@ -114,7 +121,7 @@ function compactPreview(plan, ctx, requirements=[]) {
         (prior.has(id) ? '沿用' : '新增') + (count > 1 ? '，' + count + ' 条路径共享' : '')]
     }))}</div>`}
     ${allowed.length > 0 && html`<details class="fold"><summary>允许访问入口的来源</summary>
-      ${details(allowed.map(l=>[nodeName(l.node_id)+' · '+l.port, l.allow?.join('、')]))}</details>`}
+      ${details(allowed.map(l=>[nodeName(l.node_id)+' · '+l.port, accessName(l,draft)]))}</details>`}
     <div><h3>变更明细</h3>${changes(plan.changes,draft)}</div>
     <small>预览保留 5 分钟，不占用端口。确认时会再次检查版本和节点状态。</small>`
 }

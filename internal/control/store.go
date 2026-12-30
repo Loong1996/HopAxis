@@ -60,6 +60,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	access           accessState
 	carrier          carrierRuntime
 	widgetAssets     widgetAssets
 	site             siteRuntime
@@ -164,6 +165,7 @@ func Open(o Options) (*Server, error) {
 		db.Close()
 		return nil, e
 	}
+	s.access.wake = make(chan struct{}, 1)
 	s.startWorkers()
 	return s, nil
 }
@@ -409,6 +411,9 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 		return err
 	}
 	if err := pruneBoard(tx, next.Catalog); err != nil {
+		return err
+	}
+	if err := syncAccessNames(tx, next.Catalog.AccessGroups); err != nil {
 		return err
 	}
 	if err := commitTargetPolicy(tx, next.Catalog, j); err != nil {

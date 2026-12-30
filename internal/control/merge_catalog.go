@@ -104,6 +104,31 @@ func (p *mergePlan) addNodes(in spec.Catalog) error {
 	return nil
 }
 func (p *mergePlan) addGroups(in spec.Catalog) error {
+	// Never import a resolver cache or reuse a group on the strength of a
+	// matching display name. The new controller resolves imported hostnames.
+	for _, g := range in.AccessGroups {
+		from := g.ID
+		name, add, err := p.claim("access", from, p.name("access", from), g)
+		if err != nil {
+			return err
+		}
+		exists := slices.ContainsFunc(p.next.Catalog.AccessGroups, func(v spec.AccessGroup) bool { return v.ID == name })
+		if exists == add {
+			return problem(409, "访问规则组的合并编号发生冲突或原有映射已失效")
+		}
+		if !add {
+			p.note("access", from, name, "reuse", "保留本机访问规则")
+			continue
+		}
+		if slices.ContainsFunc(p.next.Catalog.AccessGroups, func(v spec.AccessGroup) bool { return strings.EqualFold(v.Name, g.Name) }) {
+			label := []rune(g.Name)
+			g.Name = string(label[:min(len(label), 48)]) + " · " + name[:10]
+		}
+		g.ID = name
+		p.next.Catalog.AccessGroups = append(p.next.Catalog.AccessGroups, g)
+		p.note("access", from, name, "new", "仅合并访问规则，域名由当前控制器重新解析")
+		p.catalogDirty = true
+	}
 	for _, kind := range []string{"entry", "exit"} {
 		groups, target := in.EntryGroups, &p.next.Catalog.EntryGroups
 		if kind == "exit" {
@@ -205,6 +230,7 @@ func (p *mergePlan) addTemplates(in spec.Catalog) error {
 		}
 		t.ID = name
 		t.EntryGroup = p.name("entry", t.EntryGroup)
+		t.AccessGroup = p.name("access", t.AccessGroup)
 		t.ExitGroup = p.name("exit", t.ExitGroup)
 		if t.GroupPath != nil {
 			path := p.path(*t.GroupPath)
@@ -381,6 +407,12 @@ func (p *mergePlan) addServices(in spec.Catalog) error {
 		}
 		if v.Self != nil {
 			self := *v.Self
+			if self.Policy != nil && self.Policy.AccessGroup != "" {
+				policy := *self.Policy
+				policy.AccessGroup = p.name("access", policy.AccessGroup)
+				policy.AccessRevision = ""
+				self.Policy = &policy
+			}
 			if !managed || !strings.HasPrefix(v.Owner, "selfservice-") {
 				return problem(422, "自助规则缺少客户归属")
 			}

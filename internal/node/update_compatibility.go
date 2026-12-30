@@ -12,6 +12,9 @@ import (
 // this machine. Check local state as well as the current exchange. Docker
 // checks twice, before submission and before acknowledging the backup.
 func (n *Node) allowUpdate(target string, reply spec.Reply) error {
+	if !updatecenter.Newer(target, "v2.3.0") && slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesAccess) {
+		return errors.New("旧版无法执行访问规则组，请先迁移并确认节点配置")
+	}
 	if updatecenter.Newer(target, "v2.2.0") {
 		return nil
 	}

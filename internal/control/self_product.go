@@ -465,6 +465,7 @@ func selfProductSync(tx *sql.Tx, old, next commercePlan, account, sid string, cu
 // can never clear a customer pause, another product's hold or a policy stop.
 func selfRebind(tx *sql.Tx, c spec.Catalog, rec selfRecord, account string, src selfSource) (spec.Catalog, error) {
 	c.Services = slices.Clone(c.Services)
+	checkTargets := targetGroupCheck(tx, c)
 	global, e := loadTargetPolicy(tx)
 	if e != nil {
 		return c, e
@@ -494,6 +495,16 @@ func selfRebind(tx *sql.Tx, c spec.Catalog, rec selfRecord, account string, src 
 			policy.Protected = slices.Clone(old.Self.Policy.Protected)
 			policy.Denied = slices.Clone(global.Targets)
 			v.Self.Policy = policy
+			if policy.AccessGroup != "" {
+				if err := checkTargets(*v); err != nil {
+					var denial *fail
+					if !errors.As(err, &denial) {
+						return c, err
+					}
+					selfPause(v, "grant", true)
+					continue
+				}
+			}
 		}
 		independentExpired := selfIndependentExpired(*v)
 		for _, why := range []string{"subscription", "expired", "grant", "revoked"} {

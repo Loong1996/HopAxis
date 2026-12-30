@@ -1,3 +1,4 @@
+import {accessName,accessBroad} from './access-fields.js'
 import { $, html, button, details, notice, stamp, status } from './ui.js'
 import { ui, request, jobStatus, limitText } from './state.js'
 import { open, close, ask } from './sheet.js'
@@ -71,7 +72,7 @@ function line(item) {
 function preview(p) {
   if (!allowed()) return
   const label=operations[p.action]
-  const broad=p.allow.some(source=>source.endsWith('/0'))
+  const broad=accessBroad(p)
   const targets=p.targets.join('、')
   const nodes=p.nodes || []
   open({title:'确认线路变更',apply:'确认提交',danger:true,wide:true,push:true,body:html`
@@ -85,7 +86,7 @@ function preview(p) {
       ['落地目标',p.previous_target ? p.previous_target+' → '+targets : targets],
       ['固定限速',limitText(p)],
       ['入口端口',p.port || '自动分配'],
-      ['允许来源',p.allow.join('、')],
+      ['允许来源',accessName(p)],
       [p.action==='stop'?'将停止的入口':'计划入口',p.entries?.join('、') || '停用中，无入口'],
       ['下发顺序',nodes.join(' → ') || '仅更新目录'],
       ['确认有效至',stamp(p.expires_at)],

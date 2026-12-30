@@ -2,6 +2,10 @@ import {registerErrors} from './localized-request.js'
 import {english} from './i18n-en.js'
 
 Object.assign(english,{
+ '落地访问规则组':'Destination access group','使用访问规则组':'Use an access group','请选择规则组':'Choose an access group',
+ '仅限授权规则组内的公网 IP':'Public IPs matching the authorized group only',
+ '请先到转发管理的访问控制中新建规则组。':'Create an access group in Forwarding → Access control first.',
+ '仅允许规则组命中的安全公网地址。客户填写域名时，仍须授权下方域名并核验全部解析地址。':'Only eligible public addresses matching the group are allowed. Hostnames also require explicit approval below. Every DNS answer is checked.',
  '按当前倍率，剩余额度不足转发一个字节。':'At this multiplier, the remaining allowance cannot cover one more byte.',
  '额度受限':'Quota restricted','这条规则的共享额度已用尽':'Rule quota exhausted','这份授权的共享额度已用尽':'Grant quota exhausted',
  '账户总额度已用尽':'Account quota exhausted',
@@ -528,6 +532,10 @@ const validationErrors={
   "外部托管服务仅可引用运营方确认的固定落地": "Externally managed services only support fixed destinations confirmed by the operator.",
   "专用私网隧道仅支持已核准的固定落地": "Private tunnels support approved fixed destinations only.",
   "含商家映射的模板只能授权匹配的固定落地": "Templates with vendor mappings only support matching fixed destinations.",
+  "域名和落地访问规则组只适用于内置转发或受管 GOST 出口": "Hostnames and destination groups require native forwarding or a managed GOST exit.",
+  "落地出口还不能执行访问规则组，请先升级节点": "Upgrade the exit node before enabling destination groups.",
+  "请明确选择安全公网、目标 IP 列表或一个访问规则组，不能混用": "Choose exactly one destination policy: public IPs, a list of IPs, or a rule group.",
+  "请先选择已有的落地访问规则组": "Choose an existing destination policy.",
   "域名只适用于内置转发或受管 GOST 出口": "Hostnames require native forwarding or a managed GOST exit.",
   "多目标需要内置直连或正向受管 GOST 出口": "Multiple targets require a direct native path or a managed forward GOST exit.",
   "入口范围或协议无效": "Invalid entry range or protocol.",

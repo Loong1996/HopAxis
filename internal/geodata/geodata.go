@@ -166,7 +166,26 @@ func (t table) lookup(addr netip.Addr) uint32 {
 	}
 	return t.value(i - 1)
 }
-func code(v uint32) string { return string([]byte{byte(v>>8) & 0x7f, byte(v)}) }
+
+// Reuse immutable two-letter labels on the forwarding path. No client
+// addresses, lookup results or other per-source data are cached here.
+var labels = func() [26][26]string {
+	var out [26][26]string
+	for i := range out {
+		for j := range out[i] {
+			out[i][j] = string([]byte{'A' + byte(i), 'A' + byte(j)})
+		}
+	}
+	return out
+}()
+
+func code(v uint32) string {
+	a, b := (byte(v>>8)&0x7f)-'A', byte(v)-'A'
+	if a >= 26 || b >= 26 {
+		return "\x00\x00"
+	} // invalid, rejected by table.valid
+	return labels[a][b]
+}
 
 type Result struct {
 	Kind     string `json:"kind"`

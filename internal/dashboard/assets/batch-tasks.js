@@ -1,3 +1,4 @@
+import {accessName,accessBroad} from './access-fields.js'
 import { $, html, icon, notice, select, options, stamp, status, empty } from './ui.js'
 import { ui, request, find, name, protocolName, limitText } from './state.js'
 import { close, open, guarded, report } from './sheet.js'
@@ -57,7 +58,7 @@ function reviewItem(r,op,readable) {
   const t=find('templates',s.template_id)
   const via=id=>name('nodes',id)
   const paths=r.routes||[]
-  const openACL=t?.allow?.some(a=>a.endsWith('/0'))
+  const openACL=accessBroad(t)
   return html`<article class="batch-line" data-state="${r.state}">
     <div class="between"><strong translate="no">${label(s)}</strong>${r.state==='queued'?status('可下发','ok'):badge(r.state)}</div>
     <small>${t?.name||s.template_id} · ${protocolName(t?.protocol)||''} · ${r.port||s.port||'自动'} → ${s.target} · ${s.disabled?'停用':'启用'}</small>
@@ -66,7 +67,7 @@ function reviewItem(r,op,readable) {
     ${s.targets && html`<small>${s.targets.strategy} · ${s.targets.addresses.join('、')}</small>`}
     ${['add','copy','edit','enable'].includes(op) && html`
       <small>归属 · ${s.owner||'未指定'}　${limitText(s)} · ${t?.meter?'计量':'不计量'}</small>
-      <small class="${openACL?'warn':''}">允许来源 · ${t?.allow?.join('、')||'未设置'} ${openACL && '（含全部来源）'}</small>`}
+      <small class="${openACL?'warn':''}">允许来源 · ${accessName(t)} ${openACL && (t?.access_group?'（请核对默认动作）':'（含全部来源）')}</small>`}
     ${r.reason && html`<p class="batch-reason">${readable(r.reason)}</p>`}
     ${(paths.length>0||r.changes?.length>0) && html`<details class="log-details">
       <summary>核对路径与变更 · ${r.nodes||0} 个节点</summary>

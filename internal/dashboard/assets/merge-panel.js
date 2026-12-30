@@ -5,7 +5,7 @@ import {open} from './sheet.js'
 import {t} from './i18n.js'
 import './merge-panel-en.js'
 
-const kinds={account:'客户账号',identity:'身份引用',node:'节点',entry:'入口组',exit:'出口组',mapping:'商家映射',destination:'落地资源',template:'线路模板',service:'转发规则',
+const kinds={account:'客户账号',identity:'身份引用',node:'节点',access:'访问规则组',entry:'入口组',exit:'出口组',mapping:'商家映射',destination:'落地资源',template:'线路模板',service:'转发规则',
  port:'入口端口',tunnel:'托管隧道',plan:'套餐',renewal:'续期设置',payment:'支付单',order:'业务订单',withdrawal:'原有提现',ledger:'余额流水',commission:'佣金流水',
  grant:'购买授权',subscription:'订阅',reserved:'保留端口段','self-grant':'自助权益','self-ownership':'规则归属','customer-group':'个人转发组',ticket:'工单',
  reply:'工单消息',attachment:'工单附件',usage:'流量历史',schedule:'周期计划',metered:'按量方案','plan-history':'版本摘要',audit:'审计',

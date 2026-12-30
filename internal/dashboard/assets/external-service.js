@@ -1,3 +1,4 @@
+import {accessName} from './access-fields.js'
 import {html, $, button, details, empty, notice, select, stamp, status, title} from './ui.js'
 import {ui, request, protocolName, jobStatus} from './state.js'
 import {ask, close, guarded, notify} from './sheet.js'
@@ -132,7 +133,7 @@ async function preview(service_id,action) {
   ask('确认'+labels[action],html`
     ${notice(warning,'warn')}
     ${details([['线路',plan.service_id],['授权名称',plan.profile],['协议',protocolName(plan.protocol)],
-      ['固定目标',plan.target],['允许来源',plan.allow.join('、')]])}
+      ['固定目标',plan.target],['允许来源',accessName(plan)]])}
     ${plan.entries.map(e=>html`<div class="record between"><code translate="no">${e.node} · ${e.port}</code>${e.health && status(...health[e.health])}</div>`)}
     ${plan.shared?.length>0 && notice('以下线路共用已变更的回环端点，其相关监听也会重载并断开会话。'+plan.shared.join('、'),'warn')}
     <small>目录版本 ${plan.revision} · 预览有效至 ${stamp(plan.expires_at)}</small>`,

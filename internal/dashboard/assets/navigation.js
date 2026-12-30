@@ -62,7 +62,7 @@ const keywords = {
   jobs:'任务 撤销 取消 失败', history:'版本 回滚 回退 rollback',
   notifications:'告警 邮件 Telegram Webhook Discord SMTP',dns:'域名 DDNS Cloudflare',
   statusboard:'公开 匿名 在线率 可用性 uptime', maintenance:'代理 升级 版本 批量接入 proxy upgrade',
-  groups:'可复用 入口组 出口组 成员 多入口 多出口', 'member-rollout':'扩容 增量 重试',
+  access:'来源 规则组 允许 拒绝 黑名单 白名单 域名 DDNS IPv4 IPv6 地域 运营商 ASN ACL', groups:'可复用 入口组 出口组 成员 多入口 多出口', 'member-rollout':'扩容 增量 重试',
   apps:'轻量 完整 菜单 组件 应用 市场 扩展 安装 app modules', 'account-limits':'用户 共享 总量 额度 动态限速',
   assistant:'MCP 模型 AI', plugins:'BBR', settings:'备份 恢复 日志 审计 API 密钥 主题 语言 品牌 backup',
   staff:'管理员 权限 验证器 账号 role',selfservice:'授权 自助 端口 用户 规则',metered:'流量 账单 阶梯 按量 扣费',renewals:'自动续费 一次性流量包 叠加',

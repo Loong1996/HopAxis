@@ -198,6 +198,7 @@ type assistantReview struct {
 	Port           int       `json:"port"`
 	UpMbps         int       `json:"up_mbps"`
 	DownMbps       int       `json:"down_mbps"`
+	AccessGroup    string    `json:"access_group,omitempty"`
 	Allow          []string  `json:"allow"`
 	Targets        []string  `json:"targets"`
 	PreviousTarget string    `json:"previous_target,omitempty"`
@@ -222,6 +223,7 @@ func (d assistantDraft) impact(ticket string, cur, next snapshot, nodes []string
 	for _, t := range next.Catalog.Templates {
 		if t.ID == v.TemplateID {
 			out.Template = fmt.Sprintf("%s #%s · %s / %s", t.Name, t.ID, t.Driver, t.Protocol)
+			out.AccessGroup = t.AccessGroup
 			out.Allow = t.Allow
 			break
 		}

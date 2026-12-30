@@ -1,3 +1,4 @@
+import { accessFields, readAccess, updateAccess } from './access-fields.js'
 import { primaryFields, readPrimary, updatePrimary } from './primary-ip.js'
 import { fxpV3Fields, readFXPV3, updateFXPV3, fxpV3Description } from './fxp-v3.js'
 import { locationFields, getLocation } from './fleet.js'
@@ -128,10 +129,7 @@ function templateFields(item, inline) {
     </div>
     ${pathFields(item)}
     <div id="external-config" hidden>${input('传输配置名','external_profile',item.external_profile,html`maxlength="63" autocomplete="off"`,'只使用入口节点预先授权的本地固定目标服务。')}</div>
-    <label class="field"><span>允许访问入口的来源</span>
-      <textarea name="allow" placeholder="203.0.113.8, 192.0.2.0/24" rows="2" required>${item.allow?.join(', ')}</textarea>
-      <small>请填写可信 IP 或 CIDR，多个来源用逗号隔开。此设置适用于本模板的所有入口。</small>
-    </label>
+    ${accessFields(item)}
     ${select('流量统计','meter',[['host','仅网卡'],['entry','网卡与入口'],['transit','网卡、入口及自管中转']],meter)}
     ${transportFields(item)}
     ${policyFields(item)}
@@ -176,7 +174,7 @@ function serviceFields(item) {
 
 export const editorFields = { nodes: nodeFields, destinations:destinationFields, templates: templateFields, services: serviceFields, mappings: mappingFields }
 
-function parseTemplate(form, data) {
+function parseTemplate(form, data, draft) {
   const driver=data.get('driver')
   const policy=readPolicy(data)
   const paths=readPaths(form,driver,policy)
@@ -197,11 +195,10 @@ function parseTemplate(form, data) {
       throw new Error('WireGuard 专用 TCP 仅支持入口直达自管出口，请移除中间层、备选中转和商家映射。')
     }
   }
-  const allow = list(data.get('allow'))
-  if (!allow.length) throw new Error('请至少填写一个允许访问的 IP 或网段。')
+  const access = readAccess(form,data,draft)
   return {
     ...paths, stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
-    allow, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
+    ...access, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
 }
@@ -232,11 +229,11 @@ export function readFields(kind, form, data, draft) {
       return { location:getLocation(data), name, endpoint:text('endpoint'), target:text('target'), protocol:text('protocol'),
         confirmed: data.has('confirmed'), sources:data.getAll('sources') }
     case 'templates':
-      return {name, ...parseTemplate(form,data)}
+      return {name, ...parseTemplate(form,data,draft)}
     case 'services': {
       let template_id = text('template_id')
       if (!template_id) {
-        const fields = parseTemplate(form,data)
+        const fields = parseTemplate(form,data,draft)
         template_id = form.dataset.templateDraft ||= makeID('t')
         const paths = expandedPaths(fields,draft)
         const first = find('nodes',paths[0].entry)
@@ -270,6 +267,7 @@ function supportsTargets(t,c) {
 
 export function updateEditor(form) {
   updatePrimary(form)
+  updateAccess(form)
   const inline = $('#inline-template',form)
   if (inline) {
     const target = form.elements.target

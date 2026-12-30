@@ -35,7 +35,17 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 	return result, nil
 }
 func guardRollback(db persist.DB, target string) error {
+	if updatecenter.Newer(target, "v2.3.0") {
+		return nil
+	}
 	if updatecenter.Newer(target, "v2.2.0") {
+		cur, e := current(db)
+		if e != nil {
+			return e
+		}
+		if len(cur.Catalog.AccessGroups) > 0 {
+			return problem(409, accessRollbackWarning)
+		}
 		return nil
 	}
 	out, e := RollbackWarnings(db)
@@ -47,11 +57,17 @@ func guardRollback(db persist.DB, target string) error {
 	}
 	return nil
 }
+
+const accessRollbackWarning = "旧版无法识别访问规则组，请迁移入口和自助落地授权，确认节点回执并移除规则组"
+
 func routingRollbackWarnings(db persist.DB) ([]string, error) {
 	var out []string
 	cur, e := current(db)
 	if e != nil {
 		return nil, e
+	}
+	if len(cur.Catalog.AccessGroups) > 0 {
+		out = append(out, accessRollbackWarning)
 	}
 	if slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.UsesBonus) || slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool { return v.Limits != nil && v.Limits.Bonus != nil }) {
 		out = append(out, "请先处理仍有独立赠量权益的线路")

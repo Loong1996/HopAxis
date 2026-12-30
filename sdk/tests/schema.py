@@ -16,7 +16,7 @@ schemas = doc["components"]["schemas"]
 # Explicit allowlists: new admin or Node-session structs must never become
 # public simply because they were added to internal/spec.
 public = set("""
-    Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service SharedQuota TargetPool
+    AccessGroup AccessRule Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service SharedQuota TargetPool
     BonusGrant BonusUse BonusPolicy BonusReport DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
     ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink StreamLink State History
     NodeStatus Job Usage Preview
@@ -193,6 +193,21 @@ def check_targets():
     assert not validator("Service").is_valid(dict(service, targets=pool, destination_id="land"))
 
 
+def check_access():
+    template = dict(id="t", driver="native", protocol="both", paths=[{"entry": "a"}],
+                    access_group="office", allow=[])
+    group = {"id": "office", "name": "办公入口", "default": "deny",
+             "rules": [{"action": "allow", "sources": ["client.example.net", "2001:db8::/32"]},
+                       {"action": "allow", "regions": ["CN-GD"], "operators": ["telecom"], "asns": [4134]}]}
+    validator("Template").validate(template)
+    validator("AccessGroup").validate(group)
+    assert not validator("Template").is_valid(dict(template, allow=["0.0.0.0/0"]))
+    assert not validator("Template").is_valid({k:v for k,v in template.items() if k != "access_group"})
+    for condition in ({}, {"asns":[0]}, {"regions":["XX-123"]}, {"operators":["all"]}, {"sources":[]}):
+        assert not validator("AccessRule").is_valid({"action":"allow", **condition})
+    assert not validator("AccessGroup").is_valid(dict(group, rules=[]))
+
+
 def check_groups():
     # Ensure the default-path examples can be submitted without adding
     # placeholder entry IDs or a second copy of the exit group's members.
@@ -359,6 +374,7 @@ if __name__ == "__main__":
     check_examples()
     check_primary_ips()
     check_targets()
+    check_access()
     check_groups()
     check_nic_limits()
     check_links()

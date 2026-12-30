@@ -1,3 +1,4 @@
+import {accessName} from './access-fields.js'
 import { themeParts } from './theme-runtime.js'
 import { routeTable } from './route-columns.js'
 import { bindPages, pageControls, positionPage, servicePage } from './route-pages.js'
@@ -221,7 +222,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
         <summary>访问权限与更多参数</summary>
         ${details([
           ['线路 ID',id],['分组',service.groups?.join('、')||'未分组'],['归属',service.owner || '未指定'],['落地地址',service.target],
-          ['允许来源',template?.allow?.join('、')],['各入口限速',limitText(service)],
+          ['允许来源',accessName(template)],['各入口限速',limitText(service)],
           ['月用量预警',service.warn_bytes ? size(service.warn_bytes) : '关闭'],
         ])}
       </details>`,

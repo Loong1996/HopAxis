@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -36,8 +37,15 @@ func localSelfDestinations() (map[netip.Addr]bool, error) {
 }
 
 func resolveSelfDestination(ctx context.Context, resolver selfResolver, p *spec.SelfDialPolicy, target string, guards ...*managementPeers) (string, error) {
+	return resolveSelfAccess(ctx, resolver, p, target, nil, guards...)
+}
+
+func resolveSelfAccess(ctx context.Context, resolver selfResolver, p *spec.SelfDialPolicy, target string, groups *access.Runtime, guards ...*managementPeers) (string, error) {
 	if p == nil {
 		return target, nil
+	}
+	if p.AccessGroup != "" && !groups.Valid(p.AccessGroup, p.AccessRevision) {
+		return "", spec.ErrSelfTarget
 	}
 	var peers []string
 	if len(guards) > 0 {
@@ -56,7 +64,7 @@ func resolveSelfDestination(ctx context.Context, resolver selfResolver, p *spec.
 		return "", err
 	}
 	if ip, e := netip.ParseAddr(host); e == nil {
-		if local[ip.Unmap()] {
+		if local[ip.Unmap()] || p.AccessGroup != "" && !groups.AllowsAll(p.AccessGroup, []netip.Addr{ip}) {
 			return "", spec.ErrSelfTarget
 		}
 		return target, nil
@@ -71,6 +79,11 @@ func resolveSelfDestination(ctx context.Context, resolver selfResolver, p *spec.
 	}
 	ips, err := resolver.LookupNetIP(ctx, "ip", canonical+".")
 	if err != nil || len(ips) == 0 || len(ips) > 64 {
+		return "", spec.ErrSelfTarget
+	}
+	// Never use a cached source address as a destination. Check every fresh
+	// egress answer against the additional group, then dial a checked literal.
+	if p.AccessGroup != "" && !groups.AllowsAll(p.AccessGroup, ips) {
 		return "", spec.ErrSelfTarget
 	}
 	var chosen string

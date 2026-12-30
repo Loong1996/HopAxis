@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -106,16 +107,23 @@ func allowed(sources []string) ([]string, error) {
 func validProtocol(p string) bool { return p == "tcp" || p == "udp" || p == "both" }
 
 type inventory struct {
-	nodes     map[string]*node
-	vendors   map[string]spec.Mapping
-	templates map[string]spec.Template
-	services  []spec.Service
+	accessGroups    map[string]spec.AccessGroup
+	accessRevisions map[string]string
+	nodes           map[string]*node
+	vendors         map[string]spec.Mapping
+	templates       map[string]spec.Template
+	services        []spec.Service
 }
 
 func inspect(c spec.Catalog) (*inventory, error) {
 	inv := &inventory{
+		accessGroups: map[string]spec.AccessGroup{}, accessRevisions: map[string]string{},
 		nodes: make(map[string]*node), vendors: make(map[string]spec.Mapping),
 		templates: make(map[string]spec.Template), services: slices.Clone(c.Services),
+	}
+	for _, g := range c.AccessGroups {
+		inv.accessGroups[g.ID] = g
+		inv.accessRevisions[g.ID] = access.Revision(g)
 	}
 	for _, r := range c.Nodes {
 		if err := checkID("节点", r.ID, r.Name, inv.nodes[r.ID] != nil); err != nil {
@@ -230,7 +238,30 @@ func (inv *inventory) mappings(rows []spec.Mapping) error {
 
 func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	var err error
-	if t.Allow, err = allowed(t.Allow); err != nil {
+	if t.AccessGroup != "" {
+		group, exists := inv.accessGroups[t.AccessGroup]
+		if !exists {
+			return t, fmt.Errorf("引用的访问规则组 %s 不存在，请先解除模板引用", t.AccessGroup)
+		}
+		if len(t.Allow) != 0 {
+			return t, fmt.Errorf("请在访问规则组与独立来源列表之间二选一")
+		}
+		// Kernel NAT can represent a positive, static IPv4 list exactly.
+		// Never drop unsupported conditions or replace them with a wildcard.
+		if kernelNAT(t.Driver) {
+			var sources []string
+			for _, r := range group.Rules {
+				if group.Default != "deny" || r.Action != "allow" || len(r.Regions)+len(r.ASNs)+len(r.Operators) != 0 {
+					return t, fmt.Errorf("内核 NAT 仅支持默认拒绝的纯 IPv4 允许列表，请使用用户态入口执行组合规则")
+				}
+				sources = append(sources, r.Sources...)
+			}
+			if t.Allow, err = allowed(sources); err != nil {
+				return t, fmt.Errorf("内核 NAT 仅支持最多 1024 个静态 IPv4 来源")
+			}
+			t.AccessGroup = ""
+		}
+	} else if t.Allow, err = allowed(t.Allow); err != nil {
 		return t, err
 	}
 	if !validProtocol(t.Protocol) {
@@ -346,7 +377,7 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 			if !slices.ContainsFunc(t.Transport.ProxyTrusted, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
 				return fmt.Errorf("可信代理未匹配监听地址族")
 			}
-		} else if i == 0 && !slices.ContainsFunc(t.Allow, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
+		} else if i == 0 && t.AccessGroup == "" && !slices.ContainsFunc(t.Allow, func(s string) bool { return strings.Contains(s, ":") == strings.Contains(n.Bind, ":") }) {
 			return fmt.Errorf("允许来源中没有与监听地址 %s 匹配的地址族", n.Bind)
 		}
 		if kernelNAT(t.Driver) && (n.UpMbps > 0 || n.DownMbps > 0) {

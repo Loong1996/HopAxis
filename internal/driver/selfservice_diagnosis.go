@@ -44,7 +44,7 @@ func (m *Manager) DiagnosisEndpoint(ctx context.Context, b spec.HealthBinding, t
 	if policy != nil {
 		p := *policy
 		p.Protected = append(slices.Clone(policy.Protected), protected...)
-		literal, e := resolveSelfDestination(ctx, selfDNS, &p, target, &m.selfPeers)
+		literal, e := resolveSelfAccess(ctx, selfDNS, &p, target, c.targetAccess, &m.selfPeers)
 		if e != nil {
 			return "", "authorization"
 		}

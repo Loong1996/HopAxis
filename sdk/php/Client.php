@@ -11,6 +11,20 @@ final class APIError extends RuntimeException {}
  * Generated from openapi.yaml by tests/models.py
  * @phpstan-type Protocol 'tcp'|'udp'|'both'
  * @phpstan-type Driver 'native'|'realm'|'gost'|'nginx'|'socat'|'nftables'|'iptables'|'fxp-v1'|'fxp-v2udp'|'fxp-v3'|'external'
+ * @phpstan-type AccessRule array{
+ *     action: 'allow'|'deny',
+ *     sources?: list<string>,
+ *     regions?: list<string>,
+ *     operators?: list<'telecom'|'unicom'|'mobile'|'broadnet'|'cernet'>,
+ *     asns?: list<int>,
+ *     note?: string
+ * }
+ * @phpstan-type AccessGroup array{
+ *     id: string,
+ *     name: string,
+ *     default: 'allow'|'deny',
+ *     rules: list<AccessRule>
+ * }
  * @phpstan-type EntryGroup array{
  *     id: string,
  *     name: string,
@@ -113,6 +127,7 @@ final class APIError extends RuntimeException {}
  *     mapping?: string
  * }
  * @phpstan-type Template array{
+ *     access_group?: string,
  *     stream_profile?: string,
  *     fxp_v3_transport?: FXPV3Transport,
  *     carrier?: Carrier,
@@ -186,6 +201,7 @@ final class APIError extends RuntimeException {}
  *     warn_bytes?: int
  * }
  * @phpstan-type Catalog array{
+ *     access_groups?: list<AccessGroup>|null,
  *     entry_groups?: list<EntryGroup>|null,
  *     exit_groups?: list<ExitGroup>|null,
  *     destinations?: list<Destination>|null,
@@ -234,6 +250,8 @@ final class APIError extends RuntimeException {}
  *     exits: list<Tunnel>
  * }
  * @phpstan-type Listener array{
+ *     access_group?: string,
+ *     access_revision?: string,
  *     id: string,
  *     node_id: string,
  *     driver: Driver,

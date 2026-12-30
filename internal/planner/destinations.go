@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"maps"
 	"slices"
@@ -16,8 +17,18 @@ func ResolveCatalog(c spec.Catalog) (spec.Catalog, error) {
 	if len(c.Services) > spec.MaxServices {
 		return bad, fmt.Errorf("目录线路上限为 %d 条", spec.MaxServices)
 	}
+	groups, err := access.Normalize(c.AccessGroups)
+	if err != nil {
+		return bad, err
+	}
+	c.AccessGroups = groups
 	if err := resolveGroups(&c); err != nil {
 		return bad, err
+	}
+	for i := range c.Templates {
+		if c.Templates[i].AccessGroup != "" && len(c.Templates[i].Allow) == 0 {
+			c.Templates[i].Allow = []string{}
+		}
 	}
 	validLocation := func(p *spec.Location) bool {
 		return p == nil || p.Latitude >= -90 && p.Latitude <= 90 && p.Longitude >= -180 && p.Longitude <= 180

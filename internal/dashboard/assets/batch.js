@@ -1,3 +1,4 @@
+import {accessName} from './access-fields.js'
 import { $, $$, html, input, select, notice, icon, status, button, check } from './ui.js'
 import { catalog, ui, activeJob, protocolName } from './state.js'
 import { indexServices, matchServices, isSubscription, managedBy } from './service-index.js'
@@ -232,7 +233,7 @@ function nyTemplate(t) {
   if (!t) return '请选择模板，核对允许来源与 PROXY 设置。'
   const transport=t.transport||{}
   const receive=transport.proxy_receive?'开启，可信代理 '+(transport.proxy_trusted?.join('、')||'未配置'):'关闭'
-  return t.driver+' · 允许来源 '+(t.allow?.join('、')||'未配置')+' · PROXY 接收'+receive+' · PROXY 发送 '+(transport.proxy_send||'关闭')
+  return t.driver+' · 允许来源 '+accessName(t)+' · PROXY 接收'+receive+' · PROXY 发送 '+(transport.proxy_send||'关闭')
 }
 
 const strategyNames={round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希',failover:'主备'}

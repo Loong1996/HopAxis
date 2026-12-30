@@ -113,7 +113,7 @@ func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
 	if err != nil {
 		return err
 	}
-	var blocks map[string]string
+	var blocks maintenanceChecks
 	for _, id := range req.Nodes {
 		if busy[id] {
 			return problem(409, "节点 "+id+" 有未结束的维护任务")
@@ -141,13 +141,8 @@ func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
 				return problem(409, "节点 "+id+" 还没有上一版本")
 			}
 		}
-		if req.Action != "proxy" && !updatecenter.Newer(target, "v2.2.0") {
-			if blocks == nil {
-				if blocks, err = legacyNodeBlocks(tx); err != nil {
-					return err
-				}
-			}
-			if err = legacyNodeCheck(tx, id, blocks); err != nil {
+		if req.Action != "proxy" {
+			if err = checkMaintenanceVersion(tx, id, target, &blocks); err != nil {
 				return err
 			}
 		}
@@ -248,12 +243,9 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 		return e
 	}
 	// A policy can be activated between selection and a later Node exchange.
-	if t.Action != "proxy" && !updatecenter.Newer(t.Version, "v2.2.0") {
-		blocks, err := legacyNodeBlocks(tx)
-		if err != nil {
-			return err
-		}
-		if err = legacyNodeCheck(tx, id, blocks); err != nil {
+	if t.Action != "proxy" {
+		var blocks maintenanceChecks
+		if err := checkMaintenanceVersion(tx, id, t.Version, &blocks); err != nil {
 			var refusal *fail
 			if !errors.As(err, &refusal) {
 				return err

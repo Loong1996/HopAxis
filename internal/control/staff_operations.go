@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -166,7 +165,7 @@ func (t staffTicket) plan(tx *sql.Tx, a staffAccount, cur snapshot) (snapshot, [
 	return snapshot{Catalog: c, Plan: plan}, nodes, nil
 }
 
-func (t staffTicket) impact(token string, before, after spec.Plan, name string, nodes int) staffImpact {
+func (t staffTicket) impact(token string, before, after spec.Plan, name string, nodes int, groups []spec.AccessGroup) staffImpact {
 	cmd := t.Command
 	out := staffImpact{Ticket: token, ServiceID: cmd.ServiceID, Name: name, Action: cmd.Action, Revision: cmd.Revision, Nodes: nodes, Expires: t.Expires}
 	p := after
@@ -176,9 +175,7 @@ func (t staffTicket) impact(token string, before, after spec.Plan, name string, 
 	for _, l := range p.Listeners {
 		if l.ServiceID == cmd.ServiceID && l.Role == "entry" {
 			out.Entries++
-			for _, source := range l.Allow {
-				out.Public = out.Public || strings.HasSuffix(source, "/0")
-			}
+			out.Public = out.Public || broadSource(l, groups)
 		}
 	}
 	return out
@@ -254,7 +251,7 @@ func (s *Server) staffOperation(r *http.Request, apply bool) (any, error) {
 				return err
 			}
 			v, _ := meteredService(cur.Catalog, cmd.ServiceID)
-			result = t.impact(token, cur.Plan, next.Plan, v.Name, len(nodes))
+			result = t.impact(token, cur.Plan, next.Plan, v.Name, len(nodes), next.Catalog.AccessGroups)
 			return audit(tx, p.actor, "staff_preview", detail)
 		}
 		if !now.Before(t.Expires) {

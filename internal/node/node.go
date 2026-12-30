@@ -45,6 +45,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	access           entryAccess
 	carrier          nodeCarrier
 	power            nodePower
 	ingress          ingressRuntime
@@ -195,7 +196,10 @@ func (n *Node) start() error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if e := n.driver.Apply(ctx, n.applied.Listeners); e != nil {
+		if err := n.restoreAccess(); err != nil {
+			return fmt.Errorf("恢复入口访问策略失败: %w", err)
+		}
+		if e := n.driver.ApplyAccess(ctx, n.applied.Listeners, n.access.runtime); e != nil {
 			return fmt.Errorf("恢复已确认配置失败: %w", e)
 		}
 	}
@@ -351,9 +355,12 @@ func (n *Node) register(ctx context.Context) error {
 	return n.transport()
 }
 
-func (n *Node) update(ctx context.Context, a spec.Assignment) error {
+func (n *Node) update(ctx context.Context, a spec.Assignment, dns *spec.AccessDNS) error {
 	if a.Generation <= n.applied.Generation {
 		return errors.New("拒绝旧版本")
+	}
+	if len(a.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature) {
+		return errors.New("控制器未协商入口访问控制")
 	}
 	if !n.compatibleAdmission(a.Listeners) {
 		return errors.New("控制器不支持现有入口限制，请先升级控制器或按原策略停用线路")
@@ -366,20 +373,25 @@ func (n *Node) update(ctx context.Context, a spec.Assignment) error {
 	if e := n.guardIngress(a.Listeners); e != nil {
 		return e
 	}
+	nextAccess, err := prepareEntryAccess(a, dns)
+	if err != nil {
+		return err
+	}
 	disk, err := streamAssignment(a, n.auth.Pair.Key, true)
 	if err != nil {
 		return err
 	}
 	apply, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := n.driver.Apply(apply, a.Listeners); err != nil {
+	if err := n.driver.ApplyAccess(apply, a.Listeners, nextAccess.runtime); err != nil {
 		return err
 	}
-	if e := persist.Save(n.db, "assignment", disk); e != nil {
+	if e := n.saveWithAccess(disk, dns); e != nil {
 		undo, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		return errors.Join(e, n.driver.Apply(undo, n.applied.Listeners))
+		return errors.Join(e, n.driver.ApplyAccess(undo, n.applied.Listeners, n.access.runtime))
 	}
+	n.access = nextAccess
 	n.applied = a
 	return nil
 }
@@ -432,6 +444,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	report.Plugin = n.pluginReport(&report.Status)
 	n.accountLimitReport(&report)
 	n.admissionReport(&report)
+	if n.negotiated(spec.AccessFeature) {
+		report.AccessDigest = n.access.digest
+	}
 	n.managedWGReport(&report)
 	n.sourceReport(&report)
 	n.externalServiceReport(ctx, &report)
@@ -525,7 +540,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		n.interfaces = reply.Interfaces
 	}
 	if a := reply.Target; a != nil {
-		if err := n.update(ctx, *a); err != nil {
+		if err := n.update(ctx, *a, reply.AccessDNS); err != nil {
 			n.support.add("rejected")
 			if n.rejected != a.Generation {
 				n.communication.quick = true
@@ -541,6 +556,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 		log.Printf("版本 %d 已生效，共 %d 个监听", a.Revision, len(a.Listeners))
 		return true, nil
+	}
+	if err := n.accessReply(reply.AccessDNS); err != nil {
+		return false, err
 	}
 	return false, n.maintain(ctx, reply)
 }

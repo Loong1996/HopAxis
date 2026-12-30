@@ -284,12 +284,62 @@ components:
     Strings:
       type: [array, 'null']
       items: { type: string }
+    AccessRule:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: 同一条件内取并集，不同条件同时匹配。空白条件不限，至少提供一个非空条件。
+      properties:
+        action: { type: string, enum: [allow, deny] }
+        sources:
+          type: array
+          maxItems: 1024
+          description: IPv4、IPv6、对齐的网段或完整域名，不接受通配符、端口和 URL。
+          items: { type: string, minLength: 1, maxLength: 254 }
+        regions:
+          type: array
+          maxItems: 320
+          items: { type: string, pattern: '^(?:[A-Za-z]{2}|[Cc][Nn]-[A-Za-z]{2})$' }
+        operators:
+          type: array
+          maxItems: 5
+          items: { type: string, enum: [telecom, unicom, mobile, broadnet, cernet] }
+        asns:
+          type: array
+          maxItems: 256
+          items: { type: integer, minimum: 1, maximum: 4294967294 }
+        note: { type: string, maxLength: 80 }
+      allOf:
+        - anyOf:
+            - { required: [sources], properties: { sources: { minItems: 1 } } }
+            - { required: [regions], properties: { regions: { minItems: 1 } } }
+            - { required: [operators], properties: { operators: { minItems: 1 } } }
+            - { required: [asns], properties: { asns: { minItems: 1 } } }
+    AccessGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, default, rules]
+      description: 可复用的入口来源策略，由主管理员维护。顺序匹配，首条命中即生效。
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        default: { type: string, enum: [allow, deny] }
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: { $ref: '#/components/schemas/AccessRule' }
     Catalog:
       type: object
-      description: 提交完整目录。entry_groups、exit_groups、destinations 省略或为 null 时沿用当前值，显式 [] 才清空。旧控制器可能清空省略的资源，建议始终保留已有字段。
+      description: 提交完整目录。access_groups、entry_groups、exit_groups、destinations 省略或为 null 时沿用当前值，显式 [] 才清空。旧控制器可能清空省略的资源，建议始终保留已有字段。
       additionalProperties: false
       required: [nodes, mappings, templates, services]
       properties:
+        access_groups:
+          type: [array, 'null']
+          maxItems: 256
+          description: 仅主管理员可改动定义，API 密钥可引用已有组或原样回传。实时 DNS 结果不属于目录。
+          items: { $ref: '#/components/schemas/AccessGroup' }
         entry_groups:
           type: [array, 'null']
           maxItems: 1000
@@ -584,6 +634,7 @@ components:
         - required: [paths]
         - required: [entry_group, group_path]
       properties:
+        access_group: { $ref: '#/components/schemas/Id', description: '使用访问规则组时须将 allow 设为 []' }
         stream_profile: { $ref: '#/components/schemas/Id', description: 主管理员预先绑定的 Stream 隧道版本引用 }
         fxp_v3_transport: { $ref: '#/components/schemas/FXPV3Transport' }
         carrier: { $ref: '#/components/schemas/Carrier' }
@@ -604,9 +655,8 @@ components:
           items: { $ref: '#/components/schemas/Path' }
         allow:
           type: array
-          minItems: 1
           maxItems: 1024
-          description: 来源 IP 或网络地址对齐的 CIDR
+          description: 来源 IP 或网络地址对齐的 CIDR。与访问规则组二选一。
           items: { type: string }
         meter: { type: boolean, default: false, description: 启用入口计量 }
         transit_meter: { type: boolean, default: false, description: 独立采集中转用量 }
@@ -614,6 +664,9 @@ components:
         group_path: [entry_group]
         exit_group: [policy]
       allOf:
+        - if: { required: [access_group] }
+          then: { properties: { allow: { maxItems: 0 } } }
+          else: { properties: { allow: { minItems: 1 } } }
         - if: { not: { required: [group_path] } }
           then: { properties: { paths: { minItems: 1 } } }
         - if: { not: { required: [exit_group] } }
@@ -850,6 +903,8 @@ components:
       additionalProperties: false
       required: [id, node_id, driver, bind, target, protocol, port, allow, meter, service_id, role]
       properties:
+        access_group: { $ref: '#/components/schemas/Id' }
+        access_revision: { type: string, pattern: '^[a-f0-9]{64}$', description: 入口规则内容与所需离线库对应的版本摘要 }
         id: { $ref: '#/components/schemas/Id' }
         node_id: { $ref: '#/components/schemas/Id' }
         driver: { $ref: '#/components/schemas/Driver' }

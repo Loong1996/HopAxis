@@ -82,7 +82,8 @@ func (n *Node) compatibleAdmission(next []spec.Listener) bool {
 	managed := !n.negotiated(spec.ManagedWGFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.WGVersion != 0 })
 	filtered := !n.negotiated(spec.FilterFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.NodeLimits.Filtering() })
 	targets := !n.negotiated(spec.SelfTargetFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return l.SelfTargets != nil })
-	if !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets {
+	access := len(n.applied.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature)
+	if !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
 		return true
 	}
 	old := make(map[string]spec.Listener, len(n.applied.Listeners))

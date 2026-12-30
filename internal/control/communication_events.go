@@ -128,6 +128,9 @@ func (h *eventHub) sent(id string, serial uint64) wake {
 func (s *Server) wakeNode(id string) { s.traffic.events.signal(id, false) }
 func (s *Server) managementCommitted(topic, id string) {
 	switch topic {
+	case "access":
+		s.access.reload.Store(true)
+		s.access.notify()
 	case "priority":
 		s.traffic.events.expedite(id, time.Now())
 	case "assignment", "task":

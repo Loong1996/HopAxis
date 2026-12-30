@@ -22,8 +22,9 @@ type selfReceipt struct {
 }
 type selfManaged = spec.SelfManagedLimits
 type selfScope struct {
-	protected []string
-	denied    []string
+	targetGroup func(spec.Service) error
+	protected   []string
+	denied      []string
 }
 
 func (s *Server) selfScope(tx *sql.Tx, cur snapshot, r *http.Request) (selfScope, error) {
@@ -32,7 +33,7 @@ func (s *Server) selfScope(tx *sql.Tx, cur snapshot, r *http.Request) (selfScope
 		return selfScope{}, e
 	}
 	p, e := loadTargetPolicy(tx)
-	return selfScope{protected: hosts, denied: p.Targets}, e
+	return selfScope{protected: hosts, denied: p.Targets, targetGroup: targetGroupCheck(tx, cur.Catalog)}, e
 }
 
 func selfCloneRule(v spec.Service) *spec.SelfRule {
@@ -266,6 +267,9 @@ func (cmd selfCommand) configureTarget(v *spec.Service, g selfGrant, scope selfS
 			v.Target = target
 		}
 		v.Self.Mode, v.Self.Policy = "custom", p
+		if err := scope.checkGroup(*v); err != nil {
+			return err
+		}
 	default:
 		return problem(400, "请明确选择固定或自定义落地模式")
 	}
@@ -273,7 +277,7 @@ func (cmd selfCommand) configureTarget(v *spec.Service, g selfGrant, scope selfS
 }
 
 func (cmd selfCommand) catalog(cur snapshot, rec selfRecord, admin bool) (spec.Catalog, string, error) {
-	return cmd.change(cur, rec, admin, selfScope{protected: planner.SelfProtectedHosts(cur.Catalog)})
+	return cmd.change(cur, rec, admin, selfScope{protected: planner.SelfProtectedHosts(cur.Catalog), targetGroup: targetGroupCheck(nil, cur.Catalog)})
 }
 
 func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope selfScope) (spec.Catalog, string, error) {
@@ -414,6 +418,9 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 				return c, id, selfRelayConflictError()
 			}
 			v.Self.Policy = p
+			if err := scope.checkGroup(*v); err != nil {
+				return c, id, err
+			}
 		}
 		if e := selfSetLimits(v, src, nil); e != nil {
 			return c, id, e

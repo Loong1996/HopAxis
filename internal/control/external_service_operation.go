@@ -53,14 +53,15 @@ type externalServiceEntry struct {
 
 type externalServiceImpact struct {
 	externalServiceCommand
-	Profile  string                 `json:"profile"`
-	Protocol string                 `json:"protocol"`
-	Target   string                 `json:"target"`
-	Allow    []string               `json:"allow"`
-	Entries  []externalServiceEntry `json:"entries"`
-	Shared   []string               `json:"shared,omitempty"`
-	Ticket   string                 `json:"ticket"`
-	Expires  time.Time              `json:"expires_at"`
+	Profile     string                 `json:"profile"`
+	Protocol    string                 `json:"protocol"`
+	Target      string                 `json:"target"`
+	AccessGroup string                 `json:"access_group,omitempty"`
+	Allow       []string               `json:"allow"`
+	Entries     []externalServiceEntry `json:"entries"`
+	Shared      []string               `json:"shared,omitempty"`
+	Ticket      string                 `json:"ticket"`
+	Expires     time.Time              `json:"expires_at"`
 }
 
 // Node.Apply rebuilds the entire assignment. Check every external listener
@@ -123,6 +124,7 @@ func (s *Server) externalServiceImpact(tx *sql.Tx, cur, next snapshot, cmd exter
 			entry.Health = s.externalServices[l.NodeID].profiles[t.ExternalProfile].Health
 		}
 		out.Entries = append(out.Entries, entry)
+		out.AccessGroup = l.AccessGroup
 		out.Target, out.Allow = l.Target, l.Allow
 	}
 	if len(out.Entries) == 0 || len(out.Entries) != len(t.Paths) || len(nodes) != len(t.Paths) {

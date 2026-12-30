@@ -54,9 +54,9 @@ function place(v){
 }
 const kpi=(key,value,extra='')=>html`<div><small>${t(key)}</small><strong>${value}</strong><small>${extra}</small></div>`
 const heading=v=>html`<span>${place(v)} · ${v.clients} IP</span><strong>${size(v.rx+v.tx)}</strong>`
-const topRows=rows=>rows.map(v=>html`<div class="geo-rank">
+const topRows=(rows,exact=false)=>rows.map(v=>html`<div class="geo-rank">
   <code data-i18n-skip>${v.address}</code><span data-i18n-skip>${place(v)}</span>
-  <small>${v.clients} IP · ${v.services} ${t('线路')}</small><span>${quantity(v)}</span></div>`)
+  <small>${v.clients} IP · ${v.services} ${t('线路')}</small><span>${quantity(v)}</span>${exact&&button('ac-from-ip',t('加入访问规则'),'lock','plain small',v.address)}</div>`)
 const rank=(title,rows)=>rows.length?html`<h3>${t(title)}</h3>${rows.map(v=>html`<div class="between" data-i18n-skip>${heading(v)}</div>`)}`:''
 const table=items=>new Map((items||[]).map(x=>[x.id,x.name||x.id]))
 const keys=(list,value)=>[...new Set([...list,...(value?[value]:[])])]
@@ -161,7 +161,7 @@ function full(){
  ask(t('查看完整来源'),notice(t('仅在排错确有需要并取得授权时查看。访问会记录审计。'),'warn'),t('查看完整来源'),async()=>{
   const d=await request(path,{...q,exact:true,confirm:true})
   if(!active())return
-  open({title:t('完整来源排行'),wide:true,body:html`<div id="geo-exact">${topRows(d.sources)}</div>${offlineData(d.data)}`})
+  open({title:t('完整来源排行'),wide:true,body:html`<div id="geo-exact">${topRows(d.sources,true)}</div>${offlineData(d.data)}`})
   const target=$('#geo-exact')
   const hide=()=>{if(target?.isConnected)close()}
   document.addEventListener('visibilitychange',hide,{once:true})

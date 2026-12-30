@@ -1,3 +1,4 @@
+import access from './access.js'
 import { observePage, observeActions, mountObserve } from './observe.js'
 import sshInstalls from './ssh-installs.js'
 import managementRelays from './management-relays.js'
@@ -42,7 +43,7 @@ import pools from './pools.js'
 import dispatchQuota from './dispatch-quota.js'
 
 // Only explicitly linked modules can register interface actions.
-export const modules = [world,groups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,managementTraffic,logicalUsage,managedWG,streams,carrierTests,healthProbes,supportPack,hostProtection,siteEditor,botHub,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,mergePanel,handoff,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
+export const modules = [access,world,groups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,managementTraffic,logicalUsage,managedWG,streams,carrierTests,healthProbes,supportPack,hostProtection,siteEditor,botHub,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,mergePanel,handoff,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
   {id:'observe', label:'监控与测速', group:'运行与维护', icon:'gauge',view:observePage,actions:observeActions, mount:mountObserve},
 ]
 export const moduleById = new Map(modules.map(m=>[m.id,m]))

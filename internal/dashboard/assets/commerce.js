@@ -1,3 +1,4 @@
+import {accessName} from './access-fields.js'
 import {t as tr} from './i18n.js'
 import {statementDialog} from './commerce-statements.js'
 import {commissionPanel,commissionActions,mountCommissions} from './commerce-commissions.js'
@@ -188,7 +189,7 @@ const actions={
     const tree=await previewDescription(plan.description)
     const t=templates.find(t=>t.id===plan.template), dest=destinations.find(x=>x.id===plan.destination)
     ask('确认发布',html`<h3>${plan.name}</h3><p>${planDetails(plan)}</p>
-     ${details([['配置版本',revision],['库存计算方式',plan.stock_mode==='sold'?'累计售出（按期）':'在用订阅'],['库存上限',plan.stock||'不限'],['购买范围',plan.public?'所有登录用户':'仅指定用户'],...(self?[]:[['模板',t.name],['允许来源',t.allow.join('、')],['落地',dest.target]])])}
+     ${details([['配置版本',revision],['库存计算方式',plan.stock_mode==='sold'?'累计售出（按期）':'在用订阅'],['库存上限',plan.stock||'不限'],['购买范围',plan.public?'所有登录用户':'仅指定用户'],...(self?[]:[['模板',t.name],['允许来源',accessName(t)],['落地',dest.target]])])}
      ${selfProductSummary(plan)}<p>${planPermissions(plan)}</p>${descriptionTree(tree)}${notice(self?'购买后立即取得自助权益，创建规则后才开放监听。':'用户购买后自动分配入口端口并提交配置。核实来源范围后再发布。','warn')}`,
      '发布套餐',()=>send({action:'offer',revision,plan},'套餐已发布'),false)
    }})

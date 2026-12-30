@@ -26,7 +26,7 @@
 
 | 任务 | 使用说明 |
 | --- | --- |
-| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
+| 多入口、固定 IX、统一落地 | [线路与地址复用](docs/routing.md) · [统一访问控制（开发版）](docs/access-control.md) · [双栈主地址](docs/primary-ip.md) · [全局禁止目标](docs/target-policy.md) · [GOST 承载](docs/gost-carriers.md) · [多落地调度](docs/targets.md) · [无公网 IX](docs/ix.md) · [批量操作与 ny 导入](docs/batch.md) · [多出口与反向连接](docs/policies.md) |
 | 控制带宽与用量 | [固定限速](docs/shaping.md) · [动态限速、配额与有效期](docs/limits.md) · [nftables](docs/nat-meter.md) · [iptables](docs/iptables-meter.md) · [调度额度](docs/dispatch-quota.md) · [传输选项](docs/transports.md) · [WireGuard](docs/wireguard.md) · [FXP](docs/fxp.md) · [外部服务](docs/managed-transport.md) |
 | 节点与安装源 | [安装与中断恢复](docs/join-recovery.md) · [接入接口](docs/node-installation-api.md) · [离线实测](docs/linux-node-lab.md) · [受限 SSH 验收](docs/linux-ssh-lab.md) · [中继验收](docs/linux-relay-lab.md) |
 | 安装、更新和恢复 | [首次接入和换机](docs/onboarding.md) · [控制器及节点升级与回滚](docs/update-center.md) · [节点镜像和签名](docs/node-mirrors.md) · [原生 Node 中断恢复](docs/node-update-recovery.md) · [版本兼容性](docs/compatibility.md) |

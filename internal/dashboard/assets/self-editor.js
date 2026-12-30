@@ -36,7 +36,7 @@ export function sourceCard(src,admin=false) {
        <span>${[...new Set(src.templates.flatMap(v=>v.protocols))].map(x=>label(protocols,x)).join(' / ')}</span>
      </div>
      ${grantMode(g)!=='fixed'&&html`<p>${t('目标端口')} <code>${g.target_ports}</code> ·
-       ${g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')}
+       ${g.address_mode==='group'?t('仅限授权规则组内的公网 IP'):g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')}
        ${!!g.domains?.length&&html` · ${g.domains.join(', ')}`}</p>`}
      <small>${g.expires_at?stamp(g.expires_at):t('长期有效')} ·
        ${t('已用名额')} ${src.used}${g.limits?.quota_bytes?html` · ${t('共享额度（字节）')} ${g.limits.quota_bytes}`:''}</small>
@@ -54,7 +54,7 @@ function viewLabels(src,template) {
   return html`<small class="self-hint">
     ${t('入口端口')} ${src.reserved_first||g.first}–${src.reserved_last||g.last}
     ${grantMode(g)!=='fixed'&&html`<br>${t('目标端口')} ${g.target_ports} ·
-       ${g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')}
+       ${g.address_mode==='group'?t('仅限授权规则组内的公网 IP'):g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')}
        ${!!g.domains?.length&&html` · ${g.domains.join(', ')}`}`}
     ${extra&&html`<br>${t('本模板的附加限制')} · ${[extra.ports,...extra.addresses||[]].filter(Boolean).join(' · ')}`}
   </small>`

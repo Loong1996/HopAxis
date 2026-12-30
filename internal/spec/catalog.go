@@ -23,6 +23,7 @@ type EntryGroup struct {
 type ExitGroup = EntryGroup
 
 type Catalog struct {
+	AccessGroups []AccessGroup `json:"access_groups,omitempty"`
 	EntryGroups  []EntryGroup  `json:"entry_groups,omitempty"`
 	ExitGroups   []ExitGroup   `json:"exit_groups,omitempty"`
 	Destinations []Destination `json:"destinations,omitempty"`
@@ -65,6 +66,7 @@ type Mapping struct {
 	Sources   []string  `json:"sources"`
 }
 type Template struct {
+	AccessGroup     string      `json:"access_group,omitempty"`
 	StreamProfile   string      `json:"stream_profile,omitempty"`
 	FXPV3Transport  string      `json:"fxp_v3_transport,omitempty"`
 	Carrier         string      `json:"carrier,omitempty"`
@@ -171,6 +173,8 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
+	AccessGroup     string          `json:"access_group,omitempty"`
+	AccessRevision  string          `json:"access_revision,omitempty"`
 	Stream          *StreamLink     `json:"stream,omitempty"`
 	FXPAlternates   []FXPLink       `json:"fxp_alternates,omitempty"`
 	WGVersion       uint64          `json:"wireguard_revision,omitempty"`

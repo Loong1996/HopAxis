@@ -313,13 +313,16 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 		// Older v2 SDKs do not send optional resource collections. Missing
 		// or null means retain at this revision. An explicit [] clears a list.
 		c := *req.Catalog
-		if *req.Revision > 0 && (c.EntryGroups == nil || c.ExitGroups == nil || c.Destinations == nil) {
+		if *req.Revision > 0 && (c.AccessGroups == nil || c.EntryGroups == nil || c.ExitGroups == nil || c.Destinations == nil) {
 			cur, err := current(s.db)
 			if err != nil {
 				return nil, err
 			}
 			if cur.Revision != *req.Revision {
 				return nil, problem(409, "配置已有更新，请刷新后重新预览")
+			}
+			if c.AccessGroups == nil {
+				c.AccessGroups = cur.Catalog.AccessGroups
 			}
 			if c.EntryGroups == nil {
 				c.EntryGroups = cur.Catalog.EntryGroups

@@ -2,6 +2,20 @@
 // Generated from openapi.yaml by tests/models.py
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Driver = 'native' | 'realm' | 'gost' | 'nginx' | 'socat' | 'nftables' | 'iptables' | 'fxp-v1' | 'fxp-v2udp' | 'fxp-v3' | 'external'
+export type AccessRule = {
+  action: 'allow' | 'deny'
+  sources?: string[]
+  regions?: string[]
+  operators?: ('telecom' | 'unicom' | 'mobile' | 'broadnet' | 'cernet')[]
+  asns?: number[]
+  note?: string
+}
+export type AccessGroup = {
+  id: string
+  name: string
+  default: 'allow' | 'deny'
+  rules: AccessRule[]
+}
 export type EntryGroup = {
   id: string
   name: string
@@ -104,6 +118,7 @@ export type Path = {
   mapping?: string
 }
 export type Template = {
+  access_group?: string
   stream_profile?: string
   fxp_v3_transport?: FXPV3Transport
   carrier?: Carrier
@@ -177,6 +192,7 @@ export type Service = {
   warn_bytes?: number
 } & ({ target: string } | { destination_id: string })
 export type Catalog = {
+  access_groups?: AccessGroup[] | null
   entry_groups?: EntryGroup[] | null
   exit_groups?: ExitGroup[] | null
   destinations?: Destination[] | null
@@ -225,6 +241,8 @@ export type RelayPath = {
   exits: Tunnel[]
 }
 export type Listener = {
+  access_group?: string
+  access_revision?: string
   id: string
   node_id: string
   driver: Driver

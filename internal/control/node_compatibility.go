@@ -7,6 +7,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
 // Compute once per maintenance batch. Restrictions on unrelated executors
@@ -101,6 +102,48 @@ func legacyNodeBlocks(db persist.DB) (map[string]string, error) {
 		}
 	}
 	return blocks, nil
+}
+
+type maintenanceChecks struct {
+	legacy map[string]string
+	access map[string]bool
+}
+
+// New admission groups have a different version boundary from 2.2 limits.
+// Check the affected node only, at both enqueue and actual dispatch.
+func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanceChecks) error {
+	if updatecenter.Newer(target, "v2.3.0") {
+		return nil
+	}
+	if !updatecenter.Newer(target, "v2.2.0") {
+		blocks := cache.legacy
+		if blocks == nil {
+			var e error
+			if blocks, e = legacyNodeBlocks(db); e != nil {
+				return e
+			}
+			cache.legacy = blocks
+		}
+		return legacyNodeCheck(db, id, blocks)
+	}
+	blocks := cache.access
+	if blocks == nil {
+		cur, e := current(db)
+		if e != nil {
+			return e
+		}
+		blocks = map[string]bool{}
+		for _, l := range cur.Plan.Listeners {
+			if l.UsesAccess() {
+				blocks[l.NodeID] = true
+			}
+		}
+		cache.access = blocks
+	}
+	if blocks[id] {
+		return problem(409, "节点 "+id+" 正在执行访问规则组，请先迁移并确认配置")
+	}
+	return nil
 }
 
 func legacyNodeCheck(db persist.DB, id string, blocks map[string]string) error {

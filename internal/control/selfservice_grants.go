@@ -163,11 +163,12 @@ func selfPorts(raw string) ([]spec.SelfPortRange, error) {
 }
 
 func (g selfGrant) policy(template string) (*spec.SelfDialPolicy, error) {
-	if g.AddressMode != "public" && g.AddressMode != "allow" || (g.AddressMode == "public") == (len(g.Addresses) > 0) {
-		return nil, problem(422, "请明确选择安全公网，或选择白名单并填写允许的目标 IP 段")
+	if !slices.Contains([]string{"public", "allow", "group"}, g.AddressMode) ||
+		(g.AddressMode == "allow") != (len(g.Addresses) > 0) || (g.AddressMode == "group") != (g.TargetGroup != "") {
+		return nil, problem(422, "请明确选择安全公网、目标 IP 列表或一个访问规则组，不能混用")
 	}
 	r := g.restriction(template)
-	p := &spec.SelfDialPolicy{Public: g.AddressMode == "public"}
+	p := &spec.SelfDialPolicy{Public: g.AddressMode == "public", AccessGroup: g.TargetGroup}
 	var e error
 	if p.Ranges, e = selfRanges(g.Addresses); e != nil {
 		return nil, e
@@ -227,8 +228,11 @@ func (g selfGrant) validate(c spec.Catalog) error {
 		g.mode() != "custom" && len(g.Destinations) == 0 {
 		return problem(422, "固定和混合模式需要落地选项，仅自定义模式不接受固定落地")
 	}
-	if g.mode() == "fixed" && (g.AddressMode != "" || g.TargetPorts != "" || len(g.Addresses)+len(g.Domains) > 0 || g.MaxTargets > 1) {
+	if g.mode() == "fixed" && (g.AddressMode != "" || g.TargetGroup != "" || g.TargetPorts != "" || len(g.Addresses)+len(g.Domains) > 0 || g.MaxTargets > 1) {
 		return problem(422, "固定模式不接受自定义目标策略")
+	}
+	if g.TargetGroup != "" && !slices.ContainsFunc(c.AccessGroups, func(v spec.AccessGroup) bool { return v.ID == g.TargetGroup }) {
+		return problem(422, "请先选择已有的落地访问规则组")
 	}
 	if !selfProtocols(g.Protocols) || g.DestinationMode != "" && len(g.Protocols) == 0 || g.MaxTargets < 0 || g.MaxTargets > 11 || min(g.Up, g.Down) < 0 || max(g.Up, g.Down) > 1000000 {
 		return problem(422, "请核对允许协议、目标数量和限速")
@@ -285,7 +289,7 @@ func (g selfGrant) validate(c spec.Catalog) error {
 			if _, e := g.policy(o.ID); e != nil {
 				return e
 			}
-			if err := planner.SelfTemplateSupport(t, len(g.Domains) > 0, g.MaxTargets > 1); err != nil {
+			if err := planner.SelfTemplateSupport(t, len(g.Domains) > 0 || g.TargetGroup != "", g.MaxTargets > 1); err != nil {
 				return problem(422, err.Error())
 			}
 		}

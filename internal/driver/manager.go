@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
@@ -121,7 +122,7 @@ func (m *Manager) GOSTWGGrants() map[string]string {
 func (m *Manager) Capabilities() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := []string{spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
+	result := []string{spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
 	if m.limitDB != nil {
 		result = append(result, spec.SharedFeature, spec.BonusFeature)
 	}
@@ -236,6 +237,12 @@ func (m *Manager) health() error {
 // both their sockets and their active sessions. A failed revision is rolled
 // back under a fresh deadline, even if the controller request was canceled.
 func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
+	return m.ApplyAccess(ctx, listeners, nil)
+}
+
+// ApplyAccess binds the prepared, immutable policy table to this revision.
+// Previous workers retain their own table if staging needs to be undone.
+func (m *Manager) ApplyAccess(ctx context.Context, listeners []spec.Listener, groups *access.Runtime) error {
 	if len(listeners) > 0 && listeners[0].NodeLimits.UsesNIC() && m.readInterface == nil {
 		return errors.New("Node 不支持网卡反馈限速")
 	}
@@ -250,7 +257,7 @@ func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
 	next := make(map[string]*config, len(listeners))
 	byPort := make(map[int][]*config)
 	for _, s := range listeners {
-		c, err := m.prepare(s)
+		c, err := m.prepareAccess(s, groups)
 		if err != nil {
 			return fmt.Errorf("listener %q: %w", s.ID, err)
 		}

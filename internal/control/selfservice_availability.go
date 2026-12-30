@@ -70,6 +70,9 @@ func checkSelfNodes(tx *sql.Tx, c spec.Catalog, g selfGrant) error {
 		if e != nil {
 			return e
 		}
+		if g.TargetGroup != "" && state.Enrolled && len(state.Drivers) > 0 && !slices.Contains(state.Drivers, spec.AccessFeature) {
+			return problem(409, "落地出口还不能执行访问规则组，请先升级节点")
+		}
 		if state.Enrolled && len(state.Drivers) > 0 && !slices.Contains(state.Drivers, spec.SelfTargetFeature) {
 			return problem(409, "落地出口还不能执行自定义目标保护，请先升级节点")
 		}

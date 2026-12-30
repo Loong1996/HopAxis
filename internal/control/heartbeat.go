@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -129,25 +131,26 @@ func (s *Server) heartbeatCatalog(tx *sql.Tx) (*heartbeatIndex, error) {
 }
 
 type assignmentHead struct {
-	Generation int64
-	Operation  string
-	Dynamic    bool
+	AccessNames string `json:"access_names,omitempty"`
+	Generation  int64
+	Operation   string
+	Dynamic     bool
 }
 
 func summarizeAssignment(a spec.Assignment) assignmentHead {
-	return assignmentHead{a.Generation, a.Operation, slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool {
+	return assignmentHead{AccessNames: strings.Join(access.Domains(a.AccessGroups), ","), Generation: a.Generation, Operation: a.Operation, Dynamic: slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool {
 		return len(l.Alternatives) > 0 || len(l.FXPAlternates) > 0 || l.Stream != nil && len(l.Stream.Branches) > 1
 	})}
 }
 
-// The fixed-size receipt header is committed with the full payload. Older
+// The compact receipt header is committed with the full payload. Older
 // databases have no header, so the first check lazily indexes those rows.
 func heartbeatAssignment(tx *sql.Tx, id string, applied int64) (spec.Assignment, bool, error) {
 	var header assignmentHead
 	key := "assignment-head/" + id
 	err := persist.Load(tx, key, &header)
 	if err == nil && applied >= header.Generation {
-		return spec.Assignment{Generation: header.Generation, Operation: header.Operation}, header.Dynamic, nil
+		return spec.Assignment{AccessNames: header.AccessNames, Generation: header.Generation, Operation: header.Operation}, header.Dynamic, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return spec.Assignment{}, false, err

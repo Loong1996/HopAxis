@@ -45,14 +45,18 @@ type SelfPortRange struct {
 // optional, additional template restrictions. Both sets must match. Public
 // is explicit so omitting an allowlist never grants unrestricted access.
 type SelfDialPolicy struct {
-	Public      bool            `json:"public,omitempty"`
-	Ranges      []netip.Prefix  `json:"ranges,omitempty"`
-	Narrow      []netip.Prefix  `json:"narrow,omitempty"`
-	Ports       []SelfPortRange `json:"ports"`
-	NarrowPorts []SelfPortRange `json:"narrow_ports,omitempty"`
-	Domains     []string        `json:"domains,omitempty"`
-	Protected   []string        `json:"protected,omitempty"`
-	Denied      []string        `json:"denied,omitempty"`
+	// Group mode never sets Public or Ranges. Older Nodes therefore reject
+	// the policy instead of accidentally accepting an unrestricted target.
+	AccessGroup    string          `json:"access_group,omitempty"`
+	AccessRevision string          `json:"access_revision,omitempty"`
+	Public         bool            `json:"public,omitempty"`
+	Ranges         []netip.Prefix  `json:"ranges,omitempty"`
+	Narrow         []netip.Prefix  `json:"narrow,omitempty"`
+	Ports          []SelfPortRange `json:"ports"`
+	NarrowPorts    []SelfPortRange `json:"narrow_ports,omitempty"`
+	Domains        []string        `json:"domains,omitempty"`
+	Protected      []string        `json:"protected,omitempty"`
+	Denied         []string        `json:"denied,omitempty"`
 }
 
 var ErrSelfTarget = errors.New("目标地址或端口不符合授权与安全策略")
@@ -127,8 +131,15 @@ func inSelfPorts(ranges []SelfPortRange, port int) bool {
 }
 
 func (p *SelfDialPolicy) Validate() error {
-	if p == nil || p.Public == (len(p.Ranges) > 0) || len(p.Ports) == 0 || len(p.Domains) > 32 ||
+	if p == nil || len(p.Ports) == 0 || len(p.Domains) > 32 ||
 		len(p.Protected) > 16384 || len(p.Denied) > 4096 {
+		return ErrSelfTarget
+	}
+	if p.AccessGroup != "" {
+		if p.Public || len(p.Ranges) != 0 || len(p.AccessGroup) > 64 {
+			return ErrSelfTarget
+		}
+	} else if p.Public == (len(p.Ranges) > 0) || p.AccessRevision != "" {
 		return ErrSelfTarget
 	}
 	for _, set := range [][]netip.Prefix{p.Ranges, p.Narrow} {
@@ -169,7 +180,9 @@ func (p *SelfDialPolicy) CheckIP(ip netip.Addr) error {
 	matches := func(rangeSet []netip.Prefix) bool {
 		return slices.ContainsFunc(rangeSet, func(r netip.Prefix) bool { return r.Contains(ip) })
 	}
-	if !p.Public && !matches(p.Ranges) || len(p.Narrow) > 0 && !matches(p.Narrow) {
+	// Group membership is dynamic. The final dialing Node checks it in
+	// addition to this non-bypassable public-address and template filter.
+	if p.AccessGroup == "" && !p.Public && !matches(p.Ranges) || len(p.Narrow) > 0 && !matches(p.Narrow) {
 		return ErrSelfTarget
 	}
 	return nil

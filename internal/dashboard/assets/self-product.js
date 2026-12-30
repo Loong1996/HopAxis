@@ -60,7 +60,7 @@ export function selfProductSummary(plan) {
        ${[grant.manual&&t('手动'),grant.auto&&t('自动')].filter(Boolean).join(' / ')}
        · ${t('连续保留端口数')} ${product.reserve||0} · ${protocols(grant.protocols)}</p>
     ${grant.destination_mode!=='fixed'&&html`<p>${t('目标端口范围')} ${grant.target_ports}
-       · ${grant.address_mode==='public'?t('安全策略允许的公网 IP'):(grant.addresses||[]).join(', ')}
+       · ${grant.address_mode==='group'?t('仅限授权规则组内的公网 IP'):grant.address_mode==='public'?t('安全策略允许的公网 IP'):(grant.addresses||[]).join(', ')}
        ${!!grant.domains?.length&&html` · ${grant.domains.join(', ')}`}
        · ${t('每条规则最多目标数')} ${grant.max_targets||1}</p>`}
     ${grant.restrictions?.map(r=>html`<small>${t('本模板的附加限制')} · <span data-i18n-skip>${grant.templates.find(v=>v.id===r.template)?.label||r.template}</span>

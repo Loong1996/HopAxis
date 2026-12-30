@@ -29,3 +29,14 @@ GOMAXPROCS=2 go test -p 2 ./internal/geodata
 ```
 
 后续版本应独立核验三份原表、数据授权、字段语义和发布日期，准备外部 JSON 对象，键为原始文件名，值为对应 SHA-256。通过 `--version YYYY-MM-DD --hashes /offline/checks.json` 指定版本和摘要。禁止用不能追溯来源的数据替换。若授权或署名发生变化，先修改产品和文档，再进行数据更新。生成后在独立可信渠道发布完整索引的 SHA-256。核对方法、控制器观测更新和回退见[来源分析](../../docs/next-geography.md)，入站筛选的单独授权见[受控插件](../../docs/next-plugins.md)。
+
+## 访问控制的运营商预设
+
+开发版以同一份固定摘要的 IPtoASN CSV 生成 [运营商 ASN 范围](../access/operators.json)。表中只保存预设编号、显示名称与 ASN 的连续闭区间。映射依据快照中的机构和网络标签筛选，覆盖常用网络。集团下属公司、转售、国际网络或跨运营商路由可能造成缺漏或误判。可直接指定 ASN 做更精确的筛选。此映射不用于判断实际用户身份。
+
+```sh
+python3 -B scripts/build_access_operators.py /offline/geo/iptoasn-asn.csv
+go test ./internal/access ./internal/geodata
+```
+
+更新前复核 [生成器](../../scripts/build_access_operators.py) 的来源摘要、匹配条件和新增或移除的 ASN。节点对使用运营商条件的规则组一并核对映射版本。

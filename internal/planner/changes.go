@@ -234,7 +234,16 @@ func difference(old, l spec.Listener) string {
 	if old.Protocol != l.Protocol {
 		fields = append(fields, "原协议 "+old.Protocol)
 	}
-	if !slices.Equal(old.Allow, l.Allow) {
+	if !reflect.DeepEqual(old.SelfTargets, l.SelfTargets) {
+		if l.SelfTargets != nil && l.SelfTargets.AccessGroup != "" {
+			fields = append(fields, "自助落地访问规则组 "+l.SelfTargets.AccessGroup)
+		} else {
+			fields = append(fields, "自助落地授权调整")
+		}
+	}
+	if l.AccessGroup != "" && (old.AccessGroup != l.AccessGroup || l.AccessRevision != old.AccessRevision) {
+		fields = append(fields, "入口访问规则组 "+l.AccessGroup)
+	} else if !slices.Equal(old.Allow, l.Allow) {
 		fields = append(fields, "来源 "+strings.Join(l.Allow, "、"))
 	}
 	if !reflect.DeepEqual(old.Targets, l.Targets) {

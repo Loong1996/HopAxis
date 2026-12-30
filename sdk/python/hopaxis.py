@@ -15,6 +15,25 @@ Protocol = Literal['tcp', 'udp', 'both']
 Driver = Literal['native', 'realm', 'gost', 'nginx', 'socat', 'nftables', 'iptables', 'fxp-v1', 'fxp-v2udp', 'fxp-v3', 'external']
 
 
+class _AccessRule(TypedDict):
+    action: Literal['allow', 'deny']
+
+
+class AccessRule(_AccessRule, total=False):
+    sources: list[str]
+    regions: list[str]
+    operators: list[Literal['telecom', 'unicom', 'mobile', 'broadnet', 'cernet']]
+    asns: list[int]
+    note: str
+
+
+class AccessGroup(TypedDict):
+    id: str
+    name: str
+    default: Literal['allow', 'deny']
+    rules: list[AccessRule]
+
+
 class EntryGroup(TypedDict):
     id: str
     name: str
@@ -163,6 +182,7 @@ class _Template(TypedDict):
 
 
 class Template(_Template, total=False):
+    access_group: str
     stream_profile: str
     fxp_v3_transport: FXPV3Transport
     carrier: Carrier
@@ -255,6 +275,7 @@ class _Catalog(TypedDict):
 
 
 class Catalog(_Catalog, total=False):
+    access_groups: list[AccessGroup] | None
     entry_groups: list[EntryGroup] | None
     exit_groups: list[ExitGroup] | None
     destinations: list[Destination] | None
@@ -336,6 +357,8 @@ class _Listener(TypedDict):
 
 
 class Listener(_Listener, total=False):
+    access_group: str
+    access_revision: str
     stream: StreamLink
     fxp: FXPLink
     fxp_alternates: list[FXPLink]

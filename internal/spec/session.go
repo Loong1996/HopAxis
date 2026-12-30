@@ -6,10 +6,13 @@ const HoldHeader = "X-HopAxis-Hold-Policy"
 
 // Generation increases monotonically across failed changes and compensations.
 type Assignment struct {
-	Operation  string     `json:"operation"`
-	Generation int64      `json:"generation"`
-	Revision   int64      `json:"revision"`
-	Listeners  []Listener `json:"listeners"`
+	AccessGroups []AccessGroup `json:"access_groups,omitempty"`
+	// Resolved from the compact controller-side assignment head only.
+	AccessNames string     `json:"-"`
+	Operation   string     `json:"operation"`
+	Generation  int64      `json:"generation"`
+	Revision    int64      `json:"revision"`
+	Listeners   []Listener `json:"listeners"`
 }
 type Enrollment struct {
 	Address string `json:"address,omitempty"`
@@ -23,6 +26,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	AccessDigest     string                 `json:"access_digest,omitempty"`
 	Carrier          *CarrierResult         `json:"carrier_check,omitempty"`
 	Power            *PowerReport           `json:"power,omitempty"`
 	Ingress          *IngressReceipt        `json:"ingress,omitempty"`
@@ -46,6 +50,7 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	AccessDNS       *AccessDNS             `json:"access_dns,omitempty"`
 	Carrier         *CarrierCommand        `json:"carrier_check,omitempty"`
 	Power           *PowerChallenge        `json:"power,omitempty"`
 	Ingress         *IngressCommand        `json:"ingress,omitempty"`

@@ -19,6 +19,8 @@ func TestMergeGroupedTunnelIsolation(t *testing.T) {
 	start, err := current(source.db)
 	settlementCheck(t, err)
 	sourceCatalog := start.Catalog
+	sourceCatalog.AccessGroups = []spec.AccessGroup{{ID: "entrance", Name: "入口", Default: "deny", Rules: []spec.AccessRule{{Action: "allow", Regions: []string{"CN-GD"}}}}}
+	sourceCatalog.Templates = append(sourceCatalog.Templates, spec.Template{ID: "access-route", Name: "访问规则演示", Driver: "native", Protocol: "tcp", AccessGroup: "entrance", Paths: []spec.Path{{Entry: "a"}}})
 	sourceCatalog.EntryGroups = []spec.EntryGroup{{ID: "front", Name: "Front", Nodes: []string{"a"}}}
 	sourceCatalog.ExitGroups = []spec.ExitGroup{{ID: "back", Name: "Back", Nodes: []string{"ix"}}}
 	if j := submit(t, source, sourceCatalog, start.Revision); j.Status != "succeeded" {
@@ -74,6 +76,11 @@ func TestMergeGroupedTunnelIsolation(t *testing.T) {
 	}
 	after, err := current(target.db)
 	settlementCheck(t, err)
+	groupID := mappedMerge(t, preview, "access", "entrance")
+	linked := selfTemplateByID(after.Catalog, mappedMerge(t, preview, "template", "access-route"))
+	if groupID == "entrance" || len(after.Catalog.AccessGroups) != 1 || after.Catalog.AccessGroups[0].ID != groupID || linked.AccessGroup != groupID {
+		t.Fatal("access group binding was lost while merging")
+	}
 	entries, exits := after.Catalog.EntryGroups, after.Catalog.ExitGroups
 	if len(entries) != 1 || len(exits) != 1 || entries[0].ID != mappedMerge(t, preview, "entry", "front") || exits[0].ID != mappedMerge(t, preview, "exit", "back") || !slices.Equal(entries[0].Nodes, []string{a}) || !slices.Equal(exits[0].Nodes, []string{ix}) {
 		t.Fatalf("invalid mapped groups %+v %+v", entries, exits)

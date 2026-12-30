@@ -138,7 +138,13 @@ func identity(parts ...string) string {
 
 func (b *builder) expand(s spec.Service, t spec.Template) error {
 	entry := request{proto: t.Protocol, description: "线路 " + s.ID, fixed: s.Port}
-	policy := identity(s.Owner, t.Driver, t.Protocol, strings.Join(t.Allow, ","), fmt.Sprint(t.TransitMeter))
+	scope := strings.Join(t.Allow, ",")
+	if t.AccessGroup != "" {
+		// A rule update only changes admission on entries. Keep authorized
+		// adjacent IX peers and ports stable for the same logical group.
+		scope = "access/" + t.AccessGroup
+	}
+	policy := identity(s.Owner, t.Driver, t.Protocol, scope, fmt.Sprint(t.TransitMeter))
 	policy = selfServiceScope(policy, s)
 	if t.WireGuard != "" {
 		policy = identity(policy, "wireguard", t.WireGuard)
@@ -169,6 +175,7 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 		l := &spec.Listener{
 			ExternalProfile: t.ExternalProfile, Targets: s.Targets, WireGuard: t.WireGuard, RestartToken: s.RestartToken, ID: id, Role: "entry", ServiceID: s.ID, NodeID: n.ID, Bind: n.Bind,
 			Driver: t.Driver, Protocol: t.Protocol, Allow: slices.Clone(t.Allow), Meter: t.Meter, Target: dest,
+			AccessGroup: t.AccessGroup, AccessRevision: b.accessRevisions[t.AccessGroup],
 			UpMbps: s.UpMbps, DownMbps: s.DownMbps, NodeUpMbps: n.UpMbps, NodeDownMbps: n.DownMbps,
 		}
 		entry.nodes = append(entry.nodes, n)

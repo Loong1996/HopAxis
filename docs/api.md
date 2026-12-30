@@ -42,12 +42,39 @@ SDK 的 `state()` 仅保留契约中的顶层字段和节点状态字段，并�
 
 ## 写入规则
 
-1. 先读 `/state`，保存 `revision` 并复制完整的 `catalog`。**必须完整提交 `nodes`、`mappings`、`templates` 和 `services`。** 为兼容旧客户端，本版控制器会保留省略或为 `null` 的 `entry_groups`、`exit_groups` 和 `destinations`，只有显式提交 `[]` 才会清空对应集合。此保护仅限这三个顶层集合，单个对象内省略的属性不会自动合并。若控制器较旧，请原样保留所有已有集合，避免误删。首次接入先单独保存节点，再由管理员完成登记。
+1. 先读 `/state`，保存 `revision` 并复制完整的 `catalog`。**必须完整提交 `nodes`、`mappings`、`templates` 和 `services`。** 为兼容旧客户端，本版控制器会保留省略或为 `null` 的 `access_groups`、`entry_groups`、`exit_groups` 和 `destinations`，只有显式提交 `[]` 才会清空对应集合。此保护仅限这四个顶层集合，单个对象内省略的属性不会自动合并。若控制器较旧，请原样保留所有已有集合，避免误删。首次接入先单独保存节点，再由管理员完成登记。
 2. 修改副本后预览，逐项核对允许来源、路径、端口、限速与停用影响。预览不占用端口，保留 5 分钟并绑定发起身份，控制器重启后要重新预览。跨版本冲突会返回 409。
 3. 保存预览 ID 后，用原密钥确认。等待作业从 `pending` 进入 `succeeded`，或经过 `rolling_back` 到达 `failed`。只在成功后发布订阅。控制器按节点确认配置生效，应用层连通性需要独立检查。入口列表来自已提交版本，不代表实时在线。
 4. 响应丢失时先查原 ID。必要时使用原密钥与原 ID 重试，已创建的作业不会再次下发。不能确认状态时保留待核对记录，避免另开一份重复变更。过期或版本冲突时重新读取、合并、预览和确认。权限不足返回 403，凭据无效返回 401，目录规则校验失败返回 422。
 
 按客户端视角，`up_mbps` 是上传、`down_mbps` 是下载，单位 Mbit/s，0 为不限速。节点级限制覆盖该机转发，线路限制按入口执行。月度 `warn_bytes` 为入口流量预警。统计业务量只合计 `role=entry` 的 `rx` 和 `tx`。网卡和中转量独立显示。有缺口或节点未补报时按已知下限处理。
+
+## 访问控制（开发版）
+
+`catalog.access_groups` 中的组由主管理员维护。写入密钥可以原样回传或省略集合，不能更改组定义。模板沿用独立 `allow` 列表，或用 `access_group` 引用组并设置 `"allow":[]`。以下为字段示例。
+
+```json
+{
+  "access_groups": [
+    {
+      "id": "south",
+      "name": "华南",
+      "default": "deny",
+      "rules": [
+        {"action": "deny", "sources": ["192.0.2.9"]},
+        {"action": "allow", "sources": ["home.example.org", "2001:db8::/48"]},
+        {"action": "allow", "regions": ["CN-GD"], "operators": ["telecom", "unicom"]},
+        {"action": "allow", "asns": [9808]}
+      ]
+    }
+  ],
+  "templates": [
+    {"id":"first","driver":"native","protocol":"tcp","paths":[{"entry":"a"}],"access_group":"south","allow":[]}
+  ]
+}
+```
+
+用户态入口监听的 `access_revision` 绑定规则内容及需要的离线库。部署先检查相关节点具有 `access-groups-v1`。解析结果不随 `/state` 或 SDK 传输。主管理员会话可通过 `GET /access` 查看解析，`POST /access/check` 提交 `group` 和 `ip` 离线试算，`POST /access/refresh` 提交目录 `revision` 和已保存的 `name` 请求解析。后者另带 `forget`（`ipv4` 或 `ipv6`）、当前记录的 `checked` 与 `confirm:true` 时清除该族正在沿用的旧值。客户落地授权可显式指定 `"address_mode":"group"` 和 `target_access_group`。详见[统一访问控制](access-control.md)。
 
 ## 批量调整线路
 

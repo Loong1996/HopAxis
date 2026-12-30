@@ -220,7 +220,7 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 		return w.dialPath(ctx, network, source)
 	}
 	if policy := w.policy.Load(); policy != nil && policy.SelfTargets != nil {
-		addr, err := resolveSelfDestination(ctx, selfDNS, policy.SelfTargets, target, policy.selfPeers)
+		addr, err := resolveSelfAccess(ctx, selfDNS, policy.SelfTargets, target, policy.targetAccess, policy.selfPeers)
 		if err != nil {
 			return nil, err
 		}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
@@ -18,9 +19,11 @@ import (
 // Each config is owned by the driver. No mutable data is shared with the
 // request, the planner, or a subsequent revision.
 type config struct {
-	selfPeers  *managementPeers
-	streamEdge spec.ExitBranch
-	wire       *wgtunnel.Network
+	access       *access.Runtime
+	targetAccess *access.Runtime
+	selfPeers    *managementPeers
+	streamEdge   spec.ExitBranch
+	wire         *wgtunnel.Network
 	spec.Listener
 	additional   []*config
 	relayChain   []*config
@@ -37,6 +40,9 @@ type config struct {
 
 func (c *config) accepts(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	if c.AccessGroup != "" {
+		return c.access.Match(c.AccessGroup, addr).Allow
+	}
 	if c.hosts[addr] {
 		return true
 	}
@@ -179,7 +185,22 @@ func isLocal(ip netip.Addr) bool {
 }
 
 func (m *Manager) prepare(s spec.Listener) (*config, error) {
+	return m.prepareAccess(s, nil)
+}
+func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*config, error) {
 	c := &config{Listener: s}
+	if s.AccessGroup != "" || s.AccessRevision != "" {
+		if s.Role != "entry" || s.Driver == "nftables" || s.Driver == "iptables" || len(s.Allow) != 0 || !groups.Valid(s.AccessGroup, s.AccessRevision) {
+			return nil, errors.New("入口访问规则组未就绪或版本不匹配")
+		}
+		c.access = groups
+	}
+	if p := s.SelfTargets; p != nil && (p.AccessGroup != "" || p.AccessRevision != "") {
+		if !groups.Valid(p.AccessGroup, p.AccessRevision) || !(s.Driver == "native" && s.WireGuard == "" || s.Driver == "gost" && s.Tunnel != nil) {
+			return nil, errors.New("落地访问规则组未授权或此驱动不支持逐次核验")
+		}
+		c.targetAccess = groups
+	}
 	if err := m.prepareSelfDestination(c); err != nil {
 		return nil, err
 	}
@@ -233,7 +254,7 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 			}
 		}
 	}
-	if len(c.allow) == 0 && len(c.hosts) == 0 && c.Strategy != "reverse-exit" {
+	if c.access == nil && len(c.allow) == 0 && len(c.hosts) == 0 && c.Strategy != "reverse-exit" {
 		return nil, errors.New("no allowed sources for bind address family")
 	}
 	if c.Driver != "external" && c.ExternalProfile != "" {

@@ -90,6 +90,9 @@ func selfName(v string) bool {
 // Freeze every referenced resource, including intermediate hops and vendor
 // mappings. An unrelated catalog revision does not invalidate the grant.
 func selfBinding(c spec.Catalog, g selfGrant) string {
+	if g.TargetGroup != "" && !slices.ContainsFunc(c.AccessGroups, func(v spec.AccessGroup) bool { return v.ID == g.TargetGroup }) {
+		return ""
+	}
 	if len(g.Templates) == 0 || len(g.Destinations) == 0 && g.mode() != "custom" {
 		return ""
 	}
@@ -212,7 +215,11 @@ func (s *Server) selfRead(r *http.Request, admin bool) (any, error) {
 			for _, d := range cur.Catalog.Destinations {
 				ds = append(ds, selfOption{d.ID, d.Name})
 			}
-			result = map[string]any{"accounts": accounts, "templates": ts, "destinations": ds, "revision": cur.Revision}
+			var groups []selfOption
+			for _, g := range cur.Catalog.AccessGroups {
+				groups = append(groups, selfOption{g.ID, g.Name})
+			}
+			result = map[string]any{"accounts": accounts, "templates": ts, "destinations": ds, "access_groups": groups, "revision": cur.Revision}
 			return nil
 		}
 		rec, err := selfLoad(tx, account)

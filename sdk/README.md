@@ -80,7 +80,7 @@ const { endpoints } = await api.endpoints('hk-01')
 
 ## 公开类型
 
-[OpenAPI 3.1](openapi.yaml) 描述 Bearer 密钥可调用的接口。Python 使用标准库 `TypedDict`，TypeScript 导出同名类型并兼容 `NodeSpec`，PHP 在 `Client` 中提供 PHPStan 数组类型。三种客户端都保留原来的 JSON 字段名。请保留完整目录里的 `entry_groups`、`exit_groups` 和 `destinations`。本版控制器保留被省略或为 `null` 的这三组资源，清空时显式传 `[]`。更老的控制器可能清空缺失的集合，升级期间请直接修改完整目录副本。多条线路可合并到一次预览，见[批量调整示例](../docs/api.md#批量调整线路)。
+[OpenAPI 3.1](openapi.yaml) 描述 Bearer 密钥可调用的接口。Python 使用标准库 `TypedDict`，TypeScript 导出同名类型并兼容 `NodeSpec`，PHP 在 `Client` 中提供 PHPStan 数组类型。三种客户端都保留原来的 JSON 字段名。请保留完整目录里的 `access_groups`、`entry_groups`、`exit_groups` 和 `destinations`。开发版控制器会沿用省略或为 `null` 的集合。可写集合可显式传 `[]` 清空。`AccessGroup` 和 `AccessRule` 由主管理员维护，密钥调用方可用模板的 `access_group` 和 `"allow":[]` 引用现有组。见[访问控制](../docs/access-control.md)。更老的控制器可能清空缺失的集合，升级期间请直接修改完整目录副本。多条线路可合并到一次预览，见[批量调整示例](../docs/api.md#批量调整线路)。
 
 `EntryGroup` 与 `ExitGroup` 分别指定有序的入口、出口成员。`GroupPath` 供没有单独路径的入口使用。PHP 可用空数组表示直连的 `group_path`，客户端会将它编码为 JSON 对象。`hop_candidates` 按层设置备用中转。`Carrier` 表示受管 GOST 隧道间的承载方式。模板与目录的关系见[组与默认路径示例](../docs/api.md#入口组出口组与默认路径)。
 

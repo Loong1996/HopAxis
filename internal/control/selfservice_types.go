@@ -15,6 +15,7 @@ type selfGrant struct {
 	Manual            bool                `json:"manual,omitempty"`
 	Auto              bool                `json:"auto,omitempty"`
 	Protocols         []string            `json:"protocols,omitempty"`
+	TargetGroup       string              `json:"target_access_group,omitempty"`
 	AddressMode       string              `json:"address_mode,omitempty"`
 	Addresses         []string            `json:"addresses,omitempty"`
 	TargetPorts       string              `json:"target_ports,omitempty"`

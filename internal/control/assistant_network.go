@@ -203,7 +203,7 @@ func guideNetwork(tx *sql.Tx, a chatActor, step *guideStep) (guideDecision, erro
 	for _, l := range next.Plan.Listeners {
 		if !reflect.DeepEqual(before[l.ID], l) {
 			changed[l.ID] = true
-			if l.Role == "entry" && slices.ContainsFunc(l.Allow, func(s string) bool { return strings.HasSuffix(s, "/0") }) {
+			if l.Role == "entry" && broadSource(l, next.Catalog.AccessGroups) {
 				exposed = true
 			}
 		}

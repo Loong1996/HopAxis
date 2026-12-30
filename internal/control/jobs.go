@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/planner"
@@ -106,6 +107,7 @@ func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (
 	if err := guardManagementListeners(db, plan, cur.Plan); err != nil {
 		return snapshot{}, err
 	}
+	plan.Changes = append(plan.Changes, accessChanges(cur.Catalog.AccessGroups, c.AccessGroups)...)
 	if !reflect.DeepEqual(c, cur.Catalog) && len(plan.Changes) == 0 {
 		plan.Changes = []string{"更新资源目录，不改变当前监听"}
 	}
@@ -116,6 +118,12 @@ func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (
 // Removing a registered Node implicitly revokes its certificate. Check twice
 // since a pending enrollment may complete between preview and application.
 func authorizeRemoval(db persist.DB, actor string, old, next spec.Catalog) error {
+	if actor != "admin" && !reflect.DeepEqual(old.AccessGroups, next.AccessGroups) {
+		return problem(403, "只有主管理员可以修改共享访问规则组")
+	}
+	if err := guardAccessRemoval(db, old, next); err != nil {
+		return err
+	}
 	pending, err := pendingSSH(db)
 	if err != nil {
 		return err
@@ -233,6 +241,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 		for _, l := range next {
 			if unchanged && !fxpExits[l.ID] {
 				continue
+			}
+			if l.UsesAccess() && !slices.Contains(n.Drivers, spec.AccessFeature) {
+				return nil, problem(409, "节点 "+id+" 需升级后才能应用访问规则组")
 			}
 			if l.Stream != nil && !slices.Contains(n.Drivers, spec.StreamFeature) {
 				return nil, problem(409, "节点 "+id+" 未允许 Nginx Stream 隧道")
@@ -481,6 +492,11 @@ func (d *deployment) advance(tx *sql.Tx) error {
 			gen++
 		}
 		a := spec.Assignment{Operation: identity.Random(), Generation: gen, Revision: snap.Revision, Listeners: listeners(snap.Plan, id)}
+		groups, err := access.Assigned(snap.Catalog.AccessGroups, a.Listeners)
+		if err != nil {
+			return err
+		}
+		a.AccessGroups = groups
 		if e := hydrate(tx, &a); e != nil {
 			return e
 		}

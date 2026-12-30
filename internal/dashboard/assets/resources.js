@@ -1,3 +1,4 @@
+import {accessName} from './access-fields.js'
 import { startNodeUsage } from './management-traffic.js'
 import { nodeTheme, bindings } from './theme-runtime.js'
 import { limitStatus } from './limits.js'
@@ -136,7 +137,7 @@ function templateDetails(item) {
       ...(item.policy ? [['出口策略',item.policy.strategy],['出口节点',item.policy.exits.map(id=>name('nodes',id)).join('、')]]:[]),
       ['模板 ID',item.id],['转发内核',driverName(item.driver)],['协议',protocolName(item.protocol)],
       ...(item.driver==='fxp-v3' ? [['FXP V3',html`<span data-i18n>${fxpV3Description(item.protocol,item.fxp_v3_transport)}</span>`]] : []),
-      ['允许来源',item.allow?.join('、')],['流量统计',item.transit_meter ? '入口与中转' : item.meter ? '入口' : '仅网卡'],
+      ['允许来源',accessName(item)],['流量统计',item.transit_meter ? '入口与中转' : item.meter ? '入口' : '仅网卡'],
 
     ])}`
 }

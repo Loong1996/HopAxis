@@ -219,7 +219,7 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *spec.Pulse) (spec.Reply, error) {
 	var reply spec.Reply
 	id := peer.Subject.CommonName
-	if id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > spec.MaxNodeCapabilities || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
+	if len(r.AccessDigest) > 64 || id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > spec.MaxNodeCapabilities || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
 		return reply, problem(400, "节点上报格式错误")
 	}
 	if u := r.Status.Update; u != nil && (!slices.Contains(r.Status.Drivers, "updates-v1") ||
@@ -392,6 +392,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 				}
 				reply.BlockedRelays = blockedForEntry(id, excluded, spec.Plan{Routes: catalog.candidates[id]}, d.Next.Plan, d.Previous.Plan)
 			}
+		}
+		if err := s.accessExchange(tx, id, a, r, &reply); err != nil {
+			return err
 		}
 		if err := maintenanceExchange(tx, id, r, &reply); err != nil {
 			return err
