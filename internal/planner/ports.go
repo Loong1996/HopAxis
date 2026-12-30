@@ -191,6 +191,7 @@ type socket struct {
 // independent port on a single managed transit. Reservations are never
 // shared between requests — compatible transits are coalesced beforehand.
 type request struct {
+	cursorScope        string
 	nodes              []*node
 	ids                []string
 	proto, description string
@@ -320,7 +321,7 @@ func (a *allocator) pick(r request) (int, error) {
 	for i, n := range r.nodes {
 		group[i] = n.ID
 	}
-	key := r.proto + "/" + strings.Join(group, ",")
+	key := r.proto + "/" + strings.Join(group, ",") + "/" + r.cursorScope
 	p := r.common(max(1, a.cursor[key]))
 	for p > 0 {
 		if r.eligible(p) == nil && a.fits(r, p) == nil {

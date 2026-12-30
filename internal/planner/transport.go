@@ -15,7 +15,7 @@ func applyTransport(c spec.Catalog, plan *spec.Plan) error {
 			return fmt.Errorf("内核 NAT 不支持限额策略")
 		}
 	}
-	opts := map[string]*spec.Transport{}
+	templates := map[string]spec.Template{}
 	for _, t := range c.Templates {
 		if err := spec.ValidateWireGuard(t); err != nil {
 			return fmt.Errorf("模板 %s · %w", t.ID, err)
@@ -23,14 +23,21 @@ func applyTransport(c spec.Catalog, plan *spec.Plan) error {
 		if err := t.Transport.Validate(t.Protocol, t.Driver); err != nil {
 			return fmt.Errorf("模板 %s · %w", t.ID, err)
 		}
-		opts[t.ID] = t.Transport
+		templates[t.ID] = t
 	}
 	if err := validateWireGuardPlan(c, plan); err != nil {
 		return err
 	}
 	svc := map[string]*spec.Transport{}
 	for _, s := range c.Services {
-		svc[s.ID] = opts[s.TemplateID]
+		if s.Disabled {
+			continue
+		}
+		t, err := selfTemplate(templates[s.TemplateID], s)
+		if err != nil {
+			return err
+		}
+		svc[s.ID] = t.Transport
 	}
 	for i := range plan.Listeners {
 		l := &plan.Listeners[i]

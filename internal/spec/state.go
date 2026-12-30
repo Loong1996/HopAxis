@@ -8,21 +8,23 @@ const (
 )
 
 type State struct {
-	UpdateAvailable  string       `json:"update_available,omitempty"`
-	DisabledPages    []string     `json:"disabled_pages,omitempty"`
-	HiddenPages      []string     `json:"hidden_pages,omitempty"`
-	ExternalDatabase bool         `json:"external_database,omitempty"`
-	Version          string       `json:"version"`
-	Revision         int64        `json:"revision"`
-	Catalog          Catalog      `json:"catalog"`
-	Plan             Plan         `json:"plan"`
-	Nodes            []NodeStatus `json:"nodes"`
-	Jobs             []Job        `json:"jobs"`
-	Usage            []Usage      `json:"usage"`
-	History          []History    `json:"history"`
-	Fingerprint      string       `json:"fingerprint"`
-	Controller       string       `json:"controller"`
-	Keys             []APIKey     `json:"keys"`
+	EntryVisibility  *EntryVisibility `json:"entry_visibility,omitempty"`
+	SitePages        []SiteLink       `json:"site_pages,omitempty"`
+	UpdateAvailable  string           `json:"update_available,omitempty"`
+	DisabledPages    []string         `json:"disabled_pages,omitempty"`
+	HiddenPages      []string         `json:"hidden_pages,omitempty"`
+	ExternalDatabase bool             `json:"external_database,omitempty"`
+	Version          string           `json:"version"`
+	Revision         int64            `json:"revision"`
+	Catalog          Catalog          `json:"catalog"`
+	Plan             Plan             `json:"plan"`
+	Nodes            []NodeStatus     `json:"nodes"`
+	Jobs             []Job            `json:"jobs"`
+	Usage            []Usage          `json:"usage"`
+	History          []History        `json:"history"`
+	Fingerprint      string           `json:"fingerprint"`
+	Controller       string           `json:"controller"`
+	Keys             []APIKey         `json:"keys"`
 }
 type History struct {
 	Revision  int64     `json:"revision"`

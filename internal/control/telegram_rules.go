@@ -11,7 +11,6 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
-	"github.com/Loong1996/HopAxis/v2/internal/planner"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -105,6 +104,10 @@ func (s *Server) tgApply(ctx context.Context, chat string, p tgConfirmation) err
 	if cmd.Action != "start" && cmd.Action != "stop" {
 		return denied
 	}
+	policy, e := loadBotPolicy(tx)
+	if e != nil || policy.Telegram.Paused || policy.Version > 0 && !policy.Telegram.Writes || !s.appEnabled("bots") {
+		return denied
+	}
 	var link tgLink
 	if err = tgLoad(tx, tgAccountKey+cmd.Account, &link); err != nil {
 		return err
@@ -116,68 +119,17 @@ func (s *Server) tgApply(ctx context.Context, chat string, p tgConfirmation) err
 	if err != nil || !enabled {
 		return denied
 	}
-	cur, err := current(tx)
-	if err != nil {
+	if _, err = s.selfExternal(tx, cmd.Account, cmd, true); err != nil {
 		return err
+	}
+	if p.Expires <= time.Now().Unix() {
+		return denied
 	}
 	rec, err := selfLoad(tx, cmd.Account)
 	if err != nil {
 		return err
 	}
-	d, err := active(tx)
-	if err != nil {
-		return err
-	}
-	if d.Job.ID != "" || cmd.Revision != cur.Revision || cmd.Version != rec.Version {
-		return denied
-	}
-	catalog, id, err := cmd.catalog(cur, rec, false)
-	if err != nil {
-		return err
-	}
-	actor := "selfservice:portal:" + cmd.Account
-	if err = authorizeRemoval(tx, actor, cur.Catalog, catalog); err != nil {
-		return err
-	}
-	catalog, err = planner.ResolveCatalog(catalog)
-	if err != nil {
-		return err
-	}
-	plan, err := planner.Build(catalog, cur.Plan)
-	if err != nil {
-		return err
-	}
-	if err = authorizeRemoval(tx, actor, cur.Catalog, catalog); err != nil {
-		return err
-	}
-	if err = selfCheckRoutes(cur.Plan, plan, rec, id); err != nil {
-		return err
-	}
-	nodes, err := required(tx, cur.Plan, plan)
-	if err != nil {
-		return err
-	}
-	if len(nodes) == 0 || p.Expires <= time.Now().Unix() {
-		return denied
-	}
-	job := spec.Job{ID: identity.Random(), Actor: actor, Changes: plan.Changes, Nodes: nodes, Status: "pending", CreatedAt: time.Now().UTC()}
-	row, err := tx.Exec("INSERT INTO jobs(id,body) VALUES(?,?)", job.ID, "{}")
-	if err != nil {
-		return err
-	}
-	if job.Revision, err = row.LastInsertId(); err != nil {
-		return err
-	}
-	d = deployment{Job: job, Previous: cur, Next: snapshot{Revision: job.Revision, Catalog: catalog, Plan: plan}}
-	if err = audit(tx, actor, "telegram_selfservice_"+cmd.Action, cmd.Account+"/"+id+"/"+job.ID); err != nil {
-		return err
-	}
-	if err = d.advance(tx); err != nil {
-		return err
-	}
-	rec.Version++
-	rec.Job = job.ID
-	if err = persist.Save(tx, "selfservice/"+cmd.Account, rec); err != nil {
+	if err = audit(tx, "selfservice:portal:"+cmd.Account, "telegram_selfservice_"+cmd.Action, cmd.Account+"/"+cmd.ID+"/"+rec.Job); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -2,6 +2,7 @@ import { $, html, button, title, stamp, status, icon, notice, check, details } f
 import { canOpen } from './navigation.js'
 import { ui, request } from './state.js'
 import { open, close, ask, notify, guarded, copyField } from './sheet.js'
+import {guideCard,openGuided} from './assistant-steps.js'
 import { planTools, planActions } from './assistant-plans.js'
 
 const examples = ['运行概览', '线路健康定位', '节点调度额度', '节点在线情况', '今天的入口流量', '近 7 天流量', '线路与监听', '最近变更']
@@ -43,6 +44,7 @@ function view() {
       </div>
     </section>
     ${planTools()}
+    ${guideCard()}
     <section class="assistant-history" aria-label="查询结果">
       <div class="between"><h2>本页记录</h2>${button('assistant-clear','清空','trash','plain small')}</div>
       <div id="assistant-followup">${followup()}</div>
@@ -245,6 +247,7 @@ export default {
   id:'assistant',label:'AI 运维助手',group:'运行与维护',icon:'assistant',view,mount,
   actions:{
     ...planActions,
+    'guide-open':()=>openGuided(),
     'assistant-settings':settings,
     'assistant-export':exportReport,
     'assistant-example':question=>query(question),

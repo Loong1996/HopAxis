@@ -13,7 +13,14 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
+type accountPortView struct {
+	Node        string `json:"node,omitempty"`
+	IPs         int    `json:"ips"`
+	Connections int    `json:"connections"`
+	Confirmed   int    `json:"confirmed"`
+}
 type accountLimitSummary struct {
+	Sessions []accountPortView `json:"sessions,omitempty"`
 	accountLimitRule
 	Email       string    `json:"email,omitempty"`
 	Start       string    `json:"start,omitempty"`
@@ -71,7 +78,7 @@ func (p *accountPool) summary(tx *sql.Tx, cache map[string]spec.NodeStatus, now 
 				row.MeterError = append(row.MeterError, id)
 			}
 		}
-		supported := slices.Contains(st.Drivers, spec.AccountLimitFeature)
+		supported := p.rule.supported(st)
 		if admin && !supported {
 			row.Unsupported = append(row.Unsupported, id)
 		}
@@ -80,8 +87,17 @@ func (p *accountPool) summary(tx *sql.Tx, cache map[string]spec.NodeStatus, now 
 		}
 		if !supported || !st.Online || st.Diverged || st.Error != "" || !p.confirmed(f, now) {
 			row.Pending = true
-		} else if admin {
-			row.Confirmed++
+		} else {
+			if admin {
+				row.Confirmed++
+			}
+			if p.rule.admission() {
+				v := accountPortView{IPs: f.sample.IPs, Connections: f.sample.Connections, Confirmed: f.sample.Confirmed}
+				if admin {
+					v.Node = id
+				}
+				row.Sessions = append(row.Sessions, v)
+			}
 		}
 	}
 	return row, nil
@@ -200,6 +216,11 @@ func (s *Server) updateAccountLimit(r accountLimitRule) (accountLimitRule, error
 		if err != nil {
 			return err
 		}
+		if previous != nil && previous.pools[r.Account] != nil {
+			for node := range previous.pools[r.Account].nodes {
+				persist.Notify(tx, "task", node)
+			}
+		}
 		action := "account_limits_disable"
 		if p := a.pools[r.Account]; p != nil {
 			row, e := p.summary(tx, map[string]spec.NodeStatus{}, now, true)
@@ -208,6 +229,9 @@ func (s *Server) updateAccountLimit(r accountLimitRule) (accountLimitRule, error
 			}
 			if len(row.Unsupported) != 0 {
 				return problem(409, "节点 "+row.Unsupported[0]+" 无法执行账户策略，请开启入口计量、使用非 NAT 驱动并升级节点")
+			}
+			for node := range p.nodes {
+				persist.Notify(tx, "task", node)
 			}
 			action = "account_limits_update"
 		}

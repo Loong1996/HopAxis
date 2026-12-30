@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -27,6 +28,8 @@ const (
 )
 
 type Service struct {
+	sent, received atomic.Uint64
+
 	route  spec.ManagementRelayRoute
 	origin string
 	target string
@@ -309,10 +312,10 @@ func (s *Service) forward(ctx context.Context, in net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = io.Copy(out, reader)
+		_, _ = io.Copy(countedWriter{out, &s.sent}, reader)
 		_ = out.Close()
 	}()
-	_, _ = io.Copy(in, out)
+	_, _ = io.Copy(countedWriter{in, &s.received}, out)
 	_ = in.Close()
 	<-done
 }

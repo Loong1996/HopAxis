@@ -90,6 +90,16 @@ func TestMeteredLegacyPauseResumeAndRelease(t *testing.T) {
 	reopened.stop()
 	reopened.workers.Wait()
 	f.Server = reopened
+	// A recently restored database is not evidence that the old
+	// listeners are still online. Reconnect both enrolled peers first.
+	for _, id := range []string{"a", "ix"} {
+		n, err := status(f.db, id)
+		settlementCheck(t, err)
+		if n.Online {
+			t.Fatal("restart reused stale heartbeat", id)
+		}
+		f.ack(t, id)
+	}
 	cur, err = current(f.db)
 	settlementCheck(t, err)
 	recovered, err := meteredLoad(f.db)

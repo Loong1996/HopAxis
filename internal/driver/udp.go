@@ -45,7 +45,7 @@ func (w *worker) receive() {
 		if w.ctx.Err() != nil {
 			return
 		}
-		if !w.policy.Load().accepts(peer.Addr()) || !w.flow.up.packet(n) {
+		if !w.policy.Load().accepts(peer.Addr()) || w.answerRoute(peer, buf[:n]) || !w.flow.up.packet(n) {
 			continue
 		}
 		w.enqueue(peer, buf[:n])
@@ -64,6 +64,7 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 				<-w.slots.udp
 				return
 			}
+			w.slots.opened.Add(1)
 			s = &udpSession{peer: peer, send: make(chan *datagram, 64), ctx: ctx, permit: permit}
 			w.sessions[peer] = s
 			w.wg.Go(func() { w.runSession(s) })
@@ -124,17 +125,14 @@ func (w *worker) runSession(s *udpSession) {
 			if !w.flow.down.packet(n) {
 				continue
 			}
-			allowed, epoch := n, int64(0)
-			if g := w.flow.down.guard; g != nil {
-				allowed, epoch = g.grant(time.Now(), true, true, n)
-			}
+			allowed, reservation := w.flow.down.guard.authorize(time.Now(), true, true, n)
 			if allowed != n {
+				reservation.finish(0)
 				continue
 			}
 			sent, err := w.udp.WriteToUDPAddrPort(buf[:n], s.peer)
-			if sent < n {
-				w.flow.down.guard.refund(epoch, true, n-sent)
-			}
+			reservation.finish(sent)
+			s.permit.payload(true, sent)
 			w.flow.down.add(sent)
 			w.recordSource(s.peer.Addr(), true, sent)
 			if err != nil {
@@ -155,18 +153,15 @@ func (w *worker) runSession(s *udpSession) {
 				continue
 			}
 			_ = remote.SetDeadline(time.Now().Add(udpIdle))
-			allowed, epoch := len(p.b), int64(0)
-			if g := w.flow.up.guard; g != nil {
-				allowed, epoch = g.grant(time.Now(), false, true, len(p.b))
-			}
+			allowed, reservation := w.flow.up.guard.authorize(time.Now(), false, true, len(p.b))
 			if allowed != len(p.b) {
+				reservation.finish(0)
 				w.release(p)
 				continue
 			}
 			n, err := remote.Write(p.b)
-			if n < allowed {
-				w.flow.up.guard.refund(epoch, false, allowed-n)
-			}
+			reservation.finish(n)
+			s.permit.payload(false, n)
 			w.flow.up.add(n)
 			w.recordSource(s.peer.Addr(), false, n)
 			w.release(p)

@@ -11,6 +11,7 @@ import {
   updateRow, changePath, validatePath,
 } from './group-paths.js'
 
+import {gateActions} from './entry-gates.js'
 const kinds = {entry_groups:'入口组',exit_groups:'出口组'}
 let kind='entry_groups'
 const entryKind=()=>kind==='entry_groups'
@@ -86,6 +87,7 @@ function view() {
               <span>${usageText(usage.get(g.id).rows)}<small>${entryKind()?'本月入口用量':'本月出口监听'}</small></span>
             </button>
             <div class="actions">
+              ${entryKind()&&!ui.state.staff&&tool('entry-gates','入口组运行状态','pulse',g.id)}
               ${button('group-show','查看引用','link','small',g.id)}
               ${tool('group-reuse','用此组新建模板','add',g.id)}
               ${tool('group-edit','编辑'+kinds[kind],'edit',g.id)}
@@ -272,6 +274,7 @@ function remove(id) {
 export default {
   id:'groups',label:'入口与出口组',icon:'layers',group:'网络资源',view,
   actions:{
+    ...gateActions,
     'group-kind':key=>{kind=key;ui.redraw()},
     'group-new':()=>editGroup(), 'group-edit':editGroup, 'group-delete':remove, 'group-show':show,
     'group-reuse':id=>edit('templates','',false,'',entryKind()?{entry_group:id}:{exit_group:id,driver:'gost'}),

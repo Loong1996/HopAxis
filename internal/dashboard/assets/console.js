@@ -1,3 +1,4 @@
+import {budgetDetails} from './shared-budget.js'
 import { html, $, $$, button, stamp, status } from './ui.js'
 import { ui, request, labels, find } from './state.js'
 import { open, close, back, copy, copyField, copyFrom, notify, guarded, report } from './sheet.js'
@@ -130,6 +131,7 @@ ui.redraw = ()=>render(true)
 ui.navigate = changePage
 
 export const actions = {
+  'shared-budget':budgetDetails,
   'node-relays':id=>openManagementRelay(id),
   ...adminFactorActions,
   ...Object.assign({},...modules.map(m=>m.actions)),

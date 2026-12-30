@@ -1,0 +1,341 @@
+package planner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
+)
+
+// A user may narrow a dual-protocol template but never edits the shared
+// object. PROXY receive and its trusted source list always come from it.
+func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
+	r := s.Self
+	if r == nil {
+		return t, nil
+	}
+	if !strings.HasPrefix(s.Owner, "selfservice-") || !strings.HasPrefix(s.ID, "ss-") || r.Source == "" ||
+		len(r.Stops) > 0 && !s.Disabled {
+		return t, errors.New("自助规则归属或停用状态不一致")
+	}
+	if r.Protocol != "" {
+		if !validProtocol(r.Protocol) || t.Protocol != "both" && t.Protocol != r.Protocol {
+			return t, errors.New("协议超出模板范围")
+		}
+		t.Protocol = r.Protocol
+	}
+	if r.Proxy != "" && r.Proxy != "inherit" {
+		if t.Protocol != "tcp" || kernelNAT(t.Driver) || t.Driver == "external" {
+			return t, errors.New("本线路不支持向目标覆盖 PROXY Protocol")
+		}
+		v := spec.Transport{}
+		if t.Transport != nil {
+			v = *t.Transport
+		}
+		switch r.Proxy {
+		case "v1", "v2":
+			v.ProxySend = r.Proxy
+		case "off":
+			v.ProxySend = ""
+		default:
+			return t, errors.New("未知的 PROXY Protocol 版本")
+		}
+		if err := v.Validate(t.Protocol, t.Driver); err != nil {
+			return t, err
+		}
+		t.Transport = &v
+	}
+	switch r.Mode {
+	case "fixed":
+		if s.DestinationID == "" || r.Policy != nil || s.Targets != nil {
+			return t, errors.New("固定落地只接受已授权选项")
+		}
+	case "custom":
+		if s.DestinationID != "" || r.Policy.Validate() != nil || r.Policy.CheckAddress(s.Target) != nil {
+			return t, spec.ErrSelfTarget
+		}
+		if err := SelfTemplateSupport(t, len(r.Policy.Domains) > 0, s.Targets != nil); err != nil {
+			return t, err
+		}
+		if s.Targets != nil {
+			for _, a := range s.Targets.Addresses {
+				if err := r.Policy.CheckAddress(a); err != nil {
+					return t, err
+				}
+			}
+		}
+	default:
+		return t, errors.New("未知的自助落地模式")
+	}
+	return t, nil
+}
+
+func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
+	if t.Driver == "external" || t.ExternalProfile != "" {
+		return errors.New("外部托管服务仅可引用运营方确认的固定落地")
+	}
+	if t.WireGuard != "" && t.Driver != "gost" {
+		return errors.New("专用私网隧道仅支持已核准的固定落地")
+	}
+	for _, path := range t.Paths {
+		if path.Mapping != "" {
+			return errors.New("含商家映射的模板只能授权匹配的固定落地")
+		}
+		managed := t.Driver == "gost" && (len(path.Hops) > 0 || t.Policy != nil)
+		if domains && t.Driver != "native" && !managed {
+			return errors.New("域名只适用于内置转发或受管 GOST 出口")
+		}
+		if multi && !(t.Driver == "native" && len(path.Hops) == 0 && t.WireGuard == "" || managed && (t.Policy == nil || t.Policy.Strategy != "reverse")) {
+			return errors.New("多目标需要内置直连或正向受管 GOST 出口")
+		}
+	}
+	return nil
+}
+
+// Separate operator-controlled relay grants from customer grants. Services
+// can share an exit only if both the source and the policies are identical.
+func selfServiceScope(scope string, s spec.Service) string {
+	if s.Self == nil || s.Self.Policy == nil {
+		return scope
+	}
+	encoded, _ := json.Marshal(s.Self.Policy)
+	return identity(scope, "customer", s.Self.Source, string(encoded))
+}
+
+// Assign constraints to every real egress including alternate relay branches.
+// Do not constrain the operator's private transport endpoints as if they were
+// business destinations. Distinct services may share one protected exit.
+func applySelfDestinations(c spec.Catalog, plan *spec.Plan) error {
+	byID := map[string]*spec.SelfDialPolicy{}
+	var protected []string
+	for _, s := range c.Services {
+		if s.Self == nil || s.Self.Policy == nil || s.Disabled {
+			continue
+		}
+		// An unrelated node or mapping can be added after initial approval.
+		// Check literals immediately. DNS answers also need the latest hosts
+		// on the egress. Keep the grant snapshot immutable and avoid an
+		// unrelated deployment when all actual targets are literals.
+		if protected == nil {
+			protected = SelfProtectedHosts(c)
+		}
+		p := s.Self.Policy
+		hasName := false
+		check := func(target string) error {
+			host, _, err := net.SplitHostPort(target)
+			if err != nil {
+				return spec.ErrSelfTarget
+			}
+			if _, found := slices.BinarySearch(protected, protectedSelfHost(host)); found {
+				return spec.ErrSelfTarget
+			}
+			if _, err := netip.ParseAddr(host); err != nil {
+				hasName = true
+			}
+			return nil
+		}
+		if err := check(s.Target); err != nil {
+			return err
+		}
+		if s.Targets != nil {
+			for _, target := range s.Targets.Addresses {
+				if err := check(target); err != nil {
+					return err
+				}
+			}
+		}
+		if hasName {
+			merged := *p
+			merged.Protected = append(slices.Clone(p.Protected), protected...)
+			slices.Sort(merged.Protected)
+			merged.Protected = slices.Compact(merged.Protected)
+			if merged.Validate() != nil {
+				return spec.ErrSelfTarget
+			}
+			p = &merged
+		}
+		byID[s.ID] = p
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	listeners := map[string]*spec.Listener{}
+	for i := range plan.Listeners {
+		l := &plan.Listeners[i]
+		listeners[l.ID] = l
+	}
+	for _, route := range plan.Routes {
+		p := byID[route.ServiceID]
+		if p == nil {
+			continue
+		}
+		mark := func(ids []string, exits []spec.ExitBranch) error {
+			if len(ids) == 0 {
+				return spec.ErrSelfTarget
+			}
+			if len(exits) == 0 {
+				exits = []spec.ExitBranch{{ListenerID: ids[len(ids)-1]}}
+			}
+			for _, exit := range exits {
+				l := listeners[exit.ListenerID]
+				if l == nil || l.RelayHop {
+					return spec.ErrSelfTarget
+				}
+				l.SelfTargets = p
+			}
+			return nil
+		}
+		if err := mark(route.ListenerIDs, route.Exits); err != nil {
+			return err
+		}
+		for _, b := range route.RelayPaths {
+			if err := mark(b.ListenerIDs, b.Exits); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// SelfCandidatePorts intersects all entry pools and advertised addresses.
+// The full planner still owns admission, including automatic transit ports.
+func SelfCandidatePorts(c spec.Catalog, plan spec.Plan, t spec.Template, protocol string, first, last int, skip, source string) ([]int, error) {
+	if first < 1 || last > 65535 || first > last || !validProtocol(protocol) {
+		return nil, errors.New("入口范围或协议无效")
+	}
+	nodes := map[string]*node{}
+	all := map[string]spec.Node{}
+	for _, n := range c.Nodes {
+		all[n.ID] = n
+	}
+	for _, path := range t.Paths {
+		info, ok := all[path.Entry]
+		if !ok {
+			return nil, errors.New("模板入口不存在")
+		}
+		n, err := newNode(info)
+		if err != nil {
+			return nil, err
+		}
+		nodes[n.ID] = n
+	}
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("模板没有有效入口")
+	}
+	byID := map[string]*node{}
+	for _, node := range c.Nodes {
+		n, err := newNode(node)
+		if err != nil {
+			return nil, err
+		}
+		byID[node.ID] = n
+	}
+	group := request{proto: protocol}
+	for _, n := range nodes {
+		group.nodes = append(group.nodes, byID[n.ID])
+	}
+	a := newAllocator(&inventory{vendors: map[string]spec.Mapping{}})
+	for _, m := range c.Mappings {
+		host, raw, err := net.SplitHostPort(m.Endpoint)
+		if err != nil {
+			return nil, errors.New("商家入口无效")
+		}
+		port, ok := parsePort(raw)
+		if !ok {
+			return nil, errors.New("商家入口端口无效")
+		}
+		k := socket{host, port}
+		v := a.advertised[k]
+		v.add(m.Protocol, m.ID)
+		a.advertised[k] = v
+	}
+	reserve := func(id string, port int, proto string) {
+		if n := byID[id]; n != nil && port != 0 {
+			a.reserve(request{proto: proto, nodes: []*node{n}, description: "已预留"}, port)
+		}
+	}
+	for _, l := range plan.Listeners {
+		if skip != "" && l.Role == "entry" && l.ServiceID == skip {
+			continue
+		}
+		reserve(l.NodeID, l.Port, l.Protocol)
+	}
+	for id, h := range plan.EntryHolds {
+		if id == skip {
+			continue
+		}
+		for node, ep := range h.Ports {
+			reserve(node, ep.Port, "both")
+		}
+	}
+	for id, h := range plan.SelfHolds {
+		if id == source {
+			continue
+		}
+		for node, ports := range h.Ports {
+			for _, ep := range ports {
+				reserve(node, ep.Port, "both")
+			}
+		}
+	}
+	var ports []int
+	for port := group.common(first); port != 0 && port <= last; port = group.common(port + 1) {
+		fit := true
+		for _, n := range group.nodes {
+			if ext := n.external(port); n.invalid(port) != "" || ext < first || ext > last {
+				fit = false
+				break
+			}
+		}
+		if fit && a.fits(group, port) == nil {
+			ports = append(ports, port)
+		}
+	}
+	return ports, nil
+}
+
+func protectedSelfHost(host string) string {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Unmap().String()
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// Also check changes to nodes unrelated to this template: a newly added
+// management endpoint may coincide with an otherwise valid customer target.
+func SelfProtectedHosts(c spec.Catalog, extra ...string) []string {
+	seen := map[string]bool{}
+	add := func(raw string) {
+		if host, _, err := net.SplitHostPort(raw); err == nil {
+			raw = host
+		}
+		if v := protectedSelfHost(raw); v != "" {
+			seen[v] = true
+		}
+	}
+	for _, raw := range extra {
+		add(raw)
+	}
+	for _, n := range c.Nodes {
+		for _, raw := range []string{n.Address, n.EgressIP, n.PrimaryIPv4, n.PrimaryIPv6, n.Bind} {
+			add(raw)
+		}
+		for _, raw := range n.ReachableFrom {
+			add(raw)
+		}
+	}
+	for _, m := range c.Mappings {
+		add(m.Endpoint)
+	}
+	var hosts []string
+	for v := range seen {
+		hosts = append(hosts, v)
+	}
+	slices.Sort(hosts)
+	return hosts
+}

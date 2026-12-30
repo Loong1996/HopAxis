@@ -67,6 +67,7 @@ function render(box,d){
    ${manual&&notice('禁止回源时，可使用本机离线目录或配置 HTTPS 版本索引。')}
    ${(!manual||s.automatic)&&row('自动检查',html`每 12 小时检查一次，有新版本时显示提醒。安装前需要你确认。`,button('updates-auto',s.automatic?'关闭自动检查':'开启自动检查','bell','small plain'))}
    ${authorized&&row('指定版本','可输入更高的正式版本号。只接受本机配置的可信发布源。',button('updates-target','选择版本','package','small plain'))}
+    ${row('回退兼容性','核对 v2.2.0 无法安全接管的授权、监听和交易。',button('updates-compat','检查兼容性','history','small'))}
    ${row('回滚控制器',previous?html`可返回 ${previous}，保留现有数据。`:'首次成功升级后，此处会保留上一版程序。',authorized&&previous&&button('updates-rollback','回滚到上一版','history','small',previous))}
  </section>
  <section class="surface block">
@@ -151,5 +152,6 @@ function updateNodes(kind){
 }
 export default {id:'updates',label:'更新中心',group:'系统运维',icon:'up',view,mount,
  actions:{'updates-check':checkNow,'updates-auto':automatic,'updates-target':target,'updates-nodes':updateNodes,
+ 'updates-compat':async()=>{const d=await request('/updates/compatibility');open({title:'回退兼容性',body:html`<p>${d.target}</p>${d.blocking.length?d.blocking.map(x=>notice(x,'warn')):notice('当前未发现阻断项。切换前仍需备份并核对节点版本。')}`})},
  'updates-preview':v=>preview('upgrade',v),'updates-rollback':v=>preview('rollback',v),
  'updates-help':()=>{const d=records.get(section());if(d)open({title:'启用一键升级与回滚',body:instructions(d)})}}}

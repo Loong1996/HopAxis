@@ -18,7 +18,8 @@ type sourceKey struct {
 }
 type sourceRecord struct {
 	sourceKey
-	hour int64
+	hour  int64
+	owner string
 }
 type sourceCounters struct {
 	RX uint64 `json:"rx"`
@@ -26,14 +27,18 @@ type sourceCounters struct {
 }
 
 type sourceStats struct {
-	mu        sync.Mutex
-	session   string
-	tickets   map[string]string
-	records   map[sourceRecord]sourceCounters
-	limitedAt int64
-	hours     int
-	revision  int64
-	listeners map[string]map[string]string
+	geo            geoCache
+	gapAt          int64
+	owners         sourceOwners
+	ticketRevision map[string]int64
+	mu             sync.Mutex
+	session        string
+	tickets        map[string]string
+	records        map[sourceRecord]sourceCounters
+	limitedAt      int64
+	hours          int
+	revision       int64
+	listeners      map[string]map[string]string
 }
 
 func (a *sourceStats) stop() {
@@ -41,7 +46,8 @@ func (a *sourceStats) stop() {
 	defer a.mu.Unlock()
 	a.session = ""
 	a.tickets, a.records, a.listeners = nil, nil, nil
-	a.limitedAt, a.revision = 0, 0
+	a.owners, a.ticketRevision = sourceOwners{}, nil
+	a.limitedAt, a.revision, a.gapAt = 0, 0, 0
 }
 
 func (a *sourceStats) prune(hour int64) {
@@ -50,6 +56,9 @@ func (a *sourceStats) prune(hour int64) {
 		if k.hour <= cutoff {
 			delete(a.records, k)
 		}
+	}
+	if a.gapAt <= cutoff {
+		a.gapAt = 0
 	}
 	if a.limitedAt <= cutoff {
 		a.limitedAt = 0
@@ -69,19 +78,37 @@ func (s *Server) sourceExchange(r spec.Report, reply *spec.Reply) {
 		return
 	}
 	id := r.Status.ID
+	if s.heartbeat != nil && s.heartbeat.entries != nil && !s.heartbeat.entries[id] {
+		delete(a.tickets, id)
+		delete(a.ticketRevision, id)
+		return
+	}
 	prev := a.tickets[id]
+	if a.ticketRevision == nil {
+		a.ticketRevision = map[string]int64{}
+	}
+	prevRevision := a.ticketRevision[id]
+	if s.heartbeat != nil {
+		a.ticketRevision[id] = s.heartbeat.revision
+	}
 	p := &spec.SourcePolicy{Session: a.session, Ticket: identity.Random()}
 	reply.Sources, a.tickets[id] = p, p.Ticket
 	b := r.Sources
-	if b == nil || prev == "" || b.Ticket != prev || len(b.Rows) > spec.MaxSourceRows {
+	if b == nil {
 		return
 	}
-	if s.heartbeat == nil {
+	if prev == "" || b.Ticket != prev || len(b.Rows) > spec.MaxSourceRows || s.heartbeat == nil || prevRevision != s.heartbeat.revision {
+		a.gapAt = time.Now().Unix() / 3600
 		return
 	}
 	if a.listeners == nil || a.revision != s.heartbeat.revision {
 		cur, err := current(s.db)
 		if err != nil {
+			return
+		}
+		a.owners, err = sourceOwnerIndex(s.db, cur)
+		if err != nil {
+			a.gapAt = time.Now().Unix() / 3600
 			return
 		}
 		a.listeners = make(map[string]map[string]string)
@@ -105,9 +132,15 @@ func (s *Server) sourceExchange(r spec.Report, reply *spec.Reply) {
 		ip, err := netip.ParseAddr(row.IP)
 		if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Is4In6() || svc == "" ||
 			row.RX > 1<<48 || row.TX > 1<<48 || row.RX+row.TX == 0 {
+			a.gapAt = hour
 			continue
 		}
-		key := sourceRecord{sourceKey{ip, id, svc}, hour}
+		owner, e := a.owners.account(s.db, svc, row.Listener, id)
+		if e != nil {
+			a.gapAt = hour
+			continue
+		}
+		key := sourceRecord{sourceKey{ip, id, svc}, hour, owner}
 		v, ok := a.records[key]
 		if !ok && len(a.records) >= maxSourceRecords {
 			a.limitedAt = hour

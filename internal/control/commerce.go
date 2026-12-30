@@ -73,6 +73,18 @@ func init() {
 				if err := s.commerceReconcile(); err != nil {
 					log.Printf("商城自动结算失败，稍后重试，%v", err)
 				}
+				if err := s.commissionMaturities(); err != nil {
+					log.Print("佣金确认延后，请核对未结算记录")
+				}
+				if err := s.processPlanQueue(); err != nil {
+					log.Print("存量套餐更新延后，请核对任务回执")
+				}
+				if err := s.expirePayments(time.Now().Unix()); err != nil {
+					log.Print("过期支付单释放延后")
+				}
+				if err := s.deliverPaidBatch(); err != nil {
+					log.Print("已收款权益发放延后，请检查存储和在途作业")
+				}
 			}
 		}
 	}})
@@ -119,10 +131,9 @@ func commercePass(pass string) ([]byte, error) {
 func commerceCreate(tx *sql.Tx, email string, password []byte, invite string) (string, error) {
 	var sponsor *string
 	if invite != "" {
-		var v string
-		e := tx.QueryRow("SELECT id FROM commerce_accounts WHERE invite=? AND enabled=1", invite).Scan(&v)
+		v, e := inviteSponsor(tx, invite)
 		if e != nil {
-			return "", problem(422, "邀请码无效")
+			return "", e
 		}
 		sponsor = &v
 	}
@@ -170,7 +181,7 @@ func commerceMove(tx *sql.Tx, account, ref, kind, note string, delta int64) erro
 	if delta > 0 && kind != "refund" && kind != "release" {
 		var held int64
 		if e = tx.QueryRow(`SELECT
-			(SELECT COALESCE(SUM(charged),0) FROM commerce_orders WHERE account=? AND state='pending') +
+			(SELECT COALESCE(SUM(charged),0) FROM commerce_orders WHERE account=? AND state='pending' AND kind<>'online') +
 			(SELECT COALESCE(SUM(amount),0) FROM commerce_withdrawals WHERE account=? AND state='pending')`, account, account).Scan(&held); e != nil {
 			return e
 		}

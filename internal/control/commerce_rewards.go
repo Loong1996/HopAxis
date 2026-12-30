@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -14,6 +15,7 @@ type commerceCode struct {
 	Amount    int64  `json:"amount"`
 	Remaining int64  `json:"remaining"`
 	Expires   int64  `json:"expires"`
+	Created   int64  `json:"created,omitempty"`
 }
 
 func commerceMakeCode(tx *sql.Tx, c commerceCode) (any, error) {
@@ -37,6 +39,9 @@ func commerceUseCode(tx *sql.Tx, user, raw, kind, ref string) (int64, error) {
 	e := tx.QueryRow("SELECT id,amount FROM commerce_codes WHERE digest=? AND kind=? AND remaining>0 AND expires>?", identity.Hash(raw), kind, time.Now().Unix()).Scan(&id, &amount)
 	if e != nil {
 		return 0, problem(409, "券码无效、过期或已用完")
+	}
+	if e = activeVoucher(tx, id); e != nil {
+		return 0, e
 	}
 	r, e := tx.Exec("INSERT OR IGNORE INTO commerce_code_uses(coupon,account,ref) VALUES(?,?,?)", id, user, ref)
 	if e != nil {
@@ -163,10 +168,17 @@ func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, 
 		return nil, problem(404, "未找到工单")
 	}
 	if action == "close" {
+		if state == "closed" {
+			return nil, nil
+		}
+		before, count, e := ticketInfo(tx, id)
+		if e != nil {
+			return nil, e
+		}
 		if _, e = tx.Exec("UPDATE commerce_tickets SET state='closed',updated=? WHERE id=?", now, id); e != nil {
 			return nil, e
 		}
-		return nil, nil
+		return nil, ticketPublicEvent(tx, actor, owner, id, action, before.Revision+"/"+strconv.Itoa(count))
 	}
 	if action != "reply" && action != "create" || state == "closed" || !commerceText(body, 4000) {
 		return nil, problem(422, "工单已关闭或回复内容无效")
@@ -188,5 +200,5 @@ func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, 
 	if _, e = tx.Exec("UPDATE commerce_tickets SET state=?,updated=? WHERE id=?", state, now, id); e != nil {
 		return nil, e
 	}
-	return map[string]string{"id": id}, nil
+	return map[string]string{"id": id}, ticketPublicEvent(tx, actor, owner, id, action, strconv.Itoa(count+1))
 }

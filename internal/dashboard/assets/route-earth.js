@@ -1,0 +1,253 @@
+import {html,icon,title,notice,tool,button,tabs,stamp,size,options,status,empty,$} from './ui.js'
+import {ui,driverName,protocolName,activeJob,jobStatus} from './state.js'
+import {isSubscription} from './service-index.js'
+import {mapIndex,mapMatches,routeBranches,projection} from './map-model.js'
+import {coast} from './land.js'
+
+const limit=50
+const state=()=>ui.earth??={mode:'plane',camera:{},zoom:1,filter:'',page:1,focus:'',sort:'total',point:'',branchPage:1}
+let instance
+const can=perm=>!ui.state.staff||ui.state.staff.permissions?.includes(perm)
+const meters=()=>can('usage.read')
+const observe=()=>can('observe.read')
+const hostMode=()=>!ui.state.staff
+const values=(stats,kind)=>!stats?'—':(stats.missing?'≥ ':'')+size(stats[kind])
+const viewNames={plane:'平面图',earth:'地球',list:'列表'}
+function toolbar(){
+ const q=state()
+ return html`<div class="hx-map-toolbar">
+  <label class="search">${icon('search')}<input type="search" id="geo-query" placeholder="搜索线路、端口、节点或路径" maxlength="160" aria-label="搜索线路、端口、节点或路径" value="${q.filter}" autocomplete="off"></label>
+  ${meters()&&html`<select id="geo-sort" data-filter="geo-sort" aria-label="流量排行">${options([['total','本月总量'],['rx','本月入向'],['tx','本月出向'],['order','目录顺序']],q.sort)}</select>`}
+  ${tabs('map-mode',viewNames,q.mode,'地图视图')}
+ </div>`
+}
+function mapView(){
+ return html`${title('线路地图','只使用本地标注。选中一条线路可查看各分支及节点回执。',button('global-focus','显示全部','globe'))}
+ <section class="surface block fleet-map">
+  ${toolbar()}<div id="geo-content">${body()}</div>
+ </section>`
+}
+function plane(world){
+ const z=state().zoom
+ const coords=new Map(world.points.map(p=>[p.id,{x:3*(p.longitude+180),y:3*(90-p.latitude)}]))
+ const arcs=world.links.map(e=>{
+  const a=coords.get(e.a),b=coords.get(e.b)
+  const y=Math.max(0,Math.min(a.y,b.y)-Math.min(Math.abs(b.x-a.x)*.25+5,90))
+  return html`<path class="${e.active?'hx-last-path':''}" d="M${a.x} ${a.y}Q${(a.x+b.x)/2} ${y} ${b.x} ${b.y}"/>`
+ })
+ return html`<div class="world-scroll" tabindex="0" aria-label="网络地理位置">
+   <svg viewBox="0 0 1080 540" class="world z${z}"><path class="land" d="${coast}"/><g class="arcs">${arcs}</g>
+   ${world.points.map(p=>{
+    const v=coords.get(p.id)
+    const kind=p.id.startsWith('nodes/')?(p.colour==='#ffb45e'?'off':'on'):'end'
+    return html`<g class="map-pin ${kind}" data-geo-pin="${p.id}" role="button" aria-label="${p.label}" translate="no">
+     <title>${p.label}</title><circle cx="${v.x}" cy="${v.y}" r="${6/z}"/><circle cx="${v.x}" cy="${v.y}" r="${12/z}" opacity=".18"/>
+    </g>`
+   })}</svg>
+ </div>`
+}
+function panel(world){
+ const q=state(),flat=q.mode==='plane'
+ if(q.mode==='list')return ''
+ return html`<div class="hx-map-media ${flat?'':'hx-map-sky'}">
+  <div class="between">
+   <strong>${world.points.length} 个已标注位置</strong>
+   <div class="inline">
+   ${flat?[1,2,4,8].map(n=>button('map-zoom',n+'×',null,'small '+(n===q.zoom?'primary':''),n)):
+     html`${button('geo-zoom','−',null,'small','out')}${tool('geo-home','重置视角','refresh')}${button('geo-zoom','+',null,'small','in')}`}
+   </div>
+  </div>
+  ${flat?plane(world):html`<canvas id="geo-earth" class="hx-earth" tabindex="0" aria-label="拖动地球或使用方向键查看线路" role="img"></canvas>`}
+  <div class="between hx-map-caption"><small data-i18n>${flat?'按标注位置绘制':'拖动旋转，选择节点查看详情'}</small><small translate="no">Natural Earth</small></div>
+ </div>
+ ${world.cropped&&notice('路径过多，仅绘制前 1000 段。搜索或选择具体线路查看详情。')}
+ ${!world.points.length&&notice('编辑节点、商家映射或落地资源，在「地图位置」标注经纬度。未标注的线路段不会绘制。')}`
+}
+function support(row){
+ if(!observe())return status(row.item.disabled?'已停用':'已配置','muted')
+ return status(row.text,row.tone)
+}
+function locationControls(asset){
+ if(!asset)return ''
+ const {item,kind,geo,host}=asset
+ return html`<div class="hx-map-place">
+   <div><strong translate="no">${asset.label}</strong>
+    <small>${geo?geo.latitude.toFixed(3)+'°, '+geo.longitude.toFixed(3)+'°':'未标注位置'}</small>
+    ${host&&observe()&&html`<small>${host.online?'在线':'离线'} · v${host.revision??'—'} ${stamp(host.last_seen)}</small>`}
+   </div>
+   <div class="inline">
+    ${(kind!=='nodes'||observe())&&button('inspect-'+kind,'查看详情','info','small plain',item.id)}
+    ${hostMode()&&button('edit-'+kind,geo?'修正位置':'标注位置','edit','small',item.id)}
+    ${tool('geo-clear','关闭','close')}
+   </div>
+ </div>`
+}
+function branchItem(model,row,b){
+ const {r,leg,branch,chain,recent,shared,via}=b
+ const totals=model.usage.get(row.item.id)?.get(r.entry)
+ return html`<div class="hx-geo-branch ${recent?'hx-geo-live':''}">
+   <div class="between"><small><span data-i18n>${leg?'备用中转':'主路径'}</span> ${leg||''}${b.exit?' · '+(branch+1):''}</small>
+    ${recent&&observe()&&status(row.template?.policy?.strategy==='reverse'?'已回连':'最近选中','ok')}
+    ${shared>1&&status(shared+' 条路径共享','muted')}</div>
+   <div class="hx-geo-flow">
+   ${chain.map((p,i)=>html`${i?icon('next'):''}${p?html`<button data-do="geo-mark" data-id="${p.id}" type="button" class="hx-geo-stop"><span translate="no">${p.label}</span>${!p.geo&&icon('edit')}</button>`:html`<small>暂无坐标</small>`}`)}
+   ${!row.item.destination_id&&html`${icon('next')}<span translate="no">${row.item.target}</span>`}
+   </div>
+   <div class="hx-geo-hop" translate="no">${[r.endpoint,...via].filter(Boolean).join(' → ')}</div>
+   ${meters()&&totals&&html`<small><span data-i18n>此入口合计</span>　↓ ${values(totals,'rx')}　↑ ${values(totals,'tx')}</small>`}
+   ${recent&&observe()&&b.report.retried&&status('失败后重选','warn')}
+ </div>`
+}
+function details(model,row,branches,point){
+ if(!row)return html`<div class="hx-map-details">${locationControls(point)}${notice('在列表中选择线路，查看实际入口、出口和本月流量。')}</div>`
+ const s=row.item,t=row.template
+ const related=new Set(branches.flatMap(b=>b.chain.map(p=>p?.item.id)))
+ const job=can('jobs.read')&&activeJob()
+ const writable=hostMode()&&!isSubscription(s)&&!s.self
+ const q=state(),pages=Math.ceil(branches.length/12)
+ q.branchPage=Math.max(1,Math.min(q.branchPage,pages))
+ const from=(q.branchPage-1)*12
+ const missing=[...new Set(branches.flatMap(b=>b.chain.filter(x=>x&&!x.geo)))]
+ return html`<section class="hx-map-details" aria-label="已选线路">
+  <div class="between"><h2 translate="no" id="geo-title" tabindex="-1">${s.name||s.id}</h2>${support(row)}</div>
+  <div class="inline"><small translate="no">${t?.name||''}</small><small>${driverName(t?.driver)} · ${protocolName(t?.protocol)}</small></div>
+  <div class="inline">
+   ${writable&&button('edit-services','编辑线路','edit','small primary',s.id)}
+   ${button('show-line','线路详情','next','small',s.id)}
+  </div>
+  ${!writable&&html`<small data-i18n>${ui.state.staff?'当前角色只能查看线路。':'托管线路须在所属业务中修改。'}</small>`}
+  ${meters()&&html`<div class="hx-map-totals">
+   <div><small data-i18n>本月入向</small><strong>${values(row.stats,'rx')}</strong></div>
+   <div><small data-i18n>本月出向</small><strong>${values(row.stats,'tx')}</strong></div></div>
+   ${!row.stats&&html`<small data-i18n>尚无本月入口记录。</small>`}
+   ${row.stats?.missing&&notice('含计量缺口，显示已确认的用量。','warn')}`}
+  ${job&&job.nodes?.some(n=>related.has(n))&&html`<div class="between">${jobStatus(job)}<small>${job.completed||0} / ${job.nodes.length}</small>${button('job-details','查看进度','history','small',job.id)}</div>`}
+  ${locationControls(point)}
+  <div class="between"><h3>路径分支</h3><strong>${branches.length}</strong></div>
+  ${missing.length>0&&html`<div class="hx-geo-missing"><small data-i18n>未标注位置</small>
+   ${missing.slice(0,8).map(p=>button('geo-mark',html`<span translate="no">${p.label}</span>`,'target','small plain',p.id))}</div>`}
+  ${branches.length?html`<div class="hx-geo-paths">${branches.slice(from,from+12).map(b=>branchItem(model,row,b))}</div>`:
+   notice(s.disabled?'已停用，当前没有业务监听。':'当前没有已确认的路径。')}
+  ${pages>1&&paging('geo-branches',q.branchPage,pages)}
+  ${s.targets?.addresses?.length&&html`<details><summary>目标组</summary>${s.targets.addresses.map(a=>html`<div translate="no">${a}</div>`)}</details>`}
+  ${observe()&&branches.some(b=>b.recent)&&html`<small data-i18n>最近选中仅表示节点上次成功选路。流量按入口汇总，各分支不可相加。</small>`}
+ </section>`
+}
+function paging(action,page,pages){
+ return html`<div class="hx-geo-pager"><button type="button" class="btn small" data-do="${action}" data-id="-1" ${page<=1?'disabled':''}>上一页</button>
+  <small>${page} / ${pages}</small><button class="btn small" type="button" data-do="${action}" data-id="1" ${page>=pages?'disabled':''}>下一页</button>
+ </div>`
+}
+function ranked(rows,q){
+ const pages=Math.max(1,Math.ceil(rows.length/limit))
+ q.page=Math.max(1,Math.min(pages,q.page))
+ const from=(q.page-1)*limit
+ return html`<div class="hx-geo-list">
+  <div class="between"><h2 data-i18n>${meters()?'本月入口用量':'线路目录'}</h2><small role="status">${rows.length} 条线路</small>
+  ${pages>1&&paging('geo-page',q.page,pages)}</div>
+  ${!rows.length?empty('routes','未找到线路','请更换搜索条件或检查线路配置。'):html`<div class="hx-geo-items">
+   ${rows.slice(from,from+limit).map((r,i)=>html`<button class="hx-geo-row" type="button" data-do="global-focus" data-id="${r.item.id}" aria-pressed="${String(q.focus===r.item.id)}">
+    <span class="hx-geo-no">${from+i+1}</span>
+    <span><strong translate="no">${r.item.name||r.item.id}</strong>
+    <small translate="no">${r.paths[0]?.endpoint||r.port||'—'}　${r.template?.name}</small></span>
+    ${support(r)}${meters()&&html`<strong>${values(r.stats,q.sort==='order'?'total':q.sort)}</strong>`}
+   </button>`)}
+  </div>`}
+ </div>`
+}
+let view
+function body(){
+ const model=mapIndex(),q=state()
+ const rows=mapMatches(model,q.filter,meters()?q.sort:'order')
+ const selected=model.service.get(q.focus)
+ if(!selected)q.focus=''
+ const branches=routeBranches(model,selected)
+ view=q.mode==='list'?null:projection(model,rows,selected,branches,observe())
+ const controls=view?.points||[]
+ return html`<div class="hx-geo-layout ${!selected&&!q.point?'hx-geo-default':''} ${q.mode==='list'?'hx-geo-lists':''}">
+  ${view&&html`<div class="hx-geo-stage">${panel(view)}
+  ${controls.length>0&&html`<div class="hx-geo-assets">
+    ${controls.slice(0,18).map(p=>{
+      const asset=model.assets.get(p.id),inspect=asset.kind!=='nodes'||observe()
+      return button(inspect?'inspect-'+asset.kind:'geo-mark',html`<span translate="no">${p.label}</span>`,asset.kind==='nodes'?'node':'target','small',inspect?asset.item.id:p.id)
+    })}
+    ${controls.length>18&&html`<small data-i18n>仅列出前 18 个位置，可点击图上标记定位。</small>`}
+  </div>`}
+  </div>`}
+  ${details(model,selected,branches,model.assets.get(q.point))}
+  ${ranked(rows,q)}
+ </div>`
+}
+function refresh(){
+ const host=$('#geo-content')
+ if(!host)return
+ host.innerHTML=body()
+ mount()
+}
+function choose(id){
+ const q=state()
+ q.point=id
+ const place=mapIndex().assets.get(id)
+ if(place?.geo)Object.assign(q.camera,place.geo)
+ refresh()
+ $('.hx-map-place')?.scrollIntoView({block:'nearest'})
+}
+function mount(){
+ const host=$('#geo-content')
+ if(!host)return
+ const q=state()
+ const input=$('#geo-query')
+ input.oninput=()=>{
+  q.filter=input.value;q.page=1
+  if(q.filter.trim()){q.focus='';q.point=''}
+  refresh()
+ }
+ const sort=$('#geo-sort')
+ if(sort)sort.onchange=()=>{q.sort=sort.value;q.page=1;refresh()}
+ instance?.destroy();instance=null
+ if(q.mode==='list')return
+ if(q.mode==='earth'){
+  const canvas=$('#geo-earth')
+  import('./globe-core.js').then(({globe})=>{
+   if(!canvas.isConnected||canvas!==$('#geo-earth'))return
+   instance=globe(canvas,{...view,camera:q.camera,select:p=>choose(p.id)})
+   if(!instance)throw Error()
+  }).catch(()=>{
+   if(!canvas.isConnected)return
+   q.mode='plane';ui.redraw()
+  })
+  return
+ }
+ const map=$('.fleet-map .world')
+ map.onclick=e=>{
+  const pin=e.target.closest('[data-geo-pin]')
+  if(pin)choose(pin.dataset.geoPin)
+ }
+ if(q.zoom>1){
+  const pin=[...map.querySelectorAll('.map-pin')].find(el=>el.dataset.geoPin===q.point)||$('.map-pin',map)
+  const circle=pin&&$('circle',pin)
+  const x=circle?+circle.getAttribute('cx')/1080:.5,y=circle?+circle.getAttribute('cy')/540:.5
+  map.parentElement.scrollTo(x*map.clientWidth-map.parentElement.clientWidth/2,y*map.clientHeight-map.parentElement.clientHeight/2)
+ }
+}
+const actions={
+ 'global-focus':id=>{
+  const q=state()
+  q.focus=id||'';q.branchPage=1;q.point=''
+  if(!id){q.page=1;q.filter='';q.camera={};q.zoom=1;ui.redraw();return}
+  const model=mapIndex()
+  const first=routeBranches(model,model.service.get(id)).flatMap(b=>b.chain).find(p=>p?.geo)
+  if(first)q.camera={...first.geo}
+  refresh()
+  $('#geo-title')?.focus({preventScroll:true})
+  $('.hx-map-details')?.scrollIntoView({block:'nearest'})
+ },
+ 'geo-page':delta=>{state().page+=Number(delta);refresh()},
+ 'geo-branches':delta=>{state().branchPage+=Number(delta);refresh()},
+ 'geo-mark':choose,'geo-clear':()=>choose(''),
+ 'geo-zoom':dir=>instance?.zoom(dir==='in'?.2:-.2),
+ 'geo-home':()=>{state().camera={};state().point='';refresh()},
+ 'map-mode':mode=>{if(Object.hasOwn(viewNames,mode)){state().mode=mode;ui.redraw()}},
+ 'map-zoom':z=>{state().zoom=+z;refresh()},
+}
+export const world={id:'map',label:'线路地图',icon:'globe',group:'转发管理',view:mapView,mount,actions}

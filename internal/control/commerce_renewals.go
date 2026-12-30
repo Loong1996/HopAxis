@@ -28,6 +28,10 @@ type renewalPack struct {
 }
 
 type renewalRule struct {
+	CheckinTiers    []checkinTier `json:"checkin_tiers,omitempty"`
+	CheckinStart    string        `json:"checkin_start,omitempty"`
+	CheckinValidity string        `json:"checkin_validity,omitempty"`
+	CheckinMonths   int           `json:"checkin_months,omitempty"`
 	Auto            bool          `json:"auto"`
 	PackBytes       uint64        `json:"pack_bytes"`
 	PackPrice       int64         `json:"pack_price"`
@@ -64,7 +68,7 @@ var commerceMeteredEnabled func(*sql.Tx, string) (bool, error)
 func commerceRenewalsEnabled(tx *sql.Tx, plan string) (bool, error) {
 	b, e := loadRenewalBook(tx)
 	r := b.Plans[plan]
-	return r.Auto || r.PackBytes != 0 || r.CheckinBytes != 0, e
+	return r.Auto || r.PackBytes != 0 || r.checkinActive(), e
 }
 func renewalCheckMode(tx *sql.Tx, plan string) error {
 	if commerceMeteredEnabled == nil {
@@ -81,10 +85,12 @@ func renewalCheckMode(tx *sql.Tx, plan string) error {
 }
 
 type renewalQuote struct {
-	Version   string  `json:"version"`
-	Expires   int64   `json:"expires"`
-	PackBytes *uint64 `json:"pack_bytes,omitempty"`
-	Quantity  *int    `json:"quantity,omitempty"`
+	bonus      *spec.BonusGrant
+	carryBytes *uint64 // Remaining independent grants for a confirmed term extension
+	Version    string  `json:"version"`
+	Expires    int64   `json:"expires"`
+	PackBytes  *uint64 `json:"pack_bytes,omitempty"`
+	Quantity   *int    `json:"quantity,omitempty"`
 	// Only pack requests bind this here. Check-in already binds the version
 	// through commercePurchase, and automatic renewals keep their old digest.
 	subscriptionVersion string
@@ -142,7 +148,17 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 		if r.Version == "" || r.Version != q.Version || bytes == 0 {
 			return problem(409, "签到赠流量已关闭或额度有变，请刷新")
 		}
-		grant = renewalGrant{UnitBytes: bytes, Quantity: 1}
+		grant = renewalGrant{UnitBytes: bytes, Quantity: 1, Validity: r.CheckinValidity}
+		if r.independent() {
+			cur, e := current(tx)
+			if e != nil {
+				return e
+			}
+			if e = allowDated(tx, cur, p, *svc); e != nil {
+				return e
+			}
+			grant.Bonus = &spec.BonusGrant{ID: identity.Hash("grant/" + o.ID)[:24], Bytes: bytes, Expires: r.grantExpiry(p.Limits, q.Expires, now)}
+		}
 	} else {
 		grant, e = r.quotePack(q)
 		if e != nil {
@@ -161,7 +177,7 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 	if e = renewalCheckMode(tx, p.ID); e != nil {
 		return e
 	}
-	if svc.Limits == nil || svc.Limits.ExpiresAt != renewalExpiry(q.Expires) || !packPeriod(p.Limits, now, q.Expires) {
+	if svc.Limits == nil || svc.Limits.ExpiresAt != renewalExpiry(q.Expires) || q.Expires <= now.Unix() || p.Limits.QuotaBytes == 0 || grant.Bonus == nil && !packPeriod(p.Limits, now, q.Expires) {
 		return problem(409, "仅支持到期前不会再次重置额度的有效订阅")
 	}
 	limits := *svc.Limits
@@ -169,10 +185,21 @@ func commerceApplyPack(tx *sql.Tx, p commercePlan, svc *spec.Service, o *commerc
 	expected := p.Limits
 	expected.ExpiresAt = limits.ExpiresAt
 	expected.QuotaBytes = limits.QuotaBytes
+	expected.Bonus = limits.Bonus
 	if limits != expected || limits.QuotaBytes < p.Limits.QuotaBytes || limits.QuotaBytes > maxPackQuota || bytes > maxPackQuota-limits.QuotaBytes {
 		return problem(409, "额度与套餐不符或超过上限")
 	}
-	limits.QuotaBytes += bytes
+	if grant.Bonus != nil {
+		limits.Bonus, e = datedGrants(limits.Bonus, limits, grant.Bonus, now)
+		if e != nil {
+			return e
+		}
+	} else {
+		limits.QuotaBytes += bytes
+	}
+	if e = limits.Validate(); e != nil {
+		return problem(409, e.Error())
+	}
 	svc.Limits = &limits // never mutate deployment.Previous through a shared pointer
 	o.Charged, o.Expires = grant.UnitPrice*int64(grant.Quantity), q.Expires
 	return persist.Save(tx, "commerce-grant/"+o.ID, grant)
@@ -195,7 +222,7 @@ func commerceVerifyRenewal(tx *sql.Tx, p commercePlan, svc spec.Service, o comme
 // Follow successful term extensions only. A stopped or lapsed subscription
 // cannot transfer the old mandate to a later purchase of the same product.
 func commerceRenewalSettled(tx *sql.Tx, o commerceOrder) error {
-	if o.Kind == "pack" || o.Kind == "checkin" {
+	if o.Kind == "pack" || o.Kind == "checkin" || o.Kind == "sync" || o.Kind == "bonus_expire" {
 		return nil
 	}
 	b, e := loadRenewalBook(tx)

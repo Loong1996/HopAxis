@@ -71,9 +71,16 @@ func selectedSpeedRoute(route spec.Route, options speedInput, ids map[string]spe
 		if branch.Endpoint == "" || ids[branch.ListenerID].NodeID != branch.NodeID {
 			return route, deny
 		}
-		route.ListenerIDs = slices.Clone(route.ListenerIDs)
-		route.Via = slices.Clone(route.Via)
-		route.ListenerIDs[n-1], route.Via[n-2] = branch.ListenerID, branch.Endpoint
+		if len(branch.ListenerIDs) != 0 {
+			if len(branch.ListenerIDs) != n || len(branch.Via) != n-1 || branch.ListenerIDs[0] != route.ListenerIDs[0] || branch.ListenerIDs[n-1] != branch.ListenerID {
+				return route, deny
+			}
+			route.ListenerIDs, route.Via = branch.ListenerIDs, branch.Via
+		} else {
+			route.ListenerIDs = slices.Clone(route.ListenerIDs)
+			route.Via = slices.Clone(route.Via)
+			route.ListenerIDs[n-1], route.Via[n-2] = branch.ListenerID, branch.Endpoint
+		}
 	}
 	seen := make(map[string]bool)
 	for i, id := range route.ListenerIDs {

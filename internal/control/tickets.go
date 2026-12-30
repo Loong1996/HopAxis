@@ -17,6 +17,8 @@ import (
 // Public replies remain in commerce_replies. Internal notes and attachment
 // bodies must never be selected by the legacy thread or notification APIs.
 type ticketMeta struct {
+	Resource                                     string `json:",omitempty"`
+	Diagnosis                                    string `json:",omitempty"`
 	Category, Priority, Plan, Assignee, Revision string
 	SeenAdmin, SeenUser, Rating                  int
 	Comment                                      string
@@ -28,25 +30,29 @@ type ticketNote struct {
 	At   int64  `json:"at"`
 }
 type ticketCommand struct {
-	Account  string                    `json:"account"`
-	Action   string                    `json:"action"`
-	Key      string                    `json:"key"`
-	ID       string                    `json:"id"`
-	Version  string                    `json:"version"`
-	Subject  string                    `json:"subject"`
-	Text     string                    `json:"text"`
-	Plan     string                    `json:"plan"`
-	Category string                    `json:"category"`
-	Priority string                    `json:"priority"`
-	Assignee string                    `json:"assignee"`
-	Rating   int                       `json:"rating"`
-	File     *ticketUpload             `json:"file"`
-	Files    ticketArray[ticketUpload] `json:"files"`
-	Tickets  ticketArray[ticketTarget] `json:"tickets"`
-	Snippets ticketArray[string]       `json:"snippets"`
-	Comment  string                    `json:"comment"`
-	FileID   string                    `json:"file_id"`
-	Enabled  *bool                     `json:"enabled"`
+	Preferences *ticketPush               `json:"preferences,omitempty"`
+	Resource    string                    `json:"resource,omitempty"`
+	Service     string                    `json:"service,omitempty"`
+	Diagnosis   string                    `json:"diagnosis,omitempty"`
+	Account     string                    `json:"account"`
+	Action      string                    `json:"action"`
+	Key         string                    `json:"key"`
+	ID          string                    `json:"id"`
+	Version     string                    `json:"version"`
+	Subject     string                    `json:"subject"`
+	Text        string                    `json:"text"`
+	Plan        string                    `json:"plan"`
+	Category    string                    `json:"category"`
+	Priority    string                    `json:"priority"`
+	Assignee    string                    `json:"assignee"`
+	Rating      int                       `json:"rating"`
+	File        *ticketUpload             `json:"file"`
+	Files       ticketArray[ticketUpload] `json:"files"`
+	Tickets     ticketArray[ticketTarget] `json:"tickets"`
+	Snippets    ticketArray[string]       `json:"snippets"`
+	Comment     string                    `json:"comment"`
+	FileID      string                    `json:"file_id"`
+	Enabled     *bool                     `json:"enabled"`
 }
 
 func init() { register(module{App: "tickets", Routes: (*Server).ticketRoutes}) }
@@ -125,6 +131,16 @@ func (s *Server) ticketAPI(r *http.Request, admin bool) (any, error) {
 			result, err = ticketList(tx, actor, policy.Enabled, r.URL.Query())
 			return err
 		}
+		if cmd.Action == "preferences" {
+			if cmd.Key != "" || cmd.ID != "" || cmd.File != nil || len(cmd.Files) > 0 {
+				return problem(400, "推送偏好请求无效")
+			}
+			result, err = s.ticketPreferences(tx, actor, cmd)
+			return err
+		}
+		if cmd.Preferences != nil {
+			return problem(400, "请单独设置工单推送偏好")
+		}
 		result, err = ticketSubmit(tx, actor, cmd, &policy)
 		return err
 	})
@@ -159,6 +175,12 @@ func ticketInfo(tx *sql.Tx, id string) (ticketMeta, int, error) {
 }
 func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
 	admin := actor == "admin"
+	if c.Action == "resources" {
+		return ticketResourceView(tx, actor, c)
+	}
+	if c.Service != "" || c.Action != "create" && (c.Resource != "" || c.Diagnosis != "") || c.Resource != "" && c.Plan != "" {
+		return nil, problem(422, "仅新工单可选择一个资源和对应的自测结果")
+	}
 	if c.File != nil {
 		if len(c.Files) > 0 {
 			return nil, problem(422, "请勿同时传入 file 和 files")
@@ -191,12 +213,15 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		if admin || c.ID != "" {
 			return nil, problem(403, "仅用户可新建工单")
 		}
+		if _, err := authorizedTicketRef(tx, actor, c.Resource, c.Diagnosis, true); err != nil {
+			return nil, err
+		}
 		if c.Plan != "" {
-			sid, _, _, err := readSubscription(tx, actor, c.Plan)
+			sid, until, _, err := readSubscription(tx, actor, c.Plan)
 			if err != nil {
 				return nil, err
 			}
-			if sid == "" {
+			if sid == "" || until <= time.Now().Unix() {
 				return nil, problem(404, "未找到关联订阅")
 			}
 		}
@@ -227,6 +252,12 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		}
 		out := map[string]any{"id": c.ID, "account": owner, "version": version, "messages": replies, "state": state, "rating": m.Rating, "comment": m.Comment, "attachments": policy.Enabled}
 		out["category"], out["priority"] = m.Category, m.Priority
+		if m.Resource != "" {
+			out["resource"], err = authorizedTicketRef(tx, owner, m.Resource, m.Diagnosis, false)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if policy.Enabled {
 			out["files"] = m.Files
 		}
@@ -248,6 +279,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	if c.Action != "create" && c.Version != version {
 		return nil, problem(409, "工单已更新，请重新打开后操作")
 	}
+	publicChanged := c.Action == "assign" && (c.Category != m.Category || c.Priority != m.Priority)
 	if c.Action == "create" || c.Action == "assign" {
 		if !slices.Contains([]string{"general", "billing", "service", "account"}, c.Category) || !slices.Contains([]string{"low", "normal", "high"}, c.Priority) {
 			return nil, problem(422, "请检查分类和优先级")
@@ -257,7 +289,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	switch c.Action {
 	case "create", "reply", "close":
 		if c.Action == "create" {
-			m.Plan = c.Plan
+			m.Plan, m.Resource, m.Diagnosis = c.Plan, c.Resource, c.Diagnosis
 		} else {
 			if state == "closed" {
 				return nil, problem(409, "工单已关闭")
@@ -322,6 +354,22 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		return nil, problem(400, "不支持的工单操作")
 	}
 	m.Revision = identity.Random()
+	if publicChanged || c.Action == "reopen" || c.Action == "close" {
+		if admin {
+			m.SeenUser = min(m.SeenUser, max(0, n-1))
+		} else {
+			m.SeenAdmin = min(m.SeenAdmin, max(0, n-1))
+		}
+		if publicChanged || c.Action == "reopen" {
+			action := "update"
+			if !publicChanged {
+				action = c.Action
+			}
+			if e := ticketPublicEvent(tx, actor, owner, c.ID, action, m.Revision); e != nil {
+				return nil, e
+			}
+		}
+	}
 	if err := persist.Save(tx, key, m); err != nil {
 		return nil, err
 	}

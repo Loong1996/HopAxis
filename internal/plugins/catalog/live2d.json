@@ -1,0 +1,10 @@
+{
+  "id": "live2d-companion",
+  "version": "1.0.0",
+  "name": "Live2D 看板组件",
+  "description": "使用管理员独立授权并核对摘要的本地运行时和模型。用户点击同意后在隔离窗口显示，默认在手机上隐藏。",
+  "actions": [],
+  "operations": [
+    {"action": "widget.live2d", "access": "write"}
+  ]
+}

@@ -435,6 +435,9 @@ func (s *Server) recordBoard(now time.Time) (boardOverview, error) {
 				return err
 			}
 		}
+		if err := s.publishMetrics(tx, st, now, false); err != nil {
+			return err
+		}
 		if out.Config.Enabled {
 			return publishBoard(tx, out.Config, out.History)
 		}

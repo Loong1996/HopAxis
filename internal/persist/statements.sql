@@ -367,3 +367,100 @@ SELECT commerce_orders.rowid,id,plan,kind,charged,created,expires,state,v FROM c
   mysql SELECT commerce_orders.rowid,id,plan,kind,charged,created,expires,state,v FROM commerce_orders LEFT JOIN kv ON k=CONCAT('commerce-term/',id) WHERE account=? AND created>=? AND created<? AND charged BETWEEN ? AND ? AND (?='' OR state=?) AND commerce_orders.rowid<=? ORDER BY commerce_orders.rowid DESC LIMIT ?
 SELECT COUNT(*),COALESCE(MAX(seq),0), COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0), COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) FROM commerce_ledger WHERE account=? AND at>=? AND at<? AND ABS(delta) BETWEEN ? AND ? AND delta BETWEEN ? AND ?
 SELECT seq,kind,delta,balance,note,at FROM commerce_ledger WHERE account=? AND at>=? AND at<? AND ABS(delta) BETWEEN ? AND ? AND delta BETWEEN ? AND ? AND seq<=? ORDER BY seq DESC LIMIT ?
+
+-- Portal verification and single-session policy
+SELECT email,password FROM commerce_accounts WHERE id=? AND enabled=1
+DELETE FROM commerce_sessions
+UPDATE commerce_accounts SET email=? WHERE id=?
+UPDATE nodes SET status=? WHERE id=?
+
+-- C06-C09 account and direct checkout
+SELECT id,cents FROM pay_orders WHERE live=1 AND state='paid' AND settled>=? AND settled<? ORDER BY rowid
+SELECT id,provider,account,merchant,live,cents,state,created,coalesce(settled,0),reference,coalesce(transaction_id,'') FROM pay_orders WHERE id=?
+SELECT qr,merchant,provider FROM pay_orders WHERE id=? AND account=? AND created>? AND state='pending'
+SELECT rowid,id FROM pay_orders WHERE rowid>? AND created>=? AND state IN ('pending','cancelled','expired','error','creating') ORDER BY rowid LIMIT 64
+SELECT id FROM pay_orders WHERE state IN ('pending','creating') AND created<=? ORDER BY created,rowid LIMIT 64
+UPDATE pay_orders SET state=?,checkout='',qr='' WHERE id=? AND state=?
+SELECT count(*) FROM commerce_orders WHERE state IN ('pending','awaiting') AND account=? AND plan=?
+SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','awaiting') AND o.kind IN ('purchase','gift','renew','online','redeem') AND NOT EXISTS (SELECT 1 FROM commerce_subscriptions s WHERE s.account=o.account AND s.plan=o.plan AND s.expires>?) GROUP BY o.plan
+UPDATE commerce_orders SET state=? WHERE id=? AND state='awaiting'
+SELECT (SELECT COALESCE(SUM(charged),0) FROM commerce_orders WHERE account=? AND state='pending' AND kind<>'online') + (SELECT COALESCE(SUM(amount),0) FROM commerce_withdrawals WHERE account=? AND state='pending')
+SELECT service,expires FROM commerce_subscriptions UNION ALL SELECT service,1 FROM commerce_orders WHERE state IN ('pending','awaiting')
+SELECT id FROM commerce_orders WHERE state='awaiting' AND id>? ORDER BY id LIMIT 32
+SELECT count(*) FROM commerce_code_uses WHERE coupon=? AND account=?
+DELETE FROM kv WHERE k=?
+SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?
+  mysql SELECT day,node,listener,rx,tx,incomplete FROM `usage` WHERE role='host' AND service='' AND day BETWEEN ? AND ?
+
+-- C10 batch vouchers
+SELECT id,kind,amount,remaining,expires,created FROM commerce_codes WHERE digest=?
+SELECT id,kind,amount,remaining,expires,created FROM commerce_codes WHERE id=?
+SELECT id,kind,amount,remaining,expires,created FROM commerce_codes WHERE created<? OR (created=? AND id<?) ORDER BY created DESC,id DESC LIMIT 512
+SELECT ref FROM commerce_code_uses WHERE coupon=? AND account=?
+SELECT day,service,SUM(rx),SUM(tx),MAX(incomplete) FROM usage WHERE role='entry' AND service LIKE 'ss-%' GROUP BY day,service ORDER BY day
+  mysql SELECT day,service,SUM(rx),SUM(tx),MAX(incomplete) FROM `usage` WHERE role='entry' AND service LIKE 'ss-%' GROUP BY day,service ORDER BY day
+
+-- C10 C11 C12 and downgrade preflight
+SELECT id,enabled,body FROM commerce_plans ORDER BY id
+SELECT count(*) FROM commerce_orders WHERE state IN ('pending','awaiting')
+SELECT count(*) FROM commerce_orders WHERE plan=? AND state IN ('pending','awaiting')
+SELECT account,service,expires FROM commerce_subscriptions WHERE plan=? AND expires>0 ORDER BY account
+SELECT id FROM commerce_codes WHERE remaining>0 AND expires>?
+SELECT id,cents,state,created FROM pay_orders WHERE live=1 AND (state IN ('pending','creating') OR (state IN ('cancelled','expired','error') AND created>=?))
+SELECT id,cents FROM pay_orders WHERE live=1 AND state='paid' ORDER BY rowid
+SELECT kind FROM commerce_orders WHERE service=? AND state='completed' AND kind IN ('gift','purchase','online','redeem') AND rowid>coalesce((SELECT max(rowid) FROM commerce_orders WHERE service=? AND kind='stop' AND state='completed'),0) ORDER BY rowid LIMIT 1
+SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=? AND kind='checkin' ORDER BY rowid DESC LIMIT 400
+SELECT k FROM kv WHERE k LIKE 'selfservice/%' OR k LIKE 'commerce-effective/%' ORDER BY k
+SELECT body FROM commerce_plans ORDER BY id
+
+-- C15 historical first-order eligibility and bounded release queue
+SELECT id FROM commerce_orders WHERE account=? AND kind='online' AND state='completed' ORDER BY rowid
+SELECT k FROM kv WHERE k LIKE 'commerce/commission/due/%' AND k<? ORDER BY k LIMIT 64
+
+-- C16 XLSX source scans
+SELECT o.id,o.account,o.provider,o.live,o.cents,o.state,o.created,coalesce(o.settled,0),coalesce(o.transaction_id,''),d.v FROM pay_orders o LEFT JOIN kv d ON d.k='payment/detail/' || o.id WHERE (?='' OR o.account=?) AND coalesce(nullif(o.settled,0),o.created)>=? AND coalesce(nullif(o.settled,0),o.created)<? ORDER BY o.rowid
+  mysql SELECT o.id,o.account,o.provider,o.live,o.cents,o.state,o.created,coalesce(o.settled,0),coalesce(o.transaction_id,''),d.v FROM pay_orders o LEFT JOIN kv d ON d.k=CONCAT('payment/detail/',o.id) WHERE (?='' OR o.account=?) AND coalesce(nullif(o.settled,0),o.created)>=? AND coalesce(nullif(o.settled,0),o.created)<? ORDER BY o.rowid
+SELECT seq,account,ref,kind,delta,balance,note,at FROM commerce_ledger WHERE (?='' OR account=?) AND at>=? AND at<? ORDER BY seq
+SELECT o.id,o.account,o.plan,o.service,o.kind,o.charged,o.expires,o.created,o.state,p.v,t.v FROM commerce_orders o LEFT JOIN kv p ON p.k='payment/order/' || o.id LEFT JOIN kv t ON t.k='commerce-term/' || o.id WHERE (?='' OR o.account=?) AND o.created>=? AND o.created<? ORDER BY o.rowid
+  mysql SELECT o.id,o.account,o.plan,o.service,o.kind,o.charged,o.expires,o.created,o.state,p.v,t.v FROM commerce_orders o LEFT JOIN kv p ON p.k=CONCAT('payment/order/',o.id) LEFT JOIN kv t ON t.k=CONCAT('commerce-term/',o.id) WHERE (?='' OR o.account=?) AND o.created>=? AND o.created<? ORDER BY o.rowid
+SELECT v FROM kv WHERE k LIKE 'commerce/commission/ledger/%' ORDER BY k
+SELECT status,expires FROM maintenance WHERE id=? AND node=?
+SELECT id,email,enabled,cents FROM commerce_accounts WHERE id=? OR email=? ORDER BY id LIMIT 2
+SELECT id,email,enabled,cents FROM commerce_accounts ORDER BY id LIMIT ? OFFSET ?
+SELECT id,body,enabled FROM commerce_plans ORDER BY id LIMIT ? OFFSET ?
+
+-- D03 snapshot readers and merge writes
+SELECT provider,subject,account FROM external_links ORDER BY provider,subject
+SELECT id,email,enabled,sponsor,cents,created FROM commerce_accounts ORDER BY rowid
+SELECT id,account,plan,service,kind,charged,expires,created,state,commission FROM commerce_orders ORDER BY rowid
+SELECT id,account,provider,merchant,live,cents,state,created,coalesce(settled,0),coalesce(transaction_id,'') FROM pay_orders ORDER BY rowid
+SELECT id,account,cents,state,merchant,live FROM pay_orders WHERE provider=? AND transaction_id=?
+SELECT seq,account,ref,kind,delta,balance,note,at FROM commerce_ledger ORDER BY seq
+SELECT id,account,amount,state,created,updated FROM commerce_withdrawals ORDER BY rowid
+SELECT id,account,subject,state,updated FROM commerce_tickets ORDER BY id
+SELECT seq,ticket,actor,body,at FROM commerce_replies ORDER BY seq
+SELECT day,node,role,service,listener,rx,tx,incomplete FROM usage ORDER BY day,node,role,service,listener
+  mysql SELECT day,node,role,service,listener,rx,tx,incomplete FROM `usage` ORDER BY day,node,role,service,listener
+SELECT service,entry,kind,minutes FROM observe_schedule ORDER BY service,entry,kind
+SELECT revision,summary FROM versions ORDER BY revision
+SELECT seq,at,actor,action,object FROM events ORDER BY seq
+SELECT account,plan FROM commerce_grants ORDER BY account,plan
+SELECT account,plan,service,expires FROM commerce_subscriptions ORDER BY account,plan
+INSERT INTO commerce_accounts(id,email,password,enabled,invite,sponsor,created) VALUES(?,?,?,0,?,?,?)
+INSERT INTO commerce_plans(id,enabled,body) VALUES(?,0,?)
+INSERT INTO commerce_subscriptions(account,plan,service,expires) VALUES(?,?,?,?)
+INSERT INTO commerce_tickets(id,account,subject,state,updated) VALUES(?,?,?,?,?)
+INSERT INTO commerce_withdrawals(id,account,amount,state,created,updated) VALUES(?,?,?,?,?,?)
+INSERT INTO pay_orders(id,account,request,provider,merchant,live,cents,state,created,settled,transaction_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+SELECT count(*) FROM commerce_tickets WHERE id=?
+SELECT count(*) FROM pay_orders WHERE id=?
+SELECT count(*) FROM commerce_orders WHERE id=?
+SELECT count(*) FROM commerce_plans WHERE id=?
+SELECT count(*) FROM commerce_accounts WHERE id=?
+SELECT count(*) FROM commerce_withdrawals WHERE id=?
+SELECT COALESCE(MAX(seq),0) FROM commerce_ledger WHERE account=?
+SELECT COUNT(*),COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0),COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) FROM commerce_ledger WHERE account=?
+SELECT v FROM kv WHERE k >= ? AND k < ?
+
+SELECT created,rowid FROM pay_orders WHERE id=? AND (?='' OR account=?)
+SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders WHERE (?='' OR account=?) AND (?='' OR id=?) AND (created<? OR (created=? AND rowid<?)) ORDER BY created DESC, rowid DESC LIMIT 101

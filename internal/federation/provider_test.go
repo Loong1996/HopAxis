@@ -82,6 +82,19 @@ func TestOIDCWithLocalProvider(t *testing.T) {
 				now := time.Now().Unix()
 				claims := map[string]any{"iss": "https://provider.example.test", "aud": "test", "sub": "123", "iat": now, "exp": now + 300, "nonce": "nonce"}
 				switch r.FormValue("code") {
+				case "gmail", "workspace", "unverified", "arbitrary", "hd-mismatch":
+					scenario := r.FormValue("code")
+					claims["email"] = "user@example.test"
+					claims["email_verified"] = scenario != "unverified"
+					if scenario == "workspace" {
+						claims["hd"] = "example.test"
+					}
+					if scenario == "hd-mismatch" {
+						claims["hd"] = "other.test"
+					}
+					if scenario == "gmail" || scenario == "unverified" {
+						claims["email"] = "MixedCase@gmail.com"
+					}
 				case "wrong-issuer":
 					claims["iss"] = "another"
 				case "wrong-audience":
@@ -112,6 +125,21 @@ func TestOIDCWithLocalProvider(t *testing.T) {
 			server := httptest.NewServer(mux)
 			defer server.Close()
 			p := newProvider(id, "https://panel.example.test", credentials{"test", "secret"}, "https://provider.example.test", server.URL+"/auth", server.URL+"/token", server.URL+"/keys", style)
+			if id == "google" {
+				u, _ := url.Parse(p.RegistrationAuthorization("s", "n", verifier))
+				if u.Query().Get("scope") != "openid email" {
+					t.Fatal("missing registration email scope")
+				}
+			} else if p.RegistrationAuthorization("s", "n", verifier) != "" {
+				t.Fatal("untrusted signup issuer")
+			}
+			for _, code := range []string{"gmail", "workspace", "unverified", "arbitrary", "hd-mismatch", "wrong-nonce", "wrong-issuer"} {
+				sub, email, err := p.Proof(context.Background(), code, "nonce", verifier, true)
+				ok := id == "google" && (code == "gmail" || code == "workspace")
+				if ok && (err != nil || sub != "123" || email == "" || code == "gmail" && email != "mixedcase@gmail.com") || !ok && (err == nil || sub != "" || email != "") {
+					t.Fatal("invalid signup proof", id, code)
+				}
+			}
 			for _, code := range []string{"ok", "wrong-issuer", "wrong-audience", "expired", "future", "wrong-azp", "missing-nonce", "wrong-nonce", "missing-subject", "bad-signature"} {
 				sub, e := p.Subject(context.Background(), code, "nonce", verifier)
 				if code == "ok" {

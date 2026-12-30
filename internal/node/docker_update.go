@@ -41,7 +41,7 @@ func (n *Node) dockerHealth(ctx context.Context, reply spec.Reply) {
 		if task == nil || task.ID != h.Task.ID || task.Node != n.o.ID || task.Action != h.Task.Action ||
 			((task.Action == "upgrade" || task.Version != "") && task.Version != h.Task.Target) || !time.Now().Before(task.Expires) || reply.Target != nil {
 			err = errors.New("未收到有效的节点维护任务")
-		} else {
+		} else if err = n.allowUpdate(h.Task.Target, reply); err == nil {
 			backup, err = n.updateBackup(ctx, task.ID)
 		}
 	} else if n.lastError != "" || n.driver.Health() != nil {
@@ -68,6 +68,14 @@ func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceRece
 	}
 	if h.Task != nil && h.Task.ID == task.ID {
 		return false
+	}
+	target := task.Version
+	if task.Action == "rollback" && target == "" {
+		target = h.Previous
+	}
+	if err := n.allowUpdate(target, spec.Reply{}); err != nil {
+		result.Error = err.Error()
+		return true
 	}
 	if err := updatecenter.Submit(n.o.UpdateBridge, updatecenter.Node, n.o.Version, task.Action, task.Version, task.ID, h.Generation); err != nil {
 		result.Error = err.Error()

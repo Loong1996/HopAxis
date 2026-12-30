@@ -65,6 +65,7 @@ type Mapping struct {
 	Sources   []string  `json:"sources"`
 }
 type Template struct {
+	StreamProfile   string      `json:"stream_profile,omitempty"`
 	FXPV3Transport  string      `json:"fxp_v3_transport,omitempty"`
 	Carrier         string      `json:"carrier,omitempty"`
 	EntryGroup      string      `json:"entry_group,omitempty"`
@@ -97,6 +98,9 @@ type TargetPool struct {
 	Addresses []string `json:"addresses"`
 }
 type Service struct {
+	Self          *SelfRule      `json:"self,omitempty"`
+	SharedQuota   *SharedQuota   `json:"shared_quota,omitempty"`
+	GrantQuota    *SharedQuota   `json:"grant_quota,omitempty"`
 	Targets       *TargetPool    `json:"targets,omitempty"`
 	DestinationID string         `json:"destination_id,omitempty"`
 	Groups        []string       `json:"groups,omitempty"`
@@ -114,6 +118,8 @@ type Service struct {
 	WarnBytes     uint64         `json:"warn_bytes,omitempty"`
 }
 type Plan struct {
+	ManagedWG ManagedWGRoutes         `json:"-"`
+	SelfHolds map[string]SelfPortHold `json:"-"`
 	// Rehydrated from the billing ledger on every controller snapshot read.
 	// Never accept these private holds from a catalog or send them to Nodes.
 	EntryHolds map[string]EntryHold `json:"-"`
@@ -144,7 +150,11 @@ type Route struct {
 
 // FXPLink binds a private external runtime to one authorized exit.
 // Key is attached only to a per-Node assignment, like Tunnel credentials.
+const FXPRouteFeature = "fxp-v2-route-v1"
+
 type FXPLink struct {
+	Routed      bool   `json:"routed,omitempty"`
+	Next        string `json:"next,omitempty"`
 	V3Transport string `json:"v3_transport,omitempty"`
 	LinkID      string `json:"link_id"`
 	Protocol    string `json:"protocol"`
@@ -161,35 +171,40 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
-	RelayPaths      []RelayPath    `json:"relay_paths,omitempty"`
-	ExternalProfile string         `json:"external_profile,omitempty"`
-	FXP             *FXPLink       `json:"fxp,omitempty"`
-	RelayHop        bool           `json:"relay_hop,omitempty"`
-	Targets         *TargetPool    `json:"targets,omitempty"`
-	RelayChain      []Tunnel       `json:"relay_chain,omitempty"`
-	WireGuard       string         `json:"wireguard,omitempty"`
-	Strategy        string         `json:"strategy,omitempty"`
-	Alternatives    []Tunnel       `json:"alternatives,omitempty"`
-	Transport       *Transport     `json:"transport,omitempty"`
-	RestartToken    string         `json:"restart_token,omitempty"`
-	NodeLimits      *NodeLimits    `json:"node_limits,omitempty"`
-	Limits          *ServiceLimits `json:"limits,omitempty"`
-	NodeUpMbps      int            `json:"node_up_mbps,omitempty"`
-	NodeDownMbps    int            `json:"node_down_mbps,omitempty"`
-	UpMbps          int            `json:"up_mbps,omitempty"`
-	DownMbps        int            `json:"down_mbps,omitempty"`
-	ID              string         `json:"id"`
-	NodeID          string         `json:"node_id"`
-	Driver          string         `json:"driver"`
-	Bind            string         `json:"bind"`
-	Target          string         `json:"target"`
-	Protocol        string         `json:"protocol"`
-	Port            int            `json:"port"`
-	Allow           []string       `json:"allow"`
-	Meter           bool           `json:"meter"`
-	ServiceID       string         `json:"service_id"`
-	Role            string         `json:"role"`
-	Tunnel          *Tunnel        `json:"tunnel,omitempty"`
+	Stream          *StreamLink     `json:"stream,omitempty"`
+	FXPAlternates   []FXPLink       `json:"fxp_alternates,omitempty"`
+	WGVersion       uint64          `json:"wireguard_revision,omitempty"`
+	Shared          []SharedBinding `json:"shared,omitempty"`
+	SelfTargets     *SelfDialPolicy `json:"self_targets,omitempty"`
+	RelayPaths      []RelayPath     `json:"relay_paths,omitempty"`
+	ExternalProfile string          `json:"external_profile,omitempty"`
+	FXP             *FXPLink        `json:"fxp,omitempty"`
+	RelayHop        bool            `json:"relay_hop,omitempty"`
+	Targets         *TargetPool     `json:"targets,omitempty"`
+	RelayChain      []Tunnel        `json:"relay_chain,omitempty"`
+	WireGuard       string          `json:"wireguard,omitempty"`
+	Strategy        string          `json:"strategy,omitempty"`
+	Alternatives    []Tunnel        `json:"alternatives,omitempty"`
+	Transport       *Transport      `json:"transport,omitempty"`
+	RestartToken    string          `json:"restart_token,omitempty"`
+	NodeLimits      *NodeLimits     `json:"node_limits,omitempty"`
+	Limits          *ServiceLimits  `json:"limits,omitempty"`
+	NodeUpMbps      int             `json:"node_up_mbps,omitempty"`
+	NodeDownMbps    int             `json:"node_down_mbps,omitempty"`
+	UpMbps          int             `json:"up_mbps,omitempty"`
+	DownMbps        int             `json:"down_mbps,omitempty"`
+	ID              string          `json:"id"`
+	NodeID          string          `json:"node_id"`
+	Driver          string          `json:"driver"`
+	Bind            string          `json:"bind"`
+	Target          string          `json:"target"`
+	Protocol        string          `json:"protocol"`
+	Port            int             `json:"port"`
+	Allow           []string        `json:"allow"`
+	Meter           bool            `json:"meter"`
+	ServiceID       string          `json:"service_id"`
+	Role            string          `json:"role"`
+	Tunnel          *Tunnel         `json:"tunnel,omitempty"`
 }
 
 // Tunnel credentials only travel on authenticated Node sessions.

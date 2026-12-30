@@ -24,12 +24,22 @@ func ValidateWireGuard(t Template) error {
 	}
 	if t.Policy != nil {
 		switch t.Policy.Strategy {
-		case "round_robin", "failover", "latency":
+		case "reverse":
+			if t.Driver != "gost" || len(t.Paths) != 1 || len(t.Policy.Exits) != 1 || len(t.Paths[0].Hops) != 0 || t.Carrier != "" {
+				return fmt.Errorf("WireGuard 反向承载要求单入口、单出口且无固定中转")
+			}
+			if t.Policy.ReverseAddress != "" {
+				ip, err := netip.ParseAddr(t.Policy.ReverseAddress)
+				if err != nil || !WireGuardIP(ip) {
+					return fmt.Errorf("反向入口须指定对端获准访问的 WireGuard 私网地址")
+				}
+			}
+		case "round_robin", "failover", "latency", "random", "ip_hash":
 			if t.Driver != "gost" {
 				return fmt.Errorf("WireGuard 多出口需要使用 GOST")
 			}
 		default:
-			return fmt.Errorf("WireGuard 不支持反向或未知出口策略")
+			return fmt.Errorf("WireGuard 不支持该出口策略")
 		}
 	}
 	for _, p := range t.Paths {

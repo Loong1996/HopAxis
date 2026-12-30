@@ -134,7 +134,7 @@ func checkSubscriptionResources[T any](kind string, used map[string]bool, old, n
 // 续购时同一 ID 可能同时出现在两张表中，任一待结算订单都要保留锁。
 func subscriptionLocks(db persist.DB, before map[string]spec.Service, next []spec.Service) (map[string]bool, error) {
 	locks := map[string]bool{}
-	rows, err := db.Query("SELECT service,expires FROM commerce_subscriptions UNION ALL SELECT service,1 FROM commerce_orders WHERE state='pending'")
+	rows, err := db.Query("SELECT service,expires FROM commerce_subscriptions UNION ALL SELECT service,1 FROM commerce_orders WHERE state IN ('pending','awaiting')")
 	if err != nil {
 		return nil, err
 	}

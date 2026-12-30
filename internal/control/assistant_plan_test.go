@@ -235,6 +235,12 @@ func TestAssistantPlanRecovery(t *testing.T) {
 	stale.cookie = f.admin.cookie
 	stale.call(t, aiAction(p, "resume"), "{}", 401)
 	a := guest.login(t)
+	// After restart a stale heartbeat cannot authorize a change. Reconnect
+	// the Node, preserving its original applied generation, before resuming.
+	a.call(t, aiAction(p, "resume"), "{}", 409)
+	if reply, e := s.exchange(f.peer, f.report); e != nil || reply.Target != nil {
+		t.Fatal("failed to re-establish current assignment", e)
+	}
 	resumed := aiReadPreview(t, a, aiAction(p, "resume"), "{}")
 	again := aiReadPreview(t, a, aiAction(p, "resume"), "{}")
 	if again.ID != p.ID || again.Ticket == p.Ticket || resumed.Ticket == again.Ticket {

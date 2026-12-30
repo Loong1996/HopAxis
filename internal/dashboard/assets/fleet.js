@@ -1,8 +1,7 @@
 import {html,$,title,icon,button,tool,select,input,check,notice,empty,stamp,details,size} from './ui.js'
-import {ui,catalog,node,monthlyEntry,name,request,find} from './state.js'
+import {ui,catalog,node,name,request,find} from './state.js'
 import {open,close,ask,notify} from './sheet.js'
-import {coast} from './land.js'
-let zoom=1,focused=''
+export {world} from './route-earth.js'
 export function locationFields(item){
  return html`<details class="fold"><summary>地图位置</summary><p>手动标注经纬度。留空时不在地图上定位，不向外部服务发送地址。</p>
  <div class="fields">${input('纬度','latitude',item.location?.latitude??'',html`type="number" min="-90" max="90" step="any"`)}
@@ -14,78 +13,6 @@ export function getLocation(d){
  if(!x||!y)throw new Error('请填写完整的经纬度或同时留空。')
  return {longitude:+x,latitude:+y}
 }
-function mapView(){
- const c=catalog()
- const active=c.services.filter(s=>!s.disabled)
- if(focused&&!active.some(s=>s.id===focused)) focused=''
- const services=active.filter(s=>!focused||s.id===focused)
- const locations=new Map()
- const findBy=rows=>new Map(rows.map(n=>[n.id,n]))
- const nodes=findBy(c.nodes),templates=findBy(c.templates),targets=findBy(c.destinations),mappings=findBy(c.mappings)
- for(const obj of [...c.nodes,...c.destinations,...c.mappings]){
-  if(!obj.location)continue
-  const {latitude,longitude}=obj.location
-  locations.set(obj,{x:3*(longitude+180),y:3*(90-latitude)})
- }
- const arcs=[],joins=new Set()
- for(const s of services){
-  const template=templates.get(s.template_id)
-  for(const path of template?.paths||[]){
-   const branches=template.policy?.exits?.length?template.policy.exits.map(x=>[...(path.hops||[]),x]):[path.hops||[]]
-   for(const branch of branches){
-    const chain=[nodes.get(path.entry),...branch.map(id=>nodes.get(id))]
-    if(path.mapping)chain.push(mappings.get(path.mapping))
-    chain.push(targets.get(s.destination_id))
-    for(let i=0;i+1<chain.length;i++){
-     const a=locations.get(chain[i]),b=locations.get(chain[i+1])
-     if(!a||!b)continue
-     const key=[a.x,a.y,b.x,b.y].join('-')
-     if(joins.has(key))continue
-     joins.add(key)
-     const y=Math.max(0,Math.min(a.y,b.y)-Math.min(Math.abs(b.x-a.x)*.25+5,90))
-     arcs.push(html`<path d="M${a.x} ${a.y}Q${(a.x+b.x)/2} ${y} ${b.x} ${b.y}"/>`)
-    }
-   }
-  }
- }
- const city=[...locations].map(([obj,p])=>{
-  const state=nodes.get(obj.id)===obj?(node(obj.id).online?'on':'off'):'end'
-  const type=nodes.get(obj.id)===obj?'nodes':targets.get(obj.id)===obj?'destinations':'mappings'
-  return html`<g class="map-pin ${state}" data-map-kind="${type}" data-map-id="${obj.id}"><title>${obj.name}</title><circle cx="${p.x}" cy="${p.y}" r="${6/zoom}"/><circle cx="${p.x}" cy="${p.y}" r="${11/zoom}" opacity=".15"/></g>`
- })
- const sorted=active.map(s=>[s,monthlyEntry(s.id)]).sort((a,b)=>b[1].total-a[1].total)
- return html`${title('线路地图','显示标注位置与规划路径，多出口显示所有可选分支。',button('global-focus','显示全部','globe'))}
- <section class="surface block fleet-map">
-  <div class="between"><strong>${locations.size} 个已标注位置</strong><div class="inline">
-    ${[1,2,4,8].map(n=>button('map-zoom',n+'×',null,'small '+(n===zoom?'primary':''),n))}
-  </div></div>
-  <div class="world-scroll" tabindex="0" aria-label="网络地理位置">
-    <svg viewBox="0 0 1080 540" class="world z${zoom}"><path class="land" d="${coast}"/><g class="arcs">${arcs}</g>${city}</svg>
-  </div>
-  ${!locations.size&&notice('编辑节点、商家映射或落地资源，在「地图位置」标注经纬度。未标注的线路段不会绘制。')}
-  <div class="between"><small>蓝色为在线节点，橙色为未连接，绿色为商家或落地。</small><small>Natural Earth · 离线底图</small></div>
-  <div class="inline">${[...locations.keys()].map(n=>button('inspect-'+(nodes.get(n.id)===n?'nodes':targets.get(n.id)===n?'destinations':'mappings'),n.name,'node','small',n.id))}</div>
-  <h2>本月入口用量</h2>
-  ${sorted.map(([s,total])=>html`<div class="between key-line"><button class="open-line" type="button" data-do="global-focus" data-id="${s.id}">${s.name}${s.id===focused?' · 已聚焦':''}</button><small>${s.target}</small><strong>${total.count?(total.missing?'≥ ':'')+size(total.total):'暂无用量'}</strong>${button('show-line','线路详情','next','small plain',s.id)}</div>`)}
- </section>`
-}
-function mountMap(){
- const map=$('.world')
- if(!map)return
- map.onclick=e=>{
-  const pin=e.target.closest('[data-map-id]')
-  if(!pin)return
-  for(const b of document.querySelectorAll('.fleet-map button')) if(b.dataset.id===pin.dataset.mapId&&b.dataset.do==='inspect-'+pin.dataset.mapKind)b.click()
- }
- if(zoom>1 && !map.parentElement.scrollLeft) {
-  const first=$('.map-pin circle',map)
-  const x=first?+first.getAttribute('cx')/1080:.5
-  const y=first?+first.getAttribute('cy')/540:.5
-  map.parentElement.scrollTo(x*map.clientWidth-map.parentElement.clientWidth/2,y*map.clientHeight-map.parentElement.clientHeight/2)
- }
-}
-export const world={id:'map',label:'线路地图',icon:'globe',group:'转发管理',view:mapView,mount:mountMap,
- actions:{'global-focus':id=>{focused=id;ui.redraw()},'map-zoom':n=>{zoom=+n;ui.redraw()}}}
 let cfg
 function dnsView(){
  return html`${title('动态 DNS','按优先级发布入口地址。绑定线路后，依据已应用的监听、现有探测结果和额度筛选节点。',button('new-dns','新建记录','add','primary'))}

@@ -78,10 +78,16 @@ func staffOtherPlan(p spec.Plan, id string) spec.Plan {
 				refs[k] |= mask
 			}
 			for _, branch := range alt.Exits {
+				for _, listener := range branch.ListenerIDs {
+					refs[listener] |= mask
+				}
 				refs[branch.ListenerID] |= mask
 			}
 		}
 		for _, branch := range r.Exits {
+			for _, listener := range branch.ListenerIDs {
+				refs[listener] |= mask
+			}
 			refs[branch.ListenerID] |= mask
 		}
 	}

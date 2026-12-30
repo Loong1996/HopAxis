@@ -1,8 +1,10 @@
+import {listingCopy} from './commerce-description.js'
 // The portal has a single customer snapshot. Only an explicit history request
 // may read outside its recent window. No filters or endpoints go into storage.
 import {html, $, button, icon, notice, status, size} from './ui.js'
 import {money, when, row, empty, orderRows, ledger, captions, words, stateLabel, planDetails} from './commerce-view.js'
 import {t} from './i18n.js'
+import {selfProductSummary} from './self-product.js'
 import {orderPortal} from './theme-runtime.js'
 
 const day=86400
@@ -10,9 +12,9 @@ const currentTime=()=>Math.floor(Date.now()/1000)
 const label=value=>html`<span data-i18n>${value}</span>`
 const jump=(id,text,glyph='next')=>button('portal-jump',text,glyph,'small plain',id)
 const browse=primary=>button('browse','查看可购套餐','package',primary?'primary':'plain')
-export const pending=(data,plan)=>data.orders.some(o=>o.state==='pending'&&(!plan||o.plan===plan))
+export const pending=(data,plan)=>data.orders.some(o=>(o.state==='pending'||plan&&o.state==='awaiting')&&(!plan||o.plan===plan))
 export const ticketsEnabled=data=>data.settings.tickets&&data.apps?.tickets!==false
-const listed=(data,p)=>p?.enabled&&p.valid&&(p.body.public||data.grants.some(g=>g.account===data.accounts[0].id&&g.plan===p.id))
+const listed=(data,p)=>p?.enabled&&p.valid&&(p.purchase?p.purchase.show&&p.purchase.allowed:p.body.public||data.grants.some(g=>g.account===data.accounts[0].id&&g.plan===p.id))
 export const canBuy=(data,p)=>listed(data,p)&&(p.inventory?.remaining!==0||
  p.inventory.mode==='active'&&data.subscriptions.some(s=>s.account===data.accounts[0].id&&s.plan===p.id&&s.expires>currentTime()))
 
@@ -136,7 +138,8 @@ function entry(s,index){
     <button type="button" class="btn small plain" data-do="biz-copy" data-id="${ep}" aria-describedby="endpoint-${index}-${n}">${icon('copy')}复制</button></code>`)}
     ${s.entries.length>1&&button('biz-copy','复制全部入口','copy','small',s.entries.join('\n'))}
    </div>`}
-   ${s.active&&!s.entries.length&&html`<p class="warn" data-i18n>入口当前不可用，请联系管理员。</p>`}
+   ${s.active&&s.selfservice&&jump('selfservice','管理自助转发权益','route')}
+   ${s.active&&!s.selfservice&&!s.entries.length&&html`<p class="warn" data-i18n>入口当前不可用，请联系管理员。</p>`}
    ${s.active&&s.upload!=null&&html`<small>${label('当月已报入口用量')}　${usage(s)}</small>`}
  </article>`
 }
@@ -160,7 +163,7 @@ function subscriptions(data,box){
  const states={'':'全部',active:'有效',soon:'7 天内到期',expired:'已到期',stopped:'已停用',missing:'无可用入口',waiting:'处理中'}
  collection($('.portal-list',box),{name:'搜索套餐或入口',field:'订阅状态',options:states,items,
   match:(s,q,k)=>contains(q,s.name||t('历史套餐'),...s.entries)&&(!k||({active:s.active,soon:s.soon,expired:s.expires&&!s.active,
-   stopped:!s.expires,missing:s.active&&!s.entries.length,waiting:s.waiting})[k]),
+   stopped:!s.expires,missing:s.active&&!s.selfservice&&!s.entries.length,waiting:s.waiting})[k]),
   render:list=>html`${list.map(entry)}`})
 }
 
@@ -170,15 +173,15 @@ function plans(data,box){
  collection($('.portal-list',box),{name:'搜索套餐',field:'购买方式',options:{'':'全部',new:'新购',renew:'续费',private:'专属授权'},items,
   emptyText:'没有可购买的套餐，请联系管理员。',
   match:(p,q,k)=>contains(q,p.body.name)&&(!k||({new:!p.renew,renew:p.renew,private:!p.body.public})[k]),
-  render:list=>html`${list.map(({body:p,id,renew,waiting,available,inventory})=>row(html`<span translate="no">${p.name}</span>`,
-    html`${planDetails(p,inventory)}${!p.public&&html`<br>${label('专属授权')}`}`,
-    waiting?status('处理中','warn'):available?button('buy',renew?'续费':'购买','add','small primary',id):status('已售罄','muted')))}`})
+  render:list=>html`${list.map(({body:p,id,renew,waiting,available,inventory,selfservice,description})=>html`<div class="plan-listing">${row(html`<span translate="no">${p.name}</span>`,
+    html`${planDetails({...p,selfservice},inventory)}${selfProductSummary({selfservice})}${!p.public&&html`<br>${label('专属授权')}`}`,
+    waiting?status('处理中','warn'):data.support?status('只读诊断','muted'):available?button('buy',renew?'续费':'购买','add','small primary',id):status('已售罄','muted'))}${listingCopy(description)}</div>`)}`})
  $('.portal-help',box).innerHTML=items.length?jump('billing','订单与余额','card'):support(data)
 }
 
 function recordList(box,data,type,history,saved){
  const orders=type==='orders',items=data[type]||[]
- const options=orders?{'':'全部',pending:'处理中',completed:'已完成',failed:'已回退'}:{'':'全部',in:'入账',out:'支出'}
+ const options=orders?{'':'全部',pending:'处理中',awaiting:'待付款',cancelled:'已取消',completed:'已完成',failed:'已回退'}:{'':'全部',in:'入账',out:'支出'}
  const names=new Map(data.plans.map(p=>[p.id,p.body.name]))
  const matches=(q,key)=>contains(q,key,t(key))
  collection(box,{name:orders?'搜索订单号、套餐或金额':'搜索流水备注、类型或金额',
@@ -211,10 +214,11 @@ const records=(type,title,link)=>html`<section data-records="${type}">
 export const homeSections=[
  {id:'subs',label:'我的订阅',view:()=>html`<div id="portal-home"></div>`,update:subscriptions},
  {id:'plans',label:'选购套餐',view:()=>html`<div id="portal-plans">
-   ${notice(label('每个套餐独立分配入口，续费会延长期限，不会重置已用流量。'))}
+   ${notice(label('固定订阅独立分配入口，自助权益由客户创建规则。续费不重置已用流量。'))}
    <div class="portal-list"></div><div class="portal-help"></div></div>`,update:plans}
 ]
-export const billingSection={id:'billing',label:'订单与余额',view:()=>html`<div id="portal-billing">
+export const billingSection={id:'billing',label:'订单与余额',view:data=>html`<div id="portal-billing">
+ ${data.direct&&html`<a class="btn small" href="/pay">查看在线付款与发放</a>`}
  <div class="between">${jump('subs','我的订阅','routes')}${button('portal-ledger','余额流水','down','small plain')}</div>
  <p data-i18n>金额按人民币结算。仅下发成功的订单发放权益，失败后回退并返还余额。</p>
  <small data-i18n>订单与流水各显示最近 200 条，更早的记录可在历史中翻页查询。</small>

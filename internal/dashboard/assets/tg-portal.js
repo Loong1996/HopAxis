@@ -1,3 +1,4 @@
+import {botConsent,changeBotConsent} from './bot-consent.js'
 import { html, $, button, notice, status } from './ui.js'
 import { request } from './state.js'
 import { ask, close, copyField } from './sheet.js'
@@ -11,6 +12,7 @@ function view(data) {
 
 function render(box, state) {
   const { enabled, writes, bound, code } = state
+  box.botState=state
   box.innerHTML = html`<div class="between">
       <div class="inline"><h3>Telegram 私聊</h3>${status(bound ? '已绑定' : '未绑定', bound ? 'ok' : 'muted')}</div>
       ${button('tg-refresh', '刷新状态', 'refresh', 'small')}
@@ -19,6 +21,7 @@ function render(box, state) {
     ${enabled && !bound && notice('请向管理员核实个人机器人的用户名。仅在与该机器人的私聊中发送绑定命令，切勿把命令交给他人。')}
     ${enabled && bound && html`<p>发送 /account 查询余额，/usage 查看本月订阅用量，/expiry 查看最近到期时间，/rules 列出自助规则。</p>`}
     ${enabled && notice(writes ? '绑定后可在私聊中申请启停本人的自助规则，每次都需发送一次性确认命令。' : '已配置为只读查询。')}
+    ${botConsent('telegram',state)}
     ${code && html`<div class="record">
       ${copyField('tg-command', '一次性绑定命令', '/bind ' + code, true)}
       <p>5 分钟内有效，仅显示一次。发送后请刷新状态。重新生成会使旧码失效。</p>
@@ -61,6 +64,7 @@ async function mount(data, refresh) {
 }
 
 const actions = {
+  'bot-login-telegram':()=>changeBotConsent('telegram',$('#tg-portal'),()=>load($('#tg-portal'))),
   'tg-refresh': () => load($('#tg-portal')),
   'tg-issue': () => load($('#tg-portal'), 'issue'),
   'tg-revoke': () => {

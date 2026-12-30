@@ -1,10 +1,12 @@
 import {html, $, button, icon, input, select, check, notice, status, stamp, title} from './ui.js'
-import {ui, request, name, catalog} from './state.js'
+import {ui, name, catalog} from './state.js'
+import {request,registerErrors} from './localized-request.js'
 import {open,close,back,notify,copyField,report} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
-import {relayLabels} from './management-relays-en.js'
+import {relayLabels,relayErrors} from './management-relays-en.js'
 
+registerErrors('relay',relayErrors)
 Object.assign(english,relayLabels)
 const endpoint='/management-relays'
 const txt=key=>html`<span data-i18n>${key}</span>`
@@ -145,6 +147,7 @@ async function create(nodeID='',data,wizard){
       ${select('连接方式','relayMode',Object.entries(modes).map(([key,label])=>[key,t(label)]),'listen')}
       <div class="relay-stack" id="relay-fields"></div>
       ${notice(txt('第一条路径自动成为主用，第二条成为备用。切换管理路径不会改动业务线路。'))}
+      <small data-i18n>不能将自助转发正在使用的目标设为管理地址。使用公网映射时，还会核对获准域名的可能解析结果。</small>
     </div>`,confirm:async d=>{
       const mode=d.get('relayMode')
       const route={node:d.get('relayNode'),front:d.get('relayFront'),mode,listen:d.get('relayListen').trim()}

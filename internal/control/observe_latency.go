@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"math"
 	"net/http"
@@ -189,6 +190,9 @@ func (s *Server) runScheduled(now time.Time) error {
 		} else {
 			if _, err = tx.Exec("DELETE FROM observe_tasks WHERE created<? OR rowid IN (SELECT rowid FROM observe_tasks ORDER BY rowid DESC LIMIT -1 OFFSET 299)", now.AddDate(0, 0, -7).Unix()); err != nil {
 				return err
+			}
+			for _, step := range run.Summary.Steps {
+				persist.Notify(tx, "task", step.Node)
 			}
 			if err = run.persist(tx); err != nil {
 				return err

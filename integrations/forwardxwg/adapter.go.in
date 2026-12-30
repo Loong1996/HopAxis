@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// This standalone companion is built alongside an unmodified, separately
+// obtained ForwardX component. It receives encrypted WireGuard frames only.
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"golang.zx2c4.com/wireguard/conn"
+	"net"
+	"os"
+)
+
+const version = "hopaxis-forwardxwg/1 379e6280278dbf686fe39f28cacbdb06767b091e"
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
+	if len(os.Args) != 1 {
+		os.Exit(2)
+	}
+	f := os.NewFile(3, "private")
+	if f == nil {
+		os.Exit(3)
+	}
+	local, e := net.FileConn(f)
+	f.Close()
+	if e != nil {
+		os.Exit(4)
+	}
+	defer local.Close()
+	var setup [20]byte
+	if n, e := local.Read(setup[:]); e != nil || n != len(setup) || binary.BigEndian.Uint16(setup[:]) != 1 {
+		return
+	}
+	port := binary.BigEndian.Uint16(setup[2:])
+	var headers [4]uint32
+	for i := range headers {
+		headers[i] = binary.BigEndian.Uint32(setup[4+i*4:])
+	}
+	if validateForwardXWGHeaders(headers[:]) != nil {
+		return
+	}
+	transport := &forwardXWGBind{Bind: conn.NewDefaultBind(), headers: headers}
+	recv, actual, e := transport.Open(port)
+	if e != nil {
+		return
+	}
+	defer transport.Close()
+	binary.BigEndian.PutUint16(setup[2:], actual)
+	if _, e = local.Write(setup[:4]); e != nil {
+		return
+	}
+	for _, read := range recv {
+		go func() {
+			count := transport.BatchSize()
+			sizes := make([]int, count)
+			peers := make([]conn.Endpoint, count)
+			data := make([][]byte, count)
+			for i := range data {
+				data[i] = make([]byte, 65536)
+			}
+			var frame [65536 + 128]byte
+			for {
+				n, e := read(data, sizes, peers)
+				if e != nil {
+					local.Close()
+					return
+				}
+				for i := 0; i < n; i++ {
+					if sizes[i] <= 0 || peers[i] == nil {
+						continue
+					}
+					h := peers[i].DstToString()
+					if len(h) > 96 {
+						continue
+					}
+					frame[0] = byte(len(h))
+					copy(frame[1:], h)
+					copy(frame[1+len(h):], data[i][:sizes[i]])
+					if _, e := local.Write(frame[:1+len(h)+sizes[i]]); e != nil {
+						local.Close()
+						return
+					}
+				}
+			}
+		}()
+	}
+	var frame [65536 + 128]byte
+	for {
+		n, e := local.Read(frame[:])
+		if e != nil || n < 2 {
+			return
+		}
+		start := int(frame[0]) + 1
+		if start > 97 || start >= n {
+			return
+		}
+		ep, e := transport.ParseEndpoint(string(frame[1:start]))
+		if e != nil {
+			return
+		}
+		if e := transport.Send([][]byte{frame[start:n]}, ep); e != nil {
+			continue
+		}
+	}
+}

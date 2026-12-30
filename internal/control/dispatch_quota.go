@@ -12,26 +12,31 @@ import (
 )
 
 const dispatchKey = "dispatch-quota/v1"
-const dispatchUsage = "SELECT day,node,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?"
+const dispatchUsage = "SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?"
 
 type dispatchRule struct {
-	Node       string `json:"node"`
-	Version    uint64 `json:"version"`
-	Enabled    bool   `json:"enabled"`
-	QuotaBytes uint64 `json:"quota_bytes"`
-	Threshold  int    `json:"threshold"`
-	Direction  string `json:"direction"`
-	Cycle      string `json:"cycle"`
-	ResetDay   int    `json:"reset_day"`
+	IncludeEntries bool   `json:"include_entries,omitempty"`
+	Interface      string `json:"interface,omitempty"`
+	Node           string `json:"node"`
+	Version        uint64 `json:"version"`
+	Enabled        bool   `json:"enabled"`
+	QuotaBytes     uint64 `json:"quota_bytes"`
+	Threshold      int    `json:"threshold"`
+	Direction      string `json:"direction"`
+	Cycle          string `json:"cycle"`
+	ResetDay       int    `json:"reset_day"`
 }
 
 type dispatchPolicy struct {
-	Rule dispatchRule
+	Adjustments []dispatchAdjustment
+	Rule        dispatchRule
 	// Remember a confirmed exclusion through late gap reports and restarts.
 	ExcludedSince string
 }
 
 type dispatchReport struct {
+	Raw        uint64              `json:"raw"`
+	Adjustment *dispatchAdjustment `json:"adjustment,omitempty"`
 	dispatchRule
 	Name     string `json:"name"`
 	Start    string `json:"start"`
@@ -166,10 +171,10 @@ func dispatchReports(db persist.DB, rules map[string]dispatchPolicy, now time.Ti
 	defer rows.Close()
 	for rows.Next() {
 		var u spec.Usage
-		if err := rows.Scan(&u.Day, &u.NodeID, &u.RX, &u.TX, &u.Incomplete); err != nil {
+		if err := rows.Scan(&u.Day, &u.NodeID, &u.ListenerID, &u.RX, &u.TX, &u.Incomplete); err != nil {
 			return nil, err
 		}
-		if d := reports[u.NodeID]; d != nil && u.Day >= d.Start {
+		if d := reports[u.NodeID]; d != nil && u.Day >= d.Start && (d.Interface == "" || d.Interface == u.ListenerID) {
 			d.add(u.RX, u.TX, u.Incomplete)
 		}
 	}
@@ -178,6 +183,7 @@ func dispatchReports(db persist.DB, rules map[string]dispatchPolicy, now time.Ti
 	}
 	for id, d := range reports {
 		d.calculate()
+		d.correct(rules[id].Adjustments)
 		if !preview && d.Excluded {
 			continue
 		}
@@ -244,6 +250,7 @@ func (s *Server) excludedNodes(db persist.DB, now time.Time) (map[string]bool, e
 }
 
 func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
+	s.dispatchCorrections(mux)
 	s.adminRoute(mux, "GET /dispatch-quota", func(r *http.Request) (any, error) {
 		out := []*dispatchReport{}
 		err := s.db.Update(func(tx *sql.Tx) error {
@@ -300,8 +307,15 @@ func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
 			if prior.Rule == rule {
 				return nil
 			}
+			if err := powerCancel(tx, []string{rule.Node}, "计量范围变更，需要重新授权"); err != nil {
+				return err
+			}
 			rule.Version++
-			rules[rule.Node] = dispatchPolicy{Rule: rule}
+			if err := validateDispatchScope(tx, cur, rule); err != nil {
+				return err
+			}
+			rules[rule.Node] = dispatchPolicy{Rule: rule, Adjustments: prior.Adjustments}
+			dispatchWake(tx, cur, rule.Node)
 			if err := persist.Save(tx, dispatchKey, rules); err != nil {
 				return err
 			}

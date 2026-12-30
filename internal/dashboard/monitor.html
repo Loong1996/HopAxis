@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="color-scheme" content="light dark">
+ <title>主机监控 · HopAxis</title>
+ <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+ <link rel="stylesheet" href="/assets/style.css">
+ <link rel="stylesheet" href="/assets/statusboard.css">
+ <link rel="stylesheet" href="/assets/i18n.css">
+ <link rel="stylesheet" href="/assets/themes.css">
+ <script type="module" src="/assets/metrics-public.js"></script>
+</head>
+<body>
+ <main class="sb-public">
+  <header><img src="/assets/logo.svg" width="42" height="42" alt=""><div><small data-brand>HopAxis</small><h1 data-i18n>主机监控</h1></div>
+  <button class="btn small" data-language type="button">语言</button></header>
+  <div class="between"><span role="status" id="metrics-stamp"></span><button type="button" class="btn small" id="metrics-refresh" data-i18n>刷新状态</button></div>
+  <article id="metrics-output" class="sb-root"><p data-i18n>正在加载状态…</p></article>
+  <p data-i18n>曲线断开表示离线或缺少采样。延迟和成功率按节点最近一分钟的独立检查统计。</p>
+ </main>
+</body>
+</html>

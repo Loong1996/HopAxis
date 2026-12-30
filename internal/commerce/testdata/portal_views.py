@@ -185,7 +185,7 @@ def exercise(playwright, engine, binary):
         page.reload(wait_until="networkidle")
         page.click("[data-do=redeem]")
         page.fill("#sheet [name=coupon]", "!")
-        release = delay("action", lambda: page.click("#sheet [type=submit]"), status=422)
+        release = delay("codes/preview", lambda: page.click("#sheet [type=submit]"), status=422)
         api("portal/login", alice)
         page.evaluate("new BroadcastChannel('hopaxis-portal').postMessage(null)")
         cleared()

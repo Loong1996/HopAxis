@@ -46,6 +46,7 @@ func (s *Server) assistantEnabled(provider assistant.Provider) (bool, error) {
 func (s *Server) assistantRoutes(mux *http.ServeMux) {
 	s.assistantPlanRoutes(mux)
 	provider := assistant.FromEnvironment()
+	s.adminRoute(mux, "POST /assistant/steps/advice", func(r *http.Request) (any, error) { return s.explainStep(r, provider) })
 	mcp := assistant.NewMCP(s.assistantQuery)
 	mcp.Selection = s.assistantTools
 	mux.Handle("/api/v2/mcp", mcp)

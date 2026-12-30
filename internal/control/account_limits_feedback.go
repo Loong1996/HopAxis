@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -28,11 +29,11 @@ func (p *accountPool) cap() uint64 {
 }
 
 func (p *accountPool) instruction(id string) spec.AccountLimit {
-	return spec.AccountLimit{Pool: p.nodes[id].pool, Entries: slices.Clone(p.nodes[id].entries), Paused: p.state.PausedSince != "", BytesPerSecond: p.cap()}
+	return spec.AccountLimit{MaxIPs: p.rule.MaxIPs, MaxConnections: p.rule.MaxConnections, Pool: p.nodes[id].pool, Entries: slices.Clone(p.nodes[id].entries), Paused: p.state.PausedSince != "", BytesPerSecond: p.cap()}
 }
 
 func (p *accountPool) confirmed(f *accountFeedback, now time.Time) bool {
-	return !f.at.IsZero() && !now.Before(f.at) && now.Sub(f.at) <= accountSampleTTL && f.sample.Paused == (p.state.PausedSince != "") && f.sample.BytesPerSecond == p.cap()
+	return !f.at.IsZero() && !now.Before(f.at) && now.Sub(f.at) <= accountSampleTTL && f.sample.Paused == (p.state.PausedSince != "") && f.sample.BytesPerSecond == p.cap() && f.sample.MaxIPs == p.rule.MaxIPs && f.sample.MaxConnections == p.rule.MaxConnections
 }
 
 func (p *accountPool) restartWindow() {
@@ -128,16 +129,22 @@ func (s *Server) accountLimitExchange(tx *sql.Tx, r spec.Report, reply *spec.Rep
 			return problem(400, "账户限速上报超出限制")
 		}
 		for _, sample := range r.AccountLimits.Pools {
-			if _, ok := samples[sample.Pool]; ok || len(sample.Pool) > 128 || len(sample.Epoch) > 128 {
+			if _, ok := samples[sample.Pool]; ok || len(sample.Pool) > 128 || len(sample.Epoch) > 128 || sample.IPs < 0 || sample.Connections < sample.IPs || sample.Connections > 36864 || sample.Confirmed < 0 || sample.Confirmed > sample.Connections {
 				return problem(400, "账户限速上报格式无效")
 			}
 			samples[sample.Pool] = sample
 		}
 	}
 	for _, p := range ps {
+		if q := p.rule.QuotaBytes; q > 0 && p.state.PausedSince == "" && p.used() >= q-q/10 && reply.Communication != nil {
+			reply.Communication.Priority = true
+		}
 		if p.observe(id, samples[p.nodes[id].pool], now) {
 			if err := p.save(tx); err != nil {
 				return err
+			}
+			for node := range p.nodes {
+				persist.Notify(tx, "task", node)
 			}
 			action := "account_rate_release"
 			if p.state.Limited {
@@ -148,7 +155,13 @@ func (s *Server) accountLimitExchange(tx *sql.Tx, r spec.Report, reply *spec.Rep
 			}
 		}
 		if capable {
-			reply.AccountLimits = append(reply.AccountLimits, p.instruction(id))
+			rule := p.instruction(id)
+			if p.rule.admission() && !p.rule.supported(r.Status) {
+				// A downgraded entry cannot silently provide unlimited sessions.
+				rule.Paused = true
+				rule.MaxIPs, rule.MaxConnections, rule.BytesPerSecond = 0, 0, 0
+			}
+			reply.AccountLimits = append(reply.AccountLimits, rule)
 		}
 	}
 	return nil

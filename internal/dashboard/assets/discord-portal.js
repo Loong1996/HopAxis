@@ -1,3 +1,4 @@
+import {botConsent,changeBotConsent} from './bot-consent.js'
 import { $, html, button, input, notice, stamp, status } from './ui.js'
 import { close, copyField, notify, open } from './sheet.js'
 import { request } from './state.js'
@@ -12,14 +13,16 @@ function render(box, state) {
   if (box.dataset.account !== state.account) {
     throw Object.assign(new Error('登录账户已变更，请重新登录。'), { status: 401 })
   }
+  box.botState=state
   const pending = state.expires > Date.now() / 1000
   const label = state.bound ? '已绑定 · 尾号 ' + state.tail : pending ? '等待绑定' : '未绑定'
   box.innerHTML = html`<div class="between">
       <h3>Discord 私聊查询</h3>${status(label, state.bound ? 'ok' : pending ? 'warn' : 'muted')}
     </div>
     ${!state.enabled && notice('管理员尚未启用 Discord 机器人。已有绑定仍可解除。')}
-    ${state.enabled && html`<p>请核对机器人应用 ID <code>${state.application_id}</code>。绑定仅用于查询，不能用 Discord 登录。</p>
+    ${state.enabled && html`<p>请核对机器人应用 ID <code>${state.application_id}</code>。使用网页一次性登录需要在此另行确认。</p>
       <p>在机器人私聊中使用 <code>/status</code> 查看状态，<code>/traffic</code> 查本月流量，<code>/plan</code> 查套餐和到期时间，<code>/tickets</code> 查工单进度。</p>`}
+    ${botConsent('discord',state)}
     ${pending && notice('绑定码有效至 ' + stamp(state.expires * 1000) + '。重新生成后旧码立即失效。')}
     <div class="actions">
       ${state.enabled && !state.bound && button('discord-issue', pending ? '重新生成绑定码' : '生成绑定码', 'key', 'primary')}
@@ -67,6 +70,7 @@ function change(action) {
 }
 
 const actions = {
+  'bot-login-discord':()=>changeBotConsent('discord',$('#discord-portal'),mount),
   'discord-issue': () => change('issue'),
   'discord-unlink': () => change('unlink'),
   'discord-refresh': () => mount(),

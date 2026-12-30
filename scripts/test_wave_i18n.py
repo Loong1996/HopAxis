@@ -59,6 +59,8 @@ def exercise(engine):
     def serve(route):
         req = route.request
         path = urlsplit(req.url).path
+        if req.method == "POST" and req.url == ORIGIN+"/api/v2/sources/geography" and req.post_data_json == {}:
+            return route.fulfill(json={"enabled":False, "areas":[], "total":0, "manifest":{"active":{"slot":0}}, "data":{}})
         if req.method == "GET" and req.url.startswith(ORIGIN + "/"):
             if path in ("/", "/portal"):
                 file = "index.html" if path == "/" else "portal.html"

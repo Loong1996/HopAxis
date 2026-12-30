@@ -3,8 +3,19 @@ import sshInstalls from './ssh-installs.js'
 import managementRelays from './management-relays.js'
 import kernels from './kernels.js'
 import nodePackages from './node-packages.js'
+import managementTraffic from './management-traffic.js'
+import logicalUsage from './logical-usage.js'
+import managedWG from './managed-wg.js'
+import streams from './stream-profiles.js'
+import carrierTests from './observe-carriers.js'
+import healthProbes from './health-probes.js'
+import supportPack from './support-pack.js'
+import hostProtection from './host-protection.js'
+import siteEditor from './site-editor.js'
+import botHub from './bot-hub.js'
 import maintenance from './maintenance.js'
 import updates from './updates.js'
+import mergePanel from './merge-panel.js'
 import handoff from './handoff.js'
 import externalServices from './external-service.js'
 import notifications from './notifications.js'
@@ -31,7 +42,7 @@ import pools from './pools.js'
 import dispatchQuota from './dispatch-quota.js'
 
 // Only explicitly linked modules can register interface actions.
-export const modules = [world,groups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,handoff,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
+export const modules = [world,groups,targetPolicy,memberRollout,pools,dispatchQuota,dns,notifications,managementTraffic,logicalUsage,managedWG,streams,carrierTests,healthProbes,supportPack,hostProtection,siteEditor,botHub,maintenance,sshInstalls,nodePackages,managementRelays,kernels,updates,externalServices,mergePanel,handoff,statusboard,sources,apps,assistant,plugins,themes,commerce,bulletins,accounting,accountLimits,selfservice,renewals,metered,payments,staff,
   {id:'observe', label:'监控与测速', group:'运行与维护', icon:'gauge',view:observePage,actions:observeActions, mount:mountObserve},
 ]
 export const moduleById = new Map(modules.map(m=>[m.id,m]))

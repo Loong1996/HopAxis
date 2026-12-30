@@ -48,7 +48,9 @@ export function indexServices() {
   const transfer = new Map()
   for (const u of ui.state.usage) {
     if (u.role!=='entry' || !u.day.startsWith(month)) continue
-    const stats = transfer.get(u.service_id) || {total:0,missing:false,count:0}
+    const stats = transfer.get(u.service_id) || {total:0,rx:0,tx:0,missing:false,count:0}
+    stats.rx += u.rx
+    stats.tx += u.tx
     stats.total += u.rx + u.tx
     stats.missing ||= u.incomplete
     stats.count++

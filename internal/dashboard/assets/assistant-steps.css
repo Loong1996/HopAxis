@@ -1,0 +1,13 @@
+#guide-flow{display:grid;gap:14px;min-width:0}
+.guide-progress{list-style:none;display:grid;gap:5px;padding:0;margin:0;max-height:32vh;overflow:auto}
+.guide-progress li{display:flex;align-items:center;gap:9px;min-width:0;border-radius:14px;padding:7px 10px;background:var(--veil)}
+.guide-progress li>span{display:inline-grid;place-items:center;flex:none;width:25px;height:25px;background:var(--recess);border-radius:50%;font-weight:590;font-size:13px}
+.guide-progress li[aria-current=step]{background:var(--picked);color:var(--accent-ink)}
+.guide-progress li[aria-current=step]>span{color:var(--surface);background:var(--accent)}
+.guide-progress small{margin-inline-start:auto;max-width:58%}
+.guide-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%}
+.guide-options .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere;min-height:36px}
+.guide-summary{padding:17px;background:var(--picked);border-radius:18px}
+.guide-summary p{color:var(--ink);white-space:pre-wrap;margin:8px 0;font-size:15px}
+#guide-flow :is(input,textarea){font-size:16px}
+@media(max-width:480px){.guide-progress li{font-size:13px}.guide-progress small{font-size:12px}.guide-options .btn{min-height:41px}.step-intro .between{flex-wrap:wrap}}

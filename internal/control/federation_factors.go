@@ -144,6 +144,9 @@ func (l *loginServices) manage(s *Server, r *http.Request, req loginRequest, act
 		if _, e := tx.Exec("DELETE FROM commerce_sessions WHERE account=? AND digest<>?", user, session); e != nil {
 			return e
 		}
+		if e := bumpSecurity(tx, user); e != nil {
+			return e
+		}
 		return audit(tx, "portal:"+user, "federation_"+action, req.Provider)
 	})
 	if err == nil {

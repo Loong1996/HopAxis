@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"time"
@@ -31,8 +33,11 @@ CREATE INDEX IF NOT EXISTS pay_by_date ON pay_orders(created);
 `
 
 type paymentSettings struct {
-	Min int64 `json:"min_cents"`
-	Max int64 `json:"max_cents"`
+	Revision int64                    `json:"revision"`
+	Terms    map[string]paymentTariff `json:"terms,omitempty"`
+	Direct   bool                     `json:"direct"`
+	Min      int64                    `json:"min_cents"`
+	Max      int64                    `json:"max_cents"`
 	// Pin the entire channel identity, including its mode, when enabling it.
 	Active      map[string]string `json:"active"`
 	Inline      map[string]string `json:"inline,omitempty"`
@@ -40,13 +45,17 @@ type paymentSettings struct {
 	AlertFailed bool              `json:"alert_failed"`
 }
 type paymentChannel struct {
-	Inline    bool   `json:"inline,omitempty"`
-	CanInline bool   `json:"can_inline,omitempty"`
-	Kind      string `json:"kind"`
-	Live      bool   `json:"live"`
-	Enabled   bool   `json:"enabled"`
-	Hook      string `json:"hook,omitempty"`
-	Network   string `json:"network,omitempty"`
+	Tariff     paymentTariff `json:"tariff"`
+	Options    []string      `json:"options,omitempty"`
+	Currencies []string      `json:"currencies,omitempty"`
+	CanQuery   bool          `json:"can_query,omitempty"`
+	Inline     bool          `json:"inline,omitempty"`
+	CanInline  bool          `json:"can_inline,omitempty"`
+	Kind       string        `json:"kind"`
+	Live       bool          `json:"live"`
+	Enabled    bool          `json:"enabled"`
+	Hook       string        `json:"hook,omitempty"`
+	Network    string        `json:"network,omitempty"`
 }
 
 // GMPay stores an expiring hosted link or a v2 inline quote in checkout.
@@ -59,21 +68,32 @@ type paymentQuote struct {
 	Expires int64  `json:"expires"`
 }
 type paymentOrder struct {
-	Address     string `json:"address,omitempty"`
-	ID          string `json:"id"`
-	Provider    string `json:"provider"`
-	Live        bool   `json:"live"`
-	Cents       int64  `json:"cents"`
-	Status      string `json:"status"`
-	Created     int64  `json:"created"`
-	Settled     int64  `json:"settled,omitempty"`
-	Account     string `json:"account,omitempty"`
-	URL         string `json:"url,omitempty"`
-	QR          bool   `json:"qr,omitempty"`
-	Transaction string `json:"transaction,omitempty"`
-	Network     string `json:"network,omitempty"`
-	USDT        string `json:"usdt,omitempty"`
-	Expires     int64  `json:"expires,omitempty"`
+	Price        *paymentPrice `json:"price,omitempty"`
+	Subscription string        `json:"subscription,omitempty"`
+	PlanName     string        `json:"plan_name,omitempty"`
+	Delivery     string        `json:"delivery,omitempty"`
+	Failure      string        `json:"failure,omitempty"`
+	Revision     int64         `json:"revision"`
+	Archived     bool          `json:"archived,omitempty"`
+	Probe        string        `json:"probe,omitempty"`
+	LastProbe    int64         `json:"last_probe,omitempty"`
+	NextProbe    int64         `json:"next_probe,omitempty"`
+	CanQuery     bool          `json:"can_query,omitempty"`
+	Address      string        `json:"address,omitempty"`
+	ID           string        `json:"id"`
+	Provider     string        `json:"provider"`
+	Live         bool          `json:"live"`
+	Cents        int64         `json:"cents"`
+	Status       string        `json:"status"`
+	Created      int64         `json:"created"`
+	Settled      int64         `json:"settled,omitempty"`
+	Account      string        `json:"account,omitempty"`
+	URL          string        `json:"url,omitempty"`
+	QR           bool          `json:"qr,omitempty"`
+	Transaction  string        `json:"transaction,omitempty"`
+	Network      string        `json:"network,omitempty"`
+	USDT         string        `json:"usdt,omitempty"`
+	Expires      int64         `json:"expires,omitempty"`
 }
 type paymentServer struct {
 	*Server
@@ -83,7 +103,7 @@ type paymentServer struct {
 }
 
 func init() {
-	register(module{App: "payments", Schema: paymentSchema, Routes: func(s *Server, mux *http.ServeMux) {
+	register(module{App: "payments", Schema: paymentSchema, Run: runPaymentRecovery, Routes: func(s *Server, mux *http.ServeMux) {
 		p := &paymentServer{Server: s}
 		if path := os.Getenv("HOPAXIS_PAYMENT_FILE"); path != "" {
 			f, err := os.Open(path)
@@ -99,20 +119,19 @@ func init() {
 			}
 			p.invalid = err != nil
 		}
+		s.payRuntime.mu.Lock()
+		s.payRuntime.server = p
+		s.payRuntime.mu.Unlock()
 		p.routes(mux)
 	}})
 }
 
 func (p *paymentServer) routes(m *http.ServeMux) {
-	p.adminRoute(m, "GET /payments", func(r *http.Request) (any, error) { return p.list("") })
+	p.recoveryRoutes(m)
+	p.adminRoute(m, "GET /payments", func(r *http.Request) (any, error) { return p.paymentPage(r, true) })
 	p.adminRoute(m, "POST /payments/settings", p.configure)
 	m.HandleFunc("GET /api/v2/pay", func(w http.ResponseWriter, r *http.Request) {
-		user, e := commercePrincipal(p.db, r)
-		if e != nil {
-			write(w, nil, e)
-			return
-		}
-		v, e := p.list(user)
+		v, e := p.paymentPage(r, false)
 		write(w, v, e)
 	})
 	for verb, path := range map[string]string{"create": "POST /api/v2/pay", "capture": "POST /api/v2/pay/orders/{id}/confirm"} {
@@ -140,13 +159,15 @@ func (p *paymentServer) routes(m *http.ServeMux) {
 			}
 		})
 	}
+	m.HandleFunc("POST /api/v2/pay/preview", p.previewCheckout)
+	m.HandleFunc("POST /api/v2/pay/orders/{id}/cancel", p.cancelCustomer)
 	m.HandleFunc("GET /api/v2/pay/orders/{id}/qr", p.qr)
 	m.HandleFunc("POST /api/v2/pay/hook/{provider}", p.hook)
 	m.HandleFunc("GET /api/v2/pay/hook/{provider}", p.hook)
 }
 
 func paymentConfig(db persist.DB) (paymentSettings, error) {
-	c := paymentSettings{Min: 100, Max: 100000}
+	c := paymentSettings{Min: 100, Max: 100000, Revision: 1}
 	e := persist.Load(db, "payment-config", &c)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = nil
@@ -155,12 +176,15 @@ func paymentConfig(db persist.DB) (paymentSettings, error) {
 }
 func (p *paymentServer) configure(r *http.Request) (any, error) {
 	var input struct {
-		Min         int64    `json:"min_cents"`
-		Max         int64    `json:"max_cents"`
-		Enabled     []string `json:"enabled"`
-		Inline      []string `json:"inline"`
-		AlertPaid   *bool    `json:"alert_paid"`
-		AlertFailed *bool    `json:"alert_failed"`
+		Revision    *int64                   `json:"revision"`
+		Direct      *bool                    `json:"direct"`
+		Terms       map[string]paymentTariff `json:"terms"`
+		Min         int64                    `json:"min_cents"`
+		Max         int64                    `json:"max_cents"`
+		Enabled     []string                 `json:"enabled"`
+		Inline      []string                 `json:"inline"`
+		AlertPaid   *bool                    `json:"alert_paid"`
+		AlertFailed *bool                    `json:"alert_failed"`
 	}
 	if e := decode(r, &input); e != nil {
 		return nil, e
@@ -188,6 +212,28 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 		previous, err := paymentConfig(tx)
 		if err != nil {
 			return err
+		}
+		if input.Revision != nil && *input.Revision != previous.Revision {
+			return problem(409, "支付设置已变更，请刷新")
+		}
+		settings.Revision = previous.Revision + 1
+		settings.Direct = previous.Direct
+		if input.Direct != nil {
+			settings.Direct = *input.Direct
+		}
+		settings.Terms = previous.Terms
+		if settings.Terms == nil {
+			settings.Terms = map[string]paymentTariff{}
+		}
+		for kind, tariff := range input.Terms {
+			g, ok := p.gateways[kind]
+			if !ok {
+				return problem(422, "未加载该支付渠道凭据")
+			}
+			if err := tariff.validate(kind); err != nil {
+				return err
+			}
+			settings.Terms[g.Identity()] = tariff
 		}
 		// Legacy clients omit the new settings. Never carry an opt-in to a new merchant.
 		if input.Inline == nil {
@@ -223,8 +269,42 @@ func (p *paymentServer) configure(r *http.Request) (any, error) {
 	return nil, err
 }
 
-func (p *paymentServer) list(user string) (any, error) {
-	settings, e := paymentConfig(p.db)
+// Customer authorization, order state and frozen checkout details must be
+// read from a single snapshot, including when a provider just called back.
+func (p *paymentServer) paymentPage(r *http.Request, admin bool) (any, error) {
+	var out any
+	err := p.db.Update(func(tx *sql.Tx) error {
+		var e error
+		var user string
+		if !admin {
+			user, e = commercePrincipal(tx, r)
+			if e != nil {
+				return e
+			}
+		}
+		out, e = p.paymentRows(tx, user, r.URL.Query())
+		return e
+	})
+	return out, err
+}
+
+func (p *paymentServer) paymentRows(db persist.DB, user string, q url.Values) (any, error) {
+	id, before := q.Get("id"), q.Get("before")
+	if len(q["id"]) > 1 || len(q["before"]) > 1 || id != "" && !commerceKey.MatchString(id) ||
+		before != "" && (!commerceKey.MatchString(before) || id != "" || user != "") {
+		return nil, problem(422, "请核对订单编号或分页位置")
+	}
+	until, seq := int64(math.MaxInt64), int64(math.MaxInt64)
+	if before != "" {
+		e := db.QueryRow("SELECT created,rowid FROM pay_orders WHERE id=? AND (?='' OR account=?)", before, user, user).Scan(&until, &seq)
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil, problem(409, "分页位置已变化，请返回最新订单")
+		}
+		if e != nil {
+			return nil, e
+		}
+	}
+	settings, e := paymentConfig(db)
 	if e != nil {
 		return nil, e
 	}
@@ -232,22 +312,23 @@ func (p *paymentServer) list(user string) (any, error) {
 	for kind, g := range p.gateways {
 		channel := paymentChannel{Kind: kind, Enabled: settings.Active[kind] == g.Identity(), Live: g.Live, Network: g.USDTNetwork()}
 		if user == "" {
+			channel.Options = channelScenes(kind)
+			channel.CanQuery = queryableChannel(kind)
+			channel.Currencies = payments.Currencies(kind)
 			channel.CanInline = g.CanInline()
 			channel.Hook = g.Origin + "/api/v2/pay/hook/" + kind
 		} else if !channel.Enabled {
 			continue
 		}
 		channel.Inline = channel.Enabled && g.CanInline() && settings.Inline[kind] == g.Identity()
+		channel.Tariff = settings.Terms[g.Identity()]
+		if err := channel.Tariff.validate(kind); err != nil {
+			return nil, err
+		}
 		channels = append(channels, channel)
 	}
 	sort.Slice(channels, func(i, j int) bool { return channels[i].Kind < channels[j].Kind })
-	query := `SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders `
-	var args []any
-	if user != "" {
-		query += "WHERE account=? "
-		args = append(args, user)
-	}
-	rows, e := p.db.Query(query+"ORDER BY created DESC, rowid DESC LIMIT 100", args...)
+	rows, e := db.Query("SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders WHERE (?='' OR account=?) AND (?='' OR id=?) AND (created<? OR (created=? AND rowid<?)) ORDER BY created DESC, rowid DESC LIMIT 101", user, user, id, id, until, until, seq)
 	if e != nil {
 		return nil, e
 	}
@@ -262,6 +343,10 @@ func (p *paymentServer) list(user string) (any, error) {
 		if user != "" {
 			o.Account = ""
 			o.Transaction = ""
+		} else {
+			g, known := p.gateways[o.Provider]
+			o.CanQuery = known && queryableChannel(o.Provider) && g.Identity() == identity && g.Live == o.Live &&
+				o.Settled == 0 && o.Status != "creating" && o.Status != "historical" && inRecoveryWindow(o.Created, time.Now().Unix())
 		}
 		o.Network = (payments.Gateway{Kind: o.Provider}).USDTNetwork()
 		now := time.Now().Unix()
@@ -283,8 +368,47 @@ func (p *paymentServer) list(user string) (any, error) {
 		}
 		orders = append(orders, o)
 	}
-	result := map[string]any{"channels": channels, "orders": orders, "min_cents": settings.Min, "max_cents": settings.Max}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var next string
+	if len(orders) > 100 {
+		orders = orders[:100]
+		next = orders[len(orders)-1].ID
+	}
+	visible := orders[:0]
+	for _, o := range orders {
+		d, err := loadPaymentDetail(db, o.ID, o.Cents)
+		if err != nil {
+			return nil, err
+		}
+		if user != "" && d.Archived {
+			continue
+		}
+		o.Price, o.Delivery, o.Failure, o.Revision, o.Archived = &d.Price, d.Delivery, d.Failure, d.Revision, d.Archived
+		if d.Business != nil {
+			o.Subscription, o.PlanName = d.Business.Order, d.Business.Plan.Name
+		}
+		if d.Expires > 0 && (o.URL != "" || o.QR || o.Address != "") {
+			o.Expires = d.Expires
+			if time.Now().Unix() >= o.Expires {
+				o.URL, o.Address, o.USDT = "", "", ""
+				o.QR, o.Expires = false, 0
+			}
+		}
+		if user == "" {
+			o.Probe, o.LastProbe, o.NextProbe = d.ProbeState, d.LastProbe, d.Next
+		}
+		visible = append(visible, o)
+	}
+	result := map[string]any{"channels": channels, "orders": visible, "direct": settings.Direct, "revision": settings.Revision, "min_cents": settings.Min, "max_cents": settings.Max}
 	if user == "" {
+		if next != "" {
+			result["next"] = next
+		}
 		result["invalid"] = p.invalid
 		result["alert_paid"], result["alert_failed"] = settings.AlertPaid, settings.AlertFailed
 	} else {
@@ -293,120 +417,16 @@ func (p *paymentServer) list(user string) (any, error) {
 	return result, rows.Err()
 }
 
-func (p *paymentServer) create(user string, r *http.Request) (any, error) {
-	var v struct {
-		Account string `json:"account"`
-		Kind    string `json:"provider"`
-		Cents   int64  `json:"cents"`
-		Request string `json:"request_id"`
-	}
-	if e := decode(r, &v); e != nil {
-		return nil, e
-	}
-	// Tabs share a cookie. The account on the form confirms intent only.
-	// Never use it to select the owner or to resolve an idempotency key.
-	if v.Account == "" {
-		return nil, problem(400, "请提交确认交易时的账户 ID")
-	}
-	if v.Account != user {
-		return nil, problem(401, "登录状态已变更")
-	}
-	g, ok := p.gateways[v.Kind]
-	if !ok {
-		return nil, problem(409, "支付渠道未开启")
-	}
-	if !commerceKey.MatchString(v.Request) {
-		return nil, problem(422, "无效请求编号")
-	}
-	id := payments.NewID()
-	created, inline := false, false
-	e := p.db.Update(func(tx *sql.Tx) error {
-		current, e := commercePrincipal(tx, r)
-		if e != nil {
-			return e
-		}
-		if current != user {
-			return problem(401, "登录状态已变更")
-		}
-		cfg, e := paymentConfig(tx)
-		if e != nil {
-			return e
-		}
-		if cfg.Active[v.Kind] != g.Identity() {
-			return problem(409, "支付渠道未开启")
-		}
-		inline = cfg.Inline[v.Kind] == g.Identity()
-		if g.USDTNetwork() != "" && v.Cents < 2 {
-			return problem(422, "USDT 渠道的充值金额必须大于 0.01 元")
-		}
-		if v.Cents < cfg.Min || v.Cents > cfg.Max {
-			return problem(422, "金额不在允许范围内")
-		}
-		var kind string
-		var cents int64
-		e = tx.QueryRow("SELECT id,provider,cents FROM pay_orders WHERE account=? AND request=?", user, v.Request).Scan(&id, &kind, &cents)
-		if e == nil {
-			if v.Kind != kind || v.Cents != cents {
-				return problem(409, "请求编号已用于不同的订单")
-			}
-			return nil
-		}
-		if !errors.Is(e, sql.ErrNoRows) {
-			return e
-		}
-		now := time.Now().Unix()
-		var n int
-		if e = tx.QueryRow("SELECT count(*) FROM pay_orders WHERE account=? AND created>?", user, now-60).Scan(&n); e != nil {
-			return e
-		}
-		if n >= 6 {
-			return problem(429, "创建订单过于频繁，请稍后再试")
-		}
-		_, e = tx.Exec("INSERT INTO pay_orders(id,account,request,provider,merchant,live,cents,state,created) VALUES(?,?,?,?,?,?,?,'creating',?)", id, user, v.Request, v.Kind, g.Identity(), g.Live, v.Cents, now)
-		created = e == nil
-		return e
-	})
-	if e != nil {
-		return nil, e
-	}
-	if created {
-		ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
-		defer cancel()
-		result, e := g.Create(ctx, payments.Order{ID: id, Cents: v.Cents, Inline: inline})
-		if e != nil {
-			_, _ = p.db.Exec("UPDATE pay_orders SET state='error' WHERE id=? AND state='creating'", id)
-			p.alert(g, "建单失败", id)
-			return nil, problem(502, "支付渠道未返回有效收银台，请核对配置与币种")
-		}
-		checkout := result.URL
-		if g.USDTNetwork() != "" {
-			quote := paymentQuote{URL: result.URL, Address: result.Address, USDT: result.USDT, Expires: result.Expires}
-			if inline {
-				quote.Version = g.CallbackVersion
-			}
-			raw, err := json.Marshal(quote)
-			if err != nil {
-				return nil, err
-			}
-			checkout = string(raw)
-		}
-		if _, e = p.db.Exec("UPDATE pay_orders SET state='pending',checkout=?,qr=?,reference=? WHERE id=? AND state='creating'", checkout, result.QR, result.Reference, id); e != nil {
-			return nil, e
-		}
-	}
-	return map[string]string{"id": id}, nil
-}
-
 func (p *paymentServer) qr(w http.ResponseWriter, r *http.Request) {
 	user, e := commercePrincipal(p.db, r)
 	if e != nil {
 		write(w, nil, e)
 		return
 	}
-	var code, merchant string
-	e = p.db.QueryRow("SELECT qr,merchant FROM pay_orders WHERE id=? AND account=? AND provider='wechat' AND created>? AND state='pending'", r.PathValue("id"), user, time.Now().Unix()-1800).Scan(&code, &merchant)
+	var code, merchant, provider string
+	e = p.db.QueryRow("SELECT qr,merchant,provider FROM pay_orders WHERE id=? AND account=? AND created>? AND state='pending'", r.PathValue("id"), user, time.Now().Unix()-1800).Scan(&code, &merchant, &provider)
 	cfg, err := paymentConfig(p.db)
-	if e != nil || err != nil || code == "" || p.gateways["wechat"].Identity() != merchant || cfg.Active["wechat"] != merchant {
+	if e != nil || err != nil || code == "" || p.gateways[provider].Identity() != merchant || cfg.Active[provider] != merchant {
 		http.NotFound(w, r)
 		return
 	}
@@ -422,7 +442,7 @@ func (p *paymentServer) qr(w http.ResponseWriter, r *http.Request) {
 // Every signed callback takes the same settlement path. The charge reference,
 // payment identifier, state transition, ledger entry and audit are atomic.
 func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
-	paid := false
+	paid, direct := false, false
 	err := p.db.Update(func(tx *sql.Tx) error {
 		var merchant, account, kind, ref, state, transaction string
 		var cents int64
@@ -431,13 +451,32 @@ func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
 		if e != nil {
 			return e
 		}
-		if merchant != g.Identity() || kind != g.Kind || live != g.Live || r.Transaction == "" || ref == "" || ref != r.Reference || r.Cents <= 0 || cents != r.Cents {
+		detail, e := loadPaymentDetail(tx, r.ID, cents)
+		if e != nil {
+			return e
+		}
+		scene := detail.Price.Scene
+		if scene == "" && kind == "wechat" {
+			scene = "native"
+		}
+		if state == "creating" && ref == "" {
+			return payments.ErrRemote
+		}
+		if ref == "" && detail.Digest != "" && (kind == "alipay" || kind == "wechat" || kind == "epay") {
+			ref = r.ID
+		}
+		if detail.Merchant != "" && detail.Merchant != merchant {
+			return payments.ErrInvalid
+		}
+		if merchant != g.Identity() || kind != g.Kind || live != g.Live || r.Transaction == "" || ref == "" || ref != r.Reference ||
+			r.Cents <= 0 || detail.Price.Minor != r.Cents || detail.Price.Currency != r.CurrencyCode() ||
+			detail.PlatformTrade != "" && detail.PlatformTrade != r.Transaction || r.Scene != "" && r.Scene != scene {
 			return payments.ErrInvalid
 		}
 		if (state == "paid" || state == "sandbox") && transaction == r.Transaction {
 			return nil
 		}
-		if state != "pending" {
+		if state != "pending" && state != "expired" && state != "cancelled" && state != "error" {
 			return payments.ErrInvalid
 		}
 		next := "sandbox"
@@ -454,16 +493,41 @@ func (p *paymentServer) settle(g payments.Gateway, r payments.Receipt) error {
 		if _, e = tx.Exec("UPDATE pay_orders SET state=?,settled=?,transaction_id=?,checkout='',qr='' WHERE id=?", next, time.Now().Unix(), r.Transaction, r.ID); e != nil {
 			return e
 		}
-		if live {
+		detail.Archived = false
+		detail.Next, detail.CheckingUntil = 0, 0
+		detail.ProbeState = "confirmed"
+		if detail.Business != nil {
+			if live {
+				detail.Delivery = "paid"
+				if e = enqueuePaid(tx, r.ID); e != nil {
+					return e
+				}
+				direct = true
+			} else {
+				if e = releaseDirect(tx, &detail); e != nil {
+					return e
+				}
+				detail.Delivery = "sandbox"
+			}
+		} else if live {
 			if e = commerceCredit(tx, account, kind, r.ID, "CNY", cents); e != nil {
 				return e
 			}
+			detail.Delivery = "credited"
+		}
+		if e = savePaymentDetail(tx, r.ID, &detail); e != nil {
+			return e
 		}
 		paid = live
 		return audit(tx, "payments/"+kind, next, r.ID)
 	})
 	if err == nil && paid {
 		p.alert(g, paymentPaid, r.ID)
+		if direct {
+			// An authenticated receipt is already durable. Even transient
+			// deployment errors must not ask the gateway to charge again.
+			_ = p.deliverPaidBatch()
+		}
 	}
 	return err
 }
@@ -485,6 +549,14 @@ func (p *paymentServer) capture(user string, r *http.Request) error {
 	}
 	if !ok || g.Identity() != merchant || cfg.Active["paypal"] != merchant || state != "pending" {
 		return problem(409, "订单已关闭或渠道身份已变更")
+	}
+	d, e := loadPaymentDetail(p.db, o.ID, o.Cents)
+	if e != nil {
+		return e
+	}
+	o.Currency, o.Cents = d.Price.Currency, d.Price.Minor
+	if d.Expires > 0 && time.Now().Unix() >= d.Expires {
+		return problem(409, "收银台已过期，请核对订单")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
 	defer cancel()

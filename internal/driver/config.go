@@ -18,7 +18,9 @@ import (
 // Each config is owned by the driver. No mutable data is shared with the
 // request, the planner, or a subsequent revision.
 type config struct {
-	wire *wgtunnel.Network
+	selfPeers  *managementPeers
+	streamEdge spec.ExitBranch
+	wire       *wgtunnel.Network
 	spec.Listener
 	additional   []*config
 	relayChain   []*config
@@ -178,6 +180,9 @@ func isLocal(ip netip.Addr) bool {
 
 func (m *Manager) prepare(s spec.Listener) (*config, error) {
 	c := &config{Listener: s}
+	if err := m.prepareSelfDestination(c); err != nil {
+		return nil, err
+	}
 	if e := prepareLimits(c); e != nil {
 		return nil, e
 	}
@@ -238,6 +243,8 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 		return nil, err
 	}
 	switch {
+	case c.Stream != nil:
+		return m.prepareStream(c)
 	case c.FXP != nil || spec.FXPDriver(c.Driver):
 		return m.prepareFXP(c)
 	case c.Tunnel != nil:

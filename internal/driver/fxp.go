@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -78,6 +79,47 @@ func fxpV3Transport(c *config) (string, error) {
 }
 
 func (m *Manager) prepareFXP(c *config) (*config, error) {
+	if c.FXP == nil {
+		return nil, errFXPDisabled
+	}
+	if c.FXP.Routed {
+		if c.Driver != "fxp-v2udp" || !fxpKnownBuild() || c.WireGuard != "" || c.FXP.V3Transport != "" {
+			return nil, errFXPDisabled
+		}
+		if c.Role == "transit" && (c.FXP.Next != "" || len(c.FXPAlternates) > 0) || c.Role == "entry" && len(c.FXP.Next) != 24 {
+			return nil, errors.New("invalid V2 route")
+		}
+	} else if c.FXP.Next != "" || len(c.FXPAlternates) != 0 || c.Strategy != "" {
+		return nil, errors.New("unexpected routed FXP configuration")
+	}
+	if _, err := m.prepareFXPLink(c); err != nil {
+		return nil, err
+	}
+	if !c.routedChild() {
+		return c, nil
+	}
+	seen := map[string]bool{c.FXP.LinkID: true, c.FXP.Endpoint: true}
+	c.FXPAlternates = slices.Clone(c.FXPAlternates)
+	for i, link := range c.FXPAlternates {
+		if !link.Routed || seen[link.LinkID] || seen[link.Endpoint] || len(link.Next) != 24 || link.Protocol != c.FXP.Protocol || link.V3Transport != "" {
+			return nil, errors.New("duplicate or invalid FXP alternate")
+		}
+		v := *c
+		v.FXP = &link
+		v.FXPAlternates = nil
+		v.additional = nil
+		if _, e := m.prepareFXPLink(&v); e != nil {
+			return nil, e
+		}
+		seen[link.LinkID] = true
+		seen[link.Endpoint] = true
+		c.FXPAlternates[i] = *v.FXP
+		c.additional = append(c.additional, &v)
+	}
+	return c, nil
+}
+
+func (m *Manager) prepareFXPLink(c *config) (*config, error) {
 	if !spec.FXPDriver(c.Driver) || c.FXP == nil || c.Tunnel != nil || c.Targets != nil || c.WireGuard != "" {
 		return nil, errors.New("FXP requires one dedicated link and a fixed target")
 	}

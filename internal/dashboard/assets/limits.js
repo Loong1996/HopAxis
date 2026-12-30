@@ -1,4 +1,4 @@
-import { html, input, select, check, size, details, notice, stamp } from './ui.js'
+import { html, input, select, check, size, details, notice, stamp, button, makeID } from './ui.js'
 import { ui, name, node as nodeStatus, rate } from './state.js'
 import { pauses, reports } from './console-limits.js'
 export { pauseSummary } from './console-limits.js'
@@ -42,6 +42,7 @@ function localTime(text) {
 
 export function limitFields(item,kind) {
   const rule = item.limits || {}
+  const shared=item.shared_quota||{}
   const d = rule.dynamic || {}
   const node = kind === 'nodes'
   return html`<details class="fold">
@@ -62,6 +63,13 @@ export function limitFields(item,kind) {
       </div>
       <small>窗口平均速率达到触发值时限速，降至解除值后恢复。请为协议开销和其他进程预留余量。</small>
       ${nicFields(item,d)}
+      <h4 data-i18n>按协议拒绝新连接</h4>
+      <div class="checks">
+        ${check('HTTP','block_http',rule.block_http)}
+        ${check('SOCKS','block_socks',rule.block_socks)}
+        ${check('TLS','block_tls',rule.block_tls)}
+      </div>
+      ${notice('仅检查本机用户态 TCP 入口的首个握手，不解密或保存内容。最多等待 650 毫秒，证据不足则放行。内核 NAT 不支持。')}
     ` : html`
       ${input('到期时间（浏览器本地时区）','limit_expiry',localTime(rule.expires_at),html`type="datetime-local" step="1"`,'留空表示永久有效。到期后暂停本条线路的入口，保留监听端口。')}
       <div class="fields">
@@ -72,8 +80,34 @@ export function limitFields(item,kind) {
         ${input('每月重置日','limit_day',rule.reset_day||1,html`type="number" min="1" max="31" step="1" inputmode="numeric"`,'只在按月重置时生效。')}
       </div>
       <small>填入额度后才按倍率、方向和周期计量。达到额度时暂停该入口直至额度恢复，不影响同一 IX 上的其他线路。用量预警单独设置。</small>
+      <details class="fold" ${shared.quota_bytes?'open':''}>
+        <summary data-i18n>跨入口共享总额度</summary>
+        ${notice('要求开启入口计量。各入口只能使用已分配的份额，离线时不会透支，额度耗尽后只暂停这条线路。')}
+        <div class="fields">
+          ${input('共享总量 (GiB)','shared_gib',shared.quota_bytes?shared.quota_bytes/2**30:'',html`type="number" min="0" step="any" placeholder="不限"`)}
+          ${input('共享倍率','shared_weight',(shared.multiplier_milli||1000)/1000,html`type="number" min="0.001" max="1000" step="0.001"`)}
+          ${select('共享方向','shared_direction',Object.entries(directions),shared.direction||'total')}
+          ${select('共享周期 (UTC)','shared_reset',Object.entries(cycles),shared.reset||'never')}
+          ${input('每月重置日','shared_day',shared.reset_day||1,html`type="number" min="1" max="31" step="1"`)}
+          ${input('共享额度到期','shared_expires',localTime(shared.expires_at),html`type="datetime-local" step="1"`)}
+        </div>
+        <input type="hidden" name="shared_epoch" value="${shared.epoch||''}">
+        ${shared.quota_bytes&&check('确认重置这条线路的共享额度','shared_new',false,'仅变更额度周期或倍率时需要新基线。已入账流量、账户及套餐额度不受影响。')}
+      </details>
     `}
   </details>`
+}
+export function readSharedQuota(data) {
+  const amount=Number(data.get('shared_gib')||0)
+  if(!amount)return undefined
+  const quota_bytes=Math.round(amount*2**30)
+  if(!Number.isSafeInteger(quota_bytes)||quota_bytes<1)throw new Error('请输入有效的流量额度。')
+  const policy={quota_bytes,direction:data.get('shared_direction')||'total',multiplier_milli:Math.round(Number(data.get('shared_weight')||1)*1000),reset:data.get('shared_reset')||'never'}
+  if(policy.reset==='monthly')policy.reset_day=Number(data.get('shared_day')||1)
+  if(data.get('shared_expires'))policy.expires_at=new Date(data.get('shared_expires')).toISOString()
+  if(data.has('shared_new'))policy.epoch=makeID('reset')
+  else if(data.get('shared_epoch'))policy.epoch=data.get('shared_epoch')
+  return policy
 }
 export function readLimits(data,kind) {
   const values = {}
@@ -86,6 +120,7 @@ export function readLimits(data,kind) {
   const ips = positive('limit_ips'), conns = positive('limit_connections')
   if (ips) values.max_ips = ips
   if (conns) values.max_connections = conns
+  if(kind==='nodes')for(const key of ['block_http','block_socks','block_tls'])if(data.has(key))values[key]=true
   if (kind === 'nodes' && data.has('limit_dynamic')) {
     const d = {}
     for (const k of ['trigger_mbps','limit_mbps','release_mbps','trigger_seconds','release_seconds']) d[k] = positive(k)
@@ -142,8 +177,8 @@ function nicStatus(d,status) {
   return rows
 }
 export function limitStatus(kind,item) {
-  const l=item.limits
-  if (!l) return ''
+  const l=item.limits||{}
+  if (!item.limits&&!item.shared_quota&&!item.grant_quota) return ''
   const entries=[]
   if (l.max_ips) entries.push(['同时在线 IP 数上限',l.max_ips])
   if (l.max_connections) entries.push(['连接数上限',l.max_connections])
@@ -158,11 +193,18 @@ export function limitStatus(kind,item) {
       const active=[report?.upload_limited?'上传':'',report?.download_limited?'下载':''].filter(Boolean)
       entries.push(['限速状态',!status?.online||!report?'待上报':active.length?active.join('、')+'已触发':'未触发'])
     }
+    if(l.block_http||l.block_socks||l.block_tls){
+      const selected=[l.block_http&&'HTTP',l.block_socks&&'SOCKS',l.block_tls&&'TLS'].filter(Boolean)
+      entries.push(['按协议拒绝新连接',selected.join(' · ')])
+      if(report)entries.push(['本次进程累计拒绝','HTTP '+(report.http_denied||0)+' · SOCKS '+(report.socks_denied||0)+' · TLS '+(report.tls_denied||0)],['未完整识别',String(report.unclassified||0)])
+    }
     if (report && (l.max_ips||l.max_connections)) entries.push(['最近上报',report.connections+' 个连接，'+report.ips+' 个 IP'])
     return html`${details(entries)}${report?.error&&notice(report.error,'bad')}`
   }
   if (l.expires_at) entries.push(['到期时间',stamp(l.expires_at)])
   if (l.quota_bytes) entries.push(['各入口额度',size(l.quota_bytes)+' · '+directions[l.direction||'total']+' × '+(l.multiplier_milli||1000)/1000+' · '+cycles[l.reset||'never']+(l.reset==='monthly'?(l.reset_day||1)+' 日':'')])
+  if(item.shared_quota)entries.push(['跨入口共享总额度',size(item.shared_quota.quota_bytes)])
+  if(item.grant_quota)entries.push(['授权共享总量',size(item.grant_quota.quota_bytes)])
   const rows=reports(item)
   for (const {node,entry} of rows) {
     const text = [!node.online?'最近上报':'',pauses[entry.paused],l.quota_bytes?'已计 '+size(entry.used_bytes):'',
@@ -170,5 +212,6 @@ export function limitStatus(kind,item) {
       entry.next_reset?'下次重置 '+stamp(entry.next_reset):''].filter(Boolean)
     entries.push([name('nodes',node.id),text.join(' · ')||'正常'])
   }
-  return html`<details class="fold"><summary>额度、到期与连接状态</summary>${details(entries)}</details>`
+  return html`<details class="fold"><summary>额度、到期与连接状态</summary>${details(entries)}
+    ${(item.shared_quota||item.grant_quota)&&!ui.state.staff&&button('shared-budget','查看份额与核销','gauge','small',item.id)}</details>`
 }

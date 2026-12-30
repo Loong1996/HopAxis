@@ -44,7 +44,8 @@ func TestAdaptiveWindows(t *testing.T) {
 }
 func TestLimitsDistinctIPs(t *testing.T) {
 	flow := flow{clients: newAdmissions(3, 1)}
-	w := worker{ctx: context.Background(), flow: flow}
+	w := worker{ctx: context.Background(), flow: flow, cfg: &config{Listener: spec.Listener{ID: "entry", Role: "entry"}}, slots: newSlots()}
+	t.Cleanup(w.ingress.retire)
 	a := netip.MustParseAddr("192.0.2.1")
 	b := netip.MustParseAddr("192.0.2.2")
 	_, first, ok := w.admit(a)

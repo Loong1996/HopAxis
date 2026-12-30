@@ -30,6 +30,9 @@ const flowCookie = "__Host-hopaxis-oidc"
 const flowWindow = 300
 
 type externalFlow struct {
+	Signup                                                        bool
+	Email                                                         string
+	Policy                                                        int64
 	Provider, Nonce, Verifier, Browser, Session, Account, Subject string
 	Expires                                                       time.Time
 }
@@ -104,6 +107,9 @@ func setFlow(w http.ResponseWriter, key string) {
 }
 
 type loginRequest struct {
+	portalChallenge
+	Signup   bool   `json:"signup"`
+	Invite   string `json:"invite"`
 	Provider string `json:"provider"`
 	Password string `json:"password"`
 	Code     string `json:"code"`
@@ -185,6 +191,10 @@ func (l *loginServices) status(s *Server, r *http.Request) (any, error) {
 	if pending, ok := l.pending.take(flowKey(r), false); ok && pending.Subject != "" && pending.Account == user {
 		data["pending"] = pending.Provider
 		data["link"] = user != ""
+		data["signup"] = pending.Signup
+		if pending.Signup {
+			data["email"] = pending.Email
+		}
 	}
 	return data, nil
 }
@@ -194,6 +204,9 @@ func (l *loginServices) start(s *Server, w http.ResponseWriter, r *http.Request,
 		return nil, problem(404, "当前站点未启用该登录方式")
 	}
 	f := externalFlow{Provider: p.ID, Nonce: identity.Random(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(flowWindow * time.Second)}
+	if in.Signup && in.Link {
+		return nil, problem(400, "注册和账号绑定不能同时提交")
+	}
 	if in.Link {
 		id, e := commercePrincipal(s.db, r)
 		if e != nil {
@@ -204,12 +217,37 @@ func (l *loginServices) start(s *Server, w http.ResponseWriter, r *http.Request,
 	} else if _, e := commercePrincipal(s.db, r); e == nil {
 		return nil, problem(409, "请先退出当前登录")
 	}
+	if !in.Link {
+		policy, err := accessPolicy(s.db)
+		if err != nil {
+			return nil, err
+		}
+		f.Policy = policy.Revision
+		purpose := "login"
+		if in.Signup {
+			c, err := commerceConfig(s.db)
+			if err != nil {
+				return nil, err
+			}
+			if !c.Registration || !policy.GoogleRegistration || p.ID != "google" {
+				return nil, problem(403, "尚未开放 Google 注册")
+			}
+			f.Signup = true
+			purpose = "register"
+		}
+		if err = s.verifyChallenge(r, policy, purpose, in.portalChallenge); err != nil {
+			return nil, err
+		}
+	}
 	key, state := identity.Random(), identity.Random()
 	f.Browser = identity.Hash(key)
 	if !l.pending.put(state, f) {
 		return nil, problem(429, "请稍后重试")
 	}
 	setFlow(w, key)
+	if f.Signup {
+		return map[string]string{"url": p.RegistrationAuthorization(state, f.Nonce, f.Verifier)}, nil
+	}
 	return map[string]string{"url": p.Authorization(state, f.Nonce, f.Verifier)}, nil
 }
 func (l *loginServices) callback(w http.ResponseWriter, r *http.Request) bool {
@@ -225,11 +263,11 @@ func (l *loginServices) callback(w http.ResponseWriter, r *http.Request) bool {
 	if !ok || f.Subject != "" || f.Provider != p.ID || !identity.Matches(f.Browser, browserHash(r, flowCookie)) {
 		return false
 	}
-	subject, e := p.Subject(r.Context(), q.Get("code"), f.Nonce, f.Verifier)
+	subject, email, e := p.Proof(r.Context(), q.Get("code"), f.Nonce, f.Verifier, f.Signup)
 	if e != nil || time.Now().After(f.Expires) {
 		return false
 	}
-	f.Subject = subject
+	f.Subject, f.Email = subject, email
 	f.Nonce = ""
 	f.Verifier = ""
 	f.Expires = time.Now().Add(2 * time.Minute)
@@ -244,7 +282,7 @@ func (l *loginServices) finish(s *Server, w http.ResponseWriter, r *http.Request
 	f, ok := l.pending.take(flowKey(r), true)
 	setFlow(w, "")
 	p := l.providers[f.Provider]
-	if !ok || f.Subject == "" || p == nil || p.Origin != "https://"+r.Host || in.Link != (f.Account != "") {
+	if !ok || f.Subject == "" || p == nil || p.Origin != "https://"+r.Host || in.Link != (f.Account != "") || in.Signup != f.Signup {
 		return problem(403, federation.Invalid)
 	}
 	if f.Account != "" {
@@ -252,6 +290,9 @@ func (l *loginServices) finish(s *Server, w http.ResponseWriter, r *http.Request
 	}
 	if _, err := commercePrincipal(s.db, r); err == nil {
 		return problem(409, "请先退出当前登录")
+	}
+	if f.Signup {
+		return s.finishGoogleSignup(w, f, in)
 	}
 	var user string
 	if e := s.db.QueryRow("SELECT account FROM external_links WHERE provider=? AND subject=?", f.Provider, f.Subject).Scan(&user); e != nil {
@@ -263,7 +304,18 @@ func (l *loginServices) finish(s *Server, w http.ResponseWriter, r *http.Request
 	if !s.factorAttempt(user) {
 		return problem(429, "尝试次数过多，请稍后重试")
 	}
-	return s.commerceIssue(w, user, nil, in.Code, &f)
+	authErr := s.issuePortal(w, user, nil, in.Code, &f, func(tx *sql.Tx) error {
+		p, err := accessPolicy(tx)
+		if err != nil {
+			return err
+		}
+		if f.Policy != 0 && p.Revision != f.Policy {
+			return problem(403, "登录策略已变更，请重新授权")
+		}
+		return nil
+	})
+	s.portalAuth.loginResult(r, authErr)
+	return authErr
 }
 func (l *loginServices) link(s *Server, r *http.Request, in loginRequest, f externalFlow) error {
 	if !identity.Matches(f.Session, browserHash(r, commerceCookie)) {
@@ -289,6 +341,9 @@ func (l *loginServices) link(s *Server, r *http.Request, in loginRequest, f exte
 		}
 		if n, _ := row.RowsAffected(); n == 0 {
 			return problem(409, "该账号已经绑定，请核对后重试")
+		}
+		if e = bumpSecurity(tx, user); e != nil {
+			return e
 		}
 		return audit(tx, "portal:"+user, "external_bind", f.Provider)
 	})

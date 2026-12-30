@@ -38,7 +38,7 @@ function compactPreview(plan, ctx, requirements=[]) {
   const involved = new Set(plan.listeners.filter(l=>JSON.stringify(prior.get(l.id)) !== JSON.stringify(l)).map(l=>l.id))
   // Each standby branch can use different listeners and upstream addresses.
   const relays = r => [...new Set([r,...r.relay_paths||[]].flatMap(path=>
-    [...(path.listener_ids||[]).slice(1),...(path.exits||[]).map(b=>b.listener_id)]))]
+    [...(path.listener_ids||[]).slice(1),...(path.exits||[]).flatMap(b=>b.listener_ids?.slice(1)||[b.listener_id])]))]
   const affected = plan.routes.filter(r=>
     rollback || r.service_id === item?.id || involved.has(r.listener_ids?.[0]) || relays(r).some(id=>involved.has(id)))
   const missing = plan.order.filter(id=>!node(id).online)
@@ -51,6 +51,9 @@ function compactPreview(plan, ctx, requirements=[]) {
       l.relay_chain?.length && !node(l.node_id).drivers?.includes('gost-chain-v1') ||
       (l.strategy==='chain-fixed' || l.relay_paths?.length || l.strategy?.startsWith('chain-backup-') ||
         l.targets && (l.strategy||l.wireguard)) && !node(l.node_id).drivers?.includes('gost-chain-v2') ||
+      l.stream && !node(l.node_id).drivers?.includes('nginx-stream-v1') ||
+      l.fxp?.routed && !node(l.node_id).drivers?.includes('fxp-v2-route-v1') ||
+      l.wireguard_revision && !node(l.node_id).drivers?.includes('wg-managed-v1') ||
       l.driver==='fxp-v2udp' && l.fxp?.protocol!=='udp' && !node(l.node_id).drivers?.includes('fxp-v2-stream-v1') ||
       privateGOST(l.tunnel?.carrier) && (!l.wireguard || !node(l.node_id).drivers?.includes('gost-wg-tcp-v1')) ||
       l.tunnel?.carrier && l.tunnel.carrier!=='tls' && !node(l.node_id).drivers?.includes('gost-carrier-v1') ||
@@ -143,7 +146,7 @@ export async function preview(ctx,replace=false) {
     confirm:async()=>{
       const {job} = await request('/plans/'+encodeURIComponent(data.id)+'/apply',{})
       close()
-      if (ctx.kind === 'services') {
+      if (ctx.kind === 'services' && ui.page!=='map') {
         if (ui.page!=='routes') {
           ui.page = 'routes'
           ui.routeView = 'map'

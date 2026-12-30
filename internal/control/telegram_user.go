@@ -33,6 +33,8 @@ type tgCode struct {
 	Expires int64
 }
 type tgLink struct {
+	Login            bool   `json:"login,omitempty"`
+	Recipient        string `json:"recipient,omitempty"`
 	Chat, Generation string
 	Issued           []int64
 	Pending          *tgConfirmation
@@ -102,6 +104,17 @@ func (s *Server) tgPortal(w http.ResponseWriter, r *http.Request, enabled, write
 		if err = tgLoad(tx, tgAccountKey+uid, &link); err != nil {
 			return err
 		}
+		p, e := loadBotPolicy(tx)
+		if e != nil {
+			return e
+		}
+		mode := p.Telegram
+		enabled = enabled && !mode.Paused
+		out["enabled"], out["personal"], out["login"], out["login_available"] = enabled, mode.Personal, link.Login, enabled && mode.Personal && mode.Login && s.botLimits("telegram").Login
+		if link.Generation != "" {
+			out["binding"] = identity.Hash(link.Generation)
+		}
+		out["writes"] = writes && enabled && (p.Version == 0 || mode.Writes)
 		out["account"], out["bound"] = uid, link.Chat != ""
 		if r.Method == "GET" {
 			return nil
@@ -199,7 +212,10 @@ func tgClaim(tx *sql.Tx, u telegramUpdate, chat string, now int64) (bool, error)
 var tgCommand = regexp.MustCompile(`^/(account|usage|expiry|help|start|rules( [1-9][0-9]{0,2})?|(bind|confirm) [A-Z2-7]{26,64}|(enable|disable) [0-9a-f]{12})$`)
 
 func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, writes bool) (string, error) {
-	if !tgCommand.MatchString(u.Message.Text) {
+	if cmd, ok := parseChat(u.Message.Text, u.Callback != nil); ok {
+		return s.telegramPrivate(ctx, u, sender, cmd)
+	}
+	if u.Callback != nil || !tgCommand.MatchString(u.Message.Text) {
 		return "", nil
 	}
 	op, arg, _ := strings.Cut(u.Message.Text, " ")
@@ -214,7 +230,15 @@ func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, 
 	if !ok || err != nil {
 		return "", err
 	}
-	text, confirm, err := tgProcess(tx, chat, op, arg, now, writes)
+	p, err := loadBotPolicy(tx)
+	if err != nil || p.Telegram.Paused {
+		return "", err
+	}
+	writes = writes && (p.Version == 0 || p.Telegram.Writes)
+	text, confirm, err := tgProcess(tx, chat, op, arg, now, writes, strconv.FormatInt(sender, 10))
+	if text != "" && p.Telegram.Personal && (op == "/help" || op == "/start" || op == "/bind") {
+		text += "\n发送 /hx 查看可用操作。"
+	}
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +256,7 @@ func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, 
 	return text, nil
 }
 
-func tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool) (string, *tgConfirmation, error) {
+func tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool, recipient ...string) (string, *tgConfirmation, error) {
 	var uid string
 	if err := tgLoad(tx, tgChatKey+chat, &uid); err != nil {
 		return "", nil, err
@@ -260,7 +284,10 @@ func tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool) (string
 			return "", nil, err
 		}
 		delete(codes, hash)
-		link.Chat, link.Generation, link.Pending = chat, identity.Random(), nil
+		link.Chat, link.Generation, link.Pending, link.Login = chat, identity.Random(), nil, false
+		if len(recipient) == 1 {
+			link.Recipient = protectBotRecipient("telegram", uid, recipient[0])
+		}
 		if err = persist.Save(tx, tgCodesKey, codes); err != nil {
 			return "", nil, err
 		}

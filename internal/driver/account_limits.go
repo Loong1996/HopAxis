@@ -17,7 +17,11 @@ var errAccountPaused = errors.New("account quota exhausted")
 
 // Lanes are copied into existing TCP sessions. An indirection per metered
 // entry keeps policy changes visible without rebinding or replacing workers.
-type accountGate struct{ active atomic.Pointer[accountBucket] }
+type accountGate struct {
+	active   atomic.Pointer[accountBucket]
+	sessions *clientRegistry
+	entry    string
+}
 
 type accountBucket struct {
 	paused  bool
@@ -91,7 +95,7 @@ func (m *Manager) attachAccountLimit(f *flow, c *config) {
 	if !c.Meter || c.Driver == "nftables" || c.Driver == "iptables" {
 		return
 	}
-	g := &accountGate{}
+	g := &accountGate{sessions: &m.clients, entry: c.ID}
 	g.active.Store(m.accountLimits.entries[c.ID])
 	f.up.account, f.down.account = g, g
 }
@@ -126,6 +130,7 @@ func (m *Manager) SetAccountLimits(rules []spec.AccountLimit) {
 			next.entries[id] = b
 		}
 	}
+	m.clients.replace(rules)
 	m.accountLimits = next
 	for id, w := range m.running {
 		if g := w.flow.up.account; g != nil {
@@ -152,7 +157,10 @@ func (m *Manager) AccountLimitReport() *spec.AccountReport {
 	}
 	out := &spec.AccountReport{}
 	for _, r := range m.accountLimits.rules {
-		s := spec.AccountSample{Pool: r.Pool, Paused: r.Paused, BytesPerSecond: r.BytesPerSecond}
+		s := spec.AccountSample{Pool: r.Pool, Paused: r.Paused, BytesPerSecond: r.BytesPerSecond, MaxIPs: r.MaxIPs, MaxConnections: r.MaxConnections}
+		if r.MaxIPs > 0 || r.MaxConnections > 0 {
+			s.IPs, s.Connections, s.Confirmed = m.clients.counts(r.Entries[0])
+		}
 		var epochs strings.Builder
 		for _, id := range r.Entries {
 			c := m.counters[id]

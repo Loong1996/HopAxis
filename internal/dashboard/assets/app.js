@@ -18,7 +18,7 @@ function login(message = '') {
   clearTimeout(pollTimer)
   dismissResult()
   $('#toast').classList.remove('visible')
-  Object.assign(ui, {state:null,routePager:null,page:'routes',current:'',resource:'nodes',search:'',routeFilter:'all',routeView:'map',sort:'name',descending:false,
+  Object.assign(ui, {state:null,earth:null,routePager:null,page:'routes',current:'',resource:'nodes',search:'',routeFilter:'all',routeView:'map',sort:'name',descending:false,
     activity:'nodes',traffic:'host',period:'month',nodeFilter:'',serviceFilter:'',mobileDetail:false})
   document.title = '登录 HopAxis'
   shell.innerHTML = html`<main class="login-shell">

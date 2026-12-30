@@ -2,6 +2,17 @@
 # Every test gets a new empty primary. Both engines and the Linux test binary
 # share a private loopback. No host paths, network ports or operator DSNs.
 set -eu
+umask 077
+case ${1:-all} in all|integration) suite=${1:-all} ;; *) echo 'usage: test_database_runtime.sh [integration]' >&2; exit 2 ;; esac
+case "${DOCKER_HOST:-$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')}" in
+  unix://*) ;;
+  *) echo 'Database tests require a local Docker daemon.' >&2; exit 1 ;;
+esac
+pull=missing
+if [ "$suite" = integration ]; then
+    pull=never
+    docker image inspect mysql:8.4 postgres:17-alpine >/dev/null
+fi
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 pg=
@@ -14,10 +25,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 arch=$(docker version --format '{{.Server.Arch}}')
-GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -c -o "$work/runtime.test" ./internal/control
+GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -mod=readonly -p 2 -c -o "$work/runtime.test" ./internal/control
 pw=$(openssl rand -hex 20)
-pg=$(docker run -d --network none -e POSTGRES_PASSWORD="$pw" postgres:17-alpine)
-my=$(docker run -d --network "container:$pg" -e MYSQL_ROOT_PASSWORD="$pw" mysql:8.4)
+pg=$(docker run -d --pull="$pull" --network none -e POSTGRES_PASSWORD="$pw" postgres:17-alpine)
+my=$(docker run -d --pull="$pull" --network "container:$pg" -e MYSQL_ROOT_PASSWORD="$pw" mysql:8.4)
 docker cp "$work/runtime.test" "$pg:/tmp/runtime.test"
 docker exec "$pg" mkdir -p /tmp/acceptance/internal/control
 docker cp themes "$pg:/tmp/acceptance/themes"
@@ -35,7 +46,25 @@ check() {
     engine=$1
     n=0
     failed=0
-    for test in ExternalDBPrimary PanelCertificateUpgrade PortalLedgerHistory PortalLedgerIsolation PaymentsPayPalAccountBinding \
+    if [ "$suite" = integration ]; then
+        set -- CommunicationPulseCacheUsageAndIdentity CommunicationEventsCommitAndReplacement CommunicationPoliciesAndScope \
+            CommunicationCapabilitiesSelectedPerNode CommunicationFullReconciliation \
+            EntryGateQuotaAndAdjustment SharedBudgetControllerCommit LogicalUsageDedupAndHistory LogicalUsageFirstUpgradeRetainsOriginalAssignment ManagedWGAuthorization \
+            NodeRollingCompatibility ControllerDowngradeAuthorization PublicMonitoringBounds SourceGeoAtomicUpdatesAndFallback \
+            SourceGeoPrivacySharedOwnerAndRetention HostCostEndOfMonthAndRetry OpsReportDaily HealthServiceWorkflow \
+            AddressRecoveryIntegration AddressRecoveryScopeWithdrawn PowerWarningsAndFreshness PowerWarningDeliveryBound HealthStationApprovalAndRevocation \
+            HealthPublicAdministration CustomerDiagnosisScopedLifecycle SupportPackPrivacy \
+            SelfProductPurchaseRenewAndStop SelfProductLastSeat SelfServiceDisplayResetAndLateUsage SelfServiceSharedQuotaReset \
+            SelfServiceBatchGroupsAndRetry SelfServiceManagedRuleIsolation SelfServiceMeteredSettlement \
+            SelfManagementRelayApprovalAndInFlight PortalConcurrentTakeover PortalRegistrationProof PortalPolicyChallenges PortalTemporarySupport PortalSingleSessionAndBot PortalRecoveryAndVerifiedEmail \
+            DirectFixedReceiptAndRenewal DirectSelfGrantAndLastSeat PaymentArchiveLateAndRecovery PaymentNoInventedRefund CommerceVoucherBatch \
+            PaymentPageAuthorization PaymentLateCouponReuse CommercePlanVersionlessSafety \
+            CommercePlanFutureAndSync CommercePlanStoppedSale CommerceWeightedConcurrentPlans CommerceCommissionPayoutAndDebt \
+            CommerceStatementAmounts CommerceStatementPermissions TicketOnlyOwnedReferences TicketPrivateNotifications \
+            CrossChannelAdminApply CrossChannelPersonalWrite AssistantStepsOperations AssistantStepsClarifyRenewAndCheckScope \
+            SiteSessionsAndRetention ControlledPluginPermissionsAndDelivery IngressPermissionsPreviewAndLease WidgetTrustFrameAndRevocation
+    else
+        set -- ExternalDBPrimary PanelCertificateUpgrade PortalLedgerHistory PortalLedgerIsolation PaymentsPayPalAccountBinding \
         PaymentsGMPayOrderToLedger/hosted PaymentsGMPayOrderToLedger/inline NoticeRulesSilenceRetryDelete NoticeRulesOverlapAndEdit NoticeRulesNoChannelsRetention \
         Discovery NodeCapabilitiesAndLegacyRestart ReplayAndRevocation DivergedSnapshotPreservesOutbox DashboardRefreshConsistency CommerceSettlement CommercePortalIsolation \
         CommittedVersionAndConcurrency CancelAndCompensateUnknown HTTPNodeIdentityIsIndependentOfAdminSessions \
@@ -60,6 +89,8 @@ check() {
         PlanKernelReviewBoundToSessionAndNode QueuedKernelGrantChanges QueuedBuiltinIgnoresLateInventory \
         KernelRequirementsCancelAndReplacement KernelActiveGuardAndExpiry \
         MarketHTTPWorkflow ThemeArchiveLifecycle PluginRuntimeLifecycle AssistantPlanLifecycle TargetPolicyAutoOfflineRetryAndKeep
+    fi
+    for test
     do
         n=$((n+1))
         db="runtime_$n"
@@ -71,12 +102,20 @@ check() {
             docker exec "$pg" createdb -U postgres "$db"
             dsn="postgres://postgres:$pw@127.0.0.1:5432/$db?sslmode=disable&connect_timeout=5"
         fi
-        docker exec -e TEST_DSN="$dsn" -e HOPAXIS_DB_DRIVER="$engine" -e HOPAXIS_RUNTIME_TEST="$test" "$pg" sh -ec '
+        docker exec -e HOPAXIS_DB_SUITE="$suite" -e GOMAXPROCS=2 -e TEST_DSN="$dsn" -e HOPAXIS_DB_DRIVER="$engine" -e HOPAXIS_RUNTIME_TEST="$test" "$pg" sh -ec '
             umask 077
             cd /tmp/acceptance/internal/control
             export HOPAXIS_DB_DSN_FILE="/tmp/$HOPAXIS_DB_DRIVER.dsn"
             printf "%s\n" "$TEST_DSN" > "$HOPAXIS_DB_DSN_FILE"
-            /tmp/runtime.test -test.timeout=45s -test.run "^Test$HOPAXIS_RUNTIME_TEST$"
+            if [ "$HOPAXIS_DB_SUITE" = integration ]; then
+                # A skip, missing fixture, or an accidental SQLite fallback is a failure.
+                if ! /tmp/runtime.test -test.v -test.timeout=90s -test.run "^Test$HOPAXIS_RUNTIME_TEST$" >"/tmp/test-result-$HOPAXIS_DB_DRIVER" 2>&1; then
+                    cat "/tmp/test-result-$HOPAXIS_DB_DRIVER";exit 1
+                fi
+                grep -F -- "--- PASS: Test$HOPAXIS_RUNTIME_TEST " "/tmp/test-result-$HOPAXIS_DB_DRIVER" || { cat "/tmp/test-result-$HOPAXIS_DB_DRIVER";exit 1; }
+            else
+                /tmp/runtime.test -test.timeout=45s -test.run "^Test$HOPAXIS_RUNTIME_TEST$"
+            fi
         ' || failed=1
         # Catch a skipped test, a renamed fixture or accidental SQLite fallback.
         query="SELECT count(*) FROM versions"
@@ -99,6 +138,7 @@ check() {
             if [ "$failed" = 1 ]; then return 1; fi
         fi
     done
+    echo "[$engine] $n cases, failure flag $failed"
     return "$failed"
 }
 check mysql &

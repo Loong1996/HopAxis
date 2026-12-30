@@ -71,7 +71,9 @@ async function edit(id){
   open({title:html`${label('共享额度')} · <span translate="no">${row.email}</span>`,apply:'核对策略',body:html`
     ${check('启用账户策略','enabled',row.enabled,'关闭后，各节点将在下次成功同步时解除此策略。')}
     <div class="fields">
-      ${input('共享额度（GiB）','quota',row.quota_bytes/GiB,html`type="number" min="0" step="any" required`,'填 0 仅使用动态限速。')}
+      ${input('共享额度（GiB）','quota',row.quota_bytes/GiB,html`type="number" min="0" step="any" required`,'填 0 不设流量上限。')}
+      ${input('每台入口共享来源 IP 数','max_ips',row.max_ips||0,html`type="number" min="0" max="36864" step="1" required`,'0 不限制，同机同来源跨规则只占一个 IP。')}
+      ${input('每台入口共享会话数','max_connections',row.max_connections||0,html`type="number" min="0" max="36864" step="1" required`,'TCP 和 UDP 分别计会话。握手期间也会预占名额。')}
       ${input('计量倍率','multiplier',row.multiplier_milli/1000,html`type="number" min="0.001" max="1000" step="0.001" required`)}
       ${select('计量方向','direction',Object.entries(directions),row.direction)}
       ${select('重置周期（UTC）','cycle',Object.entries(cycles),row.cycle)}
@@ -90,6 +92,7 @@ async function edit(id){
       const quota=Math.round(Number(data.get('quota'))*GiB)
       if(!Number.isSafeInteger(quota)||quota<0)throw new Error('额度须小于 8 PiB。')
       const payload={account:id,version:row.version,enabled:data.has('enabled'),quota_bytes:quota,
+        max_ips:Number(data.get('max_ips')),max_connections:Number(data.get('max_connections')),
         multiplier_milli:Math.round(Number(data.get('multiplier'))*1000),direction:data.get('direction'),
         cycle:data.get('cycle'),reset_day:Number(data.get('reset_day')||1)}
       if(data.has('dynamic')){
@@ -98,9 +101,10 @@ async function edit(id){
         if(!(dynamic.trigger_mbps>dynamic.limit_mbps&&dynamic.limit_mbps>dynamic.release_mbps))throw new Error('触发值须高于临时上限，临时上限须高于解除值。')
         payload.dynamic=dynamic
       }
-      if(payload.enabled&&!quota&&!payload.dynamic)throw new Error('请设置共享额度或启用动态限速。')
+      if(payload.enabled&&!quota&&!payload.dynamic&&!payload.max_ips&&!payload.max_connections)throw new Error('请设置共享额度、入口连接限制或动态限速。')
       ask('确认账户策略',html`<strong translate="no">${row.email}</strong>
         ${payload.enabled?html`
+          ${(payload.max_ips>0||payload.max_connections>0)&&html`<p>${label('每台入口')} · IP ${payload.max_ips||'∞'} · ${label('会话')} ${payload.max_connections||'∞'}</p>`}
           ${quota>0&&html`<p>${size(quota)} · ${label(directions[payload.direction])} × ${payload.multiplier_milli/1000} · ${label(cycles[payload.cycle])}
             ${payload.cycle==='monthly'&&html` · ${label('每月重置日')} ${payload.reset_day}`}</p>`}
           ${payload.dynamic&&html`<p>${label('双向平均速率')} · ${payload.dynamic.trigger_seconds} s ≥ ${payload.dynamic.trigger_mbps} Mbit/s → ${label('限至')} ${payload.dynamic.limit_mbps} Mbit/s

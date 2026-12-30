@@ -20,6 +20,7 @@ import (
 )
 
 type Options struct {
+	ManagementHost string
 	ReadInterface  func(string) (uint64, uint64, error)
 	EnableIPTables bool
 	LimitDB        *sql.DB
@@ -30,29 +31,34 @@ type Options struct {
 }
 
 type Manager struct {
-	kernels       kernelManager
-	accountLimits accountLimitSet
-	readInterface func(string) (uint64, uint64, error)
-	wire          wgtunnel.Networks
-	gostWGGrants  map[string]string
-	mu            sync.Mutex
-	limitDB       *sql.DB
-	quotaReady    bool
-	ledgers       map[string]*ledger
-	nodePolicy    *nodePolicy
-	binaries      map[string]string
-	nft           *natTable
-	ipt           *iptTable
-	desired       map[string]*config
-	running       map[string]*worker
-	limits        ceilings
-	counters      map[string]*counter
-	retired       []*counter
-	slots         *slots
-	stop          context.CancelFunc
-	done          chan struct{}
-	closed        bool
-	fault         error
+	selfPeers      managementPeers
+	managementHost string
+	kernels        kernelManager
+	accountLimits  accountLimitSet
+	clients        clientRegistry
+	readInterface  func(string) (uint64, uint64, error)
+	wire           wgtunnel.Networks
+	managedWG      map[string]wgtunnel.Profile
+	gostWGGrants   map[string]string
+	mu             sync.Mutex
+	limitDB        *sql.DB
+	quotaReady     bool
+	ledgers        map[string]*ledger
+	wallets        map[string]*sharedWallet
+	nodePolicy     *nodePolicy
+	binaries       map[string]string
+	nft            *natTable
+	ipt            *iptTable
+	desired        map[string]*config
+	running        map[string]*worker
+	limits         ceilings
+	counters       map[string]*counter
+	retired        []*counter
+	slots          *slots
+	stop           context.CancelFunc
+	done           chan struct{}
+	closed         bool
+	fault          error
 }
 
 type counter struct {
@@ -65,14 +71,15 @@ type counter struct {
 
 func New(opt Options) (*Manager, error) {
 	m := &Manager{
-		readInterface: opt.ReadInterface,
-		limitDB:       opt.LimitDB,
-		ledgers:       map[string]*ledger{},
-		desired:       map[string]*config{},
-		running:       map[string]*worker{},
-		counters:      map[string]*counter{},
-		slots:         newSlots(),
-		done:          make(chan struct{}),
+		managementHost: opt.ManagementHost,
+		readInterface:  opt.ReadInterface,
+		limitDB:        opt.LimitDB,
+		ledgers:        map[string]*ledger{},
+		desired:        map[string]*config{},
+		running:        map[string]*worker{},
+		counters:       map[string]*counter{},
+		slots:          newSlots(),
+		done:           make(chan struct{}),
 	}
 	m.initKernels(opt)
 	if opt.EnableNFT {
@@ -93,6 +100,10 @@ func New(opt Options) (*Manager, error) {
 	if e != nil {
 		return nil, e
 	}
+	if err := m.restoreWallets(); err != nil {
+		wire.Close()
+		return nil, err
+	}
 	m.wire = wire
 	m.gostWGGrants = wire.GOSTWGGrants()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -102,18 +113,26 @@ func New(opt Options) (*Manager, error) {
 }
 
 func (m *Manager) GOSTWGGrants() map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return maps.Clone(m.gostWGGrants)
 }
 
 func (m *Manager) Capabilities() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := []string{"native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature}
+	result := []string{spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.EntryGateFeature}
+	if m.limitDB != nil {
+		result = append(result, spec.SharedFeature, spec.BonusFeature)
+	}
 	if m.readInterface != nil {
 		result = append(result, spec.NICLimitFeature)
 	}
+	if m.binaries["nginx"] != "" && streamAllowed() {
+		result = append(result, spec.StreamFeature)
+	}
 	if m.binaries["fxp-v2udp"] != "" && fxpStreamAvailable() {
-		result = append(result, "fxp-v2-stream-v1")
+		result = append(result, "fxp-v2-stream-v1", spec.FXPRouteFeature)
 	}
 	if m.binaries["fxp-v3"] != "" && fxpV3PlaintextAvailable() {
 		result = append(result, spec.FXPV3HTTPFeature, spec.FXPV3WSFeature)
@@ -122,7 +141,7 @@ func (m *Manager) Capabilities() []string {
 		result = append(result, "external")
 	}
 	if len(m.wire) > 0 {
-		result = append(result, "wireguard-v1", "wireguard-mesh-v1")
+		result = append(result, "wireguard-v1", "wireguard-mesh-v1", spec.ReverseWGFeature)
 	}
 	if len(m.gostWGGrants) > 0 {
 		result = append(result, spec.GOSTWireGuardFeature)
@@ -154,6 +173,7 @@ func (m *Manager) monitor(ctx context.Context) {
 	defer close(m.done)
 	tick := time.NewTicker(time.Second)
 	var n uint64
+	var unhealthy bool
 	defer tick.Stop()
 	for {
 		select {
@@ -174,6 +194,10 @@ func (m *Manager) monitor(ctx context.Context) {
 				retry, cancel := context.WithTimeout(ctx, 20*time.Second)
 				m.fault = m.replace(retry, m.desired)
 				cancel()
+			}
+			if unhealthy != (m.fault != nil) {
+				unhealthy = m.fault != nil
+				m.notifyStatus()
 			}
 			m.mu.Unlock()
 		}
@@ -248,9 +272,19 @@ func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
 		next[c.ID] = c
 	}
 	for _, c := range next {
+		if c.Stream != nil && (m.desired[c.ID] == nil || !m.desired[c.ID].canKeep(c)) {
+			if err := streamPreflight(ctx, c); err != nil {
+				return err
+			}
+			for _, option := range c.additional {
+				if err := streamPreflight(ctx, option); err != nil {
+					return err
+				}
+			}
+		}
 		if c.Strategy == "reverse" {
 			server := next[c.Tunnel.RelayID]
-			if server == nil || server.Strategy != "reverse-accept" || server.Tunnel.Protocol != c.Protocol || server.Tunnel.Password != c.Tunnel.Password || server.Tunnel.Targets[0] != c.Target {
+			if server == nil || server.WireGuard != c.WireGuard || server.Strategy != "reverse-accept" || server.Tunnel.Protocol != c.Protocol || server.Tunnel.Password != c.Tunnel.Password || server.Tunnel.Targets[0] != c.Target {
 				return errors.New("missing or mismatched reverse carrier")
 			}
 		}
@@ -394,6 +428,7 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 			old.close()
 		}
 	}
+	m.activateWallets(next)
 	for id, w := range kept {
 		w.policy.Store(next[id])
 	}
@@ -485,6 +520,11 @@ func (m *Manager) Close() error {
 	}
 	m.wire.Close()
 	err = errors.Join(err, m.flushLedgers())
+	for _, w := range m.wallets {
+		w.mu.Lock()
+		err = errors.Join(err, w.checkpoint())
+		w.mu.Unlock()
+	}
 	m.mu.Unlock()
 	<-m.done
 	return err

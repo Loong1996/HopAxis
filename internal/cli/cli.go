@@ -59,6 +59,7 @@ func Run(ctx context.Context, version string, args []string) error {
   hopaxis passwd       离线更新管理员密码，标准输入读取新密码
   hopaxis restore      将控制器备份恢复至新目录
   hopaxis migrate      只读转换 realmctl 数据
+  hopaxis merge        核对并增量合并到已有面板（默认仅预览）
   hopaxis version      查看版本
 
 各命令可加 --help。管理机转发时，另起一个 Node 进程并使用独立数据目录。`)
@@ -127,6 +128,7 @@ func Run(ctx context.Context, version string, args []string) error {
 			return e
 		}
 		srv := &http.Server{Handler: ctl.Handler(), TLSConfig: ctl.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
+		srv.RegisterOnShutdown(ctl.CloseManagementEvents)
 		closed := make(chan error, 1)
 		go func() { closed <- srv.ServeTLS(listener, "", "") }()
 		if o.UpdateBridge != "" {
@@ -179,7 +181,12 @@ func Run(ctx context.Context, version string, args []string) error {
 		return node.Run(ctx, o)
 	case "token", "passwd":
 		return secret(cmd, fs, args)
+	case "merge":
+		return merge(ctx, fs, args)
 	case "restore":
+		if len(args) > 0 && args[0] == "--merge" {
+			return merge(ctx, fs, args[1:])
+		}
 		secretFile := fs.String("passphrase-file", "", "age 备份解密口令文件")
 		from := fs.String("from", "", "可信的 HopAxis 控制器备份路径")
 		dst := fs.String("data", env("DATA", "data/controller"), "新的空数据目录")
@@ -198,6 +205,9 @@ func Run(ctx context.Context, version string, args []string) error {
 		}
 		return control.Restore(*from, *dst)
 	case "migrate":
+		if len(args) > 0 && args[0] == "--merge" {
+			return merge(ctx, fs, append([]string{"--format", "catalog"}, args[1:]...))
+		}
 		return migration.Run(args, os.Stdout, os.Stderr)
 	case "handoff":
 		return handoff(ctx, fs, args)

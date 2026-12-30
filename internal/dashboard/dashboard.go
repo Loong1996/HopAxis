@@ -53,6 +53,10 @@ func Handler() http.Handler {
 		header := w.Header()
 		header.Set("Cache-Control", "no-store")
 		header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		if r.URL.Path == "/portal" {
+			// The isolated challenge has a separate sandboxed response policy.
+			header.Set("Content-Security-Policy", header.Get("Content-Security-Policy")+"; frame-src 'self'")
+		}
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("Referrer-Policy", "no-referrer")

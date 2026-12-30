@@ -202,10 +202,11 @@ func (b *targetBusiness) permit(tx *sql.Tx, c spec.Catalog, v spec.Service, rest
 		if err != nil {
 			return p, "", err
 		}
-		if !rec.owns(account, v) || restore && (!rec.Grant.Enabled || rec.Binding == "" || rec.Binding != selfBinding(c, rec.Grant) || !selfAllowed(rec.Grant, v)) {
+		src := rec.source(selfSourceID(v))
+		if !rec.owns(account, v) || restore && (!src.usable(c) || !selfRuleAllowed(c, src.Grant, v) || v.Self != nil && len(v.Self.Stops) > 0) {
 			return p, "自助授权不可用或已超出范围，请在「自助转发」复核", nil
 		}
-		p.Kind, p.Grant = "selfservice", memberHash([]any{account, rec.Version, rec.Binding, rec.Grant})
+		p.Kind, p.Grant = "selfservice", memberHash([]any{account, rec.Version, src.Binding, src.Grant})
 	default:
 		return p, targetProtection(v), nil
 	}
@@ -281,7 +282,7 @@ func (b targetBusiness) checkPlan(tx *sql.Tx, v spec.Service, p targetPermit, pl
 			return err
 		}
 		for _, r := range plan.Routes {
-			if r.ServiceID == v.ID && !selfPortAllowed(rec.Grant, r) {
+			if r.ServiceID == v.ID && !selfPortAllowed(rec.source(selfSourceID(v)).Grant, r) {
 				return problem(409, "自助入口映射超出授权范围，请核对端口")
 			}
 		}

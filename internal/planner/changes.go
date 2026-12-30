@@ -15,6 +15,15 @@ import (
 // TLS material is added by the controller after preview. It must neither
 // force a change on every plan nor appear in preview/history messages.
 func withoutCredentials(l spec.Listener) spec.Listener {
+	if l.Stream != nil {
+		x := *l.Stream
+		x.Material = nil
+		l.Stream = &x
+	}
+	l.FXPAlternates = slices.Clone(l.FXPAlternates)
+	for i := range l.FXPAlternates {
+		l.FXPAlternates[i].Key = ""
+	}
 	if l.FXP != nil {
 		v := *l.FXP
 		v.Key = ""
@@ -52,8 +61,14 @@ func label(l spec.Listener) string {
 		role = "入口 " + l.ServiceID
 	}
 	next := l.Target
+	if l.Stream != nil {
+		next = "Nginx Stream · " + l.Stream.Ref + " → " + next
+	}
 	if l.FXP != nil && l.FXP.Endpoint != "" {
 		next = l.FXP.Endpoint + " → " + l.Target
+	}
+	if l.FXP != nil && l.FXP.Routed && l.Role == "entry" {
+		next = fmt.Sprintf("FXP V2 UDP · %d 个授权分支 · %s", len(l.FXPAlternates)+1, next)
 	}
 	if l.Driver == "fxp-v3" && l.FXP != nil {
 		next = fxpV3Label(l.FXP) + " · " + next
@@ -115,6 +130,11 @@ func references(routes []spec.Route) map[string][]string {
 			}
 			for _, exit := range exits {
 				add(exit.ListenerID)
+				for i, id := range exit.ListenerIDs {
+					if i != 0 {
+						add(id)
+					}
+				}
 			}
 		}
 		path(r.ListenerIDs, r.Exits)
@@ -166,9 +186,12 @@ func (b *builder) compare(plan *spec.Plan, previous spec.Plan) error {
 
 func difference(old, l spec.Listener) string {
 	var fields []string
+	if !reflect.DeepEqual(withoutCredentials(old).Stream, l.Stream) {
+		fields = append(fields, "Nginx Stream 授权、证书版本或出口调整")
+	}
 	if old.Driver == "fxp-v3" && l.Driver == old.Driver && old.FXP != nil && l.FXP != nil && old.FXP.V3Transport != l.FXP.V3Transport {
 		fields = append(fields, "FXP 连接类型调整 "+fxpV3Label(old.FXP)+" → "+fxpV3Label(l.FXP))
-	} else if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) {
+	} else if !reflect.DeepEqual(withoutCredentials(old).FXP, l.FXP) || !reflect.DeepEqual(withoutCredentials(old).FXPAlternates, l.FXPAlternates) {
 		fields = append(fields, "FXP 承载地址调整")
 	}
 	old = withoutCredentials(old)

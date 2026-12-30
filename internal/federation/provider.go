@@ -1,6 +1,6 @@
 // Package federation verifies external identities. It has no access to local
-// accounts or sessions. Only a provider identifier and an OIDC subject cross
-// the boundary; names, e-mail, bearer tokens and profile data are discarded.
+// accounts or sessions. Only explicit Google signup requests an authoritative
+// verified email. Normal login needs only the stable provider subject.
 package federation
 
 import (
@@ -97,10 +97,24 @@ func (p *Provider) Authorization(state, nonce, pkce string) string {
 	return p.config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(pkce))
 }
 
+// RegistrationAuthorization requests email only with explicit consent to
+// create a new customer. Existing links always use the original openid scope.
+func (p *Provider) RegistrationAuthorization(state, nonce, pkce string) string {
+	if p.ID != "google" {
+		return ""
+	}
+	return p.config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(pkce), oauth2.SetAuthURLParam("scope", "openid email"))
+}
+
 func (p *Provider) Subject(ctx context.Context, code, nonce, pkce string) (string, error) {
+	sub, _, err := p.Proof(ctx, code, nonce, pkce, false)
+	return sub, err
+}
+
+func (p *Provider) Proof(ctx context.Context, code, nonce, pkce string, register bool) (string, string, error) {
 	deny := errors.New(Invalid)
 	if code == "" || len(code) > 4096 || nonce == "" || pkce == "" {
-		return "", deny
+		return "", "", deny
 	}
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, p.client), 14*time.Second)
 	defer cancel()
@@ -110,28 +124,44 @@ func (p *Provider) Subject(ctx context.Context, code, nonce, pkce string) (strin
 	}
 	token, e := p.config.Exchange(ctx, code, opts...)
 	if e != nil {
-		return "", deny
+		return "", "", deny
 	}
 	raw, ok := token.Extra("id_token").(string)
 	if !ok || len(raw) > 32768 {
-		return "", deny
+		return "", "", deny
 	}
 	id, e := p.verifier.Verify(ctx, raw)
 	if e != nil || id.Nonce != nonce || id.Subject == "" || len(id.Subject) > 255 || strings.ContainsAny(id.Subject, "\x00\n\r") {
-		return "", deny
+		return "", "", deny
 	}
 	var more struct {
 		AuthorizedParty string `json:"azp"`
 	}
 	if id.Claims(&more) != nil || (len(id.Audience) > 1 || more.AuthorizedParty != "") && more.AuthorizedParty != p.config.ClientID {
-		return "", deny
+		return "", "", deny
 	}
 	now := time.Now()
 	if id.IssuedAt.Before(now.Add(-10*time.Minute)) || id.IssuedAt.After(now.Add(time.Minute)) || !id.Expiry.After(now) {
-		return "", deny
+		return "", "", deny
 	}
 	if id.AccessTokenHash != "" && id.VerifyAccessToken(token.AccessToken) != nil {
-		return "", deny
+		return "", "", deny
 	}
-	return id.Subject, nil
+	if !register {
+		return id.Subject, "", nil
+	}
+	var profile struct {
+		Email        string `json:"email"`
+		Verified     bool   `json:"email_verified"`
+		HostedDomain string `json:"hd"`
+	}
+	if p.ID != "google" || id.Claims(&profile) != nil || !profile.Verified || len(profile.Email) > 254 {
+		return "", "", deny
+	}
+	email := strings.ToLower(profile.Email)
+	user, domain, ok := strings.Cut(email, "@")
+	if !ok || user == "" || domain == "" || strings.Contains(domain, "@") || domain != "gmail.com" && !strings.EqualFold(profile.HostedDomain, domain) {
+		return "", "", deny
+	}
+	return id.Subject, email, nil
 }

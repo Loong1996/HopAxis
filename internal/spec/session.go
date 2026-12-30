@@ -23,6 +23,14 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	Carrier          *CarrierResult         `json:"carrier_check,omitempty"`
+	Power            *PowerReport           `json:"power,omitempty"`
+	Ingress          *IngressReceipt        `json:"ingress,omitempty"`
+	Support          *SupportReceipt        `json:"support,omitempty"`
+	HealthChecks     *HealthReport          `json:"health_checks,omitempty"`
+	ManagedWG        *ManagedWGReceipt      `json:"managed_wg,omitempty"`
+	EntryGate        string                 `json:"entry_gate,omitempty"`
+	SharedUsage      []SharedSample         `json:"shared_usage,omitempty"`
 	Kernels          *KernelReport          `json:"kernels,omitempty"`
 	ManagementRelay  *ManagementRelayReport `json:"management_relay,omitempty"`
 	ExternalServices *ExternalServiceReport `json:"external_services,omitempty"`
@@ -38,6 +46,17 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	Carrier         *CarrierCommand        `json:"carrier_check,omitempty"`
+	Power           *PowerChallenge        `json:"power,omitempty"`
+	Ingress         *IngressCommand        `json:"ingress,omitempty"`
+	Support         *SupportRequest        `json:"support,omitempty"`
+	SupportAck      string                 `json:"support_ack,omitempty"`
+	HealthChecks    *HealthCommand         `json:"health_checks,omitempty"`
+	ManagedWG       *ManagedWGCommand      `json:"managed_wg,omitempty"`
+	ManagedWGAck    *ManagedWGReceipt      `json:"managed_wg_ack,omitempty"`
+	EntryGate       *EntryGate             `json:"entry_gate,omitempty"`
+	SharedLeases    []SharedLease          `json:"shared_leases,omitempty"`
+	Communication   *Communication         `json:"communication,omitempty"`
 	Kernels         *KernelReply           `json:"kernels,omitempty"`
 	ManagementRelay *ManagementRelayConfig `json:"management_relay,omitempty"`
 	// A stale controller may record liveness, but cannot consume receipts.

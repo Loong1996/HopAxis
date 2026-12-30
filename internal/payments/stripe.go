@@ -45,6 +45,7 @@ func (g Gateway) stripeCheckout(ctx context.Context, o Order) (Checkout, error) 
 	if err := g.stripeMerchant(ctx); err != nil {
 		return Checkout{}, err
 	}
+	currency := strings.ToLower(o.currency())
 	form := url.Values{
 		"mode":                                          {"payment"},
 		"client_reference_id":                           {o.ID},
@@ -52,9 +53,9 @@ func (g Gateway) stripeCheckout(ctx context.Context, o Order) (Checkout, error) 
 		"success_url":                                   {g.Origin + "/pay?order=" + o.ID},
 		"cancel_url":                                    {g.Origin + "/pay"},
 		"line_items[0][quantity]":                       {"1"},
-		"line_items[0][price_data][currency]":           {"cny"},
+		"line_items[0][price_data][currency]":           {currency},
 		"line_items[0][price_data][unit_amount]":        {strconv.FormatInt(o.Cents, 10)},
-		"line_items[0][price_data][product_data][name]": {"HopAxis account credit"},
+		"line_items[0][price_data][product_data][name]": {o.description()},
 		"adaptive_pricing[enabled]":                     {"false"},
 	}
 	var session stripeSession
@@ -62,7 +63,7 @@ func (g Gateway) stripeCheckout(ctx context.Context, o Order) (Checkout, error) 
 	if err != nil {
 		return Checkout{}, err
 	}
-	if session.Live == nil || *session.Live != g.Live || session.Client != o.ID || session.Total != o.Cents || session.Currency != "cny" || !idPattern.MatchString(session.ID) || !checkoutURL(session.URL, "checkout.stripe.com") {
+	if session.Live == nil || *session.Live != g.Live || session.Client != o.ID || session.Total != o.Cents || session.Currency != currency || !idPattern.MatchString(session.ID) || !checkoutURL(session.URL, "checkout.stripe.com") {
 		return Checkout{}, ErrInvalid
 	}
 	return Checkout{URL: session.URL, Reference: session.ID}, nil
@@ -118,7 +119,7 @@ func (g Gateway) stripeVerify(ctx context.Context, h http.Header, data []byte) (
 	if !orderPattern.MatchString(s.Metadata["hopaxis_order"]) {
 		return Receipt{}, ErrIgnore
 	}
-	if !idPattern.MatchString(s.ID) || s.Client != s.Metadata["hopaxis_order"] || s.Live == nil || *s.Live != g.Live || s.Mode != "payment" || s.Currency != "cny" {
+	if _, ok := Scale(g.Kind, strings.ToUpper(s.Currency)); !ok || s.Currency == "" || s.Currency != strings.ToLower(s.Currency) || !idPattern.MatchString(s.ID) || s.Client != s.Metadata["hopaxis_order"] || s.Live == nil || *s.Live != g.Live || s.Mode != "payment" {
 		return Receipt{}, ErrInvalid
 	}
 	if s.Paid != "paid" {
@@ -133,8 +134,8 @@ func (g Gateway) stripeVerify(ctx context.Context, h http.Header, data []byte) (
 	if err := g.do(ctx, "GET", stripeAPI+"/checkout/sessions/"+s.ID, g.Secret, nil, "", "", &actual); err != nil {
 		return Receipt{}, err
 	}
-	if actual.ID != s.ID || actual.Live == nil || *actual.Live != g.Live || actual.Metadata["hopaxis_order"] != s.Client || actual.Client != s.Client || actual.Payment != s.Payment || actual.Total != s.Total || actual.Currency != "cny" || actual.Mode != "payment" || actual.Paid != "paid" || actual.Status != "complete" || !strings.HasPrefix(actual.Payment, "pi_") {
+	if actual.ID != s.ID || actual.Live == nil || *actual.Live != g.Live || actual.Metadata["hopaxis_order"] != s.Client || actual.Client != s.Client || actual.Payment != s.Payment || actual.Total != s.Total || actual.Currency != s.Currency || actual.Mode != "payment" || actual.Paid != "paid" || actual.Status != "complete" || !strings.HasPrefix(actual.Payment, "pi_") {
 		return Receipt{}, ErrInvalid
 	}
-	return Receipt{ID: s.Client, Cents: s.Total, Transaction: s.Payment, Reference: s.ID}, nil
+	return Receipt{Currency: strings.ToUpper(s.Currency), ID: s.Client, Cents: s.Total, Transaction: s.Payment, Reference: s.ID}, nil
 }

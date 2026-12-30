@@ -1,3 +1,4 @@
+import {startNodeUsage} from './management-traffic.js'
 import {html, $, title, options, button, tabs, status, size, stamp, notice, empty, details} from './ui.js'
 import {ui, name, node, nodeStatus, request, rate} from './state.js'
 import {changeSpeed,speedPlan,speedSelectors,speedControls,speedBudget,speedConfirm,speedReport,exportSpeed} from './observe-speed.js'
@@ -35,19 +36,20 @@ function metrics(){
   const data=node(selected)
   const m=data.resources
   const local=m?.addresses?.filter(ip=>!m.public?.includes(ip))||[]
-  return html`<section class="surface block observe-panel">
+  return html`<section class="surface block observe-panel" data-live-node="${selected}">
     <div class="between"><div class="inline"><h2>资源监控</h2>${nodeStatus(data)}</div>
       ${choose('监控节点','node',ui.state.catalog.nodes.map(n=>[n.id,n.name||n.id]),selected)}
     </div>
     ${!data.online&&notice('节点尚未连接。以下读数保留上一次上报结果。','warn')}
-    ${m?gauges(m):notice('等待 Node 上报资源样本。旧版节点请先升级。')}
+    <div data-live-gauges>${m?gauges(m):notice('等待 Node 上报资源样本。旧版节点请先升级。')}</div>
+    <small data-live-at></small>
     ${m && html`<div class="observe-addresses">
       ${details([
        ['网卡公网地址',m.public?.join('、')||'未检测到'],
        ['其他网卡地址',local.join('、')||'未检测到'],
        ['运行时间',m.uptime ? Math.floor(m.uptime/86400)+' 天 '+Math.floor(m.uptime%86400/3600)+' 小时':'—'],
        ...(m.linux_tools?[['Linux 工具','Traceroute '+(m.linux_tools.traceroute?'已找到':'未找到')+' · MTR '+(m.linux_tools.mtr?'已找到':'未找到')+'（仅检查本机路径）']]:[]),
-       ['采集时间',stamp(m.sampled_at)],
+       ['采集时间',html`<span data-live-time>${stamp(m.sampled_at)}</span>`],
       ])}
     </div>`}
     <div class="between"><h3>最近 24 小时</h3>${tabs('observe-mode',modes,mode,'监控指标')}</div>
@@ -250,6 +252,21 @@ export function mountObserve(){
   const root=$('#observe-page')
   if(!root)return
   root.onchange=changed
+  const live=root.querySelector('[data-live-node]')
+  if(live){
+   live.addEventListener('management-live',e=>{
+    const row=e.detail
+    if(!row||row.id!==selected||!live.isConnected||turn!==generation)return
+    const at=live.querySelector('[data-live-at]')
+    if(row.resources){
+     live.querySelector('[data-live-gauges]').innerHTML=gauges(row.resources)
+     const time=live.querySelector('[data-live-time]')
+     if(time)time.textContent=stamp(row.resources.sampled_at)
+    }
+    at.textContent=stamp(row.resources?.sampled_at)+' · ↓ '+rate(row.rx_rate)+' ↑ '+rate(row.tx_rate)
+   })
+   startNodeUsage()
+  }
   root.oninput=adjustRate
   reloadLatency(turn)
   history(turn).catch(e=>report(e,'#observe-chart',turn))

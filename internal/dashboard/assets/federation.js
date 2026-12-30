@@ -11,8 +11,9 @@ export function loginActions() {
  return html`<details class="fold"><summary>已开启两步验证</summary>${code(true)}</details>
   ${available.length>0&&html`<div class="inline">${available.map(id=>button('external',labels[id]+' 登录','link','',id))}</div>`}`
 }
-async function start(provider,link){
- const result=await api('start',{provider,link})
+export const googleEnabled=()=>available.includes('google')
+export async function externalStart(provider,link,additional={}){
+ const result=await api('start',{provider,link,...additional})
  const url=new URL(result.url)
  if(url.protocol!=='https:'||!['accounts.google.com','oauth.telegram.org'].includes(url.host))throw new Error('授权地址无效')
  location.assign(url.href)
@@ -53,7 +54,7 @@ async function remove(id){
   }})
 }
 export const securityActions={
- security, external:id=>start(id,false), bind:id=>start(id,true), unbind:remove,
+ security, external:id=>externalStart(id,false), bind:id=>externalStart(id,true), unbind:remove,
  'otp-setup':setup,'otp-disable':()=>remove(''),
 }
 export async function loadSecurity(){
@@ -67,12 +68,14 @@ export function callback(data,refresh){
  history.replaceState(null,'','/portal')
  if(hash!=='#auth-confirm'||!data.pending)return notify('身份验证失败或已过期，请重新授权。',true)
  const link=data.link
- open({title:link?'确认绑定 '+labels[data.pending]:labels[data.pending]+' 登录',apply:link?'确认绑定':'继续登录',
+ open({title:data.signup?'通过 Google 注册':link?'确认绑定 '+labels[data.pending]:labels[data.pending]+' 登录',apply:data.signup?'确认注册':link?'确认绑定':'继续登录',
   body:html`${link&&password()}
-    ${link?data.totp&&code():html`<p>若已开启两步验证，请填写验证码。未开启时留空即可。</p>${code(true)}`}
+    ${data.signup?html`<p>已验证邮箱 · ${data.email}</p>
+     ${input('设置登录密码','password','',html`type="password" autocomplete="new-password" minlength="12" maxlength="72" required`)}
+     ${input('邀请码（可选）','invite')}`:link?data.totp&&code():html`<p>若已开启两步验证，请填写验证码。未开启时留空即可。</p>${code(true)}`}
     ${notice('确认请求有效期为 2 分钟。验证失败后需重新授权。')}`,
   confirm:async d=>{
-   await api('finish',{...Object.fromEntries(d),link})
+   await api('finish',{...Object.fromEntries(d),link,...(data.signup?{signup:true}:{})})
    close()
    await refresh()
    notify(link?'已绑定 '+labels[data.pending]:'登录成功')

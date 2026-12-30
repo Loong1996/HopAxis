@@ -13,17 +13,36 @@ func (l Listener) RequiresChainV2() bool {
 		l.Targets != nil && (l.Strategy != "" || l.WireGuard != "")
 }
 
+const ReverseWGFeature = "wg-reverse-v1"
+const ExitSelectionFeature = "exit-selection-v2"
+
+// ExitMode keeps routing policy independent of managed chain prefixes.
+func ExitMode(raw string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(raw, "chain-"), "backup-")
+}
+func UsesSourceSelection(strategy string) bool {
+	switch ExitMode(strategy) {
+	case "random", "ip_hash":
+		return true
+	}
+	return false
+}
+
 // ExitPolicy is an explicit opt-in. Exits are managed Node IDs in priority
 // order. The service independently controls which targets are authorized.
 type ExitPolicy struct {
-	Strategy string   `json:"strategy"`
-	Exits    []string `json:"exits"`
+	ReverseAddress string   `json:"reverse_address,omitempty"`
+	ReversePort    int      `json:"reverse_port,omitempty"`
+	Strategy       string   `json:"strategy"`
+	Exits          []string `json:"exits"`
 }
 
 type ExitBranch struct {
-	NodeID     string `json:"node_id"`
-	Endpoint   string `json:"endpoint"`
-	ListenerID string `json:"listener_id"`
+	ListenerIDs []string `json:"listener_ids,omitempty"`
+	Via         []string `json:"via,omitempty"`
+	NodeID      string   `json:"node_id"`
+	Endpoint    string   `json:"endpoint"`
+	ListenerID  string   `json:"listener_id"`
 }
 
 // RelayBranch is one complete standby path for the same public entry.
@@ -45,6 +64,8 @@ type RelayPath struct {
 // ExitStatus describes the last successful selection, not a claim that an
 // arbitrary downstream application is currently reachable.
 type ExitStatus struct {
+	State      string `json:"state,omitempty"`
+	Retried    bool   `json:"retried,omitempty"`
 	ListenerID string `json:"listener_id"`
 	ServiceID  string `json:"service_id"`
 	Connected  bool   `json:"connected"`

@@ -25,12 +25,16 @@ import (
 
 // Parameters are immutable for the lifetime of a Node process.
 type Profile struct {
-	Name       string     `json:"name"`
-	Local      netip.Addr `json:"local"`
-	PrivateKey string     `json:"private_key"`
-	ListenPort uint16     `json:"listen_port,omitempty"`
-	MTU        int        `json:"mtu,omitempty"`
-	Peers      []Peer     `json:"peers,omitempty"`
+	Transport      string     `json:"-"`
+	Compatibility  [4]uint32  `json:"-"`
+	Blocked        bool       `json:"-"`
+	ManagedVersion uint64     `json:"-"`
+	Name           string     `json:"name"`
+	Local          netip.Addr `json:"local"`
+	PrivateKey     string     `json:"private_key"`
+	ListenPort     uint16     `json:"listen_port,omitempty"`
+	MTU            int        `json:"mtu,omitempty"`
+	Peers          []Peer     `json:"peers,omitempty"`
 
 	// Original single-peer files use these fields instead of peers.
 	Peer         netip.Addr       `json:"peer,omitzero"`
@@ -57,13 +61,14 @@ type Peer struct {
 }
 
 type Network struct {
-	Local  netip.Addr
-	device *device.Device
-	stack  *netstack.Net
-	dial   map[netip.AddrPort]netip.Addr
-	accept map[uint16]map[netip.Addr]bool
-	gost   map[netip.AddrPort]bool
-	grants map[string]string
+	runtime interface{ Alive() bool }
+	Local   netip.Addr
+	device  *device.Device
+	stack   *netstack.Net
+	dial    map[netip.AddrPort]netip.Addr
+	accept  map[uint16]map[netip.Addr]bool
+	gost    map[netip.AddrPort]bool
+	grants  map[string]string
 
 	mu        sync.Mutex
 	ports     map[uint16]*relayPort
@@ -189,12 +194,34 @@ func start(p Profile) (*Network, error) {
 			return nil, fmt.Errorf("第 %d 个对端: %w", i+1, err)
 		}
 	}
+	if p.Blocked {
+		conf.Reset()
+		n.grants = nil
+	}
+	bind := conn.NewDefaultBind()
+	switch p.Transport {
+	case "", "wireguard":
+	case "mimic":
+		bind, err = newMimicBind(p)
+		if err != nil {
+			return nil, err
+		}
+		n.runtime, _ = bind.(interface{ Alive() bool })
+	case "forwardxwg":
+		bind, err = newFXWGBind(p.Compatibility)
+		if err != nil {
+			return nil, err
+		}
+		n.runtime, _ = bind.(interface{ Alive() bool })
+	default:
+		return nil, errors.New("专网适配方式不支持")
+	}
 	tun, stack, e := netstack.CreateNetTUN([]netip.Addr{p.Local}, nil, p.MTU)
 	if e != nil {
 		return nil, errors.New("初始化 WireGuard 用户态网络失败")
 	}
 	n.stack = stack
-	n.device = device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	n.device = device.NewDevice(tun, bind, device.NewLogger(device.LogLevelSilent, ""))
 	if n.device.IpcSetOperation(bytes.NewReader(conf.Bytes())) != nil || n.device.Up() != nil {
 		n.device.Close()
 		return nil, errors.New("启动 WireGuard 失败，请检查本地 UDP 端口和凭据")

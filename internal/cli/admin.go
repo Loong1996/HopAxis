@@ -39,7 +39,7 @@ func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	username := fs.String("username", "admin", "控制台登录名，子管理员按授权读取")
 	otpFile := fs.String("otp-file", "", "本次管理员登录的动态码或一次性恢复码文件")
 	key := fs.String("key-file", env("KEY_FILE", ""), "API 密钥文件")
-	action := fs.String("action", "state", "state | plan | apply | job | backup | enroll | audit")
+	action := fs.String("action", "state", "state | plan | apply | job | backup | enroll | audit | rollback-check")
 	id := fs.String("id", "", "作业、预览或节点 ID")
 	catalog := fs.String("catalog", "", "完整目录 JSON 文件")
 	revision := fs.Int64("revision", -1, "欲修改的目录版本")
@@ -124,6 +124,8 @@ func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	switch *action {
 	case "state", "audit":
+	case "rollback-check":
+		path = "updates/compatibility"
 	case "plan":
 		if *revision < 0 {
 			return errors.New("必须用 --revision 指定当前目录版本")

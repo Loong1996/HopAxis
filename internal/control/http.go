@@ -167,7 +167,8 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	apps := s.mountApps(mux)
-	mux.Handle("/", dashboard.Handler())
+	shell := dashboard.Handler()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.withHome(w, r, shell) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { write(w, nil, s.db.PingContext(r.Context())) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(404, "未知接口")) })
 	for _, path := range []string{"POST /login", "POST /logout", "GET /state", "GET /backup", "POST /backup/encrypted", "GET /audit", "GET /jobs/{id}", "GET /services/{id}/endpoints", "POST /plans", "POST /plans/{id}/apply", "POST /history/{id}/preview", "POST /jobs/{id}/cancel", "POST /nodes/{id}/enroll", "POST /nodes/{id}/revoke", "POST /keys", "DELETE /keys/{id}", "POST /node/enroll", "POST /node/exchange", "POST /node/renew"} {
@@ -249,7 +250,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	policy := http.NewCrossOriginProtection()
 	policy.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(403, "跨站请求已拒绝")) }))
-	handler := policy.Handler(s.withHandoff(apps))
+	handler := policy.Handler(s.withHandoff(s.commerceSupportGuard(apps)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -349,8 +350,12 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 		if e != nil {
 			return nil, e
 		}
+		routes, e := publishedRoutes(s.db, cur)
+		if e != nil {
+			return nil, e
+		}
 		var out []map[string]any
-		for _, route := range cur.Plan.Routes {
+		for _, route := range routes {
 			if route.ServiceID == id {
 				out = append(out, map[string]any{"entry": route.Entry, "endpoint": route.Endpoint})
 			}

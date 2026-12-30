@@ -87,10 +87,32 @@ func (p Provider) Analyze(ctx context.Context, report Report) (string, error) {
 	if err != nil {
 		return "", unavailable
 	}
+	return p.explain(ctx, "你是 HopAxis 只读运维助手。仅根据传入的统计摘要，用简体中文给出最值得关注的现象及控制台内的检查建议。缺少证据时说明限制。禁止索取凭据、编写命令、链接或声称执行过操作。", facts)
+}
+
+// ExplainStep accepts only known operation IDs and a cursor. No prompt,
+// amount, host, account or conversational history ever enters the request.
+func (p Provider) ExplainStep(ctx context.Context, kinds []string, step int) (string, error) {
+	if p.Binding() == "" || len(kinds) > 12 || step < 0 || step >= len(kinds) {
+		return "", unavailable
+	}
+	labels := []string{}
+	for _, k := range kinds {
+		op, ok := OperationFor(k)
+		if !ok || op.Scope == Personal {
+			return "", unavailable
+		}
+		labels = append(labels, op.Label)
+	}
+	facts, _ := json.Marshal(map[string]any{"steps": labels, "current": step + 1})
+	return p.explain(ctx, "你是 HopAxis 的只读助手。依据计划中的操作类型和当前步骤，简短说明应先核对的对象、顺序与风险。没有账号、金额或实际运行状态，不能推断它们。禁止请求凭据、提供命令或链接、声称已执行或要求用户确认。", facts)
+}
+
+func (p Provider) explain(ctx context.Context, instructions string, facts []byte) (string, error) {
 	payload, err := json.Marshal(map[string]any{
 		"model": p.model, "max_tokens": 512, "stream": false,
 		"messages": []map[string]string{
-			{"role": "system", "content": "你是 HopAxis 只读运维助手。仅根据传入的统计摘要，用简体中文给出最值得关注的现象及控制台内的检查建议。缺少证据时说明限制。禁止索取凭据、编写命令、链接或声称执行过操作。"},
+			{"role": "system", "content": instructions},
 			{"role": "user", "content": string(facts)},
 		},
 	})

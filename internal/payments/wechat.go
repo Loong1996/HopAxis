@@ -9,7 +9,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -19,42 +21,81 @@ func (g Gateway) wechatSignature(h http.Header, raw []byte) bool {
 	ts, n := h.Get("Wechatpay-Timestamp"), h.Get("Wechatpay-Nonce")
 	return fresh(ts) && n != "" && h.Get("Wechatpay-Serial") == g.KeyID && verify(g.Public, ts+"\n"+n+"\n"+string(raw)+"\n", h.Get("Wechatpay-Signature"))
 }
-func (g Gateway) wechatCheckout(ctx context.Context, o Order) (Checkout, error) {
-	const path = "/v3/pay/transactions/native"
-	raw, _ := json.Marshal(map[string]any{
-		"appid": g.App, "mchid": g.Merchant, "description": "HopAxis account credit",
-		"out_trade_no": o.ID, "notify_url": g.hook(), "amount": map[string]any{"total": o.Cents, "currency": "CNY"},
-		"time_expire": time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339),
-	})
-	req, e := http.NewRequest(http.MethodPost, "https://api.mch.weixin.qq.com"+path, bytes.NewReader(raw))
+func (g Gateway) wechatRequest(ctx context.Context, method, path string, raw []byte) ([]byte, error) {
+	req, e := http.NewRequest(method, "https://api.mch.weixin.qq.com"+path, bytes.NewReader(raw))
 	if e != nil {
-		return Checkout{}, e
+		return nil, ErrInvalid
 	}
 	nonce, ts := rand.Text(), strconv.FormatInt(time.Now().Unix(), 10)
-	sig, e := sign(g.Private, "POST\n"+path+"\n"+ts+"\n"+nonce+"\n"+string(raw)+"\n")
+	signature, e := sign(g.Private, method+"\n"+path+"\n"+ts+"\n"+nonce+"\n"+string(raw)+"\n")
 	if e != nil {
-		return Checkout{}, e
+		return nil, e
 	}
-	req.Header.Set("Authorization", fmt.Sprintf(`WECHATPAY2-SHA256-RSA2048 mchid="%s",nonce_str="%s",timestamp="%s",serial_no="%s",signature="%s"`, g.Merchant, nonce, ts, g.Serial, sig))
+	req.Header.Set("Authorization", fmt.Sprintf(`WECHATPAY2-SHA256-RSA2048 mchid="%s",nonce_str="%s",timestamp="%s",serial_no="%s",signature="%s"`, g.Merchant, nonce, ts, g.Serial, signature))
 	req.Header.Set("Wechatpay-Serial", g.KeyID)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	result, h, e := g.send(ctx, req)
 	if e != nil {
-		return Checkout{}, e
+		return nil, e
 	}
 	if !g.wechatSignature(h, result) {
-		return Checkout{}, ErrInvalid
+		return nil, ErrInvalid
+	}
+	return result, nil
+}
+
+func (g Gateway) wechatCheckout(ctx context.Context, o Order) (Checkout, error) {
+	path := "/v3/pay/transactions/native"
+	body := map[string]any{
+		"appid": g.App, "mchid": g.Merchant, "description": o.description(), "out_trade_no": o.ID, "notify_url": g.hook(),
+		"amount":      map[string]any{"total": o.Cents, "currency": "CNY"},
+		"time_expire": time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339),
+	}
+	if o.Scene == "h5" {
+		if net.ParseIP(o.ClientIP) == nil {
+			return Checkout{}, ErrInvalid
+		}
+		path = "/v3/pay/transactions/h5"
+		body["scene_info"] = map[string]any{"payer_client_ip": o.ClientIP, "h5_info": map[string]string{"type": "Wap", "app_name": "HopAxis", "app_url": g.Origin}}
+	}
+	raw, _ := json.Marshal(body)
+	result, e := g.wechatRequest(ctx, http.MethodPost, path, raw)
+	if e != nil {
+		return Checkout{}, e
 	}
 	var res struct {
 		Code string `json:"code_url"`
+		URL  string `json:"h5_url"`
 	}
-	if json.Unmarshal(result, &res) != nil || !strings.HasPrefix(res.Code, "weixin://wxpay/") || len(res.Code) > 1024 {
+	if json.Unmarshal(result, &res) != nil {
+		return Checkout{}, ErrInvalid
+	}
+	if o.Scene == "h5" {
+		if !checkoutURL(res.URL, "wx.tenpay.com") || len(res.URL) > 8192 || res.Code != "" {
+			return Checkout{}, ErrInvalid
+		}
+		back := url.QueryEscape(g.Origin + "/pay?order=" + o.ID)
+		separator := "&"
+		if !strings.Contains(res.URL, "?") {
+			separator = "?"
+		}
+		return Checkout{Reference: o.ID, URL: res.URL + separator + "redirect_url=" + back, Expires: time.Now().Unix() + 300}, nil
+	}
+	if !strings.HasPrefix(res.Code, "weixin://wxpay/") || len(res.Code) > 1024 || res.URL != "" {
 		return Checkout{}, ErrInvalid
 	}
 	return Checkout{Reference: o.ID, QR: res.Code}, nil
 }
 
+func (g Gateway) queryWechat(ctx context.Context, o Order) (Receipt, error) {
+	path := "/v3/pay/transactions/out-trade-no/" + o.ID + "?mchid=" + url.QueryEscape(g.Merchant)
+	body, err := g.wechatRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return g.readWechat(body)
+}
 func (g Gateway) wechatVerify(h http.Header, data []byte) (Receipt, error) {
 	if !g.wechatSignature(h, data) {
 		return Receipt{}, ErrInvalid
@@ -95,6 +136,9 @@ func (g Gateway) wechatVerify(h http.Header, data []byte) (Receipt, error) {
 	if err != nil {
 		return Receipt{}, ErrInvalid
 	}
+	return g.readWechat(plain)
+}
+func (g Gateway) readWechat(plain []byte) (Receipt, error) {
 	var tx struct {
 		App         string `json:"appid"`
 		Merchant    string `json:"mchid"`
@@ -107,8 +151,18 @@ func (g Gateway) wechatVerify(h http.Header, data []byte) (Receipt, error) {
 			Currency string `json:"currency"`
 		} `json:"amount"`
 	}
-	if json.Unmarshal(plain, &tx) != nil || tx.App != g.App || tx.Merchant != g.Merchant || tx.Status != "SUCCESS" || tx.Trade != "NATIVE" || tx.Money.Currency != "CNY" {
+	if json.Unmarshal(plain, &tx) != nil || tx.App != g.App || tx.Merchant != g.Merchant || !orderPattern.MatchString(tx.Order) {
 		return Receipt{}, ErrInvalid
 	}
-	return Receipt{ID: tx.Order, Cents: tx.Money.Total, Transaction: tx.Transaction, Reference: tx.Order}, nil
+	if tx.Status != "SUCCESS" {
+		return Receipt{}, ErrPending
+	}
+	if tx.Trade != "NATIVE" && tx.Trade != "MWEB" || tx.Money.Currency != "CNY" {
+		return Receipt{}, ErrInvalid
+	}
+	scene := "native"
+	if tx.Trade == "MWEB" {
+		scene = "h5"
+	}
+	return Receipt{Scene: scene, ID: tx.Order, Cents: tx.Money.Total, Transaction: tx.Transaction, Reference: tx.Order}, nil
 }

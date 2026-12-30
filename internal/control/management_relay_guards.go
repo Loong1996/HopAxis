@@ -32,10 +32,23 @@ func guardManagementRelays(db persist.DB, next spec.Catalog) error {
 	return nil
 }
 
-func guardManagementListeners(db persist.DB, plan spec.Plan) error {
+func guardManagementListeners(db persist.DB, plan spec.Plan, previous ...spec.Plan) error {
+	if e := verifyStreamPlan(db, plan); e != nil {
+		return e
+	}
+	if e := guardWGPlan(db, plan); e != nil {
+		return e
+	}
 	p, err := managementPolicies(db)
-	if err != nil || len(p.Routes) == 0 {
+	if err != nil || len(p.Routes) == 0 && len(p.Cleanup) == 0 {
 		return err
+	}
+	var before *spec.Plan
+	if len(previous) > 0 {
+		before = &previous[0]
+	}
+	if selfRelayPlanConflict(selfRelayHosts(p), plan, before) {
+		return selfRelayConflictError()
 	}
 	type reserved struct {
 		node string
@@ -96,6 +109,18 @@ func (p *managementPolicy) drop(db persist.DB, r spec.ManagementRelayRoute) erro
 // Revoking an identity also revokes every associated permission. An old
 // management grant cannot silently move to a new machine reusing the ID.
 func (s *Server) revokeManagementRelays(tx *sql.Tx, id string) error {
+	if err := powerCancel(tx, []string{id}, "身份已撤销"); err != nil {
+		return err
+	}
+	if err := disableAddressWatch(tx, []string{id}); err != nil {
+		return err
+	}
+	if err := pruneMetrics(tx, []string{id}); err != nil {
+		return err
+	}
+	if err := quarantineWG(tx, id); err != nil {
+		return err
+	}
 	before, err := managementPolicies(tx)
 	if err != nil {
 		return err

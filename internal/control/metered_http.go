@@ -19,6 +19,10 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		return nil, err
 	}
 	result := map[string]any{"account": account}
+	published, err := publishedRoutes(tx, cur)
+	if err != nil {
+		return nil, err
+	}
 	stock, err := meteredInventory(tx, cur.Catalog, grants)
 	if err != nil {
 		return nil, err
@@ -56,7 +60,7 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		svc, ok := meteredService(cur.Catalog, g.Service)
 		if ok && !svc.Disabled && !g.Stop && g.End == "" && g.State == "active" && meteredBinding(cur.Catalog, svc) == g.Binding {
 			endpoints := []string{}
-			for _, r := range cur.Plan.Routes {
+			for _, r := range published {
 				if r.ServiceID == svc.ID {
 					endpoints = append(endpoints, r.Endpoint)
 				}

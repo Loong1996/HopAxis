@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -171,10 +172,15 @@ func expireProbe(tx *sql.Tx, now time.Time) (probeRun, error) {
 }
 
 func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply) error {
+	return s.observeExchangeCurrent(tx, id, r, reply, true)
+}
+func (s *Server) observeExchangeCurrent(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply, sampled bool) error {
 	reply.Features = append(reply.Features, spec.TraceFeature, spec.SpeedFeature)
 	now := time.Now().UTC()
-	if e := sampleResources(tx, id, r.Status, now); e != nil {
-		return e
+	if sampled {
+		if e := sampleResources(tx, id, r.Status, now); e != nil {
+			return e
+		}
 	}
 	if r.Probe != nil {
 		if len(r.Probe.Error) > 512 || len(r.Probe.ID) > 96 || len(r.Probe.Output) > spec.TraceOutputLimit {
@@ -229,6 +235,13 @@ func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *sp
 				}
 			}
 			run.Summary.Steps[i].Result = *x
+			if x.Status == "ready" && step.Result.Status != "ready" {
+				for _, next := range run.Summary.Steps {
+					if !next.Receiver {
+						persist.Notify(tx, "task", next.Node)
+					}
+				}
+			}
 			run.settle("")
 			if e = run.persist(tx); e != nil {
 				return e
@@ -392,6 +405,11 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		}
 		if e = run.persist(tx); e != nil {
 			return e
+		}
+		for _, step := range run.Summary.Steps {
+			if len(run.Commands) > 0 && (!run.Commands[0].Receive || step.Receiver) {
+				persist.Notify(tx, "task", step.Node)
+			}
 		}
 		detail := in.Kind + " " + in.ServiceID + "/" + in.Entry
 		if speed := run.Summary.Speed; speed != nil {

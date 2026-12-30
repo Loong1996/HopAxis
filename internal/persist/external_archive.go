@@ -182,51 +182,53 @@ func (s *Store) ArchiveExternal(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return withSession(ctx, s.DB, func(c *sql.Conn) error { return archiveSession(ctx, c, driver, id, w) })
+}
+func archiveSession(ctx context.Context, c *sql.Conn, driver, id string, w io.Writer) error {
 	pg := driver == "postgres"
 	tables, err := archiveTables()
 	if err != nil {
 		return err
 	}
-	return withSession(ctx, s.DB, func(c *sql.Conn) error {
-		if !pg {
-			if _, err := c.ExecContext(ctx, "SET SESSION information_schema_stats_expiry=0"); err != nil {
-				return err
-			}
+
+	if !pg {
+		if _, err := c.ExecContext(ctx, "SET SESSION information_schema_stats_expiry=0"); err != nil {
+			return err
 		}
-		tx, err := c.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}
+	tx, err := c.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version, installation string
+	if err = tx.QueryRowContext(ctx, "SELECT installation,version FROM hopaxis_runtime WHERE singleton=1").Scan(&installation, &version); err != nil || installation != id || version != schemaSignature {
+		return errors.New("外部主库版本或安装标识不符")
+	}
+	if err = checkArchiveColumns(ctx, tx, pg, tables); err != nil {
+		return err
+	}
+	next, err := readCounters(ctx, tx, pg, tables)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(w)
+	if err = enc.Encode(archiveHeader{"hopaxis-external-v1", driver, id, ExternalArchiveSchema(), next}); err != nil {
+		return err
+	}
+	for _, t := range tables {
+		digest, err := t.read(ctx, tx, pg, w)
 		if err != nil {
+			return fmt.Errorf("导出主库表 %s: %w", t.name, err)
+		}
+		if err = enc.Encode(nil); err != nil {
 			return err
 		}
-		defer tx.Rollback()
-		var version, installation string
-		if err = tx.QueryRowContext(ctx, "SELECT installation,version FROM hopaxis_runtime WHERE singleton=1").Scan(&installation, &version); err != nil || installation != id || version != schemaSignature {
-			return errors.New("外部主库版本或安装标识不符")
-		}
-		if err = checkArchiveColumns(ctx, tx, pg, tables); err != nil {
+		if err = enc.Encode(digest); err != nil {
 			return err
 		}
-		next, err := readCounters(ctx, tx, pg, tables)
-		if err != nil {
-			return err
-		}
-		enc := json.NewEncoder(w)
-		if err = enc.Encode(archiveHeader{"hopaxis-external-v1", driver, id, ExternalArchiveSchema(), next}); err != nil {
-			return err
-		}
-		for _, t := range tables {
-			digest, err := t.read(ctx, tx, pg, w)
-			if err != nil {
-				return fmt.Errorf("导出主库表 %s: %w", t.name, err)
-			}
-			if err = enc.Encode(nil); err != nil {
-				return err
-			}
-			if err = enc.Encode(digest); err != nil {
-				return err
-			}
-		}
-		return tx.Commit()
-	})
+	}
+	return tx.Commit()
 }
 
 // A dedicated primary must match the embedded layout. In particular, never

@@ -116,6 +116,10 @@ func (s *Server) withHandoff(next http.Handler) http.Handler {
 			}
 			return
 		}
+		if r.Method == "GET" && r.URL.Path == "/api/v2/node/events" {
+			s.managementEvents(w, r)
+			return
+		}
 		s.handoff.gate.RLock()
 		defer s.handoff.gate.RUnlock()
 		if s.updates.draining && r.URL.Path != "/healthz" && !(r.Method == "GET" && r.URL.Path == "/api/v2/updates") {

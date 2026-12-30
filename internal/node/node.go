@@ -13,10 +13,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/driver"
@@ -43,6 +45,14 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	carrier          nodeCarrier
+	power            nodePower
+	ingress          ingressRuntime
+	support          supportRuntime
+	health           nodeHealth
+	managedWG        wgRuntime
+	entryDigest      string
+	communication    communication
 	kernels          kernelRuntime
 	managementRelay  managementRelayState
 	local            *localStatus
@@ -80,13 +90,29 @@ func Run(ctx context.Context, o Options) error {
 	defer db.Close()
 	o.Driver.LimitDB = db.DB
 	configureNICLimits(&o.Driver)
+	if address, err := url.Parse(o.Controller); err == nil {
+		o.Driver.ManagementHost = strings.ToLower(strings.TrimSuffix(address.Hostname(), "."))
+	}
 	m, e := driver.New(o.Driver)
 	if e != nil {
 		return e
 	}
 	defer m.Close()
 	n := Node{db: db, driver: m, o: o}
+	n.initManagedWG()
+	n.initIngress()
+	defer n.stopIngress()
+	n.support.init()
+	if err := n.loadPower(); err != nil {
+		return err
+	}
+	if err := persist.Load(db, communicationMeterKey, &n.communication.counter.sample); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Print("管理通信统计读取失败，已重新开始观测")
+	}
+	defer n.communication.counter.save(db, true)
 	defer n.observer.close()
+	defer n.health.close()
+	defer n.carrier.close()
 	if err := n.start(); err != nil {
 		return err
 	}
@@ -141,6 +167,9 @@ func (n *Node) start() error {
 	if err = persist.Load(n.db, "assignment", &n.applied); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	if n.applied, err = streamAssignment(n.applied, n.auth.Pair.Key, false); err != nil {
+		return err
+	}
 	if err = persist.Load(n.db, "interfaces", &n.interfaces); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -151,6 +180,12 @@ func (n *Node) start() error {
 		return err
 	}
 	n.driver.SetBlockedRelays(n.blockedRelays)
+	if err := n.restoreManagedWG(); err != nil {
+		return err
+	}
+	if err := n.restoreEntryGate(); err != nil {
+		return err
+	}
 	if err := n.loadAccountLimits(); err != nil {
 		return err
 	}
@@ -182,7 +217,7 @@ func (n *Node) transport() error {
 	if n.client != nil {
 		n.client.CloseIdleConnections()
 	}
-	transport := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 60 * time.Second}
+	transport := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 60 * time.Second, ForceAttemptHTTP2: true, DialContext: n.communication.counter.dial, MaxConnsPerHost: 6}
 	if err := proxyTransport(transport, n.managementOrigin(), n.managementProxy(), nil); err != nil {
 		return err
 	}
@@ -195,21 +230,53 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 	if e != nil {
 		return e
 	}
+	n.communication.countPost(b, body)
+	var compressed bool
+	if pulse, ok := body.(spec.Pulse); ok {
+		b, compressed = compressPulse(b, pulse)
+	}
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, n.managementOrigin()+"/api/v2/node/"+path, bytes.NewReader(b))
 	if e != nil {
 		return e
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if compressed {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
 	if path == "exchange" {
 		req.Header.Set(spec.HoldHeader, "1")
 	}
+	stopSampling := n.sampleDuringRequest()
+	defer stopSampling()
 	n.managementRelay.request = time.Now()
+	var managementLink atomic.Pointer[httptrace.GotConnInfo]
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		managementLink.Store(&info)
+	}}))
 	resp, e := n.client.Do(req)
+	link := managementLink.Load()
 	if e != nil {
+		n.retireTimedOutLink(ctx, link, e)
 		n.managementResult(e)
 		return e
 	}
 	defer resp.Body.Close()
+	if resp.TLS != nil && n.driver != nil {
+		n.driver.RememberManagementPeer(req.URL.Hostname())
+		if link != nil && link.Conn != nil && link.Conn.RemoteAddr() != nil {
+			n.driver.RememberManagementPeer(link.Conn.RemoteAddr().String())
+		}
+	}
+	n.communication.protocol = resp.Proto
+	if path == "pulse" {
+		if resp.StatusCode == http.StatusNoContent {
+			n.managementResult(nil)
+			return nil
+		}
+		if pulseReset(resp.StatusCode) {
+			return errSnapshotRequired
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		// A controller may have rolled back in place. Its strict decoder can
 		// reject fields it negotiated before restarting. Re-negotiate on the
@@ -223,7 +290,16 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 		}
 		return fmt.Errorf("%s 返回 HTTP %d", path, resp.StatusCode)
 	}
-	e = json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst)
+	data, e := io.ReadAll(io.LimitReader(resp.Body, 64<<20+1))
+	n.communication.counter.add(func(v *spec.ManagementBytes) { v.App.In += uint64(len(data)) })
+	if e == nil {
+		if len(data) > 64<<20 {
+			e = errors.New("管理响应过大")
+		} else {
+			e = json.Unmarshal(data, dst)
+		}
+	}
+	n.retireTimedOutLink(ctx, link, e)
 	n.managementResult(e)
 	return e
 }
@@ -279,17 +355,27 @@ func (n *Node) update(ctx context.Context, a spec.Assignment) error {
 	if a.Generation <= n.applied.Generation {
 		return errors.New("拒绝旧版本")
 	}
+	if !n.compatibleAdmission(a.Listeners) {
+		return errors.New("控制器不支持现有入口限制，请先升级控制器或按原策略停用线路")
+	}
 	for _, l := range a.Listeners {
 		if l.NodeID != n.o.ID {
 			return errors.New("收到属于其他节点的监听")
 		}
+	}
+	if e := n.guardIngress(a.Listeners); e != nil {
+		return e
+	}
+	disk, err := streamAssignment(a, n.auth.Pair.Key, true)
+	if err != nil {
+		return err
 	}
 	apply, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := n.driver.Apply(apply, a.Listeners); err != nil {
 		return err
 	}
-	if e := persist.Save(n.db, "assignment", a); e != nil {
+	if e := persist.Save(n.db, "assignment", disk); e != nil {
 		undo, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		return errors.Join(e, n.driver.Apply(undo, n.applied.Listeners))
@@ -313,10 +399,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		st.GOSTWGGrants = n.driver.GOSTWGGrants()
 	}
 	if slices.Contains(n.features, "limits-v1") {
-		st.Limits = n.driver.LimitReport()
-		if st.Limits != nil && !slices.Contains(n.features, spec.NICLimitFeature) {
-			st.Limits.NIC = nil
-		}
+		st.Limits = n.compatibleLimits(n.driver.LimitReport())
 		st.Exits = n.driver.ExitStatus()
 	}
 	if e := n.driver.Health(); e != nil {
@@ -328,6 +411,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if send {
 		var e error
 		report.Batch, e = n.batch()
+		if e == nil && report.Batch == nil {
+			n.backlog, n.meter.business = false, false
+		}
 		n.batchError = ""
 		if e != nil {
 			n.batchError = "统计批次读取失败，请检查本地存储"
@@ -345,17 +431,33 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	n.managementRelayReport(&report)
 	report.Plugin = n.pluginReport(&report.Status)
 	n.accountLimitReport(&report)
+	n.admissionReport(&report)
+	n.managedWGReport(&report)
 	n.sourceReport(&report)
 	n.externalServiceReport(ctx, &report)
+	if len(report.Status.Drivers) < spec.MaxNodeCapabilities {
+		report.Status.Drivers = append(report.Status.Drivers, spec.CommunicationFeature)
+	}
+	n.healthReport(&report)
+	n.carrierReport(&report)
+	n.supportReport(&report)
+	n.powerReport(&report, time.Now().UTC())
+	n.ingressReport(&report)
+	n.communication.urgent = n.quotaUrgent(report.Status.Limits, time.Now())
 	var reply spec.Reply
-	if err := n.post(ctx, "exchange", report, &reply); err != nil {
+	if err := n.sendReport(ctx, report, &reply); err != nil {
+		n.support.add("disconnect")
+		n.support.online = false
 		return false, err
 	}
 	n.local.heartbeat(st.Drivers, !reply.Diverged && st.Error == "")
 	if reply.Diverged {
 		if !n.diverged {
+			n.support.add("diverged")
 			log.Print("控制器版本与本机分歧，保留当前配置和待确认用量")
 			n.observeReply(ctx, spec.Reply{})
+			n.healthReply(ctx, spec.Reply{})
+			n.carrierReply(ctx, spec.Reply{})
 		}
 		n.diverged = true
 		return false, nil
@@ -371,8 +473,23 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 	}
 	n.features = reply.Features
+	n.carrierReply(ctx, reply)
+	n.supportReply(reply)
+	if err := n.powerReply(ctx, reply, time.Now().UTC()); err != nil {
+		return false, err
+	}
 	n.managementRelayReply(ctx, reply)
+	n.ingressReply(reply)
+	if reply.Plugin != nil && reply.Plugin.Command != nil || reply.Maintenance != nil && reply.Maintenance.ID != "" {
+		n.communication.quick = true
+	}
 	if err := n.kernelReply(ctx, reply); err != nil {
+		return false, err
+	}
+	if err := n.managedWGReply(reply); err != nil {
+		return false, err
+	}
+	if err := n.admissionReply(reply); err != nil {
 		return false, err
 	}
 	if err := n.accountLimitReply(reply); err != nil {
@@ -386,6 +503,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		n.blockedRelays = reply.BlockedRelays
 	}
 	n.observeReply(ctx, reply)
+	n.healthReply(ctx, reply)
 	if e := n.pluginReply(reply.Plugin); e != nil {
 		log.Printf("插件任务处理失败 %v", e)
 	}
@@ -393,6 +511,11 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		n.backlog = len(report.Batch.Usage) >= 2000
 		if _, err := n.db.Exec("DELETE FROM outbox WHERE seq=1"); err != nil {
 			return false, err
+		}
+		var pending int
+		if n.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pending)").Scan(&pending) == nil {
+			n.backlog = n.backlog || pending != 0
+			n.meter.business = n.backlog
 		}
 	}
 	if !slices.Equal(n.interfaces, reply.Interfaces) {
@@ -403,11 +526,19 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	}
 	if a := reply.Target; a != nil {
 		if err := n.update(ctx, *a); err != nil {
+			n.support.add("rejected")
+			if n.rejected != a.Generation {
+				n.communication.quick = true
+			}
 			n.rejected, n.lastError = a.Generation, err.Error()
 			log.Printf("应用版本 %d 失败 %v", a.Revision, err)
 			return false, nil
 		}
+		n.support.add("apply")
 		n.rejected, n.lastError = 0, ""
+		if receipt := n.communication.receipt; receipt != nil {
+			receipt.Applied = time.Now().UnixMilli()
+		}
 		log.Printf("版本 %d 已生效，共 %d 个监听", a.Revision, len(a.Listeners))
 		return true, nil
 	}
@@ -418,70 +549,4 @@ func (n *Node) reportPeriod() time.Duration {
 		return 10 * time.Second
 	}
 	return 30 * time.Second
-}
-func (n *Node) loop(ctx context.Context) error {
-	var nextSync, nextSample, nextBatch time.Time
-	var metricError string
-	delay := time.Second
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		now := time.Now()
-		if now.After(nextSample) {
-			metricError = ""
-			if e := n.sample(); e != nil {
-				metricError = e.Error()
-				log.Printf("用量采样失败 %v", e)
-			}
-			nextSample = now.Add(5 * time.Second)
-		}
-		if now.After(nextSync) {
-			send := now.After(nextBatch)
-			updated, e := n.exchange(ctx, send, metricError)
-			switch {
-			case errors.Is(e, updater.ErrRestart):
-				return e
-			case ctx.Err() != nil:
-				return nil
-			case errors.Is(e, errWaitingToken):
-				nextSync = now.Add(10 * time.Second)
-			case e != nil:
-				log.Printf("管理连接异常，保留已确认版本 %v", e)
-				nextSync = now.Add(delay)
-				delay = min(30*time.Second, delay*2)
-			default:
-				delay = time.Second
-				if send {
-					nextBatch = now.Add(n.reportPeriod())
-					if n.backlog {
-						nextBatch = now
-						n.backlog = false
-					}
-				}
-				if updated {
-					if nextBatch.After(now.Add(n.reportPeriod())) {
-						nextBatch = now.Add(n.reportPeriod())
-					}
-					nextSync = time.Time{}
-					nextSample = time.Time{}
-					continue
-				}
-				nextSync = now.Add(2 * time.Second)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-		case <-n.local.wakeup():
-			nextSync = time.Time{}
-			delay = time.Second
-		case <-n.observer.wakeup():
-			// A progress report must not bypass management reconnect backoff.
-			if delay == time.Second {
-				nextSync = time.Time{}
-			}
-		}
-	}
-	return nil
 }

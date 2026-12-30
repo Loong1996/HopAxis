@@ -215,6 +215,7 @@ func (s *Server) submitKernels(r *http.Request, preview bool) (any, error) {
 				w.Job.Group, w.Job.Status, w.Job.Created, w.Job.Updated = req.Review, "pending", now, now
 				q[id] = w
 				tasks = append(tasks, w.Job)
+				persist.Notify(tx, "task", id)
 				if err := audit(tx, "admin", "kernel_"+req.Action, id+"/"+w.Job.ID); err != nil {
 					return err
 				}
@@ -257,6 +258,7 @@ func (s *Server) cancelKernel(r *http.Request) (any, error) {
 			if w.Job.Status == "pending" {
 				return finishKernel(tx, q, node, "cancelled", "")
 			}
+			persist.Notify(tx, "task", node)
 			w.Job.Status, w.Job.Updated = "cancelling", time.Now().UTC()
 			q[node] = w
 			return persist.Save(tx, kernelQueueKey, q)

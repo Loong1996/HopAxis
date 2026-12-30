@@ -16,10 +16,13 @@ const discordLinksKey = "discord/links"
 // One record per account, pending OR linked. User and Code are
 // application-scoped digests, independent of federated login identities.
 type discordLink struct {
-	User    string `json:"user,omitempty"`
-	Tail    string `json:"tail,omitempty"`
-	Code    string `json:"code,omitempty"`
-	Expires int64  `json:"expires,omitempty"`
+	Login      bool   `json:"login,omitempty"`
+	Generation string `json:"generation,omitempty"`
+	Recipient  string `json:"recipient,omitempty"`
+	User       string `json:"user,omitempty"`
+	Tail       string `json:"tail,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Expires    int64  `json:"expires,omitempty"`
 }
 
 func discordLinks(tx *sql.Tx, now int64) (map[string]discordLink, error) {
@@ -95,9 +98,16 @@ func (b discordBot) portal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		p, err := loadBotPolicy(tx)
+		if err != nil {
+			return err
+		}
+		mode := p.Discord
+		result["enabled"] = b.key != nil && !mode.Paused
+		result["personal"], result["writes"], result["login_available"] = mode.Personal, mode.Writes && b.server.botLimits("discord").Writes, mode.Login && b.server.botLimits("discord").Login
 		switch input.Action {
 		case "issue":
-			if b.key == nil {
+			if b.key == nil || mode.Paused {
 				return problem(409, "Discord 机器人尚未启用")
 			}
 			if links[account].User != "" {
@@ -110,6 +120,10 @@ func (b discordBot) portal(w http.ResponseWriter, r *http.Request) {
 			delete(links, account)
 		}
 		l := links[account]
+		if l.Generation != "" {
+			result["binding"] = identity.Hash(l.Generation)
+		}
+		result["login"] = l.Login
 		result["account"], result["bound"], result["tail"], result["expires"] = account, l.User != "", l.Tail, l.Expires
 		if b.key != nil {
 			result["application_id"] = b.app
@@ -167,7 +181,7 @@ func (b discordBot) accountCommand(tx *sql.Tx, in discordInteraction, user strin
 	switch in.Data.Name {
 	case "bind":
 		id := in.User.ID
-		links[account] = discordLink{User: user, Tail: id[max(0, len(id)-4):]}
+		links[account] = discordLink{User: user, Tail: id[max(0, len(id)-4):], Generation: identity.Random(), Recipient: protectBotRecipient("discord", account, id)}
 		if err = persist.Save(tx, discordLinksKey, links); err != nil {
 			return "", err
 		}

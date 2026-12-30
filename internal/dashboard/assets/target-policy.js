@@ -1,9 +1,10 @@
 import {html, $, $$, title, input, button, notice, status, select, empty, stamp} from './ui.js'
+import {t} from './i18n.js'
 import {ui, request} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
 
 const resource = '/target-policy'
-const kind = {primary:'主目标', alternate:'备用目标', mapping:'商家映射'}
+const kind = {primary:'主目标', alternate:'备用目标', mapping:'商家映射', resolution:'域名可用范围（需重新确认出口限制）'}
 const actions = {stop:'停用', restore:'恢复', set:'保存名单', retry:'重试联动', keep:'改为人工停用'}
 const modes = [['manual','手动审核'],['ordinary','自动联动普通线路'],['managed','自动联动普通线路和托管线路']]
 const mode = data=>data.managed?'managed':data.automatic?'ordinary':'manual'
@@ -35,8 +36,8 @@ function service(row, editable = false) {
       </div>`}
     </div>
     <small>主目标　<code translate="no">${row.target}</code></small>
-    ${row.hits?.map(hit=>html`<div>命中${kind[hit.kind]}　<code translate="no">${hit.target}</code></div>`)}
-    ${row.cleared?.map(hit=>html`<div>解除${kind[hit.kind]}　<code translate="no">${hit.target}</code></div>`)}
+    ${row.hits?.map(hit=>html`<div>${hit.kind==='resolution'?t('需复核域名可能解析的目标'):'命中'+kind[hit.kind]}　<code translate="no">${hit.target}</code></div>`)}
+    ${row.cleared?.map(hit=>html`<div>${hit.kind==='resolution'?t('已解除域名可能解析的目标'):'解除'+kind[hit.kind]}　<code translate="no">${hit.target}</code></div>`)}
     ${row.skip ? html`<small>${row.skip}</small>` : row.protected && !row.planned && html`<small>${row.protected}</small>`}
   </article>`
 }

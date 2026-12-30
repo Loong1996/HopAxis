@@ -45,6 +45,24 @@ func proxyTransport(t *http.Transport, origin, address string, roots *x509.CertP
 			outer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second},
 				Config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}}
 			t.DialTLSContext = outer.DialContext
+			if underlying := t.DialContext; underlying != nil {
+				// Preserve transport accounting below TLS without giving
+				// the outer HTTPS proxy the Node certificate or SPKI pin.
+				t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					raw, err := underlying(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					cfg := outer.Config.Clone()
+					cfg.ServerName = u.Hostname()
+					conn := tls.Client(raw, cfg)
+					if err = conn.HandshakeContext(ctx); err != nil {
+						raw.Close()
+						return nil, err
+					}
+					return conn, nil
+				}
+			}
 		}
 	}
 	return nil
@@ -170,6 +188,8 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 			result.Error = outcome
 		} else if task.Action == "upgrade" && task.Version == n.o.Version {
 			// A restart can race the controller's first acknowledgement.
+		} else if err := n.allowUpdate(task.Version, reply); err != nil {
+			result.Error = err.Error()
 		} else if _, err := n.updateBackup(ctx, task.ID); err != nil {
 			result.Error = err.Error()
 		} else if err := updater.Stage(ctx, n.o.Driver.DataDir, n.o.PackageDir, n.o.Version, *task, n.proxy); err != nil {

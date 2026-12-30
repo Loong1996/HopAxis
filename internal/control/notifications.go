@@ -38,16 +38,18 @@ type noticeSettings struct {
 	Destination notify.Target   `json:"destination"`
 }
 type noticeBatch struct {
-	Message string
-	Open    map[string]string
-	Day     string
+	PowerKeys []string `json:",omitempty"`
+	Message   string
+	Open      map[string]string
+	Day       string
 }
 type noticeState struct {
-	Pending *noticeBatch `json:",omitempty"`
-	Open    map[string]string
-	Day     string
-	Last    time.Time
-	Error   string
+	PowerSent map[string]int64 `json:",omitempty"`
+	Pending   *noticeBatch     `json:",omitempty"`
+	Open      map[string]string
+	Day       string
+	Last      time.Time
+	Error     string
 }
 type noticeLedger struct {
 	noticeState // pre-channel cursor, used only when reading legacy snapshots
@@ -232,6 +234,8 @@ func (s *Server) saveNotices(c noticeSettings) error {
 
 func (s *Server) noticeAPI(mux *http.ServeMux) {
 	s.noticeRuleAPI(mux)
+	s.operatorHosts(mux)
+	s.operatorReports(mux)
 	s.adminRoute(mux, "GET /notifications", func(r *http.Request) (any, error) {
 		c, e := s.noticeConfig()
 		if e != nil {
@@ -417,8 +421,12 @@ func (s *Server) checkNotices(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	schedule, e := loadOpsSchedule(s.db)
+	if e != nil {
+		return e
+	}
 	// Monitoring and history work even without a delivery channel.
-	if !c.Enabled {
+	if !c.Enabled && !schedule.Enabled {
 		rules, err := loadNoticeRules(s.db)
 		if err != nil || !rules.active() {
 			return err
@@ -432,6 +440,32 @@ func (s *Server) checkNotices(ctx context.Context) error {
 	next := map[string]string{}
 	if c.Enabled {
 		next = noticeCondition(c, st, now)
+		if err := powerAlerts(s.db, next); err != nil {
+			return err
+		}
+		if s.appEnabled("observe") {
+			if err := addressAlerts(s.db, next); err != nil {
+				return err
+			}
+			var checks = map[string]string{}
+			if err := tgLoad(s.db, healthAlertsKey, &checks); err != nil {
+				return err
+			}
+			for k, v := range checks {
+				next[k] = v
+			}
+		}
+		book, e := loadHostBook(s.db)
+		if e != nil {
+			return e
+		}
+		if len(book) > 0 {
+			reports, e := entryBlocked(s.db, now)
+			if e != nil {
+				return e
+			}
+			opsBillConditions(book, st, reports, now, next)
+		}
 		alerts, err := s.observeAlerts()
 		if err != nil {
 			return err
@@ -440,15 +474,25 @@ func (s *Server) checkNotices(ctx context.Context) error {
 			next[k] = v
 		}
 	}
-	return s.deliverNotices(ctx, c, st, now, next, sendNotice)
+	var dailyErr error
+	if schedule.Enabled {
+		c.Daily = false
+		dailyErr = s.runOpsDaily(ctx, c, schedule, st, now, sendNotice)
+	}
+	return errors.Join(dailyErr, s.deliverNotices(ctx, c, st, now, next, sendNotice))
 }
 
 func noticeChanges(c noticeSettings, st spec.State, now time.Time, next map[string]string, prev noticeState) *noticeBatch {
 	if prev.Error != "" && now.Sub(prev.Last) < 5*time.Minute {
 		return nil
 	}
-	if prev.Pending != nil {
+	if prev.Pending != nil && len(prev.Pending.PowerKeys) == 0 {
 		return prev.Pending
+	}
+	// Rebuild a failed power warning from the current policy, so a canceled
+	// operation cannot be announced later by a retry.
+	if batch := powerNoticeBatch(next, prev); batch != nil {
+		return batch
 	}
 	day, summary := prev.Day, ""
 	if c.Daily && now.Hour() >= c.Hour && prev.Day != now.Format(time.DateOnly) {
@@ -494,10 +538,14 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 	if err != nil {
 		return err
 	}
+	if e := s.filterHostAlerts(st, now, next, states); e != nil {
+		return e
+	}
 	type result struct {
-		kind  string
-		batch *noticeBatch
-		err   error
+		kind      string
+		confirmed time.Time
+		batch     *noticeBatch
+		err       error
 	}
 	out := make(chan result, len(c.Channels))
 	sent := 0
@@ -509,10 +557,21 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 		prev := states[d.Kind]
 		batch := noticeChanges(c, st, now, muted.visible(next, prev.Open), prev)
 		if batch == nil {
+			if prev.Pending != nil && len(prev.Pending.PowerKeys) > 0 && now.Sub(prev.Last) >= 5*time.Minute {
+				prev.Pending = nil
+				prev.Error = ""
+				states[d.Kind] = prev
+				if err = persist.Save(s.db, "notification-state", noticeLedger{Channels: states}); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		sent++
-		go func() { out <- result{d.Kind, batch, send(ctx, d, batch.Message)} }()
+		go func() {
+			err := send(ctx, d, batch.Message)
+			out <- result{kind: d.Kind, batch: batch, err: err, confirmed: time.Now().UTC()}
+		}()
 	}
 	var failures error
 	for range sent {
@@ -520,6 +579,7 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 		prev := states[res.kind]
 		prev.Last = now
 		if res.err == nil {
+			prev.acceptPower(res.batch, res.confirmed)
 			prev.Open = res.batch.Open
 			prev.Day = res.batch.Day
 			prev.Error = ""

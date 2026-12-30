@@ -14,34 +14,42 @@ import (
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
-	sources  sourceMeter
-	dispatch dispatchMask
-	reverse  reverseHub
-	tcp, udp chan struct{}
-	queued   atomic.Int64
+	entries   entryBlocks
+	protocols protocolCounts
+	sources   sourceMeter
+	dispatch  dispatchMask
+	reverse   reverseHub
+	tcp, udp  chan struct{}
+	queued    atomic.Int64
+	opened    atomic.Uint64
+	changed   chan struct{}
 }
 
 func newSlots() *slots {
-	return &slots{tcp: make(chan struct{}, 32768), udp: make(chan struct{}, 4096)}
+	return &slots{changed: make(chan struct{}, 1), tcp: make(chan struct{}, 32768), udp: make(chan struct{}, 4096)}
 }
 
 type worker struct {
-	private    net.Listener
-	exits      *exitSet
-	cursor     targetCursor
-	cfg        *config
-	policy     atomic.Pointer[config]
-	flow       flow
-	slots      *slots
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
-	tcp        *net.TCPListener
-	udp        *net.UDPConn
-	child      *child
-	fault      atomic.Pointer[error]
-	sessionsMu sync.Mutex
-	sessions   map[netip.AddrPort]*udpSession
+	paths        []*routeProcess
+	reverseState atomic.Uint32
+	paused       bool // only the monitor accesses this field
+	ingress      ingressSessions
+	private      net.Listener
+	exits        *exitSet
+	cursor       targetCursor
+	cfg          *config
+	policy       atomic.Pointer[config]
+	flow         flow
+	slots        *slots
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	tcp          *net.TCPListener
+	udp          *net.UDPConn
+	child        *child
+	fault        atomic.Pointer[error]
+	sessionsMu   sync.Mutex
+	sessions     map[netip.AddrPort]*udpSession
 }
 
 func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
@@ -88,7 +96,13 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 		}
 		w.sessions = map[netip.AddrPort]*udpSession{}
 	}
-	if c.binary != "" {
+	if c.routedChild() {
+		err = w.prepareBranches(ctx)
+		if err != nil {
+			w.close()
+			return nil, err
+		}
+	} else if c.binary != "" {
 		w.child, err = launch(ctx, c, s)
 		if err != nil {
 			w.close()
@@ -99,6 +113,9 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 }
 
 func (w *worker) serve() {
+	for _, p := range w.paths {
+		w.wg.Go(func() { w.watchBranch(p) })
+	}
 	if w.private != nil {
 		w.wg.Go(w.acceptPrivate)
 		return
@@ -141,6 +158,7 @@ func (w *worker) close() {
 		w.child.stop()
 	}
 	w.wg.Wait()
+	w.closeBranches()
 }
 
 func (w *worker) health() error {
@@ -181,6 +199,7 @@ func (w *worker) accept() {
 		}
 		select {
 		case w.slots.tcp <- struct{}{}:
+			w.slots.opened.Add(1)
 			w.wg.Go(func() { w.forwardClient(conn) })
 		default:
 			conn.Close()
@@ -193,10 +212,20 @@ const dialTimeout = 10 * time.Second
 func (w *worker) dial(network, target string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(w.ctx, dialTimeout)
 	defer cancel()
-	return w.dialContext(ctx, network, target)
+	return w.dialContext(ctx, network, target, netip.Addr{})
 }
 
-func (w *worker) dialContext(ctx context.Context, network, target string) (net.Conn, error) {
+func (w *worker) dialContext(ctx context.Context, network, target string, source netip.Addr) (net.Conn, error) {
+	if len(w.paths) > 0 {
+		return w.dialPath(ctx, network, source)
+	}
+	if policy := w.policy.Load(); policy != nil && policy.SelfTargets != nil {
+		addr, err := resolveSelfDestination(ctx, selfDNS, policy.SelfTargets, target, policy.selfPeers)
+		if err != nil {
+			return nil, err
+		}
+		target = addr
+	}
 	// Native private targets and the next hop of a fixed private relay
 	// can only be reached via the local userspace stack. A GOST entry
 	// selects an authenticated relay below, including on retries.
@@ -224,7 +253,7 @@ func (w *worker) dialContext(ctx context.Context, network, target string) (net.C
 		}
 	}
 	if w.exits != nil {
-		return w.exits.dial(ctx, &dialer, network, target)
+		return w.exits.dial(ctx, &dialer, network, target, source)
 	}
 	if w.cfg.Strategy == "reverse" {
 		return w.dialReverse(ctx, network, target)

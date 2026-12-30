@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/plugins"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -102,6 +103,7 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 		if count != 1 {
 			return problem(409, "该节点已有待执行的插件任务")
 		}
+		persist.Notify(tx, "task", c.Node)
 		return audit(tx, "admin", "plugin_queue", item.reference()+" "+c.Node+" "+c.Action+" "+c.ID)
 	})
 	return c, err
@@ -144,7 +146,7 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 	switch {
 	case !now.Before(c.Expires):
 		state = "expired"
-	case !item.Enabled || item.SHA256 != digest || c.Node != id || !slices.Contains(item.Actions, c.Action) || plugins.ValidateAction(c.Action, c.Target) != nil ||
+	case !item.Enabled || item.SHA256 != digest || c.Node != id || !validPluginActionGrant(tx, item, c) || plugins.ValidateAction(c.Action, c.Target) != nil ||
 		plugins.IsWrite(c.Action) && (!plugins.ValidApproval(c) || c.Approval.Digest != digest || plugin != plugins.BuiltinID):
 		state = "cancelled"
 	case r != nil && r.ID == c.ID:

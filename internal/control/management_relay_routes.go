@@ -178,6 +178,9 @@ func (s *Server) managementPreview(db persist.DB, req managementChange) (managem
 		if !hasNode(r.Node) || !hasNode(r.Front) {
 			return p, problem(422, "请先在节点目录中保存前置和 IX")
 		}
+		if err := guardSelfRelayCreation(db, cur, r); err != nil {
+			return p, err
+		}
 		st, err := status(db, r.Front)
 		if err != nil {
 			return p, err
@@ -363,6 +366,7 @@ func (s *Server) saveManagementPolicy(tx *sql.Tx, old, p managementPolicy, chang
 		} else if last.Config.Direct != "" {
 			cfg.Direct = last.Config.Direct
 		}
+		persist.Notify(tx, "task", id)
 		if err := persist.Save(tx, managementConfigKey+id, managementAssignment{FrontKey: p.Grants[id], Config: cfg}); err != nil {
 			return err
 		}

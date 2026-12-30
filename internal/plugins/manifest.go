@@ -35,6 +35,7 @@ type Manifest struct {
 }
 
 type Declaration struct {
+	Operations    []Operation  `json:"operations,omitempty"`
 	Settings      []Setting    `json:"settings,omitempty"`
 	Resources     []Resource   `json:"resources,omitempty"`
 	Pages         []Page       `json:"pages,omitempty"`
@@ -103,7 +104,10 @@ func (p Package) Verify() (Manifest, error) {
 	if (p.Source == BuiltinSource || m.ID == BuiltinID) && p != Builtin() && !legacy {
 		return zero, errors.New("内置插件及来源不可替换")
 	}
-	if m.Actions == nil || (len(m.Actions) == 0 && len(m.Widgets) == 0 && len(m.Pages) == 0 && len(m.Settings) == 0 && len(m.Resources) == 0) {
+	if err := m.verifyOperations(p); err != nil {
+		return zero, err
+	}
+	if m.Actions == nil || (len(m.Actions) == 0 && len(m.Operations) == 0 && len(m.Widgets) == 0 && len(m.Pages) == 0 && len(m.Settings) == 0 && len(m.Resources) == 0) {
 		return zero, errors.New("须声明动作列表，并提供动作、组件、页面、设置或资源")
 	}
 	if err := m.validate(); err != nil {

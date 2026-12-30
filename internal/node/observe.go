@@ -36,7 +36,7 @@ func (o *observation) close() {
 
 func (n *Node) observeReport(r *spec.Report) {
 	o := &n.observer
-	sample := *o.sample.Read(n.o.Driver.DataDir)
+	sample := *o.sample.ReadSince(n.o.Driver.DataDir, n.resourcePeriod(time.Now()))
 	sample.Speed = slices.Contains(n.features, spec.SpeedFeature)
 	if sample.Speed || slices.Contains(n.features, spec.TraceFeature) {
 		sample.AppliedGeneration = n.applied.Generation
@@ -84,11 +84,8 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 	// One immutable snapshot replaces the previous one. A slow or offline
 	// controller must never block the transfer or retain an unbounded queue.
 	result := make(chan spec.ProbeResult, 1)
-	var wake chan struct{}
-	if task.Speed != nil {
-		wake = make(chan struct{}, 1)
-		o.wake = wake
-	}
+	wake := make(chan struct{}, 1)
+	o.wake = wake
 	publish := func(r spec.ProbeResult) {
 		select {
 		case <-result:
@@ -115,7 +112,7 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 			return
 		}
 		if task.Trace != nil || task.Kind == "traceroute" || task.Kind == "mtr" {
-			result <- o.trace.Run(child, *task, n.o.ID, applied)
+			publish(o.trace.Run(child, *task, n.o.ID, applied))
 			return
 		}
 		observe.Run(child, *task, n.o.ID, applied.Listeners, publish)

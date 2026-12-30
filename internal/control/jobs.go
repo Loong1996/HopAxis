@@ -62,25 +62,9 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 	if base != cur.Revision {
 		return out, problem(409, "配置已有更新，请刷新后重新预览")
 	}
-	if len(c.Nodes) > 1000 || len(c.Services) > spec.MaxServices || len(c.Templates) > 2000 || len(c.Mappings) > 5000 {
-		return out, problem(400, "本次变更超出资源数量限制")
-	}
-	c, e = planner.ResolveCatalog(c)
+	next, e := checkedCatalog(s.db, actor, cur, c)
 	if e != nil {
-		return out, problem(422, e.Error())
-	}
-	if err := authorizeRemoval(s.db, actor, cur.Catalog, c); err != nil {
-		return out, err
-	}
-	plan, e := planner.Build(c, cur.Plan)
-	if e != nil {
-		return out, problem(422, e.Error())
-	}
-	if err := guardManagementListeners(s.db, plan); err != nil {
-		return out, err
-	}
-	if !reflect.DeepEqual(c, cur.Catalog) && len(plan.Changes) == 0 {
-		plan.Changes = []string{"更新资源目录，不改变当前监听"}
+		return out, e
 	}
 	for id, p := range s.plans {
 		if time.Now().After(p.expires) {
@@ -90,9 +74,43 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 	if len(s.plans) >= 128 {
 		return out, problem(429, "待确认预览过多，请稍后重试")
 	}
-	out = spec.Preview{ID: identity.Random(), Plan: plan}
-	s.plans[out.ID] = preview{actor: actor, expires: time.Now().Add(5 * time.Minute), base: base, next: snapshot{Catalog: c, Plan: plan}}
+	out = spec.Preview{ID: identity.Random(), Plan: next.Plan}
+	s.plans[out.ID] = preview{actor: actor, expires: time.Now().Add(5 * time.Minute), base: base, next: next}
 	return out, nil
+}
+
+// checkedCatalog is shared by the ordinary preview and the step-by-step
+// assistant. It cannot register a plan, consume an approval or submit a job.
+func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (snapshot, error) {
+	var e error
+	if len(c.Nodes) > 1000 || len(c.Services) > spec.MaxServices || len(c.Templates) > 2000 || len(c.Mappings) > 5000 {
+		return snapshot{}, problem(400, "本次变更超出资源数量限制")
+	}
+	c, e = planner.ResolveCatalog(c)
+	if e != nil {
+		return snapshot{}, problem(422, e.Error())
+	}
+	if err := authorizeRemoval(db, actor, cur.Catalog, c); err != nil {
+		return snapshot{}, err
+	}
+	plan, e := planner.Build(c, cur.Plan)
+	if e != nil {
+		return snapshot{}, problem(422, e.Error())
+	}
+	if err := checkEntryGuards(db, cur, snapshot{Catalog: c, Plan: plan}); err != nil {
+		return snapshot{}, err
+	}
+	if err := checkSharedPlan(db, plan); err != nil {
+		return snapshot{}, err
+	}
+	if err := guardManagementListeners(db, plan, cur.Plan); err != nil {
+		return snapshot{}, err
+	}
+	if !reflect.DeepEqual(c, cur.Catalog) && len(plan.Changes) == 0 {
+		plan.Changes = []string{"更新资源目录，不改变当前监听"}
+	}
+
+	return snapshot{Catalog: c, Plan: plan}, nil
 }
 
 // Removing a registered Node implicitly revokes its certificate. Check twice
@@ -108,6 +126,12 @@ func authorizeRemoval(db persist.DB, actor string, old, next spec.Catalog) error
 		if !ok || !reflect.DeepEqual(before, after) {
 			return problem(409, "节点 "+id+" 正在通过 SSH 接入，请等待结束或取消安装")
 		}
+	}
+	if err := guardStreamProfiles(db, actor, old, next); err != nil {
+		return err
+	}
+	if err := guardWGMembers(db, next); err != nil {
+		return err
 	}
 	if err := guardManagementRelays(db, next); err != nil {
 		return err
@@ -157,7 +181,7 @@ func listeners(p spec.Plan, id string) []spec.Listener {
 }
 
 func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
-	if err := guardManagementListeners(tx, after); err != nil {
+	if err := guardManagementListeners(tx, after, before); err != nil {
 		return nil, err
 	}
 	fxpExits := fxpV3PeerChecks(before, after)
@@ -210,14 +234,35 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if unchanged && !fxpExits[l.ID] {
 				continue
 			}
+			if l.Stream != nil && !slices.Contains(n.Drivers, spec.StreamFeature) {
+				return nil, problem(409, "节点 "+id+" 未允许 Nginx Stream 隧道")
+			}
+			if l.SelfTargets != nil && !slices.Contains(n.Drivers, spec.SelfTargetFeature) {
+				return nil, problem(409, "节点 "+id+" 尚未支持实际落地地址保护，请先升级")
+			}
+			if l.FXP != nil && l.FXP.Routed && !slices.Contains(n.Drivers, spec.FXPRouteFeature) {
+				return nil, problem(409, "节点 "+id+" 的 FXP 运行时未通过 V2 路径验证")
+			}
+			if l.WGVersion != 0 && !slices.Contains(n.Drivers, spec.ManagedWGFeature) {
+				return nil, problem(409, "节点 "+id+" 不再允许托管 WireGuard")
+			}
 			if feature := l.FXP.V3Feature(); feature != "" && !slices.Contains(n.Drivers, feature) {
 				return nil, problem(409, "节点 "+id+" 缺少 "+feature+"，请核对 FXP 运行时和两端的明文外层授权")
 			}
 			if token, ok := prior[l.ID]; ok && token != l.RestartToken {
 				return nil, problem(409, "节点 "+id+" 需升级后才能重启线路")
 			}
+			if l.UsesBonus() && !slices.Contains(n.Drivers, spec.BonusFeature) {
+				return nil, problem(409, "节点 "+id+" 需升级以执行独立赠量的到期与核销")
+			}
+			if len(l.Shared) > 0 && !slices.Contains(n.Drivers, spec.SharedFeature) {
+				return nil, problem(409, "节点 "+id+" 需要升级以执行严格共享额度")
+			}
 			if (l.NodeLimits != nil || l.Limits != nil) && !slices.Contains(n.Drivers, "limits-v1") {
 				return nil, problem(409, "节点 "+id+" 需要更新才能应用限额策略")
+			}
+			if l.NodeLimits.Filtering() && !slices.Contains(n.Drivers, spec.FilterFeature) {
+				return nil, problem(409, "节点 "+id+" 需要升级以执行协议拦截")
 			}
 			if l.NodeLimits.UsesNIC() && (!slices.Contains(n.Drivers, spec.NICLimitFeature) || !slices.Contains(n.Interfaces, l.NodeLimits.Dynamic.Interface)) {
 				return nil, problem(409, "节点 "+id+" 需要网卡限速能力及已上报的指定网卡")
@@ -225,8 +270,14 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.Transport != nil && (!slices.Contains(n.Drivers, "transport-v1") || (l.Transport.FastOpen && !slices.Contains(n.Drivers, "fastopen"))) {
 				return nil, problem(409, "节点 "+id+" 缺少所选传输能力")
 			}
+			if spec.UsesSourceSelection(l.Strategy) && !slices.Contains(n.Drivers, spec.ExitSelectionFeature) {
+				return nil, problem(409, "入口 "+id+" 需升级后才能使用随机或来源 IP 哈希出口策略")
+			}
 			if l.Strategy != "" && !slices.Contains(n.Drivers, "exit-policy-v1") {
 				return nil, problem(409, "节点 "+id+" 需更新以支持多出口或反向连接")
+			}
+			if l.WireGuard != "" && (l.Strategy == "reverse" || l.Strategy == "reverse-accept" || l.Strategy == "reverse-exit") && !slices.Contains(n.Drivers, spec.ReverseWGFeature) {
+				return nil, problem(409, "请升级入口和出口以支持 WireGuard 回连")
 			}
 			if l.WireGuard != "" && !slices.Contains(n.Drivers, "wireguard-v1") {
 				return nil, problem(409, "节点 "+id+" 未启用 WireGuard")
@@ -324,6 +375,9 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 		if e != nil {
 			return e
 		}
+		if e := s.confirmPluginOperation(tx, cur, p, ids); e != nil {
+			return e
+		}
 		result, e = startDeployment(tx, actor, id, cur, p.next, ids)
 		return e
 	})
@@ -336,6 +390,9 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 // Caller owns the writer transaction and has checked the principal, base
 // revision, active deployment, protected resources and required nodes.
 func startDeployment(tx *sql.Tx, actor, id string, cur, next snapshot, ids []string) (spec.Job, error) {
+	if err := checkSharedPlan(tx, next.Plan); err != nil {
+		return spec.Job{}, err
+	}
 	j := spec.Job{ID: id, Status: "pending", Nodes: ids, Changes: next.Plan.Changes, Actor: actor, CreatedAt: time.Now().UTC()}
 	row, err := tx.Exec("INSERT INTO jobs(id,body) VALUES(?,?)", id, "{}")
 	if err != nil {
@@ -385,8 +442,19 @@ func (d *deployment) rollback(why string) {
 func (d *deployment) advance(tx *sql.Tx) error {
 	j := &d.Job
 	j.UpdatedAt = time.Now().UTC()
+	if j.Completed == 0 && j.Status == "pending" {
+		if err := checkEntryGuards(tx, d.Previous, d.Next); err != nil {
+			return err
+		}
+		if err := checkSharedPlan(tx, d.Next.Plan); err != nil {
+			return err
+		}
+	}
 	if j.Completed == len(j.Nodes) {
 		if j.Status == "pending" {
+			if e := commitAddressSync(tx, *d); e != nil {
+				return e
+			}
 			if e := commitVersion(tx, d.Next, *j); e != nil {
 				return e
 			}
@@ -426,6 +494,7 @@ func (d *deployment) advance(tx *sql.Tx) error {
 		if e = persist.Save(tx, "assignment-head/"+id, summarizeAssignment(a)); e != nil {
 			return e
 		}
+		persist.Notify(tx, "assignment", id)
 		if e = d.persistProgress(tx); e != nil {
 			return e
 		}
@@ -451,19 +520,26 @@ func hydrate(tx *sql.Tx, a *spec.Assignment) error {
 		l := &a.Listeners[i]
 		if l.FXP != nil {
 			v := *l.FXP
-			if v.LinkID == "" || !spec.FXPDriver(l.Driver) {
-				return errors.New("FXP 承载未授权")
-			}
-			key := "fxp-link/" + v.LinkID
-			err := persist.Load(tx, key, &v.Key)
-			if errors.Is(err, sql.ErrNoRows) {
-				v.Key = identity.Hash(identity.Random() + identity.Random() + identity.Random())
-				err = persist.Save(tx, key, v.Key)
-			}
-			if err != nil {
-				return err
-			}
 			l.FXP = &v
+			l.FXPAlternates = slices.Clone(l.FXPAlternates)
+			for k := -1; k < len(l.FXPAlternates); k++ {
+				target := l.FXP
+				if k >= 0 {
+					target = &l.FXPAlternates[k]
+				}
+				if target.LinkID == "" || !spec.FXPDriver(l.Driver) {
+					return errors.New("FXP 承载未授权")
+				}
+				key := "fxp-link/" + target.LinkID
+				err := persist.Load(tx, key, &target.Key)
+				if errors.Is(err, sql.ErrNoRows) {
+					target.Key = identity.Hash(identity.Random() + identity.Random() + identity.Random())
+					err = persist.Save(tx, key, target.Key)
+				}
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if l.Tunnel != nil {
 			t := *l.Tunnel

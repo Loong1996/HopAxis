@@ -88,7 +88,7 @@ func (s *Server) checkStaff(p principal, pattern string) error {
 		perm = "jobs.read"
 	case "GET /services/{id}/endpoints", "GET /nodes/{id}/ports":
 		perm = "routes.read"
-	case "GET /observe/history", "GET /observe/tests", "GET /observe/latency":
+	case "GET /observe/history", "GET /observe/tests", "GET /observe/latency", "POST /management-traffic/live":
 		perm = "observe.read"
 	}
 	if perm != "" && p.staff.has(perm) {
@@ -155,6 +155,12 @@ func (s *Server) staffState(u *staffProfile) (any, error) {
 			return nil, err
 		}
 	}
+	if u.has("routes.read") && u.has("observe.read") && u.has("usage.read") {
+		if out.EntryVisibility, err = readEntryVisibility(s.db); err != nil {
+			return nil, err
+		}
+	}
+	out.SitePages = s.siteMenu(u.Role)
 	return staffStateResponse{out, u, operator}, nil
 }
 

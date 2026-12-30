@@ -103,7 +103,7 @@ func (w *worker) dialTarget(parent context.Context, network string, source netip
 	policy := w.policy.Load()
 	p := policy.Targets
 	if p == nil {
-		return w.dialContext(ctx, network, policy.Target)
+		return w.dialContext(ctx, network, policy.Target, source)
 	}
 	order := w.cursor.order(p, network, source)
 	deadline, _ := ctx.Deadline()
@@ -114,7 +114,7 @@ func (w *worker) dialTarget(parent context.Context, network string, source netip
 		}
 		// Share the original time budget across all remaining candidates.
 		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(order)-i))
-		conn, e := w.dialContext(attempt, network, p.Addresses[index])
+		conn, e := w.dialContext(attempt, network, p.Addresses[index], source)
 		stop()
 		if e == nil {
 			return conn, nil

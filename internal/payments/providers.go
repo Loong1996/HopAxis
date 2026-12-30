@@ -53,20 +53,27 @@ type Gateway struct {
 }
 
 type Checkout struct {
-	URL       string
-	Reference string
-	QR        string
-	USDT      string
-	Address   string
-	Expires   int64
+	PlatformTrade string
+	URL           string
+	Reference     string
+	QR            string
+	USDT          string
+	Address       string
+	Expires       int64
 }
 type Order struct {
-	ID        string
-	Cents     int64
-	Reference string
-	Inline    bool
+	Currency     string
+	Scene        string
+	ClientIP     string
+	Subscription bool
+	ID           string
+	Cents        int64
+	Reference    string
+	Inline       bool
 }
 type Receipt struct {
+	Currency    string
+	Scene       string
 	ID          string
 	Cents       int64
 	Transaction string
@@ -175,7 +182,7 @@ func amount(v string) int64 {
 }
 func (g Gateway) hook() string { return g.Origin + "/api/v2/pay/hook/" + g.Kind }
 func (g Gateway) Create(ctx context.Context, o Order) (Checkout, error) {
-	if !orderPattern.MatchString(o.ID) || o.Cents <= 0 || o.Cents > 100000000 || o.Inline && !g.CanInline() {
+	if _, ok := Scale(g.Kind, o.currency()); !ok || !supportedScene(g.Kind, o.Scene) || !orderPattern.MatchString(o.ID) || o.Cents <= 0 || o.Cents > 100000000 || o.Inline && !g.CanInline() {
 		return Checkout{}, ErrInvalid
 	}
 	if network := g.USDTNetwork(); network != "" {
@@ -187,6 +194,12 @@ func (g Gateway) Create(ctx context.Context, o Order) (Checkout, error) {
 	case "paypal":
 		return g.paypalCheckout(ctx, o)
 	case "alipay", "epay":
+		if g.Kind == "alipay" && o.Scene == "qr" {
+			return g.alipayQR(ctx, o)
+		}
+		if g.Kind == "epay" && o.Scene == "api" {
+			return g.epayCheckout(ctx, o)
+		}
 		return g.signedRedirect(o)
 	case "wechat":
 		return g.wechatCheckout(ctx, o)

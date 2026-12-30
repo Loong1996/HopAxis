@@ -29,7 +29,7 @@ type appDefinition struct {
 var appDefinitions = []appDefinition{
 	{"themes", "主题市场", "安装主题包并统一品牌与导航布局。", nil, []string{"themes"}},
 	{"sources", "来源分析", "按需统计来源、节点与线路。采集默认关闭，须另行授权。", nil, []string{"sources"}},
-	{"observe", "链路监控", "延迟、链路诊断、吞吐测试和定时探测。", nil, []string{"observe"}},
+	{"observe", "链路监控", "延迟、链路诊断、吞吐测试和定时探测。", nil, []string{"observe", "health-probes", "carrier-tests"}},
 	{"dns", "动态 DNS", "按授权记录同步地址和入口组。", nil, []string{"dns"}},
 	{"notifications", "通知与日报", "异常提醒、定时日报与投递记录。", nil, []string{"notifications"}},
 	{"statusboard", "状态看板", "管理在线率、故障记录和可选公开页面。", nil, []string{"statusboard"}},
@@ -38,8 +38,8 @@ var appDefinitions = []appDefinition{
 	{"accounting", "经营概览", "资金流向、每日账目和用量排行。", []string{"commerce"}, []string{"accounting"}},
 	{"tickets", "工单支持", "客户支持、分类、指派与反馈。", []string{"commerce"}, nil},
 	{"bulletins", "客户公告", "可定时发布、指定账户和查看阅读反馈。", []string{"commerce"}, []string{"bulletins"}},
-	{"bots", "个人机器人", "门户绑定 Telegram、Discord 与本人查询。", []string{"commerce"}, nil},
-	{"assistant", "运维助手", "运行诊断、人工确认线路变更和只读 MCP。", nil, []string{"assistant"}},
+	{"bots", "个人机器人", "门户绑定、本人规则、私聊确认及管理员授权。", []string{"commerce"}, nil},
+	{"assistant", "运维助手", "运行诊断、逐步确认变更与只读 MCP。", nil, []string{"assistant"}},
 }
 
 const appKey = "application-center/v1"
@@ -123,7 +123,7 @@ func (s *Server) disabledPages() []string {
 }
 func (s *Server) portalApps() map[string]bool {
 	result := map[string]bool{}
-	for _, id := range []string{"tickets", "payments", "bots", "bulletins"} {
+	for _, id := range []string{"tickets", "payments", "bots", "bulletins", "observe", "assistant"} {
 		result[id] = s.appEnabled(id)
 	}
 	return result

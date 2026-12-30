@@ -59,6 +59,8 @@ type admissions struct {
 	live            map[*lease]struct{}
 }
 type lease struct {
+	registry    *clientRegistry
+	activity    atomic.Uint32
 	addr        netip.Addr
 	cancel      context.CancelFunc
 	local, node *admissions
@@ -115,6 +117,7 @@ func (l *lease) close() {
 		return
 	}
 	l.cancel()
+	l.registry.release(l)
 	l.local.release(l)
 	l.node.release(l)
 }
@@ -146,19 +149,26 @@ func newNodePolicy(cfg *spec.NodeLimits) *nodePolicy {
 }
 
 func (w *worker) admit(addr netip.Addr) (context.Context, *lease, bool) {
-	if w.flow.up.account.paused() {
+	parent, open := w.admissionContext()
+	if !open || w.flow.up.account.paused() {
 		return nil, nil, false
 	}
 	g := w.flow.up.guard
-	if g == nil && w.flow.clients == nil {
-		return w.ctx, nil, true
+	if g == nil && w.flow.clients == nil && w.flow.up.account == nil {
+		return parent, nil, true
 	}
-	ctx, cancel := context.WithCancel(w.ctx)
+	ctx, cancel := context.WithCancel(parent)
 	l := &lease{addr: addr.Unmap(), cancel: cancel, node: w.flow.clients}
 	if g != nil {
+		for _, w := range g.wallets {
+			if w.reason(time.Now(), true) != "" {
+				l.close()
+				return nil, nil, false
+			}
+		}
 		l.local = g.active
 	}
-	if !l.node.acquire(l) || !l.local.acquire(l) || (g != nil && g.state(time.Now()).Paused != "") {
+	if !l.node.acquire(l) || !l.local.acquire(l) || (g != nil && g.state(time.Now()).Paused != "") || !w.flow.up.account.admit(l) {
 		l.close()
 		return nil, nil, false
 	}
@@ -177,8 +187,14 @@ func (m *Manager) checkLimits(now time.Time) {
 		}
 	}
 	for _, w := range m.running {
-		if g := w.flow.up.guard; g != nil && g.state(now).Paused != "" {
+		g := w.flow.up.guard
+		paused := g != nil && g.state(now).Paused != ""
+		if paused {
 			g.active.interrupt()
+		}
+		if paused != w.paused {
+			w.paused = paused
+			m.notifyStatus()
 		}
 	}
 }
@@ -221,13 +237,17 @@ func (m *Manager) LimitReport() *spec.LimitReport {
 		r.DownloadLimited = r.UploadLimited
 	}
 	r.Connections, r.IPs = p.clients.counts()
+	if p.cfg.Filtering() {
+		h := &m.slots.protocols
+		r.HTTPDenied, r.SOCKSDenied, r.TLSDenied, r.Unclassified = h.http.Load(), h.socks.Load(), h.tls.Load(), h.unknown.Load()
+	}
 	now := time.Now()
 	for _, w := range m.running {
 		g := w.flow.up.guard
 		if g == nil {
 			continue
 		}
-		entry := g.state(now)
+		entry := g.usage(now, true)
 		entry.ServiceID = w.cfg.ServiceID
 		if entry.Paused == "storage" {
 			r.Error = "额度持久化失败，相关入口已暂停，请检查节点存储。"
@@ -242,6 +262,18 @@ func (m *Manager) LimitReport() *spec.LimitReport {
 }
 
 func prepareLimits(c *config) error {
+	if len(c.Shared) > 0 {
+		if c.Role != "entry" || c.ServiceID == "" || !c.Meter || len(c.Shared) > 2 || c.Driver == "iptables" || c.Driver == "nftables" {
+			return errSharedJournal
+		}
+		c.Shared = slices.Clone(c.Shared)
+		for i, b := range c.Shared {
+			c.Shared[i].Policy.Bonus = b.Policy.Bonus.Clone()
+			if !sharedID.MatchString(b.ID) || b.Policy.Validate(false) != nil || i > 0 && b.ID == c.Shared[0].ID {
+				return errSharedJournal
+			}
+		}
+	}
 	if c.Limits != nil {
 		if c.Role != "entry" || c.ServiceID == "" {
 			return errors.New("service limits require an entry and service ID")
@@ -250,6 +282,7 @@ func prepareLimits(c *config) error {
 			return err
 		}
 		l := *c.Limits
+		l.Bonus = l.Bonus.Clone()
 		c.Limits = &l
 	}
 	if c.NodeLimits != nil {

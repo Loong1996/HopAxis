@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -12,6 +13,7 @@ import (
 )
 
 type commerceCommand struct {
+	PlanVersion *int64 `json:"plan_version,omitempty"`
 	commerceSelection
 	SubscriptionVersion string           `json:"subscription_version"`
 	Action              string           `json:"action"`
@@ -126,6 +128,46 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 					return e
 				}
 				view["apps"] = s.portalApps()
+				if !admin && supportMode(r) == nil && s.appEnabled("assistant") {
+					policy, err := loadBotPolicy(tx)
+					if err != nil {
+						return err
+					}
+					if policy.UserGuide {
+						view["assistant_steps"] = true
+					}
+				}
+				if !admin && supportMode(r) == nil {
+					if widgets := s.widgetRevision(tx, "portal"); widgets != "" {
+						view["widgets_revision"] = widgets
+					}
+					if pages := s.siteMenu("customer"); len(pages) > 0 {
+						view["site_pages"] = pages
+					}
+				}
+				if !admin && s.appEnabled("payments") && supportMode(r) == nil {
+					cfg, err := paymentConfig(tx)
+					if err != nil {
+						return err
+					}
+					view["direct"] = cfg.Direct && len(cfg.Active) > 0
+				}
+				if !admin {
+					if support := supportMode(r); support != nil {
+						view["support"] = map[string]any{"expires": support.Expires, "actions": support.Actions}
+						for _, account := range view["accounts"].([]map[string]any) {
+							delete(account, "invite")
+						}
+					} else {
+						for _, account := range view["accounts"].([]map[string]any) {
+							verified, err := verifiedEmail(tx, actor, account["email"].(string))
+							if err != nil {
+								return err
+							}
+							account["email_verified"] = verified
+						}
+					}
+				}
 				if !admin && s.appEnabled("bulletins") {
 					if e = bulletinPortal(tx, actor, view); e != nil {
 						return e
@@ -152,6 +194,9 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 			}
 			if e == nil {
 				_, e = tx.Exec("DELETE FROM commerce_sessions WHERE account=?", cmd.Account)
+				if e == nil {
+					e = bumpSecurity(tx, cmd.Account)
+				}
 			}
 		case "reply", "create", "close":
 			result, e = commerceTickets(tx, actor, cmd.ID, cmd.Subject, cmd.Text, cmd.Action)
@@ -159,12 +204,15 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 			if admin {
 				return problem(400, "管理员请使用赠送操作")
 			}
-			result, e = commercePurchaseTx(tx, actor, commercePurchase{commerceSelection: cmd.commerceSelection, Plan: cmd.ID, Coupon: cmd.Coupon, Key: cmd.Key, Version: cmd.SubscriptionVersion}, "purchase")
+			result, e = commercePurchaseTx(tx, actor, commercePurchase{PlanVersion: cmd.PlanVersion, commerceSelection: cmd.commerceSelection, Plan: cmd.ID, Coupon: cmd.Coupon, Key: cmd.Key, Version: cmd.SubscriptionVersion}, "purchase")
 		case "redeem":
 			if admin {
 				return problem(400, "请在用户中心操作")
 			}
-			e = commerceRedeem(tx, actor, cmd.Coupon)
+			if !s.portalAuth.allow("redeem-submit/"+actor, 30, time.Minute) {
+				return problem(429, "兑换请求过于频繁")
+			}
+			result, e = redeemVoucher(tx, actor, cmd.Coupon, cmd.Key, cmd.SubscriptionVersion)
 		case "withdraw":
 			if admin {
 				return problem(400, "请在用户中心操作")
@@ -174,58 +222,9 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 			if !admin {
 				return problem(403, "管理员权限不足")
 			}
-			// 上架必须核对管理员查看模板和落地时的目录版本。下架始终可用。
-			if cmd.Action == "offer" || (cmd.Action == "listing" && cmd.Enabled) {
-				if cmd.Revision == nil {
-					return problem(400, "上架套餐需要提交目录版本 revision")
-				}
-				cur, err := current(tx)
-				if err != nil {
-					return err
-				}
-				if cur.Revision != *cmd.Revision {
-					return problem(409, "资源目录已更新，请刷新后重新核对模板和落地")
-				}
-			}
-			switch cmd.Action {
-			case "settings":
-				if cmd.Settings.AffiliateBPS < 0 || cmd.Settings.AffiliateBPS > 10000 {
-					return problem(422, "邀请奖励比例无效")
-				}
-				e = persist.Save(tx, "commerce-config", cmd.Settings)
-			case "adjust":
-				if !commerceKey.MatchString(cmd.Key) || cmd.Amount == 0 || !commerceText(cmd.Text, 160) {
-					return problem(422, "请填写金额、请求标识和调账原因")
-				}
-				e = commerceMove(tx, cmd.Account, "adjust/"+cmd.Key, "adjust", cmd.Text, cmd.Amount)
-			case "account":
-				_, e = tx.Exec("UPDATE commerce_accounts SET enabled=? WHERE id=?", cmd.Enabled, cmd.Account)
-				if !cmd.Enabled && e == nil {
-					_, e = tx.Exec("DELETE FROM commerce_sessions WHERE account=?", cmd.Account)
-				}
-			case "offer":
-				result, e = commerceOffer(tx, cmd.Plan)
-			case "restock":
-				result, e = restockPlan(tx, cmd)
+			result, e = adminCommerceAction(tx, cmd)
+			if cmd.Action == "restock" {
 				return e
-			case "listing":
-				_, e = tx.Exec("UPDATE commerce_plans SET enabled=? WHERE id=?", cmd.Enabled, cmd.ID)
-			case "grant":
-				if cmd.Enabled {
-					_, e = tx.Exec("INSERT OR IGNORE INTO commerce_grants VALUES(?,?)", cmd.Account, cmd.ID)
-				} else {
-					_, e = tx.Exec("DELETE FROM commerce_grants WHERE account=? AND plan=?", cmd.Account, cmd.ID)
-				}
-			case "gift", "stop":
-				result, e = commercePurchaseTx(tx, cmd.Account, commercePurchase{Plan: cmd.ID, Key: cmd.Key, Version: cmd.SubscriptionVersion}, cmd.Action)
-			case "issue":
-				result, e = commerceMakeCode(tx, cmd.Code)
-			case "invalidate":
-				_, e = tx.Exec("UPDATE commerce_codes SET expires=0 WHERE id=?", cmd.ID)
-			case "settle":
-				e = commerceSettleWithdrawal(tx, cmd.ID, cmd.Enabled)
-			default:
-				return problem(400, "不支持的操作")
 			}
 		}
 		if e != nil {
@@ -234,6 +233,70 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 		return audit(tx, actor, "commerce_"+cmd.Action, cmd.Account+"/"+cmd.ID)
 	})
 	return result, err
+}
+
+// Callers already authenticated the administrator and checked the feature
+// scope. All admin channels share the business invariants and ledger.
+func adminCommerceAction(tx *sql.Tx, cmd commerceCommand) (any, error) {
+	var e error
+	var result any
+	// 上架必须核对管理员查看模板和落地时的目录版本。下架始终可用。
+	if cmd.Action == "offer" || (cmd.Action == "listing" && cmd.Enabled) {
+		if cmd.Revision == nil {
+			return nil, problem(400, "上架套餐需要提交目录版本 revision")
+		}
+		cur, err := current(tx)
+		if err != nil {
+			return nil, err
+		}
+		if cur.Revision != *cmd.Revision {
+			return nil, problem(409, "资源目录已更新，请刷新后重新核对模板和落地")
+		}
+	}
+	switch cmd.Action {
+	case "settings":
+		if cmd.Settings.AffiliateBPS < 0 || cmd.Settings.AffiliateBPS > 10000 {
+			return nil, problem(422, "邀请奖励比例无效")
+		}
+		e = persist.Save(tx, "commerce-config", cmd.Settings)
+	case "adjust":
+		if !commerceKey.MatchString(cmd.Key) || cmd.Amount == 0 || !commerceText(cmd.Text, 160) {
+			return nil, problem(422, "请填写金额、请求标识和调账原因")
+		}
+		e = commerceMove(tx, cmd.Account, "adjust/"+cmd.Key, "adjust", cmd.Text, cmd.Amount)
+	case "account":
+		_, e = tx.Exec("UPDATE commerce_accounts SET enabled=? WHERE id=?", cmd.Enabled, cmd.Account)
+		if !cmd.Enabled && e == nil {
+			_, e = tx.Exec("DELETE FROM commerce_sessions WHERE account=?", cmd.Account)
+			if e == nil {
+				e = bumpSecurity(tx, cmd.Account)
+			}
+		}
+	case "offer":
+		result, e = commerceOffer(tx, cmd.Plan)
+	case "restock":
+		result, e = restockPlan(tx, cmd)
+		return result, e
+	case "listing":
+		_, e = tx.Exec("UPDATE commerce_plans SET enabled=? WHERE id=?", cmd.Enabled, cmd.ID)
+	case "grant":
+		if cmd.Enabled {
+			_, e = tx.Exec("INSERT OR IGNORE INTO commerce_grants VALUES(?,?)", cmd.Account, cmd.ID)
+		} else {
+			_, e = tx.Exec("DELETE FROM commerce_grants WHERE account=? AND plan=?", cmd.Account, cmd.ID)
+		}
+	case "gift", "stop":
+		result, e = commercePurchaseTx(tx, cmd.Account, commercePurchase{PlanVersion: cmd.PlanVersion, Plan: cmd.ID, Key: cmd.Key, Version: cmd.SubscriptionVersion}, cmd.Action)
+	case "issue":
+		result, e = commerceMakeCode(tx, cmd.Code)
+	case "invalidate":
+		_, e = tx.Exec("UPDATE commerce_codes SET expires=0 WHERE id=?", cmd.ID)
+	case "settle":
+		e = commerceSettleWithdrawal(tx, cmd.ID, cmd.Enabled)
+	default:
+		return nil, problem(400, "不支持的操作")
+	}
+	return result, e
 }
 
 // All projection columns are explicitly selected. Request values are only
@@ -285,7 +348,11 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	if !ticketsEnabled {
 		settings.Tickets = false
 	}
-	result := map[string]any{"settings": settings, "ticket_tools": ticketsEnabled, "history_enabled": true}
+	commissionSettings, e := commissionTermsFor(tx)
+	if e != nil {
+		return nil, e
+	}
+	result := map[string]any{"statement_export": true, "commissions_enabled": true, "commission_mode": commissionSettings.Mode, "plan_edit": true, "voucher_preview": true, "settings": settings, "ticket_tools": ticketsEnabled, "history_enabled": true}
 	// Keep internal resources out of the user's catalog even when a plan is public.
 	plans, e := commerceRows(tx, `SELECT id,enabled,body FROM commerce_plans WHERE ?='' OR
   enabled=1 AND (id IN (SELECT plan FROM commerce_grants WHERE account=?) OR json_extract(CAST(body AS TEXT),'$.public')=1)
@@ -298,11 +365,33 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	if e != nil {
 		return nil, e
 	}
+	visible := plans[:0]
 	for _, row := range plans {
 		var pl commercePlan
 		if e = json.Unmarshal(row["body"].([]byte), &pl); e != nil {
 			return nil, e
 		}
+		if !admin {
+			sid, until, _, err := readSubscription(tx, actor, pl.ID)
+			if err != nil {
+				return nil, err
+			}
+			perm, err := pl.permission(tx, actor, sid, until, now)
+			if err != nil {
+				return nil, err
+			}
+			if pl.Sales != nil && !perm.Show && sid == "" {
+				continue
+			}
+			row["purchase"] = perm
+			if until != 0 {
+				pl, err = renewalProduct(tx, sid, pl)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		visible = append(visible, row)
 		currentHash, err := commerceBinding(cur.Catalog, pl)
 		row["valid"] = err == nil && identity.Matches(pl.Binding, currentHash)
 		row["inventory"], e = pl.inventory(tx, counts[pl.ID], admin)
@@ -311,12 +400,26 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 		}
 		pl.Binding = ""
 		if !admin {
+			if pl.Description != nil {
+				row["description"], e = pl.Description.render()
+				if e != nil {
+					return nil, e
+				}
+				pl.Description = nil
+			}
 			pl.Destination = ""
 			pl.Template = ""
+			if pl.Self != nil {
+				row["selfservice"], e = selfProductView(tx, pl, actor)
+				if e != nil {
+					return nil, e
+				}
+				pl.Self = nil
+			}
 		}
 		row["body"] = pl
 	}
-	result["plans"] = plans
+	result["plans"] = visible
 	if admin {
 		result["accounts"], e = commerceRows(tx, "SELECT id,email,enabled,invite,sponsor,cents,created FROM commerce_accounts ORDER BY rowid DESC")
 		if e != nil {
@@ -378,13 +481,20 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	for _, s := range cur.Catalog.Services {
 		assignments[s.ID] = published{s.Owner, !s.Disabled}
 	}
-	for _, r := range cur.Plan.Routes {
+	publishedRoutesForPortal, err := publishedRoutes(tx, cur)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range publishedRoutesForPortal {
 		endpoints[r.ServiceID] = append(endpoints[r.ServiceID], r.Endpoint)
 	}
 	for _, sub := range subs {
 		sid := sub["service"].(string)
 		stamp, _ := sub["v"].([]byte)
 		sub["version"] = subscriptionVersion(sid, sub["expires"].(int64), stamp)
+		if strings.HasPrefix(sid, "sg-") {
+			sub["selfservice"] = true
+		}
 		delete(sub, "v")
 		svc := assignments[sid]
 		if !admin {

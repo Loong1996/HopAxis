@@ -234,6 +234,11 @@ func (report *targetReview) build(tx *sql.Tx, cur snapshot, steps map[string]tar
 			c.Services[i].Disabled = steps[v.ID].Action == "stop"
 		}
 	}
+	if err := refreshSelfRelayTargets(tx, &c, func(v spec.Service) bool {
+		return steps[v.ID].Action == "restore"
+	}); err != nil {
+		return next, err
+	}
 	resolved, err := planner.ResolveCatalog(c)
 	if err != nil || !reflect.DeepEqual(c, resolved) {
 		return next, problem(409, "目录需重新解析，请先核对线路与落地资源")

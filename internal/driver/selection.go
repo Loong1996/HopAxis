@@ -3,7 +3,10 @@ package driver
 import (
 	"context"
 	"errors"
+	"hash/fnv"
+	"math/rand/v2"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +24,7 @@ type exitSet struct {
 	mode     string
 	choices  []*config
 	tcp, udp ranking
+	retried  bool
 	latest   int
 	path     int
 	latency  time.Duration
@@ -36,6 +40,19 @@ type performance struct {
 }
 
 func (c *config) validateStrategy() error {
+	if c.Stream != nil {
+		return nil
+	}
+	if c.routedChild() {
+		n := len(c.FXPAlternates)
+		if c.Tunnel != nil || c.RelayHop || len(c.RelayChain)+len(c.RelayPaths)+len(c.Alternatives) != 0 || n > 7 || n == 0 && c.Strategy != "" || n > 0 && !slices.Contains([]string{"random", "ip_hash", "round_robin", "failover", "latency"}, c.Strategy) {
+			return errors.New("invalid FXP branch strategy")
+		}
+		return nil
+	}
+	if len(c.FXPAlternates) != 0 {
+		return errors.New("unexpected FXP branch")
+	}
 	if t := c.Tunnel; t != nil {
 		if t.Carrier != "" {
 			if c.Driver != "gost" || strings.HasPrefix(c.Strategy, "reverse") {
@@ -83,7 +100,7 @@ func (c *config) validateStrategy() error {
 		if !chained || c.Role != "entry" || len(c.Alternatives) != 0 || c.exit() || c.ID == c.Tunnel.RelayID {
 			return errors.New("fixed relay chain requires one exit")
 		}
-	case "round_robin", "failover", "latency":
+	case "round_robin", "failover", "latency", "ip_hash", "random":
 		if c.Role != "entry" || len(c.Alternatives) < 1 || len(c.Alternatives) > 7 || c.exit() || c.ID == c.Tunnel.RelayID {
 			return errors.New("invalid exit count or role")
 		}
@@ -175,11 +192,11 @@ func (c *config) prepareRelayChoices() error {
 }
 
 func newExitSet(c *config) *exitSet {
-	if len(c.additional) == 0 && len(c.relayBackups) == 0 {
+	if len(c.additional) == 0 && len(c.relayBackups) == 0 && !c.routedChild() {
 		return nil
 	}
 	choices := append([]*config{c}, c.additional...)
-	mode := strings.TrimPrefix(strings.TrimPrefix(c.Strategy, "chain-"), "backup-")
+	mode := spec.ExitMode(c.Strategy)
 	return &exitSet{mode: mode, choices: choices, latest: -1, tcp: ranking{data: make([]performance, len(choices))}, udp: ranking{data: make([]performance, len(choices))}}
 }
 func (s *exitSet) rank(network string) *ranking {
@@ -188,7 +205,7 @@ func (s *exitSet) rank(network string) *ranking {
 	}
 	return &s.tcp
 }
-func (s *exitSet) order(network string, now time.Time) []int {
+func (s *exitSet) order(network string, now time.Time, from ...netip.Addr) []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.rank(network)
@@ -200,7 +217,7 @@ func (s *exitSet) order(network string, now time.Time) []int {
 		if s.mode == "round_robin" {
 			idx = (i + r.cursor) % n
 		}
-		if n > 1 && len(blocked) > 0 && blocked[s.choices[idx].Tunnel.RelayID] {
+		if n > 1 && len(blocked) > 0 && blocked[s.choices[idx].branchID()] {
 			continue
 		}
 		if now.Before(r.data[idx].retry) {
@@ -228,16 +245,52 @@ func (s *exitSet) order(network string, now time.Time) []int {
 			return a.cost < b.cost
 		})
 	}
+	// Only the validated client address participates. Never hash the source
+	// port, which changes between TCP connections and NAT mappings.
+	if s.mode == "ip_hash" || s.mode == "random" {
+		var addr netip.Addr
+		if len(from) > 0 {
+			addr = from[0].Unmap()
+		}
+		if s.mode == "ip_hash" && !addr.IsValid() {
+			return nil
+		}
+		orderCandidates(s.mode, addr, active, s.choices)
+		orderCandidates(s.mode, addr, cooling, s.choices)
+	}
 	order := append(active, cooling...)
 	if len(order) > 0 {
 		r.data[order[0]].tried = now
 	}
 	return order
 }
+
+// Rendezvous hashing preserves the winner when unrelated members leave.
+func orderCandidates(mode string, addr netip.Addr, eligible []int, choices []*config) {
+	if len(eligible) < 2 {
+		return
+	}
+	if mode == "random" {
+		rand.Shuffle(len(eligible), func(i, j int) { eligible[i], eligible[j] = eligible[j], eligible[i] })
+		return
+	}
+	var scores [8]uint64
+	for _, i := range eligible {
+		h := fnv.New64a()
+		h.Write([]byte(choices[i].branchID()))
+		h.Write(addr.Unmap().AsSlice())
+		// Mix the stable identifier and address before ordering adjacent IDs.
+		v := h.Sum64()
+		v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9
+		v = (v ^ (v >> 27)) * 0x94d049bb133111eb
+		scores[i] = v ^ (v >> 31)
+	}
+	sort.SliceStable(eligible, func(i, j int) bool { return scores[eligible[i]] > scores[eligible[j]] })
+}
 func (s *exitSet) record(network string, index int, elapsed time.Duration, ok bool, now time.Time) {
 	s.recordPath(network, index, 0, elapsed, ok, now)
 }
-func (s *exitSet) recordPath(network string, index, path int, elapsed time.Duration, ok bool, now time.Time) {
+func (s *exitSet) recordPath(network string, index, path int, elapsed time.Duration, ok bool, now time.Time, retry ...bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item := &s.rank(network).data[index]
@@ -252,12 +305,13 @@ func (s *exitSet) recordPath(network string, index, path int, elapsed time.Durat
 	} else {
 		item.cost = (item.cost*3 + elapsed) / 4
 	}
+	s.retried = len(retry) > 0 && retry[0]
 	s.latest = index
 	s.path = path
 	s.latency = item.cost
 }
-func (s *exitSet) dial(ctx context.Context, d *net.Dialer, network, target string) (net.Conn, error) {
-	order := s.order(network, time.Now())
+func (s *exitSet) dial(ctx context.Context, d *net.Dialer, network, target string, source netip.Addr) (net.Conn, error) {
+	order := s.order(network, time.Now(), source)
 	if len(order) == 0 {
 		return nil, errors.New("所有出口均因流量额度暂停接收新会话")
 	}
@@ -274,7 +328,7 @@ func (s *exitSet) dial(ctx context.Context, d *net.Dialer, network, target strin
 		started := time.Now()
 		conn, path, e := s.choices[index].dialRelayPaths(child, d, network, target)
 		cancel()
-		s.recordPath(network, index, path, time.Since(started), e == nil, time.Now())
+		s.recordPath(network, index, path, time.Since(started), e == nil, time.Now(), i > 0)
 		if e == nil {
 			return conn, nil
 		}
@@ -287,12 +341,19 @@ func (m *Manager) ExitStatus() []spec.ExitStatus {
 	defer m.mu.Unlock()
 	var out []spec.ExitStatus
 	for id, w := range m.running {
+		if w.cfg.Strategy == "reverse-exit" {
+			index := w.reverseState.Load()
+			label := [...]string{"waiting", "connecting", "unreachable", "authenticating", "connected", "reconnecting"}[index]
+			out = append(out, spec.ExitStatus{ListenerID: id, ServiceID: w.cfg.ServiceID, Branch: -1, Connected: index == 4, State: label})
+			continue
+		}
 		if w.cfg.Role != "entry" || w.exits == nil && w.cfg.Strategy != "reverse" {
 			continue
 		}
 		st := spec.ExitStatus{ListenerID: id, ServiceID: w.cfg.ServiceID, Branch: -1}
 		if s := w.exits; s != nil {
 			s.mu.Lock()
+			st.Retried = s.retried
 			st.Branch = s.latest
 			st.RelayPath = s.path
 			st.LatencyMS = s.latency.Milliseconds()

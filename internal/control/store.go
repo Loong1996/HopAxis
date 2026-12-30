@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -50,6 +51,7 @@ type snapshot struct {
 	Plan     spec.Plan
 }
 type preview struct {
+	plugin               *pluginBinding
 	memberKernels        *kernelApproval
 	session, kernelProof string
 	actor                string
@@ -58,6 +60,16 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	carrier          carrierRuntime
+	widgetAssets     widgetAssets
+	site             siteRuntime
+	ingressReviews   map[string]ingressReview
+	supportTimer     *time.Timer
+	support          *supportBatch
+	health           healthRuntime
+	payRuntime       paymentRuntime
+	traffic          communicationRuntime
+	portalAuth       portalAuthRuntime
 	managementRelays managementRelayCache
 	remote           sshRuntime
 	installations    installationProgress
@@ -120,6 +132,10 @@ func Open(o Options) (*Server, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = s.site.load(db); e != nil {
+		db.Close()
+		return nil, e
+	}
 	if e = s.initNodePackages(); e != nil {
 		db.Close()
 		return nil, e
@@ -132,11 +148,19 @@ func Open(o Options) (*Server, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = db.Update(captureLogicalScopes); e != nil {
+		db.Close()
+		return nil, e
+	}
 	s.options.Password = ""
 	if settings, err := s.visibleUpdateSettings(); err == nil {
 		s.updateBadge(settings)
 	}
 	if e = s.initSSH(); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = s.initCommunication(); e != nil {
 		db.Close()
 		return nil, e
 	}
@@ -154,6 +178,13 @@ func (s *Server) startWorkers() {
 	}
 }
 func (s *Server) Close() error {
+	s.CloseManagementEvents()
+	s.mu.Lock()
+	if s.supportTimer != nil {
+		s.supportTimer.Stop()
+	}
+	s.support = nil
+	s.mu.Unlock()
 	if s.stop != nil {
 		s.stop()
 		s.workers.Wait()
@@ -189,6 +220,9 @@ func (s *Server) init(host string) error {
 			}
 			if err := persist.Save(tx, appKey, appDefaults(s.options.Profile)); err != nil {
 				return err
+			}
+			if e := persist.Save(tx, communicationKey, defaultCommunication("adaptive")); e != nil {
+				return e
 			}
 			return commitVersion(tx, snapshot{}, spec.Job{Actor: "system"})
 		})
@@ -286,6 +320,17 @@ func current(db persist.DB) (snapshot, error) {
 	if err == nil {
 		err = attachMeteredHolds(db, &cur)
 	}
+	if err == nil {
+		err = attachSelfHolds(db, &cur)
+	}
+	if err == nil {
+		err = attachCommerceHolds(db, &cur)
+	}
+	if err == nil {
+		wg, e := loadManagedWG(db)
+		err = e
+		cur.Plan.ManagedWG = wg.routes()
+	}
 	return cur, err
 }
 func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
@@ -335,6 +380,30 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 		if _, err = tx.Exec("DELETE FROM assignments WHERE id=?", id); err != nil {
 			return err
 		}
+	}
+	if err := saveLogicalLinks(tx, next); err != nil {
+		return err
+	}
+	if err := pruneEntrySettings(tx, next.Catalog, removed); err != nil {
+		return err
+	}
+	if err := syncBudgets(tx, next.Plan); err != nil {
+		return err
+	}
+	if err := pruneCommunication(tx, removed); err != nil {
+		return err
+	}
+	if err := powerCancel(tx, removed, "节点已删除"); err != nil {
+		return err
+	}
+	if err := disableAddressWatch(tx, removed); err != nil {
+		return err
+	}
+	if err := pruneMetrics(tx, removed); err != nil {
+		return err
+	}
+	if err := pruneOpsHosts(tx, next.Catalog); err != nil {
+		return err
 	}
 	if err := pruneDispatchQuotas(tx, next.Catalog); err != nil {
 		return err
@@ -396,10 +465,17 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 	out := spec.State{Version: s.options.Version, Revision: cur.Revision}
 	if !view.reuseCatalog {
 		out.Catalog, out.Plan = cur.Catalog, cur.Plan
+		if !admin {
+			publicSelfState(&out)
+		}
 	}
 	if admin {
 		if notice := s.updates.notice.Load(); notice != nil {
 			out.UpdateAvailable = *notice
+		}
+		out.SitePages = s.siteMenu("admin")
+		if out.EntryVisibility, e = readEntryVisibility(s.db); e != nil {
+			return out, e
 		}
 		out.DisabledPages = s.disabledPages()
 		out.HiddenPages = s.apps.value.Load().Hidden
@@ -422,7 +498,14 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Resources = nil
 			st.Update = nil
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
-				return d == spec.ManagementRelayFeature || d == spec.ManagementRelayFrontFeature || d == spec.KernelFeature || d == spec.PluginFeature || d == spec.PluginBBRWrite || d == spec.PluginBBRFeature
+				switch d {
+				case spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
+					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature,
+					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,
+					spec.ManagedWGFeature, spec.ForwardxWGFeature, spec.MimicFeature, spec.HealthFeature, spec.CarrierFeature:
+					return true
+				}
+				return strings.HasPrefix(d, "mimic-needs-") || strings.HasPrefix(d, "forwardxwg-needs-")
 			})
 		}
 	}

@@ -86,6 +86,7 @@ def fixtures():
 def exercise(engine):
     responses, errors = fixtures(), []
     replies = {
+        "management-traffic/live": {"nodes": []},
         "onboarding/n": {"id": "n", "phase": "pending", "catalog": 2, "review": "local",
                          "token": "安装与接入", "fingerprint": "a"*64},
         "plugins/runtime": {"values": {"sample": "告警历史"}},

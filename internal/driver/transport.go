@@ -198,6 +198,13 @@ func (w *worker) forwardClient(conn *net.TCPConn) {
 		return
 	}
 	defer permit.close()
+	if w.cfg.Role == "entry" {
+		var allowed bool
+		client, allowed = w.slots.protocols.screen(client, w.policy.Load().NodeLimits)
+		if !allowed {
+			return
+		}
+	}
 	remote, err := w.dialTarget(ctx, "tcp", p.from.Addr())
 	if err != nil {
 		return
@@ -220,7 +227,7 @@ func (w *worker) forwardClient(conn *net.TCPConn) {
 			_ = remote.SetWriteDeadline(time.Time{})
 		}
 	}
-	w.pipeSourceTCP(ctx, client, remote, p.from.Addr())
+	w.pipeSourceTCP(ctx, client, remote, p.from.Addr(), permit)
 }
 
 // Upgrade the *existing* routed connection. Redirects and additional dials

@@ -6,13 +6,16 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 // Freeze the agreed units even if the administrator later replaces the tiers.
 type renewalGrant struct {
-	UnitBytes uint64 `json:"unit_bytes"`
-	UnitPrice int64  `json:"unit_price"`
-	Quantity  int    `json:"quantity"`
+	Bonus     *spec.BonusGrant `json:"bonus,omitempty"`
+	Validity  string           `json:"validity,omitempty"`
+	UnitBytes uint64           `json:"unit_bytes"`
+	UnitPrice int64            `json:"unit_price"`
+	Quantity  int              `json:"quantity"`
 }
 
 func renewalOrderTx(tx *sql.Tx, user string, cmd renewalCommand) (any, error) {

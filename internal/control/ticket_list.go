@@ -65,7 +65,7 @@ func ticketList(tx *sql.Tx, actor string, enabled bool, params url.Values) (any,
 	if more {
 		rows = rows[:limit]
 	}
-	result := map[string]any{"items": rows, "page": page, "limit": limit, "has_more": more, "attachments": enabled}
+	result := map[string]any{"resource_refs": true, "items": rows, "page": page, "limit": limit, "has_more": more, "attachments": enabled}
 	if admin {
 		names, err := ticketStaff(tx)
 		if err != nil {

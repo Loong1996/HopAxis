@@ -39,6 +39,7 @@ func bucket(mbps int) *rate.Limiter {
 }
 
 type lane struct {
+	permit         *lease
 	account        *accountGate
 	listener, node *rate.Limiter
 	count          *atomic.Uint64
@@ -87,6 +88,7 @@ func (l lane) packet(n int) bool {
 }
 
 func (l lane) add(n int) {
+	l.permit.payload(l.down, n)
 	if l.dynamic != nil && l.dynamic.nic == nil {
 		l.dynamic.bytes.Add(uint64(n))
 	}
@@ -124,18 +126,13 @@ func (w streamWriter) Write(b []byte) (int, error) {
 	if w.lane.account.paused() {
 		return 0, errAccountPaused
 	}
-	allowed := len(b)
-	var epoch int64
-	if g := w.lane.guard; g != nil {
-		allowed, epoch = g.grant(time.Now(), w.lane.down, false, len(b))
-		if allowed == 0 && len(b) > 0 {
-			return 0, errors.New("entry paused")
-		}
+	allowed, reservation := w.lane.guard.authorize(time.Now(), w.lane.down, false, len(b))
+	if allowed == 0 && len(b) > 0 {
+		reservation.finish(0)
+		return 0, errors.New("entry paused")
 	}
 	n, err := w.dst.Write(b[:allowed])
-	if n < allowed {
-		w.lane.guard.refund(epoch, w.lane.down, allowed-n)
-	}
+	reservation.finish(n)
 	w.lane.add(n)
 	return n, err
 }
@@ -153,7 +150,7 @@ func copyBufferedStream(dst io.Writer, src net.Conn, size int) error {
 }
 
 func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
-	if l.account == nil && l.dynamic == nil && (l.guard == nil || l.guard.book == nil) && l.node == nil && l.listener == nil && l.count == nil {
+	if l.account == nil && l.dynamic == nil && (l.guard == nil || (l.guard.book == nil && len(l.guard.wallets) == 0)) && l.node == nil && l.listener == nil && l.count == nil {
 		// TLS needs a userspace buffer. Hide TCP's ReaderFrom and WriterTo
 		// so they don't fall back to allocating another buffer per direction.
 		// Keep io.Copy's kernel fast path for plain TCP pairs.

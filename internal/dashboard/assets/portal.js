@@ -1,8 +1,18 @@
+import {commissionPanel,commissionActions,mountCommissions} from './commerce-commissions.js'
+import {installWidgets} from './plugin-widgets-host.js'
+import {pageLinks} from './site-links.js'
+import {listingCopy} from './commerce-description.js'
+import {startServiceUsage} from './management-traffic.js'
+import {onlinePayment} from './commerce-checkout.js'
+import {selfProductSummary} from './self-product.js'
+import {accessOptions,accessActions,emailAction,challenge,loginExtras,supportStart,leaveSupport,supportBanner,showSupport,loginOnce} from './portal-auth.js'
+import {subscriptionExtensions,billingExtensions,supportExtensions} from './portal-extensions.js'
 import {mountTickets,newTicket} from './tickets.js'
 import { loginActions, securityActions, loadSecurity, callback } from './federation.js'
 import { html, $, icon, button, notice, input, select, details } from './ui.js'
 import { open, close, notify, copyFrom, back, guarded } from './sheet.js'
-import { request, ui } from './state.js'
+import {ui} from './state.js'
+import {request} from './commerce-request.js'
 import { money, when, withdrawals, tickets, commonActions, amount, cents, key, planDetails, ticketBody } from './commerce-view.js'
 import { homeSections, billingSection, homeActions, historySearch, canBuy, ticketsEnabled, pending, sameCustomer } from './portal-home.js'
 import './portal-home-en.js'
@@ -18,11 +28,13 @@ import bulletins from './bulletin-portal.js'
 import notices from './customer-notice.js'
 
 installI18n()
+startServiceUsage()
 const root=$('#portal')
 const sessions=typeof BroadcastChannel==='function'?new BroadcastChannel('hopaxis-portal'):null
 const changed=html`<span data-i18n>登录状态已变更，请重新登录。</span>`
 const rolledBack='订单已回退，请核对余额。'
 const password=html`type="password" minlength="12" autocomplete="new-password" required`
+let dismissWidgets,onlineDraft,queuedTicket,inviteCode=''
 let data,registration=false,create=false,section='subs',timer,session=0,revision=0
 
 function header(signedIn=false){
@@ -31,13 +43,17 @@ function header(signedIn=false){
   <button type="button" class="btn small plain" data-language>${icon('globe')}语言</button>
   ${signedIn&&html`<div class="actions">
    ${button('refresh','刷新','refresh','small plain')}
-   ${button('security','账户安全','lock','small plain')}
-   ${button('password','改密','key','small plain')}
-   ${button('logout','退出','logout','small plain')}
+   ${!data.support&&emailAction(data.accounts[0])}
+   ${!data.support&&button('security','账户安全','lock','small plain')}
+   ${!data.support&&button('password','改密','key','small plain')}
+   ${!data.support&&button('logout','退出','logout','small plain')}
   </div>`}
  </header>`
 }
 function clearSession(){
+ dismissWidgets?.();dismissWidgets=null
+ onlineDraft=null
+ queuedTicket=null
  session++
  revision++
  clearTimeout(timer)
@@ -49,18 +65,21 @@ function clearSession(){
  root.replaceChildren()
 }
 function login(msg='',success=false,email){
+ if(ui.supportTab){leaveSupport();return}
  clearSession()
  root.innerHTML=html`${header()}<form id="portal-login" class="biz-auth glass">
    <h1>${create?'创建账户':'用户登录'}</h1>
    ${input('邮箱','email','',html`type="email" required autocomplete="username" autocapitalize="off" spellcheck="false"`)}
    ${input('密码','password','',create?password:html`type="password" autocomplete="current-password" required`,create?'12–72 字节':'')}
-   ${create&&input('邀请码（可选）','invite')}
+   ${create&&input('邀请码（可选）','invite',inviteCode,html`autocomplete="off" maxlength="96"`)}
+   ${loginExtras(create)}
    ${!create&&loginActions()}
    ${success&&html`<div class="notice" role="status" data-i18n>${msg}</div>`}
    <div id="login-error" role="alert" class="error" ${!msg||success?'hidden':''}>${!success&&msg}</div>
    <button class="btn primary" type="submit">${create?'注册账户':'登录'}</button>
    ${registration&&button('switch',create?'已有账号，返回登录':'创建账户','','plain')}
  </form>`
+ challenge($('#portal-login'))
  // Retain only an address supplied by this form. Logout and session changes
  // must never carry another customer's address into a fresh login.
  if(email!==undefined){
@@ -74,10 +93,11 @@ function login(msg='',success=false,email){
 
 function rewards(data){
  const account=data.accounts[0]
- return html`<div class="between"><h3>邀请好友</h3>${button('biz-copy','复制邀请码','copy','small',account.invite)}</div>
-  ${details([['邀请码',account.invite],['已邀请',account.invitations],['返佣比例',data.settings.affiliate_bps/100+'%'],['可申请额度',money(Math.min(account.cents,account.available_commission))]])}
-  <p>好友注册时填写邀请码，按其购买套餐实际使用的余额计算奖励。开通成功后奖励进入可用余额。</p>
-  ${data.settings.withdrawal&&button('withdraw','申请提现','next','plain')}
+ const legacy=data.commission_mode!=='online_cny'
+ return html`${commissionPanel(data)}<div class="between"><h3 data-i18n>邀请好友</h3>${button('biz-copy','复制邀请码','copy','small',account.invite)}</div>
+  ${details([['邀请码',account.invite],['已邀请',account.invitations],...(legacy?[['返佣比例',data.settings.affiliate_bps/100+'%']]:[]),['原有返佣可提额度',money(Math.min(account.cents,account.available_commission))]])}
+  ${legacy&&html`<p data-i18n>好友注册时填写邀请码，按其购买套餐实际使用的余额计算奖励。开通成功后奖励进入可用余额。</p>`}
+  ${data.settings.withdrawal&&(legacy||account.available_commission>0)&&button('withdraw','申请提现','next','plain')}
   ${withdrawals(data,false)}`
 }
 
@@ -86,27 +106,48 @@ function rewards(data){
 const groups=[
  {label:'订阅管理',icon:'package',items:[
   ...homeSections,
+  ...subscriptionExtensions,
   renewals,
   {...selfservice,id:'selfservice',label:'自助转发',view:data=>selfservice.view(data.accounts[0].id)},
  ]},
  {label:'账户与计费',icon:'card',items:[
   billingSection,
+  ...billingExtensions,
   ledgerSection,
   metered,
   accountLimits,
-  {id:'rewards',label:'邀请奖励',view:rewards},
+  {id:'rewards',label:'邀请奖励',view:rewards,mount:(data,refresh)=>mountCommissions(data,refresh,false)},
  ]},
  {label:'消息与支持',icon:'bell',items:[
   bulletins,
+  ...supportExtensions,
   {...notices,badge:data=>data.customer_notices?.unread},
-  {id:'tickets',label:'工单',view:data=>tickets(data,false),mount:(data,refresh)=>mountTickets(data,refresh,false),visible:ticketsEnabled},
+  {id:'tickets',label:'工单',view:data=>tickets(data,false),mount:mountCustomerDesk,visible:ticketsEnabled},
   {...telegram,visible:d=>d.apps?.bots!==false},{...discord,visible:d=>d.apps?.bots!==false},
  ]},
 ]
+async function mountCustomerDesk(current,refresh,host){
+ const pending=queuedTicket
+ queuedTicket=null
+ await mountTickets(current,refresh,false)
+ if(pending&&host.isConnected&&data?.accounts?.[0]?.id===pending.account){
+  try{await newTicket(send,{service:pending.service,diagnosis:pending.diagnosis})}
+  catch(e){if(e.status===401)throw e;notify(e.message,true)}
+ }
+}
+document.addEventListener('customer-ticket',event=>{
+ const {service,diagnosis}=event.detail||{}
+ if(!data||data.support||!ticketsEnabled(data)||!data.ticket_tools)return notify(t('当前未启用工单支持。'),true)
+ if(typeof service!=='string'||typeof diagnosis!=='string'||!service.startsWith('ss-')||!diagnosis||diagnosis.length>100)return
+ queuedTicket={account:data.accounts[0].id,service,diagnosis}
+ close()
+ show('tickets',true)
+})
 const modules=groups.flatMap(group=>group.items)
-const available=item=>!item.visible||item.visible(data)
-const menuState=state=>JSON.stringify(modules.map(item=>
- [item.visible?.(state)??true,item.badge?.(state)??0]))
+const supportSections=new Set(['subs','plans','selfservice','renewals','billing','account-limits','metered','bulletins','notices'])
+const available=item=>(!data.support||supportSections.has(item.id))&&(!item.visible||item.visible(data))
+const menuState=state=>JSON.stringify([state.site_pages,modules.map(item=>
+ [item.visible?.(state)??true,item.badge?.(state)??0])])
 function navigation(){
  return html`${groups.map(group=>html`<div class="portal-group" role="group" aria-label="${group.label}">
   <div class="portal-caption" aria-hidden="true">${icon(group.icon)}<span data-i18n>${group.label}</span></div>
@@ -117,7 +158,7 @@ function navigation(){
        aria-controls="portal-content">${item.label}${count>0&&html`<span class="portal-count">${count}</span>`}</button>`
    })}
   </div>
- </div>`)}`
+ </div>`)}${pageLinks(data.site_pages,'portal')}`
 }
 function show(id,navigate=false){
  const item=modules.find(m=>m.id===id&&available(m))
@@ -152,13 +193,20 @@ async function mount(item,box){
 }
 function draw(previous,quiet){
  const account=data.accounts[0]
+ if(!previous||previous.widgets_revision!==data.widgets_revision||!!previous.support!==!!data.support){
+  dismissWidgets?.()
+  dismissWidgets=data.widgets_revision&&!data.support?installWidgets('portal'):null
+ }
  if(!previous){
-  root.innerHTML=html`${header(true)}
+  inviteCode=''
+  create=false
+  root.toggleAttribute('data-support',!!data.support)
+  root.innerHTML=html`${header(true)}${supportBanner(data)}
    <section class="surface glass portal-shell">
     <div class="biz-account">
      <div class="portal-identity"><strong data-i18n>欢迎回来</strong><small translate="no" dir="auto">${account.email}</small></div>
      <div class="portal-wallet"><small data-i18n>余额</small><h2 id="portal-balance"></h2></div>
-     <div class="actions"><a class="btn primary" href="/pay">充值</a>${button('redeem','兑换','add')}</div>
+     ${!data.support&&html`<div class="actions"><a class="btn primary" href="/pay">充值</a>${button('redeem','兑换','add')}</div>`}
     </div>
     ${button('portal-skip','跳到内容','down','plain')}
     <nav id="portal-nav" aria-label="用户中心"></nav>
@@ -169,10 +217,11 @@ function draw(previous,quiet){
     </div>
    </section>`
  }
+ showSupport(data)
  $('#portal-balance').textContent=money(account.cents)
  $('#portal-bulletin').innerHTML=bulletins.banner(data)
  const waiting=pending(data)
- $('#portal-order').innerHTML=waiting?notice('订单已受理，等待节点确认。请勿重复下单。'):''
+ $('#portal-order').innerHTML=waiting?notice(html`<span data-i18n>订单已受理，等待节点确认。请勿重复下单。</span>`):''
  const unreadChanged=previous?.customer_notices?.unread!==data.customer_notices?.unread||previous?.bulletins?.version!==data.bulletins?.version
  for(const pay of document.querySelectorAll('.biz-account [href="/pay"],#portal-funding [href="/pay"]')){
   pay.hidden=data.apps?.payments===false
@@ -193,6 +242,7 @@ function draw(previous,quiet){
 }
 
 function unavailable(error,receipt=''){
+ dismissWidgets?.();dismissWidgets=null
  clearTimeout(timer)
  close()
  root.innerHTML=html`${header()}<div class="biz-auth surface">
@@ -251,12 +301,20 @@ async function refresh(quiet=false,receipt=''){
 async function start(){
  const version=session
  try{
-  const [options,security]=await Promise.all([request('/portal/options'),loadSecurity()])
+  if(await supportStart()){await refresh();return}
+  const [options,security]=await Promise.all([accessOptions(),loadSecurity()])
   if(version!==session)return
   registration=options.registration
+  if(location.hash.startsWith('#invite=')){
+   const code=new URLSearchParams(location.hash.slice(1)).get('invite')
+   history.replaceState(null,'','/portal')
+   if(registration&&/^[A-Za-z0-9_-]{12,96}$/.test(code)){inviteCode=code;create=true}
+  }
   // The federation callback can also confirm a login with no existing cookie.
   if(await refresh()===undefined)return
-  callback(security,()=>{sessions?.postMessage(null);return refresh()})
+  const afterLogin=()=>{sessions?.postMessage(null);return refresh()}
+  callback(security,afterLogin)
+  loginOnce(afterLogin)
  }catch(e){
   if(version===session)unavailable(e)
  }
@@ -278,7 +336,7 @@ async function post(path,payload,done){
 function send(payload,msg){
  return post('/portal/action',payload,async result=>{
   close()
-  const purchase=payload.action==='purchase'
+  const purchase=payload.action==='purchase'||payload.action==='redeem'&&result?.kind==='redeem'
   if(purchase)section='billing'
   if(!await refresh(false,purchase&&result.state==='failed'?rolledBack:msg))return
   if(purchase)focusContent()
@@ -295,7 +353,10 @@ function signOut(path,payload,message){
 }
 const commerceActions=commonActions(()=>data,(payload,msg)=>send({...payload,account:data.accounts[0].id},msg),false,historySearch)
 const actions={
- ...securityActions,...Object.assign({},...modules.map(item=>item.actions)),
+ ...securityActions,
+ ...commissionActions,
+ ...accessActions(()=>data,(message,email)=>{sessions?.postMessage(null);create=false;login(message,true,email)}),
+ ...Object.assign({},...modules.map(item=>item.actions)),
  ...commerceActions,
  ...homeActions,
  'biz-copy':(value,btn)=>{
@@ -311,17 +372,18 @@ const actions={
  'portal-skip':focusContent,
  browse:()=>show('plans',true),
  retry:()=>data?refresh():start(),
- refresh:async()=>{if(await refresh())notify('用户中心已刷新')},
+ refresh:async()=>{if(await refresh())notify(t('用户中心已刷新'))},
  switch:()=>{create=!create;login('',false,$('#portal-login').elements.email.value)},
  logout:()=>signOut('/portal/logout',{},'已退出登录'),
  password:()=>accountSheet({title:'修改密码',apply:'保存',body:html`
   ${input('原密码','current','',html`type="password" required autocomplete="current-password"`)}
   ${input('新密码','password','',password,'12–72 字节，修改后需要重新登录。')}`,
   confirm:(d,account)=>signOut('/portal/action',{action:'password',...Object.fromEntries(d),account},'密码已修改，请重新登录。')}),
+ 'pay-plan':(_,btn)=>onlineDraft?.(btn.form),
  buy:id=>{
   const plan=data.plans.find(item=>item.id===id)
   if(!canBuy(data,plan)||pending(data,id))return refresh()
-  const p=plan.body
+  const p={...plan.body,selfservice:plan.selfservice}
   // Focus and order polling can update data while the confirmation stays open.
   const sub=data.subscriptions.find(s=>s.account===data.accounts[0].id&&s.plan===id)
   const subscriptionVersion=sub?sub.version:'0'
@@ -333,21 +395,29 @@ const actions={
     const quantity=+(d.get('quantity')??1)
     return {period_days:period.days,quantity,unit_price:period.price}
   }
-  const balance=data.accounts[0].cents
+  const owner=data.accounts[0]
+  const balance=owner.cents
+  const allowDirect=data.direct&&data.apps?.payments!==false&&!data.support
+  onlineDraft=allowDirect?form=>{
+   if(!form.reportValidity())return
+   const d=new FormData(form)
+   return onlinePayment(plan,{plan:id,subscription_version:subscriptionVersion,account:owner.id,
+      ...(choose?selection(d):{}),coupon:d.get('coupon').trim(),request_id:op},owner,form)
+  }:null
   const funding=()=>html`<span data-i18n>抵扣前余额不足，可使用抵扣码或先兑换余额。</span>
    ${data.apps?.payments!==false&&html`<a class="btn small" href="/pay">充值</a>`}`
-  accountSheet({title:'确认购买',body:html`<h3 translate="no">${p.name}</h3><p>${planDetails(p)}</p>
+  accountSheet({title:'确认购买',secondary:allowDirect&&button('pay-plan','在线直付','card','small'),body:html`<h3 translate="no">${p.name}</h3><p>${planDetails(p)}</p>${selfProductSummary(p)}${listingCopy(plan.description)}
     ${details([['可用余额',money(balance)],...(sub?[['当前到期时间',when(sub.expires)]]:[])])}
-    ${sub&&notice(sub.expires?'从当前到期时间和现在中较晚的时间起续期，已用流量不清零，本期加量失效。':'重新购买后，入口可能改变。')}
+    ${sub&&notice(sub.expires?'从当前到期时间和现在中较晚的时间起续期，已用流量不清零。本期加量失效，独立赠量保留到各自截止日。':'重新购买后，入口可能改变。')}
     <div id="portal-funding" role="status" ${p.price<=balance?'hidden':''}>${notice(funding(),'warn')}</div>
     ${choose&&html`<div class="fields">
       ${select('购买周期','period_days',periods.map(v=>[v.days,v.days+' 天 · '+money(v.price)]),p.days)}
       ${p.max_quantity>1&&input('购买数量（期）','quantity',1,html`type="number" min="1" max="${p.max_quantity}" step="1" required`)}
     </div><p id="buy-subtotal" role="status"></p>
-    ${notice('多期共用一条订阅，不增加入口或流量额度。自动续费和赠送仍按默认周期执行。')}`}
+    ${notice(html`<span data-i18n>多期共用一条订阅，不增加入口或流量额度。自动续费和赠送仍按默认周期执行。</span>`)}`}
     ${input('抵扣码（可选）','coupon')}
-    ${notice('确认后将从账户余额预扣套餐费用，抵扣码生效时仅扣减折后金额。分配失败并回退后返还。')}`,
-    apply:'确认使用余额',confirm:(d,account)=>send({action:'purchase',account,id,subscription_version:subscriptionVersion,
+    ${notice(allowDirect?'可在线直付，或使用余额预扣折后金额。余额购买分配失败后返还。':'确认后将从账户余额预扣套餐费用，抵扣码生效时仅扣减折后金额。分配失败并回退后返还。')}`,
+    apply:'确认使用余额',confirm:(d,account)=>send({action:'purchase',account,id,plan_version:p.version,subscription_version:subscriptionVersion,
       ...(choose?selection(d):{}),coupon:d.get('coupon').trim(),key:op},'订单已提交')})
   if(choose){
     const form=$('#sheet form'),summary=$('#buy-subtotal')
@@ -364,13 +434,24 @@ const actions={
     update()
   }
  },
- redeem:()=>accountSheet({title:'兑换余额',body:input('兑换码','coupon','',html`required`),apply:'兑换',confirm:(d,account)=>send({action:'redeem',account,coupon:d.get('coupon').trim()},'兑换成功')}),
+ redeem:()=>accountSheet({title:data.voucher_preview?'兑换余额或套餐':'兑换余额',body:input('兑换码','coupon','',html`required maxlength="96" autocomplete="off" autocapitalize="off" spellcheck="false"`),
+   apply:data.voucher_preview?'核对权益':'兑换',confirm:(d,account)=>{
+    const coupon=d.get('coupon').trim(),op=key()
+    if(!data.voucher_preview)return send({action:'redeem',account,coupon},'兑换成功')
+    return post('/portal/codes/preview',{account,coupon},preview=>{
+     const subscription=preview.kind==='subscription'
+     accountSheet({title:'确认兑换',push:true,body:html`
+      ${subscription?details([['套餐',preview.plan],['权益',preview.renewal?'续费':'新购'],['兑换天数',preview.days]]):details([['到账余额',money(preview.amount)]])}
+      ${subscription&&notice(html`<span data-i18n>兑换后请在订阅与订单中查看发放进度。下发回退后会恢复使用次数。</span>`)}`,
+      apply:'兑换',confirm:()=>send({action:'redeem',account,coupon,key:op,subscription_version:preview.subscription_version},subscription?'兑换订单已提交':'兑换成功')})
+    })
+   }}),
  withdraw:()=>{
    const op=key()
-   accountSheet({title:'申请返佣提现',body:html`${amount('金额（元）')}${notice('申请金额从余额扣除，管理员拒绝时退回。实际结算需联系管理员。')}`,apply:'提交申请',confirm:(d,account)=>send({action:'withdraw',account,amount:cents(d.get('amount')),key:op},'提现申请已提交')})
+   accountSheet({title:'申请返佣提现',body:html`${amount('金额（元）')}${notice(html`<span data-i18n>申请金额从余额扣除，管理员拒绝时退回。实际结算需联系管理员。</span>`)}`,apply:'提交申请',confirm:(d,account)=>send({action:'withdraw',account,amount:cents(d.get('amount')),key:op},'提现申请已提交')})
  },
  'biz-new-ticket':()=>data.ticket_tools?newTicket(send):accountSheet({title:'提交工单',apply:'提交',body:html`${input('主题','subject','',html`required maxlength="100"`)}
-    ${ticketBody}${notice('请勿粘贴支付密钥、密码或令牌。')}`,confirm:(d,account)=>send({action:'create',...Object.fromEntries(d),account},'工单已提交')}),
+    ${ticketBody}${notice(html`<span data-i18n>请勿粘贴支付密钥、密码或令牌。</span>`)}`,confirm:(d,account)=>send({action:'create',...Object.fromEntries(d),account},'工单已提交')}),
 }
 document.addEventListener('click',e=>{
  const btn=e.target.closest('button[data-do]')
@@ -395,12 +476,16 @@ document.addEventListener('submit',e=>{
  guarded(async()=>{
   const version=session
   const d=Object.fromEntries(new FormData(e.target))
-  if(create)return post('/portal/register',d,()=>{
-   create=false
-   login('注册成功，请登录。',true,d.email)
-  })
+  if(create){
+   try{await request('/portal/register',d)}
+   catch(error){if(version===session&&!d.verification_id)await challenge(e.target);throw error}
+   if(version===session){inviteCode='';create=false;login('注册成功，请登录。',true,d.email)}
+   return
+  }
   try{await request('/portal/login',d)}
   catch(error){
+   if(version!==session)return
+   await accessOptions()
    if(version!==session)return
    login(error.message,false,d.email)
    if(error.status===403||d.code)$('#portal-login details').open=true
@@ -413,7 +498,7 @@ document.addEventListener('submit',e=>{
 })
 // Never adopt another tab's identity. Detach its old panels and close any
 // confirmation immediately, including when a read or write is still pending.
-sessions?.addEventListener('message',()=>{if(data||ui.busy)login(changed)})
+sessions?.addEventListener('message',()=>{if(!ui.supportTab&&(data||ui.busy))login(changed)})
 window.addEventListener('focus',()=>schedule())
 document.addEventListener('visibilitychange',()=>schedule())
 window.addEventListener('session-expired',()=>login(changed))

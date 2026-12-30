@@ -13,7 +13,7 @@ import (
 // orders, including those created before inventory support. If a subscription
 // expires during renewal, the pending order continues to hold the same seat.
 const activeSeats = "SELECT plan,count(*) FROM commerce_subscriptions WHERE expires>? GROUP BY plan"
-const heldSeats = `SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state='pending' AND o.kind IN ('purchase','gift','renew')
+const heldSeats = `SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','awaiting') AND o.kind IN ('purchase','gift','renew','online','redeem')
  AND NOT EXISTS (SELECT 1 FROM commerce_subscriptions s WHERE s.account=o.account AND s.plan=o.plan AND s.expires>?) GROUP BY o.plan`
 
 type seatCount struct {
@@ -103,7 +103,7 @@ func (p commercePlan) reserve(tx *sql.Tx, order commerceOrder, oldUntil, now int
 }
 
 func settleInventory(tx *sql.Tx, o commerceOrder) error {
-	if o.Kind != "purchase" && o.Kind != "gift" && o.Kind != "renew" {
+	if o.Kind != "purchase" && o.Kind != "gift" && o.Kind != "renew" && o.Kind != "online" && o.Kind != "redeem" {
 		return nil
 	}
 	p, err := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", o.Plan)

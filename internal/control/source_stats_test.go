@@ -13,9 +13,9 @@ func TestSourceStatsRetentionAndRanking(t *testing.T) {
 	ip := netip.MustParseAddr("2001:db8::1")
 	k := sourceKey{ip, "a", "one"}
 	stats := sourceStats{hours: 2, limitedAt: 98, records: map[sourceRecord]sourceCounters{
-		{k, 98}:  {RX: 100},
-		{k, 99}:  {RX: 2},
-		{k, 100}: {TX: 3},
+		{sourceKey: k, hour: 98}:  {RX: 100},
+		{sourceKey: k, hour: 99}:  {RX: 2},
+		{sourceKey: k, hour: 100}: {TX: 3},
 	}}
 	stats.prune(100)
 	if stats.limitedAt != 0 || len(stats.records) != 2 {
@@ -23,7 +23,7 @@ func TestSourceStatsRetentionAndRanking(t *testing.T) {
 	}
 	stats.hours = 1
 	stats.prune(100)
-	if len(stats.records) != 1 || stats.records[sourceRecord{k, 100}].TX != 3 {
+	if len(stats.records) != 1 || stats.records[sourceRecord{sourceKey: k, hour: 100}].TX != 3 {
 		t.Fatal("retention reduction")
 	}
 	data := sourceOverview{sourceSettings: sourceSettings{Hours: 1, Regions: []sourceRegion{{"2001:db8::/32", "本地"}, {"2001:db8::/64", "西区"}}}}

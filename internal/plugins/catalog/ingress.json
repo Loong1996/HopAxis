@@ -1,0 +1,10 @@
+{
+  "id": "regional-ingress",
+  "version": "1.0.0",
+  "name": "区域入站白名单",
+  "description": "仅在主机明确授权的业务端口上按全国、省份、ASN 和网段例外限制新连接。支持预览、分批下发和回退。",
+  "actions": [],
+  "operations": [
+    {"action": "ingress.manage", "access": "execute"}
+  ]
+}

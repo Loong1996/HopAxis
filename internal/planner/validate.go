@@ -236,6 +236,9 @@ func (inv *inventory) template(t spec.Template) (spec.Template, error) {
 	if !validProtocol(t.Protocol) {
 		return t, fmt.Errorf("协议必须为 tcp、udp 或 both")
 	}
+	if err = checkStream(t); err != nil {
+		return t, err
+	}
 	if t.FXPV3Transport, err = spec.NormalizeFXPV3(t.Driver, t.Protocol, t.FXPV3Transport); err != nil {
 		return t, err
 	}
@@ -322,7 +325,11 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 	if len(p.Hops) > 8 {
 		return fmt.Errorf("至多允许 8 层自管中转")
 	}
-	if spec.FXPDriver(t.Driver) && (len(p.Hops) != 1 || p.Mapping != "" || t.Policy != nil || t.WireGuard != "") {
+	if t.Driver == "fxp-v2udp" {
+		if p.Mapping != "" || t.WireGuard != "" || t.Policy == nil && len(p.Hops) == 0 || t.Policy != nil && t.Policy.Strategy == "reverse" || len(p.HopCandidates) > 0 {
+			return fmt.Errorf("FXP V2 UDP 需要自管固定路径或显式出口策略，不允许商家映射、反向或备选中继")
+		}
+	} else if spec.FXPDriver(t.Driver) && (len(p.Hops) != 1 || p.Mapping != "" || t.Policy != nil || t.WireGuard != "") {
 		return fmt.Errorf("FXP 需要一台自管出口，不支持商家映射和其他隧道策略")
 	}
 	chain := append([]string{p.Entry}, p.Hops...)

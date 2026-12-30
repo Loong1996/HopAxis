@@ -32,10 +32,12 @@ type point struct {
 	Incomplete        bool `json:",omitempty"`
 }
 type meter struct {
-	previous map[string]point
-	when     time.Time
-	names    []string
-	rx, tx   uint64
+	business     bool
+	lastBusiness time.Time
+	previous     map[string]point
+	when         time.Time
+	names        []string
+	rx, tx       uint64
 }
 
 func network() (map[string]point, error) {
@@ -134,6 +136,7 @@ func (n *Node) recordSample(now time.Time, raw map[string]point, networkErr erro
 		prev.Day = day
 		next[key] = prev
 	}
+	var business bool
 	var rx, tx uint64
 	err := n.db.Update(func(t *sql.Tx) error {
 		if maps.Equal(next, m.previous) {
@@ -154,6 +157,14 @@ func (n *Node) recordSample(now time.Time, raw map[string]point, networkErr erro
 				tx += out
 			}
 			gap := p.Incomplete || broken || last.Unavailable || (last.Day != "" && last.Day != day && (m.when.IsZero() || now.Sub(m.when) > 15*time.Second))
+			// A new listener generation is an explicit identity marker, even
+			// at zero. Do not repeat unchanged zeros at the next UTC boundary.
+			if exists && in == 0 && out == 0 && !gap {
+				continue
+			}
+			if p.Role != "host" && (in > 0 || out > 0) {
+				business = true
+			}
 			_, e := t.Exec(`INSERT INTO pending VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,role,service,listener)
     DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,incomplete=max(incomplete,excluded.incomplete)`, day, p.Role, p.Service, p.ID, in, out, gap)
 			if e != nil {
@@ -173,6 +184,9 @@ func (n *Node) recordSample(now time.Time, raw map[string]point, networkErr erro
 		}
 	}
 	m.previous, m.when = next, now
+	if business {
+		m.business, m.lastBusiness = true, now
+	}
 	if networkErr != nil {
 		return networkErr
 	}

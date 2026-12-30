@@ -15,6 +15,8 @@ import (
 // Each participant independently derives the same bounded workload. The
 // latest reported counters always describe reads, never writes or timers.
 type speedMeter struct {
+	private           CarrierSockets
+	connected         func()
 	volume, perSecond int
 	current           spec.ProbeResult
 	publish           func(spec.ProbeResult)

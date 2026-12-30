@@ -17,6 +17,8 @@ import (
 const accountLimitKey = "account-limits/v1"
 
 type accountLimitRule struct {
+	MaxIPs          int                `json:"max_ips,omitempty"`
+	MaxConnections  int                `json:"max_connections,omitempty"`
 	Account         string             `json:"account"`
 	Version         uint64             `json:"version"`
 	Enabled         bool               `json:"enabled"`
@@ -28,9 +30,13 @@ type accountLimitRule struct {
 	Dynamic         *spec.DynamicLimit `json:"dynamic,omitempty"`
 }
 
+func (r accountLimitRule) admission() bool { return r.MaxIPs != 0 || r.MaxConnections != 0 }
+func (r accountLimitRule) supported(st spec.NodeStatus) bool {
+	return slices.Contains(st.Drivers, spec.AccountLimitFeature) && (!r.admission() || slices.Contains(st.Drivers, spec.AccountSessionFeature))
+}
 func (r accountLimitRule) validate() error {
-	if r.Account == "" || r.Enabled && r.QuotaBytes == 0 && r.Dynamic == nil {
-		return errors.New("请选择账户并设置共享额度或动态限速")
+	if r.Account == "" || r.Enabled && r.QuotaBytes == 0 && r.Dynamic == nil && !r.admission() {
+		return errors.New("请选择账户并设置共享额度、入口连接限制或动态限速")
 	}
 	if r.Cycle != "daily" && r.Cycle != "weekly" && r.Cycle != "monthly" || r.ResetDay < 1 || r.ResetDay > 31 {
 		return errors.New("周期须为每天、每周或每月，重置日为 1–31 日")
@@ -38,7 +44,7 @@ func (r accountLimitRule) validate() error {
 	if r.Direction == "" || r.MultiplierMilli <= 0 {
 		return errors.New("请选择计量方向和正倍率")
 	}
-	limits := spec.ServiceLimits{QuotaBytes: max(r.QuotaBytes, 1), Direction: r.Direction, MultiplierMilli: r.MultiplierMilli}
+	limits := spec.ServiceLimits{MaxIPs: r.MaxIPs, MaxConnections: r.MaxConnections, QuotaBytes: max(r.QuotaBytes, 1), Direction: r.Direction, MultiplierMilli: r.MultiplierMilli}
 	if err := limits.Validate(); err != nil {
 		return err
 	}
@@ -86,7 +92,7 @@ func checkAccountEntries(tx *sql.Tx, account, service string, plan spec.Plan) er
 		if e != nil {
 			return e
 		}
-		if !canEnforceAccount(l) || !slices.Contains(st.Drivers, spec.AccountLimitFeature) {
+		if !canEnforceAccount(l) || !rules[account].supported(st) {
 			return problem(409, "该线路无法执行账户额度，请联系管理员核对入口计量、驱动和节点版本")
 		}
 	}
@@ -192,6 +198,9 @@ func (p *accountPool) evaluate(tx *sql.Tx) error {
 	}
 	if err := p.save(tx); err != nil {
 		return err
+	}
+	for id := range p.nodes {
+		persist.Notify(tx, "task", id)
 	}
 	return audit(tx, "system", action, p.rule.Account+" "+p.start)
 }

@@ -46,6 +46,8 @@ func (cfg *sourceSettings) validate() error {
 func init() {
 	register(module{App: "sources", Routes: func(s *Server, mux *http.ServeMux) {
 		s.adminRoute(mux, "GET /sources", s.sourceView)
+		s.adminRoute(mux, "POST /sources/geography", s.sourceGeography)
+		s.adminRoute(mux, "POST /sources/geography/index", s.geoUpdateIndex)
 		s.adminRoute(mux, "POST /sources", s.sourceChange)
 	}, Run: func(ctx context.Context, s *Server) {
 		for {
@@ -74,6 +76,7 @@ func (s *Server) sourceChange(r *http.Request) (any, error) {
 	a := &s.sources
 	if cmd.Action == "stop" {
 		a.stop()
+		s.wakeSourceEntries()
 		return nil, audit(s.db, "admin", "sources_stop", "")
 	}
 	if cmd.Action != "enable" && cmd.Action != "configure" {
@@ -85,6 +88,12 @@ func (s *Server) sourceChange(r *http.Request) (any, error) {
 	if err := cmd.validate(); err != nil {
 		return nil, err
 	}
+	wake := false
+	defer func() {
+		if wake {
+			s.wakeSourceEntries()
+		}
+	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if cmd.Action == "enable" && a.session != "" {
@@ -101,6 +110,7 @@ func (s *Server) sourceChange(r *http.Request) (any, error) {
 	a.hours = cmd.Hours
 	a.prune(time.Now().Unix() / 3600)
 	if cmd.Action == "enable" {
+		wake = true
 		a.session = identity.Random()
 		a.tickets = make(map[string]string)
 		a.records = make(map[sourceRecord]sourceCounters)
@@ -129,7 +139,7 @@ type sourceOverview struct {
 	Areas   []sourceRank `json:"areas"`
 }
 
-func (s *Server) sourceView(_ *http.Request) (any, error) {
+func (s *Server) sourceView(r *http.Request) (any, error) {
 	a := &s.sources
 	a.mu.Lock()
 	out := sourceOverview{sourceSettings: sourceSettings{Hours: 24}, Enabled: a.session != ""}
@@ -139,6 +149,10 @@ func (s *Server) sourceView(_ *http.Request) (any, error) {
 	}
 	a.prune(time.Now().Unix() / 3600)
 	out.Limited = a.limitedAt != 0
+	if r != nil && r.URL.Query().Get("summary") == "1" {
+		a.mu.Unlock()
+		return out, nil
+	}
 	rows := make(map[sourceKey]sourceCounters, len(a.records))
 	for k, v := range a.records {
 		c := rows[k.sourceKey]

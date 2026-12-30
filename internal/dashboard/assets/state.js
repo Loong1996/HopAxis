@@ -44,7 +44,7 @@ export function jobStatus(job) {
   const values = { pending: ['下发中','warn'], rolling_back: ['回退中','warn'], failed: ['失败','bad'], succeeded: ['已完成','ok'] }
   return status(...(values[job.status] ?? [job.status, 'muted']))
 }
-export const strategyNames = {round_robin:'轮询',latency:'低延迟优先',failover:'故障备用',reverse:'出口主动回连'}
+export const strategyNames = {random:'随机',ip_hash:'来源 IP 哈希',round_robin:'轮询',latency:'低延迟优先',failover:'故障备用',reverse:'出口主动回连'}
 export const pathNodes = template => (template?.paths || []).flatMap(p=>[p.entry, ...p.hops || []])
 const exitsByEntry = new WeakMap()
 export function exitReport(service, entry, route) {
@@ -62,9 +62,30 @@ export function exitReport(service, entry, route) {
   return reports.get(service.id)?.find(x=>!listener || x.listener_id===listener)
 }
 
+const admissionIndex=new WeakMap()
+export function entryReasons(template,r){
+  const snapshot=ui.state?.entry_visibility
+  if(!snapshot||!template||!r)return []
+  if(!admissionIndex.has(snapshot)){
+    admissionIndex.set(snapshot,{groups:new Set(snapshot.groups||[]),entries:new Set(snapshot.entries||[]),
+      exits:new Set(snapshot.exits||[]),applied:new Set(snapshot.applied||[])})
+  }
+  const data=admissionIndex.get(snapshot),reasons=[]
+  if(data.groups.has(template.entry_group))reasons.push('入口组已停用')
+  if(data.entries.has(r.entry)&&(template.entry_group||template.paths?.length>1)&&
+     !template.paths?.find(p=>p.entry===r.entry)?.mapping)reasons.push('入口达到调度阈值')
+  if(!reasons.length&&data.applied.has(r.listener_ids?.[0]))reasons.push('等待入口恢复回执')
+  if(r.exits?.length>1&&r.exits.every(b=>data.exits.has(b.node_id)))reasons.push('无可用调度出口')
+  return reasons
+}
 export function routeHealth(service, template = find('templates',service.template_id), getNode = node, routes, changing = activeJob()?.nodes) {
   if (service.disabled) return ['已停用','muted','disabled']
   if (!template?.paths?.length) return ['缺少路径','bad','attention']
+  if(ui.state?.entry_visibility){
+    const paths=routes||currentRoutes(service.id)
+    const held=paths.map(r=>entryReasons(template,r)).filter(v=>v.length)
+    if(held.length)return [held.length===paths.length?held[0][0]:'部分入口受限','warn','attention']
+  }
   const ids = pathNodes(template)
   const exits = template.policy?.exits || []
   if (ids.some(id => getNode(id).error)) return ['有异常','bad','attention']
@@ -162,7 +183,7 @@ export async function request(path, payload, method = payload === undefined ? 'G
   try {
     result = await fetch('/api/v2' + path, {
       method, cache: 'no-store', signal: abort.signal, credentials: 'same-origin', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(opt && path==='/state' ? {'X-HopAxis-State':opt} : {}) },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(ui.supportTab && path.startsWith('/portal/') ? {'X-HopAxis-Support':ui.supportTab} : {}), ...(opt && path==='/state' ? {'X-HopAxis-State':opt} : {}) },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
     if (path==='/state'||path==='/logout') {

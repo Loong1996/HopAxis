@@ -35,3 +35,15 @@
 .plugin-collection p {margin:4px 0 0;white-space:pre-wrap}
 .plugin-collection .between {gap:8px}
 .plugin-collection h3,.plugin-collection strong {min-width:0}
+
+.plugin-binding {display:grid;gap:13px;grid-template-columns:minmax(0,1fr);margin-block:14px}
+.plugin-binding .field,.plugin-binding select {min-width:0;max-width:100%}
+.plugin-binding .inline {flex-wrap:wrap}
+#plugin-op-result {display:grid;gap:12px;border-top:var(--line);padding-block:12px}
+.ingress-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px;padding-block:10px}
+.ingress-grid .check{align-items:center;margin:0}
+.ingress-summary,.geo-data{display:grid;gap:8px;overflow-wrap:anywhere}
+.ingress-summary code,.geo-data code{font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.geo-data summary,#ingress-provinces summary{cursor:pointer;padding-block:8px}
+[data-ingress-options]:not([hidden]){display:grid;gap:10px;margin-top:10px}
+[data-ingress-options] .field>span{overflow-wrap:anywhere}

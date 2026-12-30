@@ -109,8 +109,7 @@ func (f *settlementSite) adjust(t *testing.T, id string, amount int64) {
 
 func (f *settlementSite) expect(t *testing.T, want int64, query string, args ...any) {
 	t.Helper()
-	var got int64
-	settlementCheck(t, f.db.QueryRow(query, args...).Scan(&got))
+	got := f.observedNumber(t, query, args...)
 	if got != want {
 		t.Fatalf("%s got %d, want %d", query, got, want)
 	}

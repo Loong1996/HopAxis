@@ -60,26 +60,16 @@ func currentCheckin(tx *sql.Tx, user string, now time.Time) (checkinOffer, error
 	return out, nil
 }
 
-func (r renewalRule) validateCheckin(base uint64) error {
-	if r.CheckinBytes == 0 && r.CheckinMaxBytes == 0 && r.CheckinEnd == "" {
-		return nil
-	}
-	if base == 0 || base >= maxPackQuota || r.CheckinBytes == 0 || (r.CheckinMaxBytes != 0 && r.CheckinMaxBytes < r.CheckinBytes) || max(r.CheckinBytes, r.CheckinMaxBytes) > maxPackQuota-base {
-		return problem(422, "请为定额套餐设置有效的签到赠量与上限，关闭时清空上限及截止日")
-	}
-	if r.CheckinEnd != "" {
-		if _, err := time.Parse(time.DateOnly, r.CheckinEnd); err != nil {
-			return problem(422, "请填写有效的签到截止日")
-		}
-	}
-	return nil
-}
+func (r renewalRule) validateCheckin(base uint64) error { return r.validateReward(base) }
 
 // Sample from a stable account/day/plan seed. Refreshing, switching back
 // to a plan or retrying a compensated order cannot reroll the reward.
 func (r renewalRule) checkinReward(user, plan string, now time.Time) uint64 {
-	if r.CheckinEnd != "" && checkinDay(now) > r.CheckinEnd {
+	if r.CheckinEnd != "" && checkinDay(now) > r.CheckinEnd || r.CheckinStart != "" && checkinDay(now) < r.CheckinStart {
 		return 0
+	}
+	if len(r.CheckinTiers) > 0 {
+		return r.weightedReward(user, now)
 	}
 	if r.CheckinMaxBytes <= r.CheckinBytes {
 		return r.CheckinBytes

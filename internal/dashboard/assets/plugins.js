@@ -1,3 +1,4 @@
+import {pluginOperations,permissionButtons,permissionSummary,permissionLifecycle} from './plugin-operations.js'
 import {html, $, button, title, status, notice, details, input, select, empty, stamp, tabs, symbol, check} from './ui.js'
 import {catalog, name, node, request} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
@@ -26,7 +27,7 @@ const signedMark = p=>{
 
 function view() {
   return html`${title('插件商店','仅接受声明式清单。BBR 默认只读，写入和恢复需要本机授权与管理员二次确认。',
-    html`<div class="page-actions inline">${button('plugin-import','导入清单','add','primary')}</div>`)}
+    html`<div class="page-actions inline">${button('plugin-market','随附应用','package')}${button('plugin-import','导入清单','add','primary')}</div>`)}
     <section id="plugin-center" class="surface block"><p>正在读取插件…</p></section>`
 }
 
@@ -125,12 +126,14 @@ function manifest(p) {
     ...(p.widgets?.length?[['面板组件',widgetNames(p)]]:[]),
     ['SHA-256',digest(p.sha256)],
     ...(mark?.fingerprint ? [['验签修订号',mark.revision],['验签公钥指纹',digest(mark.fingerprint)]] : []),
-  ])}${runtimeDetails(p,sections)}`
+  ])}${permissionSummary(p)}${runtimeDetails(p,sections)}`
 }
 
 function upgradeSummary(p) {
   const old=p.installed
+  const recent=(p.operations||[]).filter(op=>!(old.operations||[]).some(v=>v.action===op.action&&v.access===op.access))
   const added=p.actions.filter(a=>!old.actions.includes(a)).map(a=>labels[a])
+  added.push(...recent.map(v=>v.action+' · '+v.access))
   const removed=old.actions.filter(a=>!p.actions.includes(a)).map(a=>labels[a])
   return html`${details([['升级版本','v'+old.version+' → v'+p.version],['新增动作',added.join('、')||'无'],['移除动作',removed.join('、')||'无']])}
     ${p.id==='bbr' && notice('升级后可选 TCP 参数和启动配置。请先升级节点，原方案需重新核对并保存。','warn')}
@@ -158,7 +161,7 @@ function pluginRow(p) {
     ${installed?.blocked && notice(installed.blocked,'warn')}
     ${(!installed||update) && p.blocked && notice((update?'无法升级 · ':'无法安装 · ')+p.blocked,'warn')}
     ${!installed && p.data_summary && html`<small>已保留 v${p.data_summary.version} 数据 · ${p.data_summary.settings} 项设置 · ${p.data_summary.records} 条记录</small>`}
-    ${p.enabled && !installed.blocked && html`<div class="inline plugin-actions">${runtimeButtons(installed)}${installed.widgets?.length>0&&button('plugin-view','打开面板','grid','small primary',p.id)}${installed.actions.map(a=>
+    ${p.enabled && !installed.blocked && html`<div class="inline plugin-actions">${permissionButtons(installed)}${runtimeButtons(installed)}${installed.widgets?.length>0&&button('plugin-view','打开面板','grid','small primary',p.id)}${installed.actions.map(a=>
       button('plugin-run',labels[a],a==='bbr.restore'?'history':changesNetwork(a)||a==='bbr.plan'?'settings':'eye','small',p.id+'/'+a))}</div>`}
   </article>`
 }
@@ -217,7 +220,7 @@ function drawList() {
     if(filters.state==='installed' && !p.installed || filters.state==='new' && p.installed ||
        filters.state==='update' && !updateAvailable(p) || filters.state==='signed' && !signedMark(p))return false
     if(!filters.query)return true
-    const actions=[...(p.actions||[]),...(p.installed?.actions||[])]
+    const actions=[...(p.operations||[]).map(o=>o.action),...(p.actions||[]),...(p.installed?.actions||[])]
     const text=[p.id,p.name,p.description,p.source,p.version,p.installed?.name,p.installed?.description,p.installed?.version,
       ...actions.flatMap(a=>[a,labels[a]])].join(' ').toLowerCase()
     return terms.every(t=>text.includes(t))
@@ -307,7 +310,7 @@ function manage(key,clear=false) {
   const danger=['disable','uninstall','remove','clear','purge'].includes(op)
   const optional=op==='uninstall' && p.data_summary
   open({title:operations[op]+' · '+item.name,danger,apply:'确认'+operations[op],
-    body:html`${op==='upgrade' && upgradeSummary(item)}${manifest(item)}${notice(text,danger?'warn':'')}
+    body:html`${op==='upgrade' && upgradeSummary(item)}${manifest(item)}${notice(permissionLifecycle(item,op,text),danger?'warn':'')}
       ${optional && check('同时清理设置和资源记录','purge',false,'默认保留，重新安装时恢复。勾选后将永久删除 '+optional.settings+' 项设置和 '+optional.records+' 条记录。')}
       ${item.id==='bbr' && danger && notice('此操作不会恢复已写入的节点参数。需要恢复时，请先在已启用的插件中操作。')}`,
     confirm:form=>{
@@ -365,6 +368,7 @@ function run(key) {
 export default {id:'plugins',label:'插件商店',group:'运行与维护',icon:'package',view,mount,
   actions:{
     ...runtimeActions(findPlugin,mount),
+    ...pluginOperations(findPlugin,mount,submit),
     'plugin-tab':id=>{section=id;draw()},
     'plugin-reset':()=>{filters={query:'',source:'',state:''};draw();$('#plugin-query').focus()},
     'plugin-signed':importSigned,'plugin-refresh':mount,'plugin-remote':refreshRemote,'plugin-run':run,'plugin-import':importPackage,

@@ -41,11 +41,20 @@ func allowed(addr net.Addr, c spec.ProbeCommand) bool {
 	return e == nil && err == nil && remote.Addr().Unmap() == peer.Unmap()
 }
 func tcpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), beforeAck func() error) (net.Conn, error) {
+	return tcpHandshakeWith(ctx, c, l, ready, beforeAck, nil)
+}
+func tcpHandshakeWith(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), beforeAck func() error, private CarrierSockets) (net.Conn, error) {
 	var conn net.Conn
 	addr := address(c, l)
 	client, server := auth(c.Secret, []byte("client")), auth(c.Secret, []byte("server"))
 	if c.Receive {
-		ln, e := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		var ln net.Listener
+		var e error
+		if private != nil {
+			ln, e = private.PrivateListen()
+		} else {
+			ln, e = (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -83,7 +92,13 @@ func tcpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, rea
 		}
 		ln.Close()
 	} else {
-		remote, e := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", addr)
+		var remote net.Conn
+		var e error
+		if private != nil {
+			remote, e = private.PrivateTCP(ctx)
+		} else {
+			remote, e = (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", addr)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -106,7 +121,10 @@ func tcpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, rea
 	return conn, nil
 }
 func testTCP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), meter *speedMeter) (*spec.Throughput, error) {
-	conn, e := tcpHandshake(ctx, c, l, ready, nil)
+	conn, e := tcpHandshakeWith(ctx, c, l, ready, nil, meter.private)
+	if e == nil && meter.connected != nil {
+		meter.connected()
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -266,7 +284,13 @@ func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, met
 			bind = "[::]:0"
 		}
 	}
-	pc, e := (&net.ListenConfig{}).ListenPacket(ctx, "udp", bind)
+	var pc net.PacketConn
+	var e error
+	if meter.private != nil {
+		pc, e = meter.private.PrivateUDP()
+	} else {
+		pc, e = (&net.ListenConfig{}).ListenPacket(ctx, "udp", bind)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -315,6 +339,9 @@ func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, met
 }
 func testUDP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), meter *speedMeter) (*spec.Throughput, error) {
 	d, e := udpHandshake(ctx, c, l, meter, ready, nil)
+	if e == nil && meter.connected != nil {
+		meter.connected()
+	}
 	if e != nil {
 		return nil, e
 	}

@@ -134,6 +134,10 @@ def exercise(playwright, engine, binary):
             else:
                 page.click('[data-do="redeem"]')
                 page.fill('#sheet [name="coupon"]', coupon)
+                # Complete the read-only review first, then change the cookie
+                # to verify that submission rechecks the original account.
+                submit.click()
+                expect(page.locator("#sheet-title")).to_have_text("确认兑换")
             expect(page.locator("#sheet")).to_contain_text(alice["email"])
             api("portal/login", bob)
             with page.expect_response(url + "/api/v2/portal/action") as reply:

@@ -5,6 +5,19 @@ import {bindings} from './theme-runtime.js'
 // checkbox labels, options, dialogs and table cells, so a document-wide string
 // replacement (even with exact matching) would corrupt business data.
 const slots = `
+  :is(#stream-list,#managed-wg,#site-editor,#host-guard,#bot-hub,#support-area,#guide-flow,#rule-usage,#wg-preflight,#geo-content) .notice > div,
+  :is(#support-area,#site-editor,#bot-hub,#host-guard,#wg-preflight) :is(h2,h3,p,summary),
+  :is(#managed-wg,#stream-list,#support-area) + details > :is(summary,p),
+  #wg-preflight h3 > span, #wg-preflight > small, #site-draft > :is(h3,p),
+  #host-guard .details dd:not(:has(code)), #bot-hub .details dd,
+  #geo-content :is(.hx-map-media strong,.hx-map-place small,.hx-map-details h3,.hx-map-details summary,.hx-geo-flow small,.hx-geo-list small[role=status]),
+  #geo-content .hx-map-details [data-do=show-line], #geo-content .hx-map-place [data-do^=inspect-],
+  #stream-tls-material .notice > div, #stream-picker > small, .sheet-body > .fields > fieldset > legend,
+  #notification-center > h3, #notification-center .record > p:not([translate=no]), #notification-center .record .notice > div, #notification-center .details dd,
+  #sheet:has([name=admin_guide],[data-do=wg-member]) .sheet-body h3,
+  #sheet .fold:has(> h4[data-i18n]+.checks [name=block_http],> .fields [name=shared_gib]) > .notice > div,
+  #sheet:has([data-do=entry-gates]) .record :is(small,.notice > div),
+  #sheet:has([data-do=site-add]) .sheet-body h3,
   [data-i18n], [data-language], #language-title, #language-picker legend, #language-picker label > span,
   .login > p, .login > label, .portal-login, .title h1, .title p, #unavailable,
   .nav-group h2, .nav-group button > span, .tab-bar button, .module-group > h2, .module-link,
@@ -117,6 +130,11 @@ const slots = `
   .sheet-body > .details dd, .sheet-body > .fold > .details dd
 `
 const choices = `
+  select:is([name=scene],[name=captcha],[name=edit_mode],[name=description_format],[name=checkin_mode],[name=checkin_validity],[name=schedule],[name=term]) > option[value],
+  #sheet:has([data-cancel-statement]) select[name=type] > option[value],
+  #geo-sort option[value], #site-draft :is([name=icon],[name=layout]) option[value],
+  #rule-usage-options [name=history] option[value],
+  :is([name=shared_direction],[name=shared_reset],[name=bill-state]) > option[value],
   option[value=""], select:is([name=driver],[name=meter],[name=policy_strategy],[name=target_strategy],
     [name=role],[name=direction],[name=limit_cycle],[name=audience],[name=target_filter],
     [name=category],[name=priority],[name=rating],[name=period_days],[name=pack_bytes],
@@ -134,6 +152,7 @@ const choices = `
 `
 const brand = '.brand, [data-brand], .login h1'
 const skip = `
+  .hx-geo-missing [data-do=geo-mark], .hx-geo-assets [data-do=geo-mark], [data-geo-pin],
   [translate=no], [data-no-i18n], [data-i18n-skip], [contenteditable]:not([contenteditable=false]), pre, kbd, samp, script, style,
   .notice.bad, .batch-reason, .assistant-analysis p, .observe-leg .bad,
   .biz-thread:not(#bulletin-inbox > .biz-thread), [data-do=ticket-snippet], .changes, .event-lines,

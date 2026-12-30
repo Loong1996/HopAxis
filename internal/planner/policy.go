@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -17,11 +18,19 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 	if p == nil {
 		return nil
 	}
-	if t.Driver != "gost" {
-		return fmt.Errorf("多出口与反向隧道仅支持 GOST")
+	if t.Driver != "gost" && (t.Driver != "fxp-v2udp" && t.StreamProfile == "" || p.Strategy == "reverse") {
+		return fmt.Errorf("多出口与反向隧道仅支持 GOST，FXP V2 UDP 可用正向多出口")
+	}
+	if p.ReversePort < 0 || p.ReversePort > 65535 || p.Strategy != "reverse" && (p.ReverseAddress != "" || p.ReversePort != 0) {
+		return fmt.Errorf("回连地址和独立承载端口仅适用于反向隧道")
+	}
+	if p.ReverseAddress != "" {
+		if _, err := host(p.ReverseAddress); err != nil || len(t.Paths) != 1 {
+			return fmt.Errorf("仅单入口可指定回连地址，请使用 IP 或域名")
+		}
 	}
 	switch p.Strategy {
-	case "failover", "round_robin", "latency":
+	case "failover", "round_robin", "latency", "random", "ip_hash":
 		if len(p.Exits) < 2 || len(p.Exits) > 8 {
 			return fmt.Errorf("请选择 2 至 8 个出口")
 		}
@@ -91,22 +100,28 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 		// them invalidates the old reverse channel before it can be repurposed.
 		carrierID := identity("reverse", policy, l.ID, entry.Bind, exit.ID, l.Target, exit.source.String())
 		backID := identity("reverse-exit", carrierID)
+		if _, ok := b.wg[t.WireGuard]; ok {
+			b.upstream[carrierID] = []string{exit.ID}
+		}
 		b.listeners[carrierID] = &spec.Listener{
-			ID: carrierID, NodeID: entry.ID, Role: "transit", Driver: "gost", Strategy: "reverse-accept",
+			WireGuard: t.WireGuard, ID: carrierID, NodeID: entry.ID, Role: "transit", Driver: "gost", Strategy: "reverse-accept",
 			Bind: entry.Bind, Protocol: "tcp", NodeUpMbps: entry.UpMbps, NodeDownMbps: entry.DownMbps,
 			Allow:  []string{netip.PrefixFrom(exit.source, exit.source.BitLen()).String()},
 			Tunnel: &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Targets: []string{l.Target}},
 		}
 		b.requests = append(b.requests, request{nodes: []*node{entry}, ids: []string{carrierID}, proto: "tcp",
-			description: "反向隧道承载 " + entry.ID, preferred: b.prior[carrierID].Port})
+			fixed: p.ReversePort, description: "反向隧道承载 " + entry.ID, preferred: b.prior[carrierID].Port})
 		// A connector has no listening socket and cannot consume an exit port.
 		b.listeners[backID] = &spec.Listener{
-			ID: backID, NodeID: exit.ID, Role: "transit", Driver: "gost", Strategy: "reverse-exit",
+			WireGuard: t.WireGuard, ID: backID, NodeID: exit.ID, Role: "transit", Driver: "gost", Strategy: "reverse-exit",
 			Bind: exit.Bind, Protocol: t.Protocol, Target: l.Target, Meter: t.TransitMeter,
 			NodeUpMbps: exit.UpMbps, NodeDownMbps: exit.DownMbps,
 			Tunnel: &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Targets: []string{l.Target}},
 		}
-		l.Tunnel = &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol}
+		l.Tunnel = &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Endpoint: p.ReverseAddress}
+		if p.ReverseAddress != "" && t.WireGuard != "" {
+			b.listeners[carrierID].Bind = p.ReverseAddress
+		}
 		r.ListenerIDs = []string{l.ID, backID}
 		r.Exits = []spec.ExitBranch{{NodeID: exit.ID, ListenerID: backID}}
 		return r
@@ -185,12 +200,32 @@ func (b *builder) resolvePolicies() error {
 	for i := range b.routes {
 		r := &b.routes[i]
 		l := b.listeners[r.ListenerIDs[0]]
+		if l.Stream != nil {
+			if err := b.resolveStream(r, l); err != nil {
+				return err
+			}
+			continue
+		}
+		if l.Driver == "fxp-v2udp" && len(r.Exits) > 0 {
+			if err := b.resolveFXP(r, l); err != nil {
+				return err
+			}
+			continue
+		}
 		if l.Driver != "gost" || len(r.ListenerIDs) < 2 {
 			continue
 		}
 		if l.Strategy == "reverse" {
 			branch := &r.Exits[0]
 			branch.Endpoint = b.dialEndpoint(branch.NodeID, l.Tunnel.RelayID)
+			if l.Tunnel.Endpoint != "" {
+				name, err := host(l.Tunnel.Endpoint)
+				if err != nil {
+					return err
+				}
+				_, port, _ := net.SplitHostPort(branch.Endpoint)
+				branch.Endpoint = net.JoinHostPort(name, port)
+			}
 			l.Tunnel.Endpoint = branch.Endpoint
 			b.listeners[branch.ListenerID].Tunnel.Endpoint = branch.Endpoint
 			continue
@@ -266,6 +301,12 @@ func branchRoutes(routes []spec.Route) []spec.Route {
 		}
 		for _, br := range r.Exits[1:] {
 			clone := r
+			if len(br.ListenerIDs) > 1 && len(br.Via) == len(br.ListenerIDs)-1 {
+				clone.ListenerIDs = br.ListenerIDs
+				clone.Via = br.Via
+				out = append(out, clone)
+				continue
+			}
 			clone.ListenerIDs = slices.Clone(r.ListenerIDs)
 			clone.ListenerIDs[len(clone.ListenerIDs)-1] = br.ListenerID
 			clone.Via = slices.Clone(r.Via)

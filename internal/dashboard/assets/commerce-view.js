@@ -1,8 +1,9 @@
+import {t as tr} from './i18n.js'
 import './inventory-en.js'
 import {ticketDesk, ticketActions, openTicket} from './tickets.js'
 import { html,button,notice,input,select,tabs,status,details,stamp,makeID,size } from './ui.js'
 import { open,close,notify,ask } from './sheet.js'
-import { request } from './state.js'
+import {request} from './commerce-request.js'
 
 export const money = cents => '¥'+(cents/100).toFixed(2)
 export const when = seconds => seconds ? stamp(seconds*1000) : '已撤销'
@@ -13,10 +14,10 @@ export const row = (label,detail,actions)=>html`<div class="biz-row"><div><stron
 export const amount = (label,key='amount',min='0.01')=>input(label,key,'',html`type="number" step="0.01" required min="${min}" max="1000000000"`)
 export const cents = raw=>Math.round(Number(raw)*100)
 export const key = ()=>makeID('o')
-export const words={metered:'按流量计费',order:'订单预扣',refund:'回退返还',payment:'在线充值',commission:'邀请奖励',withdraw:'提现申请',release:'提现退回',adjust:'人工调账',redeem:'余额兑换'}
-export const captions={checkin:'签到赠流量',renew:'自动续费',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
+export const words={commission_transfer:'推广佣金转余额',metered:'按流量计费',order:'订单预扣',refund:'回退返还',payment:'在线充值',commission:'邀请奖励',withdraw:'提现申请',release:'提现退回',adjust:'人工调账',redeem:'余额兑换'}
+export const captions={online:'在线直付',redeem:'套餐兑换',sync:'同步套餐',bonus_expire:'赠量到期',checkin:'签到赠流量',renew:'自动续费',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
 const balanceNote='金额按人民币结算。仅下发成功的订单发放权益，失败后回退并返还余额。'
-export const stateLabel={pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
+export const stateLabel={historical:'导入待复核',awaiting:'待付款',cancelled:'已取消',pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
 function badge(k){return status(stateLabel[k]||k,['failed','rejected'].includes(k)?'bad':['pending','open'].includes(k)?'warn':'ok')}
 function stockDetails(inv){
   if(!inv)return ''
@@ -26,8 +27,10 @@ function stockDetails(inv){
 }
 export function planDetails(p,inventory) {
   return html`${money(p.price)} / ${p.days} 天 · 上传 ${p.up?p.up+' Mbit/s':'不限'} · 下载 ${p.down?p.down+' Mbit/s':'不限'}
-    ${p.limits?.quota_bytes>0 && ' · 各入口 '+size(p.limits.quota_bytes)}${p.limits?.max_ips>0 && ' · '+p.limits.max_ips+' 个 IP'}
+    ${p.limits?.quota_bytes>0 && html` · <span data-i18n>${p.selfservice?'共享':'每入口'}</span> ${size(p.limits.quota_bytes)}`}${p.limits?.max_ips>0 && ' · '+p.limits.max_ips+' 个 IP'}
     ${p.limits?.max_connections>0 && ' · '+p.limits.max_connections+' 个连接'}
+    ${p.limits?.quota_bytes>0&&html`<br><span data-i18n>计量公式</span> · <span data-i18n>${({max:'取较大值',upload:'上传',download:'下载'})[p.limits.direction]||'合计'}</span> × ${(p.limits.multiplier_milli||1000)/1000}
+     · <span data-i18n>${({daily:'每日重置',weekly:'每周一重置',monthly:'每月重置'})[p.limits.reset]||'不重置'}</span> ${p.limits.reset==='monthly'?p.limits.reset_day||1:''} UTC`}
     ${!!p.periods?.length&&html`<br>可选周期 · ${p.periods.map(v=>money(v.price)+' / '+v.days+' 天').join(' · ')}`}
     ${p.max_quantity>1&&html`<br>每单最多 ${p.max_quantity} 期，仅延长有效期`}
     ${p.stock_mode==='sold'&&html`<br><span data-i18n>新购和续费均按期数扣减库存。</span>`}${stockDetails(inventory)}`
@@ -39,39 +42,40 @@ export function subscriptions(data,admin){
       return html`<div class="biz-row"><div><strong>${product(data,s.plan)}</strong> ${!s.expires?status('已停用','muted'):active?status('有效','ok'):status('已到期','warn')}
         <p>${admin && person(data,s.account)+' · '}${s.expires?when(s.expires)+' 到期':'已停止提供此入口'}</p>
         ${s.endpoints?.length>0 && html`<div class="biz-entries">${s.endpoints.map(endpoint=>html`<code>${endpoint}${button('biz-copy','复制','copy','small plain',endpoint)}</code>`)}</div>`}
-        ${active&&!s.endpoints?.length&&html`<p>入口当前不可用，请联系管理员。</p>`}
-        ${s.upload!=null&&html`<small>当月已报入口用量　上传 ${size(s.upload)}　下载 ${size(s.download)}</small>`}
+        ${s.selfservice&&html`<p data-i18n>自助转发权益</p>`}
+        ${active&&!s.selfservice&&!s.endpoints?.length&&html`<p data-i18n>入口当前不可用，请联系管理员。</p>`}
+        ${s.upload!=null&&html`<small data-i18n>当月已报入口用量　上传 ${size(s.upload)}　下载 ${size(s.download)}</small>`}
         </div>${admin&&s.expires>0&&button('biz-stop','停用','pause','small red',s.account+'/'+s.plan)}
       </div>`
-    })}${!data.subscriptions.length&&empty('暂无订阅。')}`
+    })}${!data.subscriptions.length&&empty(tr('暂无订阅。'))}`
 }
 export function orderRows(data,admin,onlyRows=false) {
  return html`${!onlyRows&&html`<div class="between"><h3 data-i18n>最近订单</h3>${archiveLink(data,'orders')}</div><p data-i18n>${balanceNote}</p>`}
   ${data.orders.map(o=>row(html`<span data-i18n>${captions[o.kind]||o.kind}</span> · <span translate="no">${product(data,o.plan)}</span> · ${money(o.charged)}`,
    [admin?person(data,o.account):null,when(o.created),o.term?o.term.period_days+' 天 × '+o.term.quantity+' · '+money(o.term.unit_price)+' / 期':null,admin?o.id.slice(0,12):o.id].filter(Boolean).join(' · '),badge(o.state)))}
-  ${!data.orders.length&&empty('暂无订单。')}`
+  ${!data.orders.length&&empty(tr('暂无订单。'))}`
 }
 export function ledger(data,admin,onlyRows=false){
  return html`${!onlyRows&&html`<div class="between"><h3 data-i18n>余额流水</h3>${archiveLink(data,'ledger')}</div>`}${data.ledger.map(l=>row(
   html`<span data-i18n>${words[l.kind]||l.kind}</span> · <span translate="no">${l.note}</span>`,
   [admin?person(data,l.account):null,when(l.at),'余额 '+money(l.balance)].filter(Boolean).join(' · '),
   html`<strong class="${l.delta>0?'ok':''}">${l.delta>0?'＋':''}${money(l.delta)}</strong>`))}
-  ${!data.ledger.length&&empty('暂无余额变动。')}`
+  ${!data.ledger.length&&empty(tr('暂无余额变动。'))}`
 }
 export function withdrawals(data,admin){
- return html`<h3>提现记录</h3>${data.withdrawals.map(w=>row(
+ return html`<h3 data-i18n>提现记录</h3>${data.withdrawals.map(w=>row(
   html`${money(w.amount)}　${badge(w.state)}`,
   [admin?person(data,w.account):null,when(w.created)].filter(Boolean).join(' · '),
   admin&&w.state==='pending'&&html`${button('biz-paid','确认线下结算','done','small',w.id)}${button('biz-decline','退回','back','small',w.id)}`))}
-  ${!data.withdrawals.length&&empty('暂无提现。')}`
+  ${!data.withdrawals.length&&empty(tr('暂无提现。'))}`
 }
 export function tickets(data,admin){
- if (!data.settings.tickets) return empty('工单当前关闭。')
+ if (!data.settings.tickets) return empty(tr('工单当前关闭。'))
  if(data.ticket_tools)return ticketDesk()
- return html`<div class="between"><h3>工单</h3>${!admin&&button('biz-new-ticket','提交工单','add','small primary')}</div>
+ return html`<div class="between"><h3 data-i18n>工单</h3>${!admin&&button('biz-new-ticket','提交工单','add','small primary')}</div>
   ${data.tickets.map(t=>row(html`${t.subject}　${badge(t.state)}`,
     [admin?person(data,t.account):null,when(t.updated)].filter(Boolean).join(' · '),button('biz-ticket','查看','next','small',t.id)))}
-  ${!data.tickets.length&&empty('暂无工单。')}`
+  ${!data.tickets.length&&empty(tr('暂无工单。'))}`
 }
 export const ticketBody=html`<label class="field">内容<textarea name="text" maxlength="4000" required rows="5"></textarea></label>`
 export async function thread(t,admin,send){
@@ -92,7 +96,7 @@ async function archivePage(data,admin,type,pages=[''],account=admin?'':data.acco
    const q=new URLSearchParams({type,account,before:pages.at(-1)})
    const result=await request((admin?'/commerce':'/portal')+'/history?'+q)
    if(!box.isConnected)return
-   if(result.account!==account||!admin&&result.items.some(row=>row.account!==account))throw Object.assign(new Error('登录状态已变更，请重新登录。'),{status:401})
+   if(result.account!==account||!admin&&result.items.some(row=>row.account!==account))throw Object.assign(new Error(tr('登录状态已变更，请重新登录。')),{status:401})
    const pageData={...data,[type]:result.items,history_enabled:false}
    const controls=()=>html`<div class="between">
      ${pages.length>1?button('biz-history-page','上一页','back','small','prev'):html`<span></span>`}
@@ -128,10 +132,10 @@ export function commonActions(get,send,admin,historySearch){
     field.select()
     return
    }
-   if(!btn||btn.isConnected)notify('已复制')
+   if(!btn||btn.isConnected)notify(tr('已复制'))
   },
   ...ticketActions,
   'biz-ticket':id=>get().ticket_tools?openTicket(id):thread(get().tickets.find(t=>t.id===id),admin,send),
-  'biz-close-ticket':id=>ask('关闭工单',notice('关闭后无法继续回复。'),'确认关闭',()=>send({action:'close',id},'工单已关闭')),
+  'biz-close-ticket':id=>ask('关闭工单',notice(html`<span data-i18n>关闭后无法继续回复。</span>`),'确认关闭',()=>send({action:'close',id},'工单已关闭')),
  }
 }

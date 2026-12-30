@@ -117,11 +117,36 @@ func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(contex
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if cb := u.Callback; cb != nil {
+			var m struct {
+				ID   int64           `json:"message_id"`
+				Chat json.RawMessage `json:"chat"`
+				Date int64           `json:"date"`
+				From struct {
+					Bot bool `json:"is_bot"`
+				} `json:"from"`
+			}
+			if path != tgPath || u.Message.ID != 0 || u.Message.Text != "" || cb.ID == "" || len(cb.ID) > 128 || cb.Instance == "" || json.Unmarshal(cb.Message, &m) != nil || !m.From.Bot || m.ID <= 0 || m.Date <= 0 || m.Date > time.Now().Unix()+10 || m.Date < time.Now().Unix()-3600 {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if _, ok := parseChat(cb.Data, true); !ok {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			u.Message.ID = m.ID
+			u.Message.From = cb.From
+			u.Message.Chat = m.Chat
+			u.Message.Date = time.Now().Unix()
+			u.Message.Text = cb.Data
+		}
 		sender := u.sender(time.Now())
 		if sender == 0 {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		reply := botReply{}
+		ctx = context.WithValue(ctx, privateReplyKey{}, &reply)
 		text, err := handle(ctx, u, sender)
 		if err != nil {
 			write(w, nil, problem(503, "暂时无法处理查询"))
@@ -131,9 +156,20 @@ func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(contex
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		// Telegram executes the method from the webhook response. The controller
-		// does not initiate any new connection or accept a caller-selected target.
-		write(w, map[string]any{"method": "sendMessage", "chat_id": sender, "text": "HopAxis\n" + text, "protect_content": true}, nil)
+		// No callback supplies a URL. Rich button responses are restricted
+		// to independently authenticated, private commands.
+		reply.Text = text
+		if cb := u.Callback; cb != nil {
+			if token := botToken("telegram"); token != "" {
+				ackCtx, done := context.WithTimeout(ctx, 800*time.Millisecond)
+				_, _ = botPrivateHTTP(ackCtx, http.DefaultTransport, "telegram", token, "POST", "answerCallbackQuery", map[string]string{"callback_query_id": cb.ID})
+				done()
+			} else if len([]rune(text)) < 170 && len(reply.Buttons) == 0 {
+				write(w, map[string]any{"method": "answerCallbackQuery", "callback_query_id": cb.ID, "text": text, "show_alert": true}, nil)
+				return
+			}
+		}
+		write(w, telegramData(sender, reply), nil)
 	})
 }
 
@@ -141,6 +177,13 @@ func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(contex
 // older API versions), via_bot, business messages, replies and sender_chat.
 // Harmless User and Chat profile fields vary by client, so decode them separately.
 type telegramUpdate struct {
+	Callback *struct {
+		ID       string          `json:"id"`
+		From     json.RawMessage `json:"from"`
+		Instance string          `json:"chat_instance"`
+		Message  json.RawMessage `json:"message"`
+		Data     string          `json:"data"`
+	} `json:"callback_query,omitempty"`
 	ID      int64 `json:"update_id"`
 	Message struct {
 		ID        int64           `json:"message_id"`

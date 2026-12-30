@@ -1,6 +1,7 @@
 import {html,$,input,select,check,button,title,stamp,notice,empty,status,tabs} from './ui.js'
 import {request,ui} from './state.js'
 import {open,close,notify,ask} from './sheet.js'
+import {mountOps,opsActions} from './notify-ops.js'
 import {mountRules,ruleActions,resetHistory} from './notify-rules.js'
 
 const modes = {telegram:'Telegram',discord:'Discord',smtp:'SMTP 邮件',webhook:'HTTPS Webhook'}
@@ -12,7 +13,7 @@ function switchPanel(id,ruleID='') {
 }
 function view() {
  return html`${title('通知与日报','跟踪节点上下线、资源超限、动态限速、计量异常和本月用量。',button('notice-edit','配置通知','settings',panel==='delivery'?'primary':''))}
- <div class="sb-root"><div class="between">${tabs('notice-panel',{delivery:'通知渠道',rules:'告警规则',history:'告警历史'},panel,'通知与日报')}</div>
+ <div class="sb-root"><div class="between">${tabs('notice-panel',{delivery:'通知渠道',rules:'告警规则',history:'告警历史',hosts:'主机台账',daily:'运维日报'},panel,'通知与日报')}</div>
  <section id="notification-center" class="surface block"><p>正在读取通知记录…</p></section></div>`
 }
 function channelList(c){
@@ -21,6 +22,7 @@ function channelList(c){
 async function mount() {
  const box=$('#notification-center')
  if(!box)return
+ if(panel==='daily'||panel==='hosts')return mountOps(box,panel)
  if(panel!=='delivery')return mountRules(box,panel)
  const {config:c,events,status:reports={}}=await request('/notifications')
  if(!box.isConnected)return
@@ -85,6 +87,6 @@ async function settings(selected){
  }
 }
 export default {id:'notifications',label:'通知与日报',icon:'bell',group:'运行与维护',view,mount,
- actions:{...ruleActions(switchPanel),'notice-panel':id=>switchPanel(id),'notice-edit':settings,'notice-channel':settings,'notice-test':(kind,el)=>ask('发送测试通知',html`<strong>${modes[kind]}</strong>${notice('将向已配置的接收方实际发送一条测试消息。')}`,'确认发送',async()=>{
+ actions:{...opsActions,...ruleActions(switchPanel),'notice-panel':id=>switchPanel(id),'notice-edit':settings,'notice-channel':settings,'notice-test':(kind,el)=>ask('发送测试通知',html`<strong>${modes[kind]}</strong>${notice('将向已配置的接收方实际发送一条测试消息。')}`,'确认发送',async()=>{
   await request('/notifications/test',{kind,version:+el.dataset.version});close();notify('通知已发送');await mount()
  },false)}}

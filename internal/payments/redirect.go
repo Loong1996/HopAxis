@@ -1,7 +1,6 @@
 package payments
 
 import (
-	"encoding/json"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,26 +13,21 @@ func (g Gateway) signedRedirect(o Order) (Checkout, error) {
 	p := url.Values{"notify_url": {g.hook()}, "return_url": {g.Origin + "/pay?order=" + o.ID}}
 	base := ""
 	if g.Kind == "alipay" {
-		base = "https://openapi.alipay.com/gateway.do"
-		if !g.Live {
-			base = "https://openapi-sandbox.dl.alipaydev.com/gateway.do"
+		base = g.alipayURL()
+		method, product := "alipay.trade.page.pay", "FAST_INSTANT_TRADE_PAY"
+		if o.Scene == "wap" {
+			method, product = "alipay.trade.wap.pay", "QUICK_WAP_WAY"
 		}
-		biz, _ := json.Marshal(map[string]string{"out_trade_no": o.ID, "total_amount": money(o.Cents), "subject": "HopAxis account credit", "product_code": "FAST_INSTANT_TRADE_PAY", "seller_id": g.Merchant, "timeout_express": "30m"})
-		p.Set("app_id", g.App)
-		p.Set("method", "alipay.trade.page.pay")
-		p.Set("charset", "utf-8")
-		p.Set("format", "JSON")
-		p.Set("sign_type", "RSA2")
-		p.Set("version", "1.0")
-		p.Set("timestamp", time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05"))
-		p.Set("biz_content", string(biz))
+		for key, values := range g.alipayParams(method, map[string]string{"out_trade_no": o.ID, "total_amount": money(o.Cents), "subject": o.description(), "product_code": product, "seller_id": g.Merchant, "timeout_express": "30m"}) {
+			p[key] = values
+		}
 	} else {
 		base = g.Endpoint + "/api/pay/submit"
 		p.Set("pid", g.Merchant)
 		p.Set("type", g.Method)
 		p.Set("out_trade_no", o.ID)
 		p.Set("money", money(o.Cents))
-		p.Set("name", "HopAxis account credit")
+		p.Set("name", o.description())
 		p.Set("timestamp", strconv.FormatInt(time.Now().Unix(), 10))
 		p.Set("sign_type", "RSA")
 	}

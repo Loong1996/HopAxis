@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,8 @@ import (
 )
 
 type builder struct {
+	wg       spec.ManagedWGRoutes
+	upstream map[string][]string
 	*inventory
 	prior     map[string]spec.Listener
 	listeners map[string]*spec.Listener
@@ -44,7 +45,13 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	if err != nil {
 		return zero, err
 	}
+	selfHolds, err := inv.selfHoldRequests(previous.SelfHolds)
+	if err != nil {
+		return zero, err
+	}
+	holds = append(holds, selfHolds...)
 	b := builder{
+		wg: previous.ManagedWG, upstream: map[string][]string{},
 		inventory: inv, prior: make(map[string]spec.Listener), listeners: make(map[string]*spec.Listener),
 		routes: []spec.Route{}, next: make(map[string]string), requests: holds,
 	}
@@ -59,7 +66,10 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 		if s.Disabled {
 			continue
 		}
-		t := inv.templates[s.TemplateID]
+		t, err := selfTemplate(inv.templates[s.TemplateID], s)
+		if err != nil {
+			return zero, err
+		}
 		if len(b.routes)+len(t.Paths) > 32768 {
 			return zero, fmt.Errorf("展开后超过 32768 条入口路径，请缩小入口组或减少线路")
 		}
@@ -85,6 +95,9 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 			return zero, err
 		}
 	}
+	if err := b.authorizeWG(); err != nil {
+		return zero, err
+	}
 	if err := b.allocate(); err != nil {
 		return zero, err
 	}
@@ -93,10 +106,15 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	}
 	plan := b.resolve()
 	plan.EntryHolds = previous.EntryHolds
+	plan.SelfHolds = previous.SelfHolds
+	plan.ManagedWG = previous.ManagedWG
 	if err := applyLimits(c, &plan); err != nil {
 		return zero, err
 	}
 	if err := applyTransport(c, &plan); err != nil {
+		return zero, err
+	}
+	if err := applySelfDestinations(c, &plan); err != nil {
 		return zero, err
 	}
 	graph := plan
@@ -121,6 +139,7 @@ func identity(parts ...string) string {
 func (b *builder) expand(s spec.Service, t spec.Template) error {
 	entry := request{proto: t.Protocol, description: "线路 " + s.ID, fixed: s.Port}
 	policy := identity(s.Owner, t.Driver, t.Protocol, strings.Join(t.Allow, ","), fmt.Sprint(t.TransitMeter))
+	policy = selfServiceScope(policy, s)
 	if t.WireGuard != "" {
 		policy = identity(policy, "wireguard", t.WireGuard)
 	}
@@ -158,6 +177,14 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 			entry.preferred = prior.Port
 		}
 		b.listeners[id] = l
+		if t.StreamProfile != "" {
+			b.routes = append(b.routes, b.expandStream(t, p, l, policy))
+			continue
+		}
+		if t.Driver == "fxp-v2udp" && (t.Policy != nil || len(p.Hops) > 1) {
+			b.routes = append(b.routes, b.expandFXP(t, p, l, policy))
+			continue
+		}
 		if t.Driver == "gost" && (t.Policy != nil || len(p.Hops) > 0) {
 			scope := policy
 			if spec.GOSTWireGuardCarrier(t.Carrier) {
@@ -238,7 +265,7 @@ func (b *builder) transit(t spec.Template, policy string, n, prev *node, dest, d
 			preferred: b.prior[id].Port,
 		})
 	}
-	l.Allow = append(l.Allow, netip.PrefixFrom(prev.source, prev.source.BitLen()).String())
+	l.Allow = append(l.Allow, b.wgSource(l, prev))
 	if l.Tunnel != nil && dest != "" {
 		l.Tunnel.Targets = append(l.Tunnel.Targets, dest)
 	}
@@ -253,6 +280,9 @@ func (b *builder) endpoint(id string) string {
 func (b *builder) dialEndpoint(source, id string) string {
 	l := b.listeners[id]
 	n := b.nodes[l.NodeID]
+	if l.WGVersion != 0 && l.Role == "transit" {
+		return net.JoinHostPort(l.Bind, strconv.Itoa(l.Port))
+	}
 	if addr := n.ReachableFrom[source]; addr != "" {
 		return net.JoinHostPort(addr, strconv.Itoa(n.external(l.Port)))
 	}

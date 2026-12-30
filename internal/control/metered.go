@@ -147,6 +147,9 @@ func meteredBalance(tx *sql.Tx, user string) (*meteredWallet, error) {
 // A missing snapshot never clears debt or advances a baseline. A gap freezes
 // the last trusted totals, including any already incurred outstanding debt.
 func (g *meteredGrant) settle(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet) error {
+	return g.settleDirection(tx, samples, wallet, "total")
+}
+func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet, direction string) error {
 	orders, err := meteredOrders(tx, g.ID)
 	if err != nil {
 		return err
@@ -154,7 +157,19 @@ func (g *meteredGrant) settle(tx *sql.Tx, samples map[string]meteredOrder, walle
 	changed := false
 	for day, s := range samples {
 		prev := orders[day]
-		cost, ok := g.Rate.price(s.RX, s.TX)
+		rx, txBytes := s.RX, s.TX
+		switch direction {
+		case "upload":
+			txBytes = 0
+		case "download":
+			rx = 0
+		case "max":
+			rx, txBytes = max(s.RX, s.TX), 0
+		case "total":
+		default:
+			return problem(409, "计量方向无效")
+		}
+		cost, ok := g.Rate.price(rx, txBytes)
 		if !ok || s.Gap || prev.Gap || s.RX < prev.RX || s.TX < prev.TX || s.Reported < prev.Reported {
 			prev.Day, prev.Gap, prev.Reported = day, true, max(prev.Reported, s.Reported)
 		} else {
@@ -311,6 +326,11 @@ func (s *Server) meteredScan(since string) error {
 			}
 			old := g.State
 			w := wallets[g.Account]
+			if !svc.Disabled && lowMeteredBalance(g.Rate, w) {
+				for id := range g.Entries {
+					persist.Notify(tx, "priority", id)
+				}
+			}
 			stop := g.Stop || g.Due > 0 || !w.enabled || w.balance == 0 || holds[g.Service]
 			switch {
 			case g.Stop && svc.Disabled:

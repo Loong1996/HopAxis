@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
@@ -88,72 +89,88 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.db.Update(func(tx *sql.Tx) error {
-		now := time.Now().UTC()
-		d, e := active(tx)
+	return s.db.Update(func(tx *sql.Tx) error { return queueMaintenanceTx(tx, req, "admin") })
+}
+
+// Caller owns Server.mu. All authorized channels use the same maintenance
+// queue, expected versions, local opt-in and conflict checks.
+func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
+	now := time.Now().UTC()
+	d, e := active(tx)
+	if e != nil {
+		return e
+	}
+	if d.Job.ID != "" {
+		return problem(409, "当前有变更作业，请等待完成后再维护")
+	}
+	if _, e = tx.Exec("UPDATE maintenance SET request=NULL,status='expired' WHERE status='pending' AND expires<=?", now.Unix()); e != nil {
+		return e
+	}
+	if req.Expected != nil && len(req.Expected) != len(req.Nodes) {
+		return problem(409, "维护范围已变化，请重新选择节点")
+	}
+	busy, err := pendingMaintenance(tx)
+	if err != nil {
+		return err
+	}
+	var blocks map[string]string
+	for _, id := range req.Nodes {
+		if busy[id] {
+			return problem(409, "节点 "+id+" 有未结束的维护任务")
+		}
+		n, e := status(tx, id)
 		if e != nil {
 			return e
 		}
-		if d.Job.ID != "" {
-			return problem(409, "当前有变更作业，请等待完成后再维护")
+		if n.Diverged || n.Update != nil && n.Update.Busy {
+			return problem(409, "节点 "+id+" 正在切换或与控制器版本分歧")
 		}
-		if _, e = tx.Exec("UPDATE maintenance SET request=NULL,status='expired' WHERE status='pending' AND expires<=?", now.Unix()); e != nil {
+		if !n.Online || !slices.Contains(n.Drivers, "maint-v1") {
+			return problem(409, "节点 "+id+" 未在线或未启用维护能力")
+		}
+		if req.Action != "proxy" && !slices.Contains(n.Drivers, "updates-v1") {
+			return problem(409, "节点 "+id+" 未在本机授权升级")
+		}
+		if req.Action == "upgrade" && !updatecenter.Newer(req.Version, n.Version) {
+			return problem(409, "节点 "+id+" 仅可升级至更高的正式版本")
+		}
+		target := req.Version
+		if req.Action == "rollback" && n.Update != nil {
+			target = n.Update.Previous
+			if target == "" {
+				return problem(409, "节点 "+id+" 还没有上一版本")
+			}
+		}
+		if req.Action != "proxy" && !updatecenter.Newer(target, "v2.2.0") {
+			if blocks == nil {
+				if blocks, err = legacyNodeBlocks(tx); err != nil {
+					return err
+				}
+			}
+			if err = legacyNodeCheck(tx, id, blocks); err != nil {
+				return err
+			}
+		}
+		if req.Expected != nil {
+			expected, ok := req.Expected[id]
+			if !ok || expected.Current != n.Version || req.Action == "rollback" && expected.Previous != target {
+				return problem(409, "节点 "+id+" 版本已变化，请重新确认")
+			}
+		}
+		task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
+		raw, e := json.Marshal(task)
+		if e != nil {
 			return e
 		}
-		if req.Expected != nil && len(req.Expected) != len(req.Nodes) {
-			return problem(409, "维护范围已变化，请重新选择节点")
+		if _, e = tx.Exec("INSERT INTO maintenance(id,node,action,version,created,expires,status,request) VALUES(?,?,?,?,?,?,'pending',?)", task.ID, id, task.Action, task.Version, now.Unix(), task.Expires.Unix(), raw); e != nil {
+			return problem(409, "该批次重复或节点已有待处理维护任务")
 		}
-		busy, err := pendingMaintenance(tx)
-		if err != nil {
-			return err
+		persist.Notify(tx, "task", id)
+		if e = audit(tx, actor, "maintenance_"+task.Action, id); e != nil {
+			return e
 		}
-		for _, id := range req.Nodes {
-			if busy[id] {
-				return problem(409, "节点 "+id+" 有未结束的维护任务")
-			}
-			n, e := status(tx, id)
-			if e != nil {
-				return e
-			}
-			if n.Diverged || n.Update != nil && n.Update.Busy {
-				return problem(409, "节点 "+id+" 正在切换或与控制器版本分歧")
-			}
-			if !n.Online || !slices.Contains(n.Drivers, "maint-v1") {
-				return problem(409, "节点 "+id+" 未在线或未启用维护能力")
-			}
-			if req.Action != "proxy" && !slices.Contains(n.Drivers, "updates-v1") {
-				return problem(409, "节点 "+id+" 未在本机授权升级")
-			}
-			if req.Action == "upgrade" && !updatecenter.Newer(req.Version, n.Version) {
-				return problem(409, "节点 "+id+" 仅可升级至更高的正式版本")
-			}
-			target := req.Version
-			if req.Action == "rollback" && n.Update != nil {
-				target = n.Update.Previous
-				if target == "" {
-					return problem(409, "节点 "+id+" 还没有上一版本")
-				}
-			}
-			if req.Expected != nil {
-				expected, ok := req.Expected[id]
-				if !ok || expected.Current != n.Version || req.Action == "rollback" && expected.Previous != target {
-					return problem(409, "节点 "+id+" 版本已变化，请重新确认")
-				}
-			}
-			task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
-			raw, e := json.Marshal(task)
-			if e != nil {
-				return e
-			}
-			if _, e = tx.Exec("INSERT INTO maintenance(id,node,action,version,created,expires,status,request) VALUES(?,?,?,?,?,?,'pending',?)", task.ID, id, task.Action, task.Version, now.Unix(), task.Expires.Unix(), raw); e != nil {
-				return problem(409, "该批次重复或节点已有待处理维护任务")
-			}
-			if e = audit(tx, "admin", "maintenance_"+task.Action, id); e != nil {
-				return e
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 func pendingMaintenance(tx *sql.Tx) (map[string]bool, error) {
 	rows, err := tx.Query("SELECT node FROM maintenance WHERE status='pending' AND expires>?", time.Now().Unix())
@@ -229,6 +246,23 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 	}
 	if e != nil {
 		return e
+	}
+	// A policy can be activated between selection and a later Node exchange.
+	if t.Action != "proxy" && !updatecenter.Newer(t.Version, "v2.2.0") {
+		blocks, err := legacyNodeBlocks(tx)
+		if err != nil {
+			return err
+		}
+		if err = legacyNodeCheck(tx, id, blocks); err != nil {
+			var refusal *fail
+			if !errors.As(err, &refusal) {
+				return err
+			}
+			if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status=?,result=? WHERE id=? AND node=? AND status='pending'", "failed", refusal.Error(), t.ID, id); err != nil {
+				return err
+			}
+			return audit(tx, id, "maintenance_incompatible", t.ID)
+		}
 	}
 	reply.Maintenance = &t
 	return nil

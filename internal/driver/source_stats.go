@@ -22,13 +22,14 @@ type sourceKey struct {
 
 type sourceCounts struct{ rx, tx uint64 }
 type sourceMeter struct {
-	active  atomic.Bool
-	mu      sync.Mutex
-	policy  spec.SourcePolicy
-	until   time.Time
-	timer   *time.Timer
-	rows    map[sourceKey]sourceCounts
-	limited bool
+	lastWake time.Time
+	active   atomic.Bool
+	mu       sync.Mutex
+	policy   spec.SourcePolicy
+	until    time.Time
+	timer    *time.Timer
+	rows     map[sourceKey]sourceCounts
+	limited  bool
 }
 
 func (m *sourceMeter) clear() {
@@ -111,6 +112,15 @@ func (w *worker) recordSource(ip netip.Addr, down bool, n int) {
 	}
 	key := sourceKey{ip.Unmap().WithZone(""), w.cfg.ID}
 	v, exists := m.rows[key]
+	// Start draining before the single-use ticket fills. One wake per
+	// second is enough even when many clients arrive at the same time.
+	if len(m.rows) >= spec.MaxSourceRows/2 && time.Since(m.lastWake) > time.Second {
+		m.lastWake = time.Now()
+		select {
+		case w.slots.changed <- struct{}{}:
+		default:
+		}
+	}
 	if !exists && len(m.rows) >= spec.MaxSourceRows {
 		m.limited = true
 		return
@@ -145,10 +155,13 @@ func (c sourceWriter) CloseWrite() error {
 	return nil
 }
 
-func (w *worker) pipeSourceTCP(ctx context.Context, client, remote net.Conn, ip netip.Addr) {
+func (w *worker) pipeSourceTCP(ctx context.Context, client, remote net.Conn, ip netip.Addr, permit *lease) {
 	if w.slots.sources.active.Load() && w.cfg.Role == "entry" {
 		client = sourceWriter{client, w, ip, true}
 		remote = sourceWriter{remote, w, ip, false}
 	}
-	pipeTCP(ctx, client, remote, w.flow)
+	f := w.flow
+	f.up.permit = permit
+	f.down.permit = permit
+	pipeTCP(ctx, client, remote, f)
 }

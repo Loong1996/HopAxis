@@ -25,6 +25,19 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// This is restricted to the per-test container in test_database_runtime.sh.
+// Ordinary runs clear database settings even if the parent shell uses them.
+func integrationDBFixture(t *testing.T) bool {
+	t.Helper()
+	engine := os.Getenv("HOPAXIS_DB_DRIVER")
+	return os.Getenv("HOPAXIS_DB_SUITE") == "integration" && "Test"+os.Getenv("HOPAXIS_RUNTIME_TEST") == t.Name() &&
+		(engine == "mysql" || engine == "postgres") && os.Getenv("HOPAXIS_DB_DSN_FILE") == "/tmp/"+engine+".dsn"
+}
+
+func integrationDBKey(t *testing.T, name string) bool {
+	return integrationDBFixture(t) && (name == "HOPAXIS_RUNTIME_TEST" || name == "HOPAXIS_DB_SUITE" || name == "HOPAXIS_DB_DRIVER" || name == "HOPAXIS_DB_DSN_FILE")
+}
+
 // Only the isolated integration script supplies a fresh database for the
 // exact selected test. Keep local runs independent of operator settings.
 func selectFixtureStore(t *testing.T) {

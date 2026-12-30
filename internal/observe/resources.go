@@ -158,7 +158,13 @@ func localTools(platform string) *spec.LinuxTools {
 }
 
 func (s *Sampler) Read(dir string) *spec.Resources {
-	if s.last != nil && time.Since(s.last.SampledAt) < 5*time.Second {
+	return s.ReadSince(dir, 5*time.Second)
+}
+
+// ReadSince reuses the latest local sample until an active subscriber needs
+// a fresher one. The original timestamp remains attached on a cache hit.
+func (s *Sampler) ReadSince(dir string, age time.Duration) *spec.Resources {
+	if s.last != nil && time.Since(s.last.SampledAt) < max(time.Second, age) {
 		return s.last
 	}
 	m := &spec.Resources{SampledAt: time.Now().UTC(), ProbePort: ProbePort(), Chain: true}

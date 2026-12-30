@@ -1,0 +1,24 @@
+{
+  "id": "service-operations",
+  "version": "1.0.0",
+  "name": "线路值班台",
+  "description": "在指定节点查看健康状态，核对平台与单条线路。暂停、恢复和重启均需单独信任和预览。",
+  "actions": [],
+  "operations": [
+    {"action": "host.status", "access": "read"},
+    {"action": "service.status", "access": "read"},
+    {"action": "service.pause", "access": "write"},
+    {"action": "service.resume", "access": "write"},
+    {"action": "service.restart", "access": "execute"},
+    {"action": "node.info", "access": "execute"}
+  ],
+  "settings": [
+    {"key":"shift","label":"值班班次","type":"select","options":["白班","夜班"],"default":"白班"}
+  ],
+  "resources": [
+    {"key":"notes","label":"交班记录","limit":12}
+  ],
+  "pages": [
+    {"key":"desk","title":"交班记录","settings":["shift"],"resources":["notes"]}
+  ]
+}

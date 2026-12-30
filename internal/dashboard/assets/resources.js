@@ -1,3 +1,4 @@
+import { startNodeUsage } from './management-traffic.js'
 import { nodeTheme, bindings } from './theme-runtime.js'
 import { limitStatus } from './limits.js'
 import { primaryDetails } from './primary-ip.js'
@@ -106,6 +107,7 @@ function nodeDetails(item) {
   const listeners = ui.state.plan.listeners.filter(l=>l.node_id === item.id)
   return html`
     <div class="between">${nodeStatus(info)}<small>上次上报　${lastSeen(info)}</small></div>
+    ${!ui.state.staff&&info.enrolled&&html`<section class="mt-inline" data-live-node="${item.id}" data-traffic-card><small data-i18n>读取通信数据…</small></section>`}
     ${limitStatus('nodes',item)}
     ${primaryDetails(item)}
     ${info.error && notice(info.error,'bad')}
@@ -160,4 +162,5 @@ export function inspect(kind,id) {
     secondary:html`${button('edit-'+kind,'编辑','edit','',id)}
       ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
   })
+  if(kind==='nodes'&&!ui.state.staff)startNodeUsage()
 }

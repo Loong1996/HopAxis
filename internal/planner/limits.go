@@ -11,6 +11,8 @@ import (
 func applyLimits(c spec.Catalog, plan *spec.Plan) error {
 	nodes := make(map[string]*spec.NodeLimits)
 	services := make(map[string]*spec.ServiceLimits)
+	shared := map[string][]spec.SharedBinding{}
+	grants := map[string]spec.SharedQuota{}
 	templates := make(map[string]string)
 	for _, t := range c.Templates {
 		templates[t.ID] = t.Driver
@@ -28,6 +30,28 @@ func applyLimits(c spec.Catalog, plan *spec.Plan) error {
 		if s.Limits != nil && kernelNAT(templates[s.TemplateID]) {
 			return fmt.Errorf("线路 %s 使用 %s，不能设置会话限制、有效期或流量额度", s.ID, templates[s.TemplateID])
 		}
+		for kind, q := range []*spec.SharedQuota{s.SharedQuota, s.GrantQuota} {
+			if q == nil {
+				continue
+			}
+			if err := q.Validate(kind == 1); err != nil || kernelNAT(templates[s.TemplateID]) || q.Raw() == 0 {
+				return fmt.Errorf("线路 %s 的严格共享额度无效或内核无法执行", s.ID)
+			}
+			key := ServiceQuotaID(s.ID, s.Owner, q.Epoch)
+			if kind == 1 {
+				if s.Owner == "" || s.Self == nil {
+					return fmt.Errorf("线路 %s 未绑定自助授权", s.ID)
+				}
+				key = GrantQuotaID(s.Owner, q.PoolID, q.Epoch)
+				if old, ok := grants[key]; ok && !old.Equal(*q) {
+					return fmt.Errorf("授权内各条线路的共享额度必须一致")
+				}
+				grants[key] = *q
+			}
+			copy := *q
+			copy.PoolID = ""
+			shared[s.ID] = append(shared[s.ID], spec.SharedBinding{ID: key, Policy: copy})
+		}
 		services[s.ID] = s.Limits
 	}
 	for i := range plan.Listeners {
@@ -35,10 +59,25 @@ func applyLimits(c spec.Catalog, plan *spec.Plan) error {
 		l.NodeLimits = nodes[l.NodeID]
 		if l.Role == "entry" {
 			l.Limits = services[l.ServiceID]
+			l.Shared = shared[l.ServiceID]
+			if len(l.Shared) > 0 && !l.Meter {
+				return fmt.Errorf("线路 %s 的严格共享额度要求入口计量", l.ServiceID)
+			}
 		}
 		if kernelNAT(l.Driver) && l.NodeLimits != nil {
 			return fmt.Errorf("节点 %s 使用 %s，不能设置动态限速或会话限制", l.NodeID, l.Driver)
 		}
 	}
 	return nil
+}
+
+// ServiceQuotaID keeps a stopped rule tied to the same ledger while there
+// is no active entry from which to read its shared binding.
+func ServiceQuotaID(service, owner, epoch string) string {
+	return identity("service-quota", service, owner, epoch)
+}
+
+// GrantQuotaID is also used by the entitlement ledger when every rule is paused.
+func GrantQuotaID(owner, pool, epoch string) string {
+	return identity("grant-quota", owner, pool, epoch)
 }

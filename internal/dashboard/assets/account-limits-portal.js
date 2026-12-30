@@ -18,11 +18,13 @@ export function accountStatus(row) {
 export function accountSummary(row) {
   const d=row.dynamic
   return html`
-    <p>${row.quota_bytes ? html`<strong>${label('剩余额度')} ${size(row.remaining)}</strong> · ${label('已用')} ${size(row.used)} / ${size(row.quota_bytes)}` : label('仅动态限速')}
+    <p>${row.quota_bytes ? html`<strong>${label('剩余额度')} ${size(row.remaining)}</strong> · ${label('已用')} ${size(row.used)} / ${size(row.quota_bytes)}` : label(row.dynamic?'仅动态限速':'入口会话限制')}
       · ${label('入口数')} ${row.entries}</p>
     <small>${label('上传')} ${size(row.rx)} · ${label('下载')} ${size(row.tx)}
       ${row.quota_bytes>0&&html` · ${label(directions[row.direction])} × ${row.multiplier_milli/1000}`}</small>
     <small>${label('本期开始')} ${row.start} · ${label('下次重置')} ${row.reset} 00:00 UTC</small>
+    ${(row.max_ips||row.max_connections)?html`<p>${label('每台入口')} · IP ${row.max_ips||'∞'} · ${label('会话')} ${row.max_connections||'∞'}</p>
+      ${(row.sessions||[]).map((sample,i)=>html`<small><span translate="no">${sample.node||'#'+(i+1)}</span> · IP ${sample.ips} · ${label('会话')} ${sample.connections} · ${label('双向活跃')} ${sample.confirmed}</small>`)}`:''}
     ${d&&html`<p>${label('双向平均速率')} · ${d.trigger_seconds} s ≥ ${d.trigger_mbps} Mbit/s → ${label('限至')} ${d.limit_mbps} Mbit/s
       · ${d.release_seconds} s ≤ ${d.release_mbps} Mbit/s → ${label('解除限速')}</p>`}
     ${row.paused&&notice(label('共享额度用尽，节点收到指令后将暂停该账户的全部受管入口。'),'warn')}

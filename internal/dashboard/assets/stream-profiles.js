@@ -1,0 +1,121 @@
+import {html,$,$$,input,select,button,check,title,notice,status,empty,stamp} from './ui.js'
+import {catalog,node,name,request} from './state.js'
+import {edit,toggle} from './changes.js'
+import {open,ask,close,notify,report} from './sheet.js'
+
+const endpoint='/streams'
+function view(){
+ return html`${title('Nginx Stream','管理私有监听与证书版本。入口通过指定的出口转发，UDP 保持数据报模式。',html`<div class="inline">${button('stream-reload','刷新','refresh')}${button('stream-new','新建隧道','add','primary')}</div>`)}
+ <div id="stream-list" aria-live="polite"></div>
+ <details class="surface block"><summary>节点准备</summary>
+ <p>在运行 Nginx 的 Linux 节点启用 <code>HOPAXIS_ALLOW_STREAM=1</code>。程序不在搜索路径时可用 <code>HOPAXIS_NGINX</code> 指定绝对路径。</p>
+ <p>仅建立独立的 Stream 工作进程。TLS 要求静态或动态 Stream SSL 模块、能验证的证书链和与服务器域名匹配的证书。UDP 和明文 TCP 仅用于可信网络。</p></details>`
+}
+function refs(id){return catalog().templates.filter(t=>t.stream_profile===id)}
+function addresses(keys){return keys.map(k=>name('nodes',k)).join('、')}
+function label(p){return p.name+' · v'+p.version+' · '+p.protocol.toUpperCase()+' · '+(p.sni||'明文')}
+function card(p){
+ const tpl=refs(p.id)
+ const expired=p.expires&&p.expires*1000<=Date.now()
+ return html`<section class="surface block"><div class="between"><h2 translate="no">${p.name} · v${p.version}</h2>
+ ${status(expired?'证书已过期':p.sni?'TCP · TLS':'明文',expired?'bad':p.sni?'ok':'warn')}</div>
+ <div class="between"><span translate="no">${addresses(p.entries)} → ${addresses(p.exits)}</span><small>${p.protocol.toUpperCase()}</small></div>
+ ${p.sni&&html`<p translate="no">${p.sni} · ${stamp(new Date(p.expires*1000))}</p><small>SHA-256 <code>${p.sha256}</code></small>`}
+ <div class="inline">${button('stream-template','新建关联模板','add','small primary',p.id)}
+ ${button('stream-next','创建新版本','history','small',p.id)}
+ ${button('stream-drop','清除版本','trash','small',p.id)}</div>
+ ${tpl.map(t=>html`<div class="record"><div class="between"><strong translate="no">${t.name||t.id}</strong>
+ <div class="inline">${button('stream-edit','编辑模板','edit','plain small',t.id)}
+ ${button('stream-add','新增监听','add','small',t.id)}</div></div>
+ ${catalog().services.filter(s=>s.template_id===t.id).map(s=>html`<div class="between">
+ <span translate="no">${s.name||s.id} · ${s.port||'自动'} → ${s.target}</span>
+ <div class="inline">${button('show-line','查看线路','eye','plain small',s.id)}
+ ${!s.owner&&button('stream-toggle',s.disabled?'启用':'停用',s.disabled?'play':'pause','small',s.id)}</div></div>`)}</div>`)}
+ </section>`
+}
+async function mount(){
+ const root=$('#stream-list')
+ if(!root)return
+ const data=await request(endpoint)
+ if(!root.isConnected)return
+ root.registry=data
+ root.innerHTML=html`${data.order?.length?data.order.map(id=>card(data.resources[id])):empty('key','还没有托管隧道','先选择入口、出口和协议，再添加独立监听。')}`
+}
+function nodeOptions(key,ids){
+ return html`<fieldset class="fold"><legend>${key==='entries'?'授权入口':'授权出口'}</legend>
+ ${catalog().nodes.map(n=>{const approved=node(n.id).drivers?.includes('nginx-stream-v1')
+ return html`<label class="check"><input type="checkbox" name="${key}" value="${n.id}" ${approved?'':'disabled'} ${ids?.includes(n.id)&&approved?'checked':''}>
+ <span translate="no">${n.name||n.id} · ${n.address} ${!approved&&html`<small data-i18n>需在节点启用 Stream</small>`}</span></label>`})}</fieldset>`
+}
+function credentialFields(){
+ return html`<div id="stream-tls-material" hidden>
+ ${input('服务器域名 / SNI','stream-sni','',html`autocomplete="off" spellcheck="false" placeholder="relay.example.com"`)}
+ ${[['certificate','PEM 证书链'],['key','未加密的 PEM 私钥']].map(([key,text])=>html`<label class="field"><span>${text}</span>
+ <textarea name="stream-${key}" rows="3" class="secret" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+ <input aria-label="${text}" type="file" accept=".pem,.crt,.key" data-credential="${key}"></label>`)}
+ ${notice('私钥只交给选择的出口。不会在资源详情返回，可通过新版本替换或取消 TLS。')} </div>`
+}
+function openVersion(id){
+ const state=$('#stream-list')?.registry
+ if(!state)return
+ const prev=state.resources[id]||{}
+ open({title:id?'创建新版本':'新建隧道',wide:true,apply:'核对并保存',body:html`<div class="fields">
+ ${input('隧道名称','stream-title',prev.name,html`required maxlength="96"`)}
+ ${select('业务协议','stream-proto',[['both','TCP + UDP'],['tcp','TCP'],['udp','UDP']],prev.protocol||'both')}</div>
+ <div class="fields">${nodeOptions('entries',prev.entries)}${nodeOptions('exits',prev.exits)}</div>
+ ${check('在入口与出口之间为 TCP 启用 TLS','stream-secure',!!prev.sni)}
+ ${credentialFields()}${notice('UDP 始终明文转发。新版本不会自动替换已有监听，须在关联模板切换并确认。','warn')}`,
+ confirm:d=>{
+  const tls=d.has('stream-secure')
+  const secret=tls?{sni:d.get('stream-sni').trim(),key:d.get('stream-key'),certificate:d.get('stream-certificate')}:{}
+  if(tls&&(!secret.sni||!secret.key||!secret.certificate))throw new Error('请完整提供证书、私钥和 SNI')
+  const body={version:state.version,action:'save',id,confirm:true,entries:d.getAll('entries'),exits:d.getAll('exits'),name:d.get('stream-title').trim(),protocol:d.get('stream-proto'),...secret}
+  if(!body.entries.length||!body.exits.length)throw new Error('请至少选择一个入口和一个出口')
+  ask('确认授权范围',html`<p translate="no">${body.name} · ${body.protocol.toUpperCase()} · ${secret.sni||'明文'}</p>
+  <p translate="no">${addresses(body.entries)} → ${addresses(body.exits)}</p>${notice(tls?'私钥仅向这些出口的当前身份下发。':'明文隧道仅适用于可信网络。','warn')}`,'保存版本',async()=>{
+   await request(endpoint,body)
+   close()
+   notify('版本已保存，可从关联模板应用')
+   await mount()
+  },false)
+ }})
+ const secure=$('[name=stream-secure]'),proto=$('[name=stream-proto]'),area=$('#stream-tls-material')
+ const show=()=>{
+  secure.disabled=proto.value==='udp'
+  if(secure.disabled)secure.checked=false
+  area.hidden=!secure.checked
+  for(const el of $$('input,textarea',area))el.disabled=area.hidden
+ }
+ $('[name=stream-sni]').value=prev.sni||''
+ secure.onchange=proto.onchange=show
+ show()
+ for(const f of $$('[data-credential]',area))f.onchange=async()=>{
+  const file=f.files?.[0]
+  if(!file)return
+  try{
+   if(file.size>(f.dataset.credential==='key'?32768:98304))throw new Error('证书文件过大')
+   const text=await file.text()
+   if(area.isConnected&&f.files[0]===file)$('[name=stream-'+f.dataset.credential+']',area).value=text
+  }catch{report(new Error('文件读取失败，请检查权限及证书大小'))}
+ }
+}
+function create(id){
+ const p=$('#stream-list').registry.resources[id]
+ const policy=p.exits.length>1?{strategy:'failover',exits:p.exits}:undefined
+ edit('templates','',false,'',{name:p.name,driver:'nginx',protocol:p.protocol,stream_profile:p.id,policy,
+ paths:p.entries.map(entry=>({entry,hops:policy?[]:p.exits})),meter:true})
+}
+function remove(id){
+ const state=$('#stream-list').registry
+ if(refs(id).length)throw new Error('请先解除关联模板或使用其他证书版本')
+ ask('清除版本',html`<strong translate="no">${label(state.resources[id])}</strong>${notice('清除后无法通过历史版本恢复该凭据。','warn')}`,'确认清除',async()=>{
+  await request(endpoint,{action:'remove',id,version:state.version,confirm:true})
+  close()
+  notify('已清除该版本')
+  await mount()
+ })
+}
+export default {id:'stream-profiles',group:'运行与维护',label:'Nginx Stream',icon:'link',view,mount,actions:{
+ 'stream-new':()=>openVersion(''),'stream-reload':mount,'stream-next':openVersion,'stream-template':create,'stream-drop':remove,
+ 'stream-edit':id=>edit('templates',id),'stream-add':id=>edit('services','',false,id),'stream-toggle':toggle
+}}

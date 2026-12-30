@@ -60,6 +60,10 @@ func (t totals) amount(direction string) uint64 {
 // part of an outstanding reservation, never grant extra bytes. Reconcile idle
 // reservations on each checkpoint and clean shutdown.
 type ledger struct {
+	bonus            *spec.BonusBalance
+	bonusGuard       *guard
+	nextBonus        int64
+	bonusDirty       bool
 	mu               sync.Mutex
 	id               string
 	db               *sql.DB
@@ -101,7 +105,7 @@ func (b *ledger) checkpoint() error {
 	return b.write(b.actual)
 }
 func (b *ledger) write(r totals) error {
-	if _, e := b.db.Exec(saveQuota, b.id, b.at, r.up, r.down); e != nil {
+	if e := b.persistQuota(r); e != nil {
 		b.fault = fmt.Errorf("额度存储失败 %w", e)
 		return b.fault
 	}
@@ -113,6 +117,7 @@ func (b *ledger) write(r totals) error {
 
 // A guard belongs to one entry only. Shared transit workers never receive it.
 type guard struct {
+	wallets []*sharedWallet
 	cfg     spec.ServiceLimits
 	expires time.Time
 	book    *ledger
@@ -122,12 +127,23 @@ type guard struct {
 }
 
 func (m *Manager) guardFor(c *config) (*guard, error) {
-	if c.Limits == nil {
+	if c.Limits == nil && len(c.Shared) == 0 {
 		return nil, nil
 	}
-	g := &guard{cfg: *c.Limits, active: newAdmissions(c.Limits.MaxConnections, c.Limits.MaxIPs)}
-	if c.Limits.ExpiresAt != "" {
-		g.expires, _ = time.Parse(time.RFC3339, c.Limits.ExpiresAt)
+	g := &guard{}
+	if c.Limits != nil {
+		g.cfg = *c.Limits
+	}
+	g.active = newAdmissions(g.cfg.MaxConnections, g.cfg.MaxIPs)
+	for _, b := range c.Shared {
+		w, err := m.walletFor(b)
+		if err != nil {
+			return nil, err
+		}
+		g.wallets = append(g.wallets, w)
+	}
+	if g.cfg.ExpiresAt != "" {
+		g.expires, _ = time.Parse(time.RFC3339, g.cfg.ExpiresAt)
 	}
 	if g.cfg.QuotaBytes > 0 {
 		b, err := m.ledgerFor(c)
@@ -151,6 +167,14 @@ func (g *guard) expired(now time.Time) bool { return !g.expires.IsZero() && !now
 func (g *guard) roll(now time.Time) time.Time {
 	b := g.book
 	start, end := period(&g.cfg, now)
+	if g.cfg.Bonus != nil {
+		if e := g.syncBonus(now, start); e != nil {
+			b.fault = e
+			return end
+		}
+	} else {
+		b.bonusGuard = nil
+	}
 	if !start.IsZero() && b.at < start.Unix() {
 		b.at = start.Unix()
 		b.actual, b.reserved = totals{}, totals{}
@@ -158,10 +182,16 @@ func (g *guard) roll(now time.Time) time.Time {
 	} else if b.at == 0 {
 		b.at = now.Unix()
 	}
+	if b.bonusDirty {
+		if err := b.write(b.actual); err != nil {
+			b.fault = err
+		}
+	}
 	return end
 }
 
-func (g *guard) state(now time.Time) spec.LimitUsage {
+func (g *guard) state(now time.Time) spec.LimitUsage { return g.usage(now, false) }
+func (g *guard) usage(now time.Time, withBonus bool) spec.LimitUsage {
 	var result spec.LimitUsage
 	if g.book != nil {
 		b := g.book
@@ -171,8 +201,14 @@ func (g *guard) state(now time.Time) spec.LimitUsage {
 			result.NextReset = until.Format(time.RFC3339)
 		}
 		raw := b.actual.amount(g.cfg.Direction)
+		if withBonus && g.cfg.Bonus != nil && b.bonus != nil {
+			result.Bonus = b.bonus.Report(now, raw)
+		}
 		if raw >= g.maxRaw {
 			result.UsedBytes = g.cfg.QuotaBytes
+			if g.cfg.Bonus != nil {
+				result.UsedBytes = g.maxRaw * g.weight / 1000
+			}
 			result.Paused = "quota"
 		} else {
 			result.UsedBytes = raw * g.weight / 1000
@@ -181,6 +217,11 @@ func (g *guard) state(now time.Time) spec.LimitUsage {
 			result.Paused = "storage"
 		}
 		b.mu.Unlock()
+	}
+	for _, w := range g.wallets {
+		if reason := w.reason(now, false); reason != "" && result.Paused == "" {
+			result.Paused = reason
+		}
 	}
 	if g.expired(now) {
 		result.Paused = "expired"

@@ -1,0 +1,132 @@
+.access-choices {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .55rem 1rem;
+  padding: 1rem;
+  border: var(--line);
+  border-radius: 12px;
+}
+.access-choices:disabled { opacity: .65 }
+.access-mail-test, .access-code, .access-captcha, .portal-support {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .7rem;
+  min-width: 0;
+}
+.access-mail-test { align-items: flex-end }
+.access-mail-test .field, .access-code .field { min-width: 0; flex: 1 1 11rem }
+.access-code input { font-variant-numeric: tabular-nums }
+.access-captcha > div, .access-captcha .field { width: 100%; min-width: 0 }
+.access-captcha img { width: min(196px, 100%); height: auto; border-radius: .5rem }
+.access-captcha iframe { max-width: 100%; min-height: 86px; border: 0 }
+.access-captcha p { margin: 0; font-size: .85rem }
+.portal-support {
+  position: sticky;
+  top: .5rem;
+  z-index: 5;
+  justify-content: space-between;
+  padding: .85rem 1rem;
+  border-radius: .85rem;
+  color: #fff5d8;
+  background: #654211;
+  box-shadow: 0 4px 16px #13100025;
+}
+.portal-support strong { overflow-wrap: anywhere }
+.portal-support .btn { color: #372500; background: #fff8e0 }
+#portal[data-support] [data-do="buy"],
+#portal[data-support] [href="/pay"],
+#portal[data-support] [data-do="renew-enable"],
+#portal[data-support] [data-do="renew-disable"] { display: none }
+
+.access-code input { min-width:0 }
+#sheet .pay-pricing {display:grid; gap:.4rem; padding:.9rem 1rem; background:var(--picked); border-radius:1rem; min-width:0; overflow-wrap:anywhere}
+#sheet .pay-pricing span {font-size:.85rem; color:var(--hint)}
+#sheet .pay-pricing strong {font-size:1.1rem; color:var(--ink); font-variant-numeric:tabular-nums}
+
+.plan-listing,
+.plan-blurb,
+.plan-description-editor,
+.plan-record,
+.plan-impact {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.plan-blurb { margin-bottom: .85rem }
+.plan-description-editor {
+  display: grid;
+  gap: .75rem;
+  padding: .85rem;
+  border-radius: 12px;
+  background: var(--picked);
+}
+.plan-description-editor > .fields { margin-block: .65rem }
+.plan-blurb > summary, .plan-description-editor > summary, .plan-impact > summary {
+  cursor: pointer;
+  font-size: .9rem;
+  font-weight: 600;
+  padding-block: .35rem;
+}
+.plan-impact { padding-block: .35rem; border-bottom: var(--line) }
+.plan-impact .details dd { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
+.plan-record { display: grid; gap: .5rem; margin-bottom: .9rem }
+.plan-record > button { justify-self: start }
+.plan-copy {
+  margin-block: .6rem;
+  padding: 1rem;
+  border-radius: .8rem;
+  border: var(--line);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 26rem;
+  overflow-y: auto;
+  color: var(--ink);
+  line-height: 1.6;
+  font-size: .9rem;
+}
+.plan-copy > :first-child { margin-top: 0 }
+.plan-copy > :last-child { margin-bottom: 0 }
+.plan-copy h4, .plan-copy h5, .plan-copy h6 { margin-block: .4rem; line-height: 1.4; font-size: 1rem }
+.plan-copy p { font-size: inherit; line-height: inherit; margin: .45rem 0 }
+.plan-copy pre, .plan-plain { white-space: pre-wrap; word-break: break-word }
+.plan-copy ul, .plan-copy ol { padding-inline-start: 1.35rem }
+.plan-copy a { text-decoration: underline; text-underline-offset: .15em }
+.plan-copy blockquote { margin-inline: 0; padding-inline-start: .7rem; border-inline-start: 3px solid currentColor }
+.plan-table { overflow-x: auto; max-width: 100%; margin: .7rem 0 }
+.plan-table table { width: 100%; border-collapse: collapse }
+.plan-table td, .plan-table th { white-space: normal; text-align: start; padding: .3rem .6rem; border: var(--line) }
+@media(max-width: 540px) {
+  .plan-impact .details > div { grid-template-columns: minmax(0, 1fr); gap: .15rem }
+  .plan-copy { padding: .65rem }
+}
+
+
+.checkin-weights { padding: .75rem; border-radius: 12px; border: var(--line); min-width: 0 }
+#checkin-tiers .fields { margin-block: .8rem; align-items: end }
+#checkin-history { margin-top: 1.2rem; overflow-wrap: anywhere }
+
+#commission-panel { min-width: 0; max-width: 100%; overflow-wrap: anywhere; margin-bottom: 1.5rem }
+.commission-wallet {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr));
+  gap: .7rem;
+  margin: 1rem 0;
+}
+.commission-wallet > div {
+  display: grid;
+  gap: .3rem;
+  border-radius: .85rem;
+  padding: .85rem;
+  background: var(--picked);
+}
+.commission-wallet b { font-variant-numeric: tabular-nums; font-size: 1.2rem }
+#commission-panel .biz-row p { overflow-wrap: anywhere; white-space: normal; min-width: 0 }
+
+@media(max-width: 375px) {
+  :root:lang(en) #portal #portal-nav .tabs button { flex-basis: 102px; overflow-wrap: normal }
+  #portal .portal-shell .biz-account .actions { grid-column: 1 / -1; margin-top: .3rem; flex-wrap: wrap }
+  #portal .portal-shell .portal-wallet { grid-column: 1 / -1 }
+  #portal .portal-shell #portal-balance { font-variant-numeric: tabular-nums }
+}

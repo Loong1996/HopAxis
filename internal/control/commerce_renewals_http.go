@@ -3,6 +3,7 @@ package control
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"mime"
 	"net/http"
 	"time"
@@ -45,6 +46,7 @@ func (s *Server) renewalRoutes(mux *http.ServeMux) {
 					return e
 				}
 				delete(row, "body")
+				row["selfservice"] = p.Self != nil
 				row["name"], row["price"], row["days"], row["quota"], row["rule"] = p.Name, p.Price, p.Days, p.Limits.QuotaBytes, b.Plans[p.ID]
 			}
 			result = plans
@@ -133,7 +135,7 @@ func configureRenewals(tx *sql.Tx, cmd renewalSettings) error {
 	if e = cmd.validateCheckin(p.Limits.QuotaBytes); e != nil {
 		return e
 	}
-	if cmd.Auto || cmd.PackBytes > 0 || cmd.CheckinBytes > 0 {
+	if cmd.Auto || cmd.PackBytes > 0 || cmd.checkinActive() {
 		if e = renewalCheckMode(tx, cmd.Plan); e != nil {
 			return e
 		}
@@ -154,16 +156,12 @@ func configureRenewals(tx *sql.Tx, cmd renewalSettings) error {
 }
 
 func renewalAvailable(tx *sql.Tx, user string, p commercePlan) (bool, error) {
-	var listed bool
-	if e := tx.QueryRow("SELECT enabled FROM commerce_plans WHERE id=?", p.ID).Scan(&listed); e != nil || !listed {
-		return false, e
+	sid, until, _, err := readSubscription(tx, user, p.ID)
+	if err != nil {
+		return false, err
 	}
-	if p.Public {
-		return true, nil
-	}
-	var n int
-	e := tx.QueryRow("SELECT count(*) FROM commerce_grants WHERE account=? AND plan=?", user, p.ID).Scan(&n)
-	return n > 0, e
+	access, e := p.permission(tx, user, sid, until, time.Now().Unix())
+	return access.Allowed, e
 }
 
 func chooseRenewal(tx *sql.Tx, user string, cmd renewalCommand) error {
@@ -235,15 +233,28 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 		id, until := row["plan"].(string), row["expires"].(int64)
 		rule := b.Plans[id]
 		svc := services[row["service"].(string)]
-		if until <= now.Unix() || rule.Version == "" || svc.Limits == nil || svc.Limits.ExpiresAt != renewalExpiry(until) {
+		if until <= now.Unix() || rule.Version == "" {
 			continue
 		}
 		p, e := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", id)
 		if e != nil {
 			return nil, e
 		}
+		p, e = renewalProduct(tx, row["service"].(string), p)
+		if e != nil {
+			return nil, e
+		}
+		if p.Self != nil {
+			svc, e = subscriptionService(tx, cur, p, user, row["service"].(string), until, "pack")
+			if e != nil {
+				continue
+			}
+		}
+		if svc.Limits == nil || svc.Limits.ExpiresAt != renewalExpiry(until) {
+			continue
+		}
 		added := max(svc.Limits.QuotaBytes, p.Limits.QuotaBytes) - p.Limits.QuotaBytes
-		if !rule.Auto && rule.PackBytes == 0 && rule.CheckinBytes == 0 && added == 0 {
+		if !rule.Auto && rule.PackBytes == 0 && !rule.checkinActive() && added == 0 && svc.Limits.Bonus == nil {
 			continue
 		}
 		available, e := renewalAvailable(tx, user, p)
@@ -266,6 +277,23 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 			MaxQuantity int `json:"max_quantity"`
 		}
 		options := []option{}
+		checkinAllowed := canAdd
+		var blocked string
+		if rule.independent() && reward > 0 {
+			checkinAllowed = available
+			if e = allowDated(tx, cur, p, svc); e != nil {
+				var rejected *fail
+				if !errors.As(e, &rejected) {
+					return nil, e
+				}
+				blocked = rejected.msg
+				checkinAllowed = false
+			}
+		}
+		rewardView := reward
+		if len(rule.CheckinTiers) > 0 {
+			rewardView = 0
+		}
 		if canAdd {
 			for _, pack := range rule.tiers() {
 				if n := rule.packLimit(pack, svc.Limits.QuotaBytes); n > 0 {
@@ -279,9 +307,14 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 			"subscription_version": subscriptionVersion(svc.ID, until, stamp),
 			"quota":                svc.Limits.QuotaBytes, "added_bytes": added,
 			"pack_options": options, "pack_allowed": len(options) > 0 && options[0].Bytes == rule.PackBytes,
-			"checkin_reward_bytes": reward,
-			"checkin_allowed":      canAdd && reward > 0 && offer.Key != "" && reward <= maxPackQuota-svc.Limits.QuotaBytes,
+			"checkin_reward_bytes": rewardView, "checkin_active": reward > 0, "checkin_blocked": blocked, "shared": p.Self != nil,
+			"checkin_expires": rule.grantExpiry(p.Limits, until, now),
+			"checkin_allowed": checkinAllowed && reward > 0 && offer.Key != "" && reward <= maxPackQuota-svc.Limits.QuotaBytes,
 		})
 	}
-	return map[string]any{"account": user, "subscriptions": result, "checkin": offer}, nil
+	history, e := bonusHistoryOf(tx, user, cur, now)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"account": user, "subscriptions": result, "checkin": offer, "checkin_history": history}, nil
 }

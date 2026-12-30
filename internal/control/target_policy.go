@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -72,15 +73,19 @@ type targetHit struct {
 // ResolveCatalog materializes destination references but the catalog can
 // retain the original spelling of direct targets and pool addresses.
 type targetIndex struct {
+	answers      map[string][]string
 	blocked      map[string]bool
 	destinations map[string]string
 	mappings     map[string][]targetHit
 }
 
 func indexTargets(c spec.Catalog, targets []string) targetIndex {
-	idx := targetIndex{map[string]bool{}, map[string]string{}, map[string][]targetHit{}}
+	idx := targetIndex{answers: map[string][]string{}, blocked: map[string]bool{}, destinations: map[string]string{}, mappings: map[string][]targetHit{}}
 	for _, addr := range targets {
 		idx.blocked[addr] = true
+		if _, port, e := net.SplitHostPort(addr); e == nil {
+			idx.answers[port] = append(idx.answers[port], addr)
+		}
 	}
 	for _, d := range c.Destinations {
 		idx.destinations[d.ID] = d.Target
@@ -121,6 +126,9 @@ func (idx targetIndex) hits(s spec.Service) []targetHit {
 				hits = append(hits, targetHit{"alternate", addr})
 			}
 		}
+	}
+	if possible := idx.selfResolutionHit(s); possible != "" {
+		hits = append(hits, targetHit{"resolution", possible})
 	}
 	return append(hits, idx.mappings[s.TemplateID]...)
 }
@@ -170,6 +178,13 @@ func guardTargetChanges(p targetPolicy, old, next spec.Catalog) error {
 		}
 		if v.Disabled {
 			prev.Disabled = true
+			// A managed stop additionally records who paused the rule.
+			// A stop may add reasons but must not silently clear any.
+			if v.Self != nil && prev.Self != nil && !slices.ContainsFunc(prev.Self.Stops, func(reason string) bool { return !slices.Contains(v.Self.Stops, reason) }) {
+				r := *prev.Self
+				r.Stops = v.Self.Stops
+				prev.Self = &r
+			}
 			if !reflect.DeepEqual(prev, v) || !slices.Equal(prior.hits(prev), hits) {
 				return denied
 			}

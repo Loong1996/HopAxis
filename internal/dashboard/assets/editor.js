@@ -5,12 +5,12 @@ import { wireguardFields, readWireguard } from './wireguard.js'
 import { policyFields, readPolicy, updatePolicy } from './policy.js'
 import { changePath, expandedPaths, pathFields, readPaths, updatePaths, privateGOST, privateGOSTNote } from './group-paths.js'
 import { transportFields, readTransport } from './transport.js'
-import { limitFields, readLimits } from './limits.js'
+import { limitFields, readLimits,readSharedQuota } from './limits.js'
 import {
   html, $, input, check, select, notice, list, makeID,
 } from './ui.js'
 import {
-  catalog, drivers, protocols, find, node, driverName,
+  catalog, drivers, protocols, find, node, driverName, request,
 } from './state.js'
 
 const maxName = html`maxlength="128"`
@@ -112,6 +112,10 @@ function templateFields(item, inline) {
     </div>
     <small class="driver-hint"></small>
     ${fxpV3Fields(item)}
+    <div id="stream-picker" hidden>
+      ${select('Stream 隧道版本','stream_profile',[['','独立 Nginx 转发'],...(item.stream_profile?[[item.stream_profile,item.stream_profile]]:[])],item.stream_profile||'')}
+      <small data-stream-notice>新版本需在运行与维护的 Nginx Stream 中授权。</small>
+    </div>
     <div class="group-carrier" hidden>
       <label class="field"><span>GOST 隧道承载</span>
         <select name="carrier" data-original="${item.carrier||''}">
@@ -196,7 +200,7 @@ function parseTemplate(form, data) {
   const allow = list(data.get('allow'))
   if (!allow.length) throw new Error('请至少填写一个允许访问的 IP 或网段。')
   return {
-    ...paths, carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
+    ...paths, stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
     allow, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
@@ -251,7 +255,7 @@ export function readFields(kind, form, data, draft) {
       if (strategy && !supportsTargets(template,draft)) throw new Error('多落地需要内置直连或正向 GOST 自管隧道，不能使用商家映射。')
       const targets=strategy?{strategy,addresses:[text('target'),...others]}:undefined
       if(!strategy&&others.length)throw new Error('请为其他落地选择调度策略，或清空其他落地。')
-      return {targets,destination_id,groups,name:name || find('destinations',destination_id)?.name || text('target'), template_id, limits:readLimits(data,kind), port:+text('port'), target:text('target'),
+      return {targets,destination_id,groups,name:name || find('destinations',destination_id)?.name || text('target'), template_id, limits:readLimits(data,kind), shared_quota:readSharedQuota(data), port:+text('port'), target:text('target'),
         owner:text('owner'), warn_bytes, ...rates}
     }
   }
@@ -299,6 +303,25 @@ export function updateEditor(form) {
   const strategy = form.elements.policy_strategy.value
   updatePolicy(form)
   updateFXPV3(form)
+  const stream=$('#stream-picker',form)
+  if(stream){
+    stream.hidden=driver!=='nginx'
+    if(!stream.hidden&&!stream.loading){
+      stream.loading=true
+      const field=form.elements.stream_profile
+      request('/streams').then(data=>{
+        if(!stream.isConnected)return
+        const selected=field.value
+        for(const k of data.order||[]){
+          const s=data.resources[k],text=s.name+' · v'+s.version+' · '+s.protocol.toUpperCase()+' · '+(s.sni||'明文')
+          const opt=[...field.options].find(o=>o.value===k)
+          if(opt)opt.textContent=text
+          else field.add(new Option(text,k))
+        }
+        field.value=selected
+      }).catch(e=>{stream.loading=false;if(stream.isConnected)$('[data-stream-notice]',stream).textContent=e.message})
+    }
+  }
   updatePaths(form,driver,strategy)
   const carrier = form.elements.carrier.value
   const wg = driver==='gost' && privateGOST(carrier)
@@ -314,7 +337,7 @@ export function updateEditor(form) {
     native:'内置 TCP / UDP 转发，无需额外安装内核。',
     external:'仅支持直连。请预先配置 HOPAXIS_TRANSPORT_FILE 并核对本机固定服务的目标及协议。',
     'fxp-v1':'两端需在 Linux Node 授权安装受信 FXP 程序。每个入口请选择一台自管出口，限制出口网络访问范围。',
-    'fxp-v2udp':'两端需授权使用受信 FXP。承载使用 UDP，TCP 业务需要两端支持 fxp-v2-stream-v1。每个入口请选择一台自管出口。',
+    'fxp-v2udp':'入口和出口授权使用受信 FXP。固定路径的末级为出口，也可另选出口组。中继仅传递 UDP 帧，分支两端需支持 fxp-v2-route-v1。',
     'fxp-v3':'每个入口请选择一台互信自管出口。TCP 默认使用 TLS，UDP 使用 FXP 数据报，不受 TCP 连接类型影响。',
     realm:'请先在每个相关节点安装 Realm 并检查驱动状态。',
     gost:wg?'支持 TCP 和 UDP 业务。请为每个入口指定一个固定出口或使用正向多出口策略。':

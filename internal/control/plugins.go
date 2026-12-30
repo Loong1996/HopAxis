@@ -149,6 +149,9 @@ func (s *Server) importPlugin(p plugins.Package) error {
 // Check against the current store without writing. Signed catalogs may
 // repeat unchanged items, including the first signed copy of a local file.
 func checkPluginSource(tx *sql.Tx, p plugins.Package, item pluginItem, signed bool) (string, error) {
+	if p.Source == plugins.LocalSource && !plugins.LocalPackage(p) {
+		return "", problem(409, "随附应用来源只接受与控制器内置原文和摘要完全一致的清单")
+	}
 	prior, e := pluginSource(tx, item.ID)
 	switch {
 	case e == nil:
@@ -308,6 +311,11 @@ func (s *Server) changePlugin(req pluginChange) error {
 			}
 			if _, e = tx.Exec("UPDATE plugin_jobs SET status='cancelled' WHERE plugin=? AND status='pending' AND (?='' OR node=?)", item.ID, req.Node, req.Node); e != nil {
 				return e
+			}
+		}
+		if op == "install" || op == "upgrade" || op == "uninstall" || op == "disable" || op == "enable" {
+			if err := resetPluginTrust(tx, item); err != nil {
+				return err
 			}
 		}
 		object := item.reference() + note

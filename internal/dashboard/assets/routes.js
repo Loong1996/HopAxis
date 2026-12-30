@@ -9,7 +9,7 @@ import {
 } from './ui.js'
 import {
   ui, catalog, node, driverName, protocolName, find, activeJob,
-  limitText, serviceUsage, name, exitReport, strategyNames, pathNodes,
+  entryReasons, limitText, serviceUsage, name, exitReport, strategyNames, pathNodes,
 } from './state.js'
 
 // Draw curves between measured DOM nodes, so links follow font changes,
@@ -72,7 +72,7 @@ function topology(routes, service, template) {
     }
     put(0,r.entry,{address:r.endpoint,label:name('nodes',r.entry),role:'entry',kind:'nodes',id:r.entry})
     if (branch) {
-      const prefix=reverse?[]:(r.via||[]).slice(0,-1)
+      const prefix=reverse?[]:(branch.via||r.via||[]).slice(0,-1)
       prefix.forEach((address,i)=>{
         const id=path?.hops?.[i]
         put(i+1,JSON.stringify([id,address]),{role:'transit',kind:'nodes',id,label:name('nodes',id),address})
@@ -135,25 +135,28 @@ export function pathChain(items) {
   return html`<div class="chain">${items.map((item,i)=>html`${i>0 && icon('forward')}<span>${item}</span>`)}</div>`
 }
 function branchChains(r, nodeName, pool) {
-  if(pool?.addresses?.length)return pool.addresses.map(a=>pathChain([r.endpoint,...r.via||[],a]))
-  if (!r.exits?.length) return pathChain([r.endpoint, ...r.via || [], r.target])
-  // Only reverse routes have exactly one ExitBranch. Its endpoint belongs
-  // to the entry's carrier, never to a listener on the outbound-only exit.
-  if (r.exits.length===1) {
+  const targets=pool?.addresses?.length?pool.addresses:[r.target]
+  if (!r.exits?.length) return targets.map(a=>pathChain([r.endpoint,...r.via||[],a]))
+  // A single routed FXP branch carries its own listener sequence. A reverse
+  // exit instead reports the carrier on the incoming node.
+  if (r.exits.length===1&&!r.exits[0].listener_ids?.length) {
     const exit=r.exits[0]
     const label=nodeName(exit.node_id)
     return html`${pathChain([r.endpoint,label,r.target])}
       <div class="chain"><span data-i18n>出口主动回连</span><span>${label}</span>${icon('forward')}
         <span data-i18n>入口承载</span><span>${exit.endpoint}</span></div>`
   }
-  return r.exits.map(b=>pathChain([r.endpoint,...(r.via||[]).slice(0,-1),nodeName(b.node_id)+' · '+b.endpoint,r.target]))
+  return r.exits.map(b=>targets.map(dst=>pathChain([r.endpoint,...(b.via||r.via||[]).slice(0,-1),nodeName(b.node_id)+' · '+b.endpoint,dst])))
 }
-export function routeList(routes, getName, nodeName=id=>name('nodes',id), pool=r=>find('services',r.service_id)?.targets) {
-  return html`<div class="routes-list">${routes.map(r =>
-    html`<div class="route-line"><div><strong>${getName(r)}</strong>
+export function routeList(routes, getName, nodeName=id=>name('nodes',id), pool=r=>find('services',r.service_id)?.targets, template) {
+  return html`<div class="routes-list">${routes.map(r =>{
+    const held=entryReasons(template,r)
+    return html`<div class="route-line"><div><strong>${getName(r)}</strong>
+      ${held.map(reason=>status(reason,'warn'))}
       ${branchChains(r,nodeName,pool(r))}</div>
-      ${tool('copy-address','复制入口地址','copy',r.endpoint)}
-    </div>`)}</div>`
+      ${!held.length&&tool('copy-address','复制入口地址','copy',r.endpoint)}
+    </div>`
+  })}</div>`
 }
 
 function managementAction(service,compact=false){
@@ -193,9 +196,11 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
           ['出口策略',html`<span data-i18n>${strategyNames[template.policy.strategy]}</span>`],
           ...routes.filter(r=>r.exits?.length).map(r=>{
             const state=exitReport(service,node(r.entry),r)
-            const last = !node(r.entry).online?'入口离线':!state?'等待上报':template.policy.strategy==='reverse'?(state.connected?'回连已就绪':'等待回连'):
+            const stage=node(r.exits[0]?.node_id)?.exits?.find(s=>s.listener_id===r.exits[0]?.listener_id)?.state
+            const back={unreachable:'回连入口不可达',authenticating:'正在核对回连身份',reconnecting:'重新连接中',connecting:'正在连接入口'}
+            const last = !node(r.entry).online?'入口离线':!state?'等待上报':template.policy.strategy==='reverse'?(state.connected?'回连已就绪':back[stage]||'等待回连'):
               state.branch>=0&&r.exits[state.branch]?('上次连接 '+name('nodes',r.exits[state.branch].node_id)+' · '+state.latency_ms+' ms'):'暂无连接样本'
-            return [name('nodes',r.entry)+' 出口',last]
+            return [name('nodes',r.entry)+' 出口',html`<span data-i18n>${last}</span>${state?.retried&&template.policy.strategy!=='reverse'?html` <small data-i18n>首选失败后重选</small>`:''}`]
           })
         ])}
         ${service.targets&&details([['落地策略',({failover:'主备',round_robin:'轮询',random:'随机',ip_hash:'来源 IP 哈希'})[service.targets.strategy]],['落地目标组',service.targets.addresses.join('、')]])}
@@ -211,7 +216,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
         })}
       </div>
       ${warning ? notice('本月入口用量已达到 ' + size(service.warn_bytes) + ' 的预警值。','warn') : ''}`,
-      addresses:routes.length > 0 && html`<h3>连接地址</h3>${routeList(routes,r=>name('nodes',r.entry))}`,
+      addresses:routes.length > 0 && html`<h3>连接地址</h3>${routeList(routes,r=>name('nodes',r.entry),undefined,()=>service.targets,template)}`,
       details:html`<details class="fold">
         <summary>访问权限与更多参数</summary>
         ${details([

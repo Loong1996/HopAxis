@@ -354,6 +354,11 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 	default:
 		return nil, problem(422, "无效的更新操作")
 	}
+	if req.Action == "rollback" {
+		if e := guardRollback(s.db, req.Version); e != nil {
+			return nil, e
+		}
+	}
 	if err = s.readyToUpdate(s.db, *req.Revision); err != nil {
 		return nil, err
 	}
@@ -417,6 +422,11 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 		return nil, problem(409, updatecenter.ErrStale.Error())
 	}
 	if err := s.db.Update(func(tx *sql.Tx) error {
+		if preview.Action == "rollback" {
+			if e := guardRollback(tx, preview.Target); e != nil {
+				return e
+			}
+		}
 		if err := s.readyToUpdate(tx, preview.Revision); err != nil {
 			return err
 		}
@@ -518,6 +528,11 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 			s.updates.draining = false
 		}
 	}()
+	if ticket.Action == "rollback" {
+		if e := guardRollback(s.db, ticket.Target); e != nil {
+			return "", e
+		}
+	}
 	if err = s.readyToUpdate(s.db, ticket.Revision); err != nil {
 		return "", err
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
-func init() { register(module{App: "commerce", Routes: (*Server).selfRoutes}) }
+func init() { register(module{App: "commerce", Routes: (*Server).selfRoutes, Run: selfRun}) }
 
 // IDs in grants are administrator-only. The portal uses per-account opaque
 // handles and operator-selected public aliases, including in the editor.
@@ -24,32 +24,23 @@ type selfOption struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
-type selfGrant struct {
-	Enabled      bool         `json:"enabled"`
-	Limit        int          `json:"limit"`
-	First        int          `json:"first"`
-	Last         int          `json:"last"`
-	Templates    []selfOption `json:"templates"`
-	Destinations []selfOption `json:"destinations"`
-}
 type selfRecord struct {
+	ManualEpoch string                  `json:",omitempty"`
+	Baselines   map[string]selfBaseline `json:",omitempty"`
+	History     map[string]string       `json:",omitempty"`
+
+	Groups       []selfGroup       `json:",omitempty"`
+	Layout       *selfLayout       `json:",omitempty"`
+	LastBatch    []selfBatchResult `json:",omitempty"`
+	LastBatchJob string            `json:",omitempty"`
+
+	Pending *selfGrantTransition  `json:",omitempty"`
+	Sources map[string]selfSource `json:",omitempty"`
 	Grant   selfGrant
 	Version int64
 	Binding string
 	Owned   map[string]bool
 	Job     string
-}
-type selfCommand struct {
-	Account     string     `json:"account"`
-	Action      string     `json:"action"`
-	Version     int64      `json:"version"`
-	Revision    int64      `json:"revision"`
-	ID          string     `json:"id,omitempty"`
-	Name        string     `json:"name,omitempty"`
-	Template    string     `json:"template,omitempty"`
-	Destination string     `json:"destination,omitempty"`
-	Port        int        `json:"port,omitempty"`
-	Grant       *selfGrant `json:"grant,omitempty"`
 }
 
 func selfLoad(db persist.DB, account string) (selfRecord, error) {
@@ -57,6 +48,24 @@ func selfLoad(db persist.DB, account string) (selfRecord, error) {
 	err := persist.Load(db, "selfservice/"+account, &rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return selfRecord{}, nil
+	}
+	if err == nil && rec.Pending != nil {
+		j, e := read[spec.Job](db, "SELECT body FROM jobs WHERE id=?", rec.Job)
+		if e != nil {
+			return selfRecord{}, e
+		}
+		switch j.Status {
+		case "succeeded":
+			if rec.Pending.Source != "" {
+				rec.setEpoch(rec.Pending.Source, rec.Pending.Epoch)
+			} else {
+				rec.Grant = rec.Pending.Grant
+				rec.Binding = rec.Pending.Binding
+			}
+			rec.Pending = nil
+		case "failed":
+			rec.Pending = nil
+		}
 	}
 	return rec, err
 }
@@ -81,7 +90,7 @@ func selfName(v string) bool {
 // Freeze every referenced resource, including intermediate hops and vendor
 // mappings. An unrelated catalog revision does not invalidate the grant.
 func selfBinding(c spec.Catalog, g selfGrant) string {
-	if len(g.Templates) == 0 || len(g.Destinations) == 0 {
+	if len(g.Templates) == 0 || len(g.Destinations) == 0 && g.mode() != "custom" {
 		return ""
 	}
 	templates := map[string]spec.Template{}
@@ -101,6 +110,10 @@ func selfBinding(c spec.Catalog, g selfGrant) string {
 		mappings[m.ID] = m
 	}
 	parts := map[string]any{}
+	if g.extended() {
+		g.Enabled = false
+		parts["policy"] = g
+	}
 	addNode := func(id string) { parts["n/"+id] = nodes[id] }
 	for _, o := range g.Templates {
 		t, ok := templates[o.ID]
@@ -145,50 +158,8 @@ func selfBinding(c spec.Catalog, g selfGrant) string {
 func selfAllowed(g selfGrant, v spec.Service) bool {
 	return v.Port >= g.First && v.Port <= g.Last &&
 		slices.ContainsFunc(g.Templates, func(o selfOption) bool { return o.ID == v.TemplateID }) &&
-		slices.ContainsFunc(g.Destinations, func(o selfOption) bool { return o.ID == v.DestinationID })
-}
-
-func selfState(db persist.DB, cur snapshot, account string, rec selfRecord, admin bool) (any, error) {
-	g := rec.Grant
-	valid := rec.Binding != "" && rec.Binding == selfBinding(cur.Catalog, g)
-	if !admin {
-		if !g.Enabled || !valid {
-			g = selfGrant{}
-		}
-		g.Templates = slices.Clone(g.Templates)
-		g.Destinations = slices.Clone(g.Destinations)
-		for i, o := range g.Templates {
-			g.Templates[i].ID = selfHandle(account, "t", o.ID)
-		}
-		for i, o := range g.Destinations {
-			g.Destinations[i].ID = selfHandle(account, "d", o.ID)
-		}
-	}
-	endpoints := map[string][]string{}
-	for _, r := range cur.Plan.Routes {
-		endpoints[r.ServiceID] = append(endpoints[r.ServiceID], r.Endpoint)
-	}
-	rules := []map[string]any{}
-	for _, v := range cur.Catalog.Services {
-		if !rec.owns(account, v) {
-			continue
-		}
-		row := map[string]any{"id": v.ID, "name": v.Name, "port": v.Port, "disabled": v.Disabled,
-			"template": selfHandle(account, "t", v.TemplateID), "destination": selfHandle(account, "d", v.DestinationID)}
-		if !v.Disabled {
-			row["endpoints"] = endpoints[v.ID]
-		}
-		rules = append(rules, row)
-	}
-	status := ""
-	if rec.Job != "" {
-		j, err := read[spec.Job](db, "SELECT body FROM jobs WHERE id=?", rec.Job)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		status = j.Status
-	}
-	return map[string]any{"account": account, "version": rec.Version, "revision": cur.Revision, "grant": g, "valid": valid, "rules": rules, "status": status}, nil
+		(v.DestinationID == "" && g.mode() != "fixed" && v.Self != nil && v.Self.Mode == "custom" ||
+			v.DestinationID != "" && g.mode() != "custom" && slices.ContainsFunc(g.Destinations, func(o selfOption) bool { return o.ID == v.DestinationID }))
 }
 
 func (s *Server) selfRead(r *http.Request, admin bool) (any, error) {
@@ -248,6 +219,13 @@ func (s *Server) selfRead(r *http.Request, admin bool) (any, error) {
 		if err != nil {
 			return err
 		}
+		if r.URL.Query().Get("availability") == "1" {
+			if !admin && !allowSelfRequest(account) {
+				return problem(429, "请求过于频繁，请稍后再试")
+			}
+			result, err = selfAvailable(cur, account, rec, admin, r.URL.Query())
+			return err
+		}
 		result, err = selfState(tx, cur, account, rec, admin)
 		return err
 	})
@@ -271,7 +249,7 @@ func (s *Server) selfRoutes(mux *http.ServeMux) {
 			write(w, nil, problem(415, "需发送 application/json"))
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		result, err := s.selfWrite(r, false)
 		write(w, result, err)
 	})
@@ -297,6 +275,9 @@ func guardSelfService(_ persist.DB, actor string, old, next spec.Catalog) error 
 		prior := before[v.ID]
 		delete(before, v.ID)
 		if !protected(v) && !protected(prior) {
+			if v.Self != nil {
+				return denied
+			}
 			continue
 		}
 		if v.Disabled && v.DestinationID != "" {
@@ -310,7 +291,7 @@ func guardSelfService(_ persist.DB, actor string, old, next spec.Catalog) error 
 				used.Templates = append(used.Templates, selfOption{v.TemplateID, "t"})
 				templates[v.TemplateID] = true
 			}
-			if !destinations[v.DestinationID] {
+			if v.DestinationID != "" && !destinations[v.DestinationID] {
 				used.Destinations = append(used.Destinations, selfOption{v.DestinationID, "d"})
 				destinations[v.DestinationID] = true
 			}
@@ -322,6 +303,9 @@ func guardSelfService(_ persist.DB, actor string, old, next spec.Catalog) error 
 		}
 	}
 	if len(used.Templates) > 0 {
+		if len(used.Destinations) == 0 {
+			used.DestinationMode = "custom"
+		}
 		if binding := selfBinding(old, used); binding == "" || binding != selfBinding(next, used) {
 			return denied
 		}

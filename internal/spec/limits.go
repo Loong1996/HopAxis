@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+const FilterFeature = "protocol-filter-v1"
 const NICLimitFeature = "nic-limit-v1"
 
 // DynamicLimit normally measures application writes per direction. Selecting
@@ -24,11 +25,15 @@ type DynamicLimit struct {
 }
 
 type NodeLimits struct {
+	BlockHTTP      bool          `json:"block_http,omitempty"`
+	BlockTLS       bool          `json:"block_tls,omitempty"`
+	BlockSOCKS     bool          `json:"block_socks,omitempty"`
 	Dynamic        *DynamicLimit `json:"dynamic,omitempty"`
 	MaxIPs         int           `json:"max_ips,omitempty"`
 	MaxConnections int           `json:"max_connections,omitempty"`
 }
 
+func (n *NodeLimits) Filtering() bool { return n != nil && (n.BlockHTTP || n.BlockSOCKS || n.BlockTLS) }
 func (n *NodeLimits) UsesNIC() bool {
 	return n != nil && n.Dynamic != nil && n.Dynamic.Interface != ""
 }
@@ -51,17 +56,22 @@ var limitInterface = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$`)
 // ServiceLimits are evaluated separately at each client's entry Node.
 // The multiplier is in thousandths. Zero is the default (1:1).
 type ServiceLimits struct {
-	MaxIPs          int    `json:"max_ips,omitempty"`
-	MaxConnections  int    `json:"max_connections,omitempty"`
-	ExpiresAt       string `json:"expires_at,omitempty"`
-	QuotaBytes      uint64 `json:"quota_bytes,omitempty"`
-	Direction       string `json:"direction,omitempty"` // total, upload, download, max
-	Reset           string `json:"reset,omitempty"`     // never, daily, weekly, monthly (UTC)
-	ResetDay        int    `json:"reset_day,omitempty"` // day of month, clamped to short months
-	MultiplierMilli int    `json:"multiplier_milli,omitempty"`
+	Bonus           *BonusPolicy `json:"bonus,omitempty"`
+	MaxIPs          int          `json:"max_ips,omitempty"`
+	MaxConnections  int          `json:"max_connections,omitempty"`
+	ExpiresAt       string       `json:"expires_at,omitempty"`
+	QuotaBytes      uint64       `json:"quota_bytes,omitempty"`
+	Direction       string       `json:"direction,omitempty"` // total, upload, download, max
+	Reset           string       `json:"reset,omitempty"`     // never, daily, weekly, monthly (UTC)
+	ResetDay        int          `json:"reset_day,omitempty"` // day of month, clamped to short months
+	MultiplierMilli int          `json:"multiplier_milli,omitempty"`
 }
 
 type LimitReport struct {
+	HTTPDenied      uint64          `json:"http_denied,omitempty"`
+	TLSDenied       uint64          `json:"tls_denied,omitempty"`
+	SOCKSDenied     uint64          `json:"socks_denied,omitempty"`
+	Unclassified    uint64          `json:"unclassified,omitempty"`
 	NIC             *NICLimitReport `json:"nic,omitempty"`
 	UploadLimited   bool            `json:"upload_limited"`
 	DownloadLimited bool            `json:"download_limited"`
@@ -83,12 +93,13 @@ type NICLimitReport struct {
 }
 
 type LimitUsage struct {
-	ServiceID   string `json:"service_id"`
-	Connections int    `json:"connections"`
-	IPs         int    `json:"ips"`
-	UsedBytes   uint64 `json:"used_bytes"`
-	Paused      string `json:"paused,omitempty"` // expired, quota, storage
-	NextReset   string `json:"next_reset,omitempty"`
+	Bonus       *BonusReport `json:"bonus,omitempty"`
+	ServiceID   string       `json:"service_id"`
+	Connections int          `json:"connections"`
+	IPs         int          `json:"ips"`
+	UsedBytes   uint64       `json:"used_bytes"`
+	Paused      string       `json:"paused,omitempty"` // expired, quota, storage
+	NextReset   string       `json:"next_reset,omitempty"`
 }
 
 func validateSessionCaps(ips, conns int) error {
@@ -144,6 +155,9 @@ func (s *ServiceLimits) Validate() error {
 		if _, err := time.Parse(time.RFC3339, s.ExpiresAt); err != nil {
 			return errors.New("有效期需要包含时区的 RFC3339 时间")
 		}
+	}
+	if err := s.Bonus.Validate(s.QuotaBytes, s.MultiplierMilli); err != nil {
+		return err
 	}
 	if s.QuotaBytes == 0 {
 		if s.Direction != "" || s.Reset != "" || s.ResetDay != 0 || s.MultiplierMilli != 0 {

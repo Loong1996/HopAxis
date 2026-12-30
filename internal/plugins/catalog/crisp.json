@@ -1,0 +1,10 @@
+{
+  "id": "crisp-support",
+  "version": "1.0.0",
+  "name": "Crisp 在线客服",
+  "description": "用户同意后才在独立窗口加载 Crisp。仅允许配置工作区 Website ID、位置、主题与展示页面。",
+  "actions": [],
+  "operations": [
+    {"action": "widget.crisp", "access": "write"}
+  ]
+}

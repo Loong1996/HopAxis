@@ -123,3 +123,30 @@
 @media(max-width:380px) {
   #language-picker .language-options:has(input[name=color]) {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Keep long rule-history and date controls within the content panel on WebKit. */
+#rule-usage, #rule-usage-options, #rule-usage-options .field {min-width:0; max-width:100%}
+#rule-usage-options .field {grid-template-columns:minmax(0,1fr)}
+#rule-usage-options :is(select,input) {display:block; min-width:0; max-width:100%; width:100%}
+#rule-usage-options .inline {margin-block:14px}
+#logical-results {margin-top:18px}
+@media (max-width:500px) {
+  #rule-usage-options .fields {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:350px) {
+  :root:lang(en) .tab-bar button {min-width:0; font-size:10.5px; padding-inline:0; white-space:nowrap; letter-spacing:-.025em}
+  :root:lang(en) .tab-bar button[data-id=resources] {flex-grow:1.18}
+}
+/* Native macOS menus ignore touch-height constraints in a narrow WebKit view. */
+@media (max-width:600px) {
+  :is(#rule-usage-options,#host-guard,#site-draft,#guide-flow,#dispatch-quota,.hx-map-toolbar,#notification-center) select,
+  select[name=guard-node],
+  #sheet:has([name=stream-proto],[name=wg-transport],[name=include_entries],[name=shared_gib],[name=bill-query]) select {
+    -webkit-appearance:none; appearance:none; box-sizing:border-box;
+    min-height:44px; padding-inline-end:30px;
+    background-image:linear-gradient(45deg,transparent 48%,currentColor 50%,currentColor 68%,transparent 70%),
+                     linear-gradient(-45deg,transparent 48%,currentColor 50%,currentColor 68%,transparent 70%);
+    background-position:right 16px center,right 11px center;
+    background-size:6px 6px; background-repeat:no-repeat;
+  }
+}

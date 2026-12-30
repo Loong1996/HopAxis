@@ -22,7 +22,9 @@ type inventorySite struct {
 
 func newInventorySite(t *testing.T) *inventorySite {
 	t.Helper()
-	t.Setenv("HOPAXIS_RUNTIME_TEST", "")
+	if !integrationDBFixture(t) {
+		t.Setenv("HOPAXIS_RUNTIME_TEST", "")
+	}
 	return inventoryFromSite(t, newSettlementSite(t))
 }
 func inventoryFromSite(t *testing.T, f *settlementSite) *inventorySite {

@@ -63,7 +63,7 @@ func privateAddr(c *config) (string, int, error) {
 			continue
 		}
 		udp.Close()
-		if _, p, _ := parseTarget(c.Target); p == a.Port {
+		if _, p, _ := parseTarget(c.streamTarget()); p == a.Port {
 			continue
 		}
 		if c.FXP != nil {
@@ -116,10 +116,10 @@ func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = os.WriteFile(filepath.Join(dir, "nginx.conf"), []byte(nginxRules(c, addr)), 0600); err != nil {
+		args, err = streamFiles(ctx, c, addr, dir)
+		if err != nil {
 			return nil, err
 		}
-		args = []string{"-p", dir + "/", "-c", "nginx.conf", "-e", "stderr"}
 	case "realm":
 		args = []string{"-l", addr, "-r", c.Target, "--udp-timeout", "60"}
 		if c.udp() {
@@ -183,6 +183,12 @@ func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
 			return nil, errors.New("worker exited before binding")
 		case <-poll.C:
 			if ownsSockets(cmd.Process.Pid, port, c.tcp(), c.udp()) && p.alive() {
+				if c.Stream != nil && c.Role == "transit" && c.Stream.Material.PrivateKey != "" {
+					if e := os.Remove(filepath.Join(runDir, "endpoint.key")); e != nil {
+						p.stop()
+						return nil, errors.New("无法清理临时证书私钥")
+					}
+				}
 				return p, nil
 			}
 		}
@@ -243,10 +249,11 @@ func nginxRules(c *config, addr string) string {
 	}
 	b.WriteString("master_process off; daemon off; pid nginx.pid; error_log stderr error;\nevents {worker_connections 8192;}\nstream {\n")
 	if c.tcp() {
-		fmt.Fprintf(&b, "server { listen %s; proxy_connect_timeout 10s; proxy_timeout 10m; proxy_pass %s; }\n", addr, c.Target)
+		ssl, options := c.streamTLS()
+		fmt.Fprintf(&b, "server { listen %s%s; %s proxy_connect_timeout 10s; proxy_timeout 10m; proxy_pass %s; }\n", addr, ssl, options, c.streamTarget())
 	}
 	if c.udp() {
-		fmt.Fprintf(&b, "server { listen %s udp; proxy_timeout 60s; proxy_buffer_size 65535; proxy_pass %s; }\n", addr, c.Target)
+		fmt.Fprintf(&b, "server { listen %s udp; proxy_timeout 60s; proxy_buffer_size 65535; proxy_pass %s; }\n", addr, c.streamTarget())
 	}
 	return b.String() + "}\n"
 }

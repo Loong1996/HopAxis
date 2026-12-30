@@ -1,4 +1,8 @@
+export const relayErrors={
+  '管理中继地址与现有或待确认的自助目标冲突。请先更改或停用受影响的规则，等待回执后重试':'This relay address conflicts with an active or pending customer destination. Change or suspend the affected rules and wait for node confirmation.',
+}
 export const relayLabels={
+  '不能将自助转发正在使用的目标设为管理地址。使用公网映射时，还会核对获准域名的可能解析结果。':'A live customer destination cannot become a management address. For public mappings, approval also checks potential DNS answers.',
   '管理中继':'Management relays',
   '等待 IX 确认当前管理路径。':'Waiting for the IX to confirm its current management path.',
   '首次登记管理路径':'Management path for initial enrollment',

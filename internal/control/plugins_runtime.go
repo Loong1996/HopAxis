@@ -46,7 +46,7 @@ func (d pluginRuntime) summary() *pluginDataSummary {
 func (p pluginItem) runtimeKey() string { return "plugin.runtime.v1/" + p.Source + "/" + p.ID }
 func (p pluginItem) hasData() bool      { return len(p.Settings)+len(p.Resources) > 0 }
 func (p pluginItem) extended() bool {
-	return p.hasData() || len(p.Pages)+len(p.Guide)+len(p.Requires) > 0 || p.MinController != ""
+	return p.hasData() || len(p.Operations) != 0 || len(p.Pages)+len(p.Guide)+len(p.Requires) > 0 || p.MinController != ""
 }
 
 func (p pluginItem) loadRuntime(tx *sql.Tx) (pluginRuntime, error) {

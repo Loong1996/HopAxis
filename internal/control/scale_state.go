@@ -12,14 +12,22 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
+// The restart marker is private storage metadata. Keep the existing
+// NodeStatus API schema (and the true last seen time) intact for old SDKs.
+type storedNodeStatus struct {
+	*spec.NodeStatus
+	Restarted bool `json:"offline_after_restart,omitempty"`
+}
+
 func decodeNodeStatus(st *spec.NodeStatus, enrolled bool, body []byte) error {
+	stored := storedNodeStatus{NodeStatus: st}
 	if len(body) != 0 {
-		if err := json.Unmarshal(body, st); err != nil {
+		if err := json.Unmarshal(body, &stored); err != nil {
 			return err
 		}
 	}
 	st.Enrolled = enrolled
-	st.Online = enrolled && st.LastSeen != nil && time.Since(*st.LastSeen) < 25*time.Second
+	st.Online = enrolled && !stored.Restarted && st.LastSeen != nil && !st.LastSeen.After(time.Now()) && time.Since(*st.LastSeen) < 25*time.Second
 	return nil
 }
 

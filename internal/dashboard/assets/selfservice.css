@@ -1,0 +1,130 @@
+#selfservice-portal,#self-admin,.self-editor,.self-grant,.self-product,.self-product-scope {
+  min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
+.self-product-scope {padding:0;margin:0;border:0}
+.self-product-summary {line-height:1.7;overflow-wrap:anywhere}
+.self-product-summary p {margin:.3em 0}
+.self-grant,.self-editor,.self-grant [data-self-custom] {display:grid;gap:14px}
+.self-grant h3,.self-editor h3,.self-option .field,.self-grant .field,.self-editor .field {margin:0}
+.self-checks,.self-rule-toolbar,.self-account,.self-heading,.self-rulehead,.self-window,.self-label,.self-description {
+  display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;
+}
+.self-account {border-bottom:var(--line);padding-bottom:16px}
+.self-account>.field,.self-rule-toolbar>.field {flex:1 1 220px;min-width:0;margin:0}
+.self-account>.field select {max-width:100%}
+.self-heading {margin:20px 0 13px;justify-content:space-between}
+.self-heading h3 {margin:0}
+.self-checks .check {flex:1 1 120px}
+.self-options {display:grid;gap:11px}
+.self-option {background:var(--recess);border:var(--line);border-radius:15px;padding:14px}
+.self-option>.fields {align-items:center;margin:0}
+.self-option .self-narrow {margin-top:12px}
+.self-grant input,.self-grant select,.self-editor input,.self-editor select {min-width:0;max-width:100%}
+.self-target-row {display:grid;grid-template-columns:44px minmax(0,1fr) minmax(112px,.46fr) auto;align-items:end;gap:9px;margin:12px 0}
+.self-target-row small {align-self:center}
+.self-hint {background:var(--picked);border-radius:12px;display:block;padding:12px 15px;color:var(--accent-ink);line-height:1.7}
+.self-sources,.self-rule-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:15px}
+.self-sources:not(:empty) {margin:12px 0}
+.self-source,.self-rule {border:var(--line);border-radius:18px;background:var(--surface);padding:17px;min-width:0}
+.self-source {background:linear-gradient(120deg,var(--picked),var(--surface) 86%)}
+.self-source h4,.self-source p {margin:0}
+.self-source p,.self-description,.self-label {font-size:13px;color:var(--hint)}
+.self-description,.self-source p {margin:7px 0}
+.self-count {font-size:13px;font-variant-numeric:tabular-nums;color:var(--accent-ink)}
+.self-window {font-size:13px;gap:6px 13px;margin:12px 0 6px}
+.self-window b {font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+.self-rule-toolbar {margin:16px 0}
+.self-rule-toolbar .field {max-width:440px}
+.self-rule {display:flex;flex-direction:column;gap:12px}
+.self-rulehead,.self-link {justify-content:space-between}
+.self-path {display:grid;grid-template-columns:minmax(72px,auto) auto minmax(0,1fr);gap:14px;align-items:center;
+  padding:13px 14px;background:var(--column);border-radius:13px}
+.self-path b,.self-path code,.self-path span {display:block}
+.self-path b {font-size:20px;font-variant-numeric:tabular-nums}
+.self-path code,.self-link code {white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.self-path span {color:var(--hint);margin-top:3px;font-size:12px}
+.self-path code {font-size:14px;color:var(--accent-ink);padding:1px 0}
+.self-arrow {font-size:19px;color:var(--faint)}
+.self-rule-usage {display:grid;gap:4px}
+.self-rule-usage [data-live-usage]:empty {display:none}
+.self-link {display:flex;align-items:center;gap:10px}
+.self-link code {min-width:0}
+.self-link button {flex:none}
+.self-controls {border-top:var(--line);padding-top:11px;margin-top:auto;gap:6px;justify-content:flex-start}
+.self-reasons {color:var(--warn);font-size:13px;margin:0}
+@media(max-width:630px) {
+  .self-source,.self-rule,.self-option {padding:13px}
+  .self-target-row {grid-template-columns:minmax(0,1fr) minmax(95px,.5fr);gap:7px;padding:10px 0;border-bottom:var(--line)}
+  .self-target-row small {grid-column:1/-1}
+  .self-target-row button {justify-self:start}
+  .self-grant .fields,.self-editor .fields {grid-template-columns:minmax(0,1fr)}
+  .self-editor input,.self-editor select,.self-grant input,.self-grant select {font-size:16px}
+  .self-path {gap:9px;padding:10px}
+  .self-heading,.self-checks {gap:8px}
+  .self-controls .btn {min-height:40px}
+}
+.self-offers {margin-top:24px;padding-block:6px;border-top:var(--line)}
+.self-offer {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
+  padding:14px 0;border-top:var(--line)}
+.self-offer p {font-size:14px;margin:5px 0;color:var(--hint)}
+.self-bill {border-top:var(--line);margin-top:12px;padding-top:8px}
+.self-work {margin-top:18px;min-width:0}
+.self-tools {display:grid;grid-template-columns:minmax(170px,2fr) minmax(120px,1fr) minmax(112px,1fr);gap:12px}
+.self-tools .field {margin:0}
+.self-tools select,.self-tools input {max-width:100%;min-width:0}
+.self-actions {padding:12px 0}
+.self-selection,.self-pages,.self-import,#self-download {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.self-selection {padding:9px 0 13px;margin-bottom:14px;border-block:var(--line)}
+.self-selection [data-self-count] {font-size:13px;color:var(--hint)}
+.self-selection .check {margin:0}
+.self-selection input,.self-rulehead input,.self-table input {width:17px;height:17px;accent-color:var(--accent)}
+.self-folder {padding:3px 7px;border-radius:8px;background:var(--recess);color:var(--accent-ink)}
+.self-pages {justify-content:center;margin-top:14px}
+.self-scroll {overflow:auto;max-width:100%;border:var(--line);border-radius:12px}
+.self-table {width:max-content;min-width:100%;table-layout:fixed;border-collapse:collapse}
+.self-table td,.self-table th {text-align:left;border-bottom:var(--line);padding:12px;white-space:normal;overflow-wrap:anywhere}
+.self-table th:first-child,.self-table td:first-child {width:52px}
+.self-table th {background:var(--column)}
+.self-table .btn {white-space:normal;text-align:left;overflow-wrap:anywhere}
+.self-column {display:grid;grid-template-columns:minmax(0,1fr) 100px auto auto;gap:10px;align-items:center}
+.self-import {align-items:stretch;flex-direction:column}
+.self-import textarea,.self-results {overflow-wrap:anywhere}
+.self-result {display:grid;grid-template-columns:116px 100px 1fr;align-items:start;gap:8px;border-top:var(--line);padding-block:10px}
+@media(max-width:630px){
+  .self-tools {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .self-tools>.field:first-child {grid-column:1/-1}
+  .self-selection,.self-actions {gap:6px}
+  .self-column {grid-template-columns:minmax(0,1fr) 80px auto auto;gap:4px}
+  .self-column .btn {padding-inline:9px}
+  .self-result {grid-template-columns:1fr 1fr}
+  .self-result small {grid-column:1/-1}
+}
+.self-table .self-width-4 {width:80px}
+.self-table .self-width-5 {width:100px}
+.self-table .self-width-6 {width:120px}
+.self-table .self-width-7 {width:140px}
+.self-table .self-width-8 {width:160px}
+.self-table .self-width-9 {width:180px}
+.self-table .self-width-10 {width:200px}
+.self-table .self-width-11 {width:220px}
+.self-table .self-width-12 {width:240px}
+.self-table .self-width-13 {width:260px}
+.self-table .self-width-14 {width:280px}
+.self-table .self-width-15 {width:300px}
+.self-table .self-width-16 {width:320px}
+.self-table .self-width-17 {width:340px}
+.self-table .self-width-18 {width:360px}
+.self-table .self-width-19 {width:380px}
+.self-table .self-width-20 {width:400px}
+.self-table .self-width-21 {width:420px}
+.self-table .self-width-22 {width:440px}
+.self-table .self-width-23 {width:460px}
+.self-table .self-width-24 {width:480px}
+.self-table .self-width-25 {width:500px}
+.self-table .self-width-26 {width:520px}
+.self-table .self-width-27 {width:540px}
+.self-table .self-width-28 {width:560px}
+.self-table .self-width-29 {width:580px}
+.self-table .self-width-30 {width:600px}
+.self-quota {display:grid;gap:5px;margin-top:8px;min-width:0}
+.self-quota progress {width:100%;height:7px;accent-color:var(--accent)}

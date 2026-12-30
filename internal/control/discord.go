@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/assistant"
@@ -62,9 +63,11 @@ type discordInteraction struct {
 		System bool   `json:"system"`
 	} `json:"user"`
 	Data struct {
-		Name    string `json:"name"`
-		Type    int    `json:"type"`
-		Options []struct {
+		CustomID  string `json:"custom_id"`
+		Component int    `json:"component_type"`
+		Name      string `json:"name"`
+		Type      int    `json:"type"`
+		Options   []struct {
 			Name  string `json:"name"`
 			Type  int    `json:"type"`
 			Value string `json:"value"`
@@ -123,7 +126,7 @@ func (b discordBot) interaction(w http.ResponseWriter, r *http.Request) {
 		write(w, map[string]int{"type": 1}, nil)
 		return
 	}
-	if in.Type != 2 || in.Data.Type != 1 || !discordID(in.ID) {
+	if !(in.Type == 2 && in.Data.Type == 1 || in.Type == 3 && in.Data.Component == 2) || !discordID(in.ID) {
 		write(w, nil, problem(400, "仅支持斜杠命令"))
 		return
 	}
@@ -133,7 +136,32 @@ func (b discordBot) interaction(w http.ResponseWriter, r *http.Request) {
 		discordReply(w, "请在与 HopAxis 机器人的一对一私聊中使用。")
 		return
 	}
+	p, err := loadBotPolicy(b.server.db)
+	if err != nil || p.Discord.Paused {
+		discordReply(w, "该通道已暂停。")
+		return
+	}
 	opts := in.Data.Options
+	if in.Type == 3 || in.Data.Name == "ops" || in.Data.Name == "hx" || in.Data.Name == "ai" {
+		raw := "/" + in.Data.Name
+		if in.Type == 3 {
+			raw = in.Data.CustomID
+		} else if len(opts) > 0 {
+			if len(opts) != 1 || opts[0].Name != "command" || opts[0].Type != 3 || strings.TrimSpace(opts[0].Value) == "" {
+				discordReply(w, "请在 command 中填写命令。")
+				return
+			}
+			raw += " " + opts[0].Value
+		}
+		cmd, ok := parseChat(raw, in.Type == 3)
+		if !ok {
+			discordReply(w, "不支持此操作。")
+			return
+		}
+		answer := b.handlePrivate(ctx, in, cmd)
+		write(w, map[string]any{"type": 4, "data": discordData(answer, true)}, nil)
+		return
+	}
 	switch in.Data.Name {
 	case "draft":
 		if !b.drafts || in.User.ID != b.admin || !b.server.appEnabled("assistant") {

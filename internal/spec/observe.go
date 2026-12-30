@@ -59,8 +59,19 @@ func (l Listener) TraceEndpoint(nextID string) string {
 	}
 	if len(l.RelayChain) > 0 {
 		first := l.RelayChain[0]
-		if l.Role == "entry" && first.RelayID == nextID && (l.Strategy == "chain-fixed" || l.Strategy == "chain-failover" || l.Strategy == "chain-round_robin" || l.Strategy == "chain-latency") {
+		if l.Role == "entry" && first.RelayID == nextID && (l.Strategy == "chain-fixed" || l.Strategy == "chain-failover" || l.Strategy == "chain-round_robin" || l.Strategy == "chain-latency" || l.Strategy == "chain-random" || l.Strategy == "chain-ip_hash") {
 			return first.Endpoint
+		}
+		return ""
+	}
+	if l.Role == "entry" && l.FXP != nil && l.FXP.Routed {
+		if l.FXP.Next == nextID {
+			return l.FXP.Endpoint
+		}
+		for _, v := range l.FXPAlternates {
+			if v.Next == nextID {
+				return v.Endpoint
+			}
 		}
 		return ""
 	}
@@ -191,6 +202,9 @@ func (l Listener) SpeedEndpoint(next, endpoint string) bool {
 		return false
 	}
 	if l.FXP != nil {
+		if l.FXP.Routed {
+			return l.Role == "entry" && (l.FXP.Next == next && l.FXP.Endpoint == endpoint || slices.ContainsFunc(l.FXPAlternates, func(v FXPLink) bool { return v.Next == next && v.Endpoint == endpoint }))
+		}
 		return l.Role == "entry" && l.FXP.LinkID == next && l.FXP.Endpoint == endpoint
 	}
 	if l.RelayHop {

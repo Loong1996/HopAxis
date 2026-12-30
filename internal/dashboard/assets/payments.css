@@ -16,3 +16,19 @@
   .pay-columns {grid-template-columns:minmax(0,1fr)}
   .pay-orders {max-height:none}
 }
+.pay-pricing {display:grid; gap:.35rem; padding:.75rem .85rem; background:var(--picked); border-radius:.85rem; min-width:0; overflow-wrap:anywhere}
+.pay-pricing span {font-size:.82rem; color:var(--hint)}
+.pay-pricing strong {font-size:1rem; color:var(--ink); font-variant-numeric:tabular-nums}
+.pay-tariff {min-width:0}
+.pay-tariff[open] {display:grid; gap:.65rem}
+.pay-row>div {min-width:0; overflow-wrap:anywhere}
+.pay-row .actions {flex-wrap:wrap}
+#pay-review:empty, #pay-scene:empty {display:none}
+.pay-history,.pay-columns .block>.between {display:flex;flex-wrap:wrap;gap:.55rem;min-width:0}
+.pay-history .btn {max-width:100%}
+#pay-lookup {align-items:end; margin-top:.75rem}
+#pay-lookup .field {flex:1 1 14rem; min-width:0}
+.pay-columns code,.pay-orders {overflow-wrap:anywhere; min-width:0}
+@media(max-width:450px) {
+  .pay-history .btn,.pay-row .btn {min-height:42px}
+}

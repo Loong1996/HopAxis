@@ -14,15 +14,27 @@ import (
 // Server.mu serializes this method with commits. Assignment receipt processing
 // still reads the active deployment in the same database transaction.
 type heartbeatIndex struct {
+	entries    map[string]bool
+	groups     map[string][]entryTarget
 	revision   int64
 	interfaces map[string][]string
 	candidates map[string][]spec.Route
+	billing    map[string]bool
 }
 
-// A cold start only needs these fields. Skip the listeners, services and
+// A cold start only needs these fields. Skip listener payloads and
 // change history, and never pull billing holds into this read-only index.
 type heartbeatProjection struct {
 	Catalog struct {
+		Templates []struct {
+			ID         string
+			EntryGroup string `json:"entry_group"`
+			Paths      []struct{ Entry, Mapping string }
+		}
+		Services []struct {
+			TemplateID string `json:"template_id"`
+			ID, Owner  string
+		}
 		Nodes []struct {
 			ID         string
 			Interfaces []string
@@ -30,8 +42,10 @@ type heartbeatProjection struct {
 	}
 	Plan struct {
 		Routes []struct {
-			Entry string
-			Exits []spec.ExitBranch
+			ListenerIDs []string `json:"listener_ids"`
+			ServiceID   string   `json:"service_id"`
+			Entry       string
+			Exits       []spec.ExitBranch
 		}
 	}
 }
@@ -50,17 +64,27 @@ func (s *Server) heartbeatCatalog(tx *sql.Tx) (*heartbeatIndex, error) {
 	if h := s.heartbeat; h != nil && h.revision == rev {
 		return h, nil
 	}
-	h := &heartbeatIndex{revision: rev, interfaces: map[string][]string{}, candidates: map[string][]spec.Route{}}
+	h := &heartbeatIndex{revision: rev, interfaces: map[string][]string{}, candidates: map[string][]spec.Route{}, billing: map[string]bool{}}
+	h.entries = map[string]bool{}
+	owned := map[string]bool{}
 	// A large deployment pins immutable snapshots until the next exchange
 	// after commit. The authoritative revision above must match both the
 	// job and its proposed snapshot before any of those fields are visible.
 	if d := s.inflight; d != nil && d.Job.Revision == rev && d.Next.Revision == rev {
+		h.groups = entryTopology(d.Next)
 		for _, n := range d.Next.Catalog.Nodes {
 			h.interfaces[n.ID] = n.Interfaces
+		}
+		for _, service := range d.Next.Catalog.Services {
+			owned[service.ID] = service.Owner != ""
 		}
 		for i := range d.Next.Plan.Routes {
 			r := &d.Next.Plan.Routes[i]
 			h.addRoute(r.Entry, r.Exits)
+			h.entries[r.Entry] = true
+			if owned[r.ServiceID] {
+				h.billing[r.Entry] = true
+			}
 		}
 	} else {
 		view, err := read[heartbeatProjection](tx, "SELECT body FROM versions WHERE revision=?", rev)
@@ -70,8 +94,34 @@ func (s *Server) heartbeatCatalog(tx *sql.Tx) (*heartbeatIndex, error) {
 		for _, n := range view.Catalog.Nodes {
 			h.interfaces[n.ID] = n.Interfaces
 		}
+		idx := map[string]map[string]entryTarget{}
+		for _, t := range view.Catalog.Templates {
+			if t.EntryGroup == "" && len(t.Paths) < 2 {
+				continue
+			}
+			idx[t.ID] = map[string]entryTarget{}
+			for _, p := range t.Paths {
+				idx[t.ID][p.Entry] = entryTarget{Group: t.EntryGroup, Capacity: p.Mapping == ""}
+			}
+		}
+		refs := map[string]string{}
+		for _, service := range view.Catalog.Services {
+			if idx[service.TemplateID] != nil {
+				refs[service.ID] = service.TemplateID
+			}
+			owned[service.ID] = service.Owner != ""
+		}
+		h.groups = map[string][]entryTarget{}
 		for _, r := range view.Plan.Routes {
+			if row, ok := idx[refs[r.ServiceID]][r.Entry]; ok && len(r.ListenerIDs) > 0 {
+				row.Listener = r.ListenerIDs[0]
+				h.groups[r.Entry] = append(h.groups[r.Entry], row)
+			}
 			h.addRoute(r.Entry, r.Exits)
+			h.entries[r.Entry] = true
+			if owned[r.ServiceID] {
+				h.billing[r.Entry] = true
+			}
 		}
 	}
 	s.heartbeat = h
@@ -85,7 +135,9 @@ type assignmentHead struct {
 }
 
 func summarizeAssignment(a spec.Assignment) assignmentHead {
-	return assignmentHead{a.Generation, a.Operation, slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool { return len(l.Alternatives) > 0 })}
+	return assignmentHead{a.Generation, a.Operation, slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool {
+		return len(l.Alternatives) > 0 || len(l.FXPAlternates) > 0 || l.Stream != nil && len(l.Stream.Branches) > 1
+	})}
 }
 
 // The fixed-size receipt header is committed with the full payload. Older

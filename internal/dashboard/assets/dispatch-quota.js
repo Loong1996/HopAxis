@@ -1,5 +1,5 @@
 import {html, $, input, select, check, button, title, notice, empty, status, size} from './ui.js'
-import {request} from './state.js'
+import {request,node} from './state.js'
 import {open, close, notify, ask} from './sheet.js'
 
 const directions = {both:'双向合计', tx:'仅发送 TX', rx:'仅接收 RX', max:'取收发较大值'}
@@ -24,11 +24,12 @@ function record(d) {
   const period = cycles[d.cycle] + (d.cycle==='monthly' ? ' '+d.reset_day+' 日' : '')
   return html`<div class="record">
     <div class="between">
-      <div class="inline"><strong>${d.name || d.node}</strong>${d.name && html`<small>${d.node}</small>`}${state(d)}</div>
-      ${button('dispatch-edit','配置额度','settings','small',d.node)}
+      <div class="inline"><strong translate="no">${d.name || d.node}</strong>${d.name && html`<small>${d.node}</small>`}${state(d)}</div>
+      <div class="inline">${d.version>0&&button('dispatch-correct','账单校正','edit','small',d.node)}${button('dispatch-edit','配置额度','settings','small',d.node)}</div>
     </div>
     <p>${directions[d.direction]} · ${d.gap ? '数据不完整' : !d.reported ? '暂无数据' : '已用 '+size(d.used)}
        ${d.enabled && html` · 额度 ${size(d.quota_bytes)} · ${d.threshold}% 时退出（${size(d.limit)}）`}</p>
+    <small>${d.interface||'全部计量网卡'} · ${d.include_entries?'入口组与动态出口':'动态出口'}${d.adjustment&&html` · 原始 ${size(d.raw)} · 校正 ${d.adjustment.difference>=0?'+':''}${d.adjustment.difference} B`}</small>
     <small>${period}重置 · 本期从 ${d.start} 开始 · 下次重置 ${d.reset} 00:00 UTC</small>
     ${d.gap && d.enabled && notice(d.excluded ? '本期曾确认达到阈值，计量中断后保持退出。' : '检测到计量缺口或网卡错误，暂停新的退出判断。','warn')}
   </div>`
@@ -50,13 +51,15 @@ async function edit(id) {
   const d = (await request(resource)).find(row=>row.node===id)
   if (!d) throw new Error('节点已移除，请刷新列表。')
   open({
-    title:'调度额度 · '+(d.name || id), apply:'保存设置',
+    title:html`<span data-i18n>调度额度 ·</span> <span translate="no">${d.name || id}</span>`, apply:'保存设置',
     body:html`
       ${check('启用自动退出调度','enabled',d.enabled,'仅授权从动态出口和多节点 DDNS 候选中移除此节点。关闭后解除额度限制。')}
       <div class="fields">
         ${input('周期额度（GiB）','quota',d.quota_bytes/GiB,html`type="number" min="0" step="any" required`)}
         ${input('退出阈值（%）','threshold',d.threshold,html`type="number" min="1" max="100" step="1" required`)}
       </div>
+      ${select('计量网卡','interface',[['','全部计量网卡'], ...Array.from(new Set([...(node(id)?.interfaces||[]),d.interface].filter(Boolean))).map(x=>[x,x])],d.interface||'')}
+      ${check('同时退出入口组和多入口模板','include_entries',d.include_entries,'仅拒绝新的入口连接，保留已建立的会话和固定商家映射。')}
       ${select('网卡计量方向','direction',Object.entries(directions),d.direction)}
       ${select('重置周期（UTC 00:00）','cycle',Object.entries(cycles),d.cycle)}
       ${input('每月重置日','reset_day',d.reset_day,html`type="number" min="1" max="31" step="1" required`,'当月没有该日期时，按当月最后一天重置。')}
@@ -64,7 +67,7 @@ async function edit(id) {
     confirm:async data=>{
       const quota = Math.round(Number(data.get('quota'))*GiB)
       if (!Number.isSafeInteger(quota) || quota<1) throw new Error('额度需至少为 1 字节且小于 8 PiB。')
-      const payload = {node:id, version:d.version, enabled:data.has('enabled'), quota_bytes:quota,
+      const payload = {node:id, version:d.version,interface:data.get('interface')||'',include_entries:data.has('include_entries'), enabled:data.has('enabled'), quota_bytes:quota,
         threshold:Number(data.get('threshold')), direction:data.get('direction'),
         cycle:data.get('cycle'), reset_day:Number(data.get('reset_day') || 1)}
       async function save() {
@@ -87,5 +90,30 @@ async function edit(id) {
   cycle.onchange()
 }
 
+async function correct(id){
+  const d=(await request(resource)).find(r=>r.node===id)
+  if(!d) throw new Error('请刷新列表')
+  const rows=await request(resource+'/history?node='+encodeURIComponent(id))
+  const key=crypto.randomUUID()
+  open({title:'校正服务商用量',apply:'预览校正',body:html`
+    <p><strong translate="no">${d.name||d.node}</strong> · ${d.interface||'全部计量网卡'} · ${d.start} UTC · ${directions[d.direction]}</p>
+    <p>原始 ${d.raw} B · 当前 ${d.used} B</p>
+    <div class="fields">${input('正确累计用量','amount','',html`required type="number" min="0" step="any"`)}
+    ${select('单位','unit',[['1000000000','GB'],['1073741824','GiB'],['1000000','MB'],['1','B']],'1000000000')}</div>
+    ${input('校正原因','reason','',html`required maxlength="100"`)}
+    ${notice('只改变本期调度读数。新上报量将继续累计，原始网卡、客户额度、账单与关机策略保持独立。')}
+    <details class="fold"><summary>校正历史</summary>${(rows||[]).slice(-50).reverse().map(r=>html`<p>${new Date(r.at*1000).toLocaleString()} · ${r.before} → ${r.correct} B · ${r.reason}</p>`)}</details>`,
+    confirm:async data=>{
+      const total=Math.round(Number(data.get('amount'))*Number(data.get('unit')))
+      if(!Number.isSafeInteger(total)||total<0)throw new Error('用量超出可精确表示范围')
+      const cmd={key,node:id,version:d.version,start:d.start,raw:d.raw,correct:total,reason:data.get('reason')}
+      const preview=await request(resource+'/correct',cmd)
+      ask('确认校正账单用量',html`<p>${preview.before} → ${preview.correct} B · ${preview.difference>0?'+':''}${preview.difference} B</p>
+        <p>${preview.reason}</p>${notice('确认后立即重算调度资格，不会执行关机。','warn')}`,'确认校正',async()=>{
+          await request(resource+'/correct',{...cmd,confirm:true})
+          close();notify('本期调度读数已校正');await mount()
+        },false)
+    }})
+}
 export default {id:'dispatch-quota',label:'节点调度额度',group:'运行与维护',icon:'gauge',view,mount,
-  actions:{'dispatch-edit':edit,'dispatch-refresh':mount}}
+  actions:{'dispatch-correct':correct,'dispatch-edit':edit,'dispatch-refresh':mount}}

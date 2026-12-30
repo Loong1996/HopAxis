@@ -65,8 +65,9 @@ func (g Gateway) paypalCheckout(ctx context.Context, o Order) (Checkout, error) 
 	if e != nil {
 		return Checkout{}, e
 	}
+	scale, _ := Scale(g.Kind, o.currency())
 	purchase := map[string]any{"reference_id": o.ID, "invoice_id": o.ID,
-		"payee": map[string]string{"merchant_id": g.Merchant}, "amount": ppMoney{"CNY", money(o.Cents)}}
+		"payee": map[string]string{"merchant_id": g.Merchant}, "amount": ppMoney{o.currency(), moneyFor(o.Cents, scale)}}
 	experience := map[string]string{"shipping_preference": "NO_SHIPPING", "user_action": "PAY_NOW", "return_url": g.Origin + "/pay?order=" + o.ID, "cancel_url": g.Origin + "/pay"}
 	payload, _ := json.Marshal(map[string]any{"intent": "CAPTURE", "purchase_units": []any{purchase}, "payment_source": map[string]any{"paypal": map[string]any{"experience_context": experience}}})
 	var order ppOrder
@@ -97,7 +98,7 @@ func (g Gateway) ppRead(ctx context.Context, token, ref string) (ppOrder, error)
 		return o, ErrInvalid
 	}
 	u := o.Units[0]
-	if u.Invoice != u.Ref || !orderPattern.MatchString(u.Ref) || u.Payee.Merchant != g.Merchant || u.Amount.Currency != "CNY" || amount(u.Amount.Value) <= 0 {
+	if u.Invoice != u.Ref || !orderPattern.MatchString(u.Ref) || u.Payee.Merchant != g.Merchant || ppAmount(u.Amount) <= 0 {
 		return o, ErrInvalid
 	}
 	return o, nil
@@ -111,11 +112,11 @@ func ppCompleted(o ppOrder) (Receipt, error) {
 		return Receipt{}, ErrInvalid
 	}
 	c := unit.Payments.Captures[0]
-	cents := amount(unit.Amount.Value)
-	if c.Status != "COMPLETED" || !c.Final || !idPattern.MatchString(c.ID) || c.Amount.Currency != "CNY" || amount(c.Amount.Value) != cents {
+	cents := ppAmount(unit.Amount)
+	if c.Status != "COMPLETED" || !c.Final || !idPattern.MatchString(c.ID) || c.Amount.Currency != unit.Amount.Currency || cents <= 0 || ppAmount(c.Amount) != cents {
 		return Receipt{}, ErrInvalid
 	}
-	return Receipt{ID: unit.Ref, Cents: cents, Transaction: c.ID, Reference: o.ID}, nil
+	return Receipt{Currency: unit.Amount.Currency, ID: unit.Ref, Cents: cents, Transaction: c.ID, Reference: o.ID}, nil
 }
 
 // Capture is only invoked by the order owner explicitly confirming an approved
@@ -132,7 +133,7 @@ func (g Gateway) Capture(ctx context.Context, o Order) (Receipt, error) {
 	if e != nil {
 		return Receipt{}, e
 	}
-	if p.Units[0].Invoice != o.ID || amount(p.Units[0].Amount.Value) != o.Cents {
+	if p.Units[0].Invoice != o.ID || p.Units[0].Amount.Currency != o.currency() || ppAmount(p.Units[0].Amount) != o.Cents {
 		return Receipt{}, ErrInvalid
 	}
 	if p.Status == "APPROVED" {
@@ -146,7 +147,11 @@ func (g Gateway) Capture(ctx context.Context, o Order) (Receipt, error) {
 			return Receipt{}, e
 		}
 	}
-	return ppCompleted(p)
+	receipt, err := ppCompleted(p)
+	if err == nil && (receipt.ID != o.ID || receipt.CurrencyCode() != o.currency() || receipt.Cents != o.Cents) {
+		return Receipt{}, ErrInvalid
+	}
+	return receipt, err
 }
 
 func (g Gateway) paypalVerify(ctx context.Context, h http.Header, raw []byte) (Receipt, error) {

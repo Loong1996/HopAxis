@@ -128,10 +128,21 @@ func (w *worker) reconnect() {
 func (w *worker) connectBack() {
 	t := w.cfg.Tunnel
 	d := net.Dialer{Timeout: dialTimeout}
-	raw, err := d.DialContext(w.ctx, "tcp", t.Endpoint)
+	w.reverseState.Store(1)
+	ctx, cancel := context.WithTimeout(w.ctx, dialTimeout)
+	var raw net.Conn
+	var err error
+	if w.cfg.wire != nil {
+		raw, err = w.cfg.wire.DialContext(ctx, "tcp", t.Endpoint)
+	} else {
+		raw, err = d.DialContext(ctx, "tcp", t.Endpoint)
+	}
+	cancel()
 	if err != nil {
+		w.reverseState.Store(2)
 		return
 	}
+	w.reverseState.Store(3)
 	defer raw.Close()
 	stop := context.AfterFunc(w.ctx, func() { raw.Close() })
 	defer stop()
@@ -155,6 +166,8 @@ func (w *worker) connectBack() {
 	if err != nil {
 		return
 	}
+	w.reverseState.Store(4)
+	defer w.reverseState.Store(5)
 	defer session.Close()
 	for {
 		stream, err := session.AcceptStreamWithContext(w.ctx)

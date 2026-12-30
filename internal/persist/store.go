@@ -17,6 +17,8 @@ type Store struct {
 	*sql.DB
 	lock     *os.File
 	external bool
+	// Installed once, before serving requests. A Node store leaves this nil.
+	OnCommit func(topic, key string)
 }
 
 func (s *Store) External() bool { return s.external }
@@ -80,10 +82,21 @@ func (s *Store) Update(fn func(*sql.Tx) error) error {
 		return e
 	}
 	defer tx.Rollback()
+	var notices noticeSet
+	if s.OnCommit != nil {
+		transactions.Store(tx, &notices)
+		defer transactions.Delete(tx)
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for n := range notices {
+		s.OnCommit(n.topic, n.key)
+	}
+	return nil
 }
 
 type DB interface {

@@ -1,9 +1,11 @@
 // Literal UI labels only. Source text is the fallback.
 import {accountLimitsEnglish} from './account-limits-en.js'
 import {installLabels} from './install-en.js'
+import {integrationEnglish,formatIntegration} from './i18n-integration.js'
 import {nextEnglish, formatNext} from './i18n-next.js'
 import {loginEnglish} from './console-login-en.js'
 export const english = {
+  ...integrationEnglish,
   ...nextEnglish,
   ...installLabels,
   ...accountLimitsEnglish,
@@ -1406,6 +1408,19 @@ export const english = {
   "只在按月重置时生效。": "Only applies to monthly resets.",
   "主备 · 连接失败后尝试下一个出口": "Failover · try the next exit if a connection fails",
   "轮询 · 按新连接分配": "Round robin · distribute new connections",
+  "每台入口共享来源 IP 数": "Shared source IP limit per entry node",
+  "每台入口共享会话数": "Shared sessions per entry node",
+  "0 不限制，同机同来源跨规则只占一个 IP。": "0 is unlimited. One address counts once across the node.",
+  "TCP 和 UDP 分别计会话。握手期间也会预占名额。": "TCP and UDP sessions count separately, including pending connections.",
+  "填 0 不设流量上限。": "0 means no data allowance limit.",
+  "请设置共享额度、入口连接限制或动态限速。": "Set a data allowance, a session limit or a dynamic rate limit.",
+  "每台入口": "Per entry node",
+  "会话": "Sessions",
+  "入口会话限制": "Entry session policy",
+  "双向活跃": "Bidirectional",
+  "随机 · 每个新会话独立选择出口": "Random · pick an exit for each new session",
+  "来源 IP 哈希 · 同一来源优先使用相同出口": "Source IP hash · prefer the same exit for each address",
+  "首选失败后重选": "Retried after a connection failure",
   "低延迟 · 按近期建连耗时优选": "Low latency · favor faster recent connections",
   "反向 · 出口主动连接入口": "Reverse · exit connects to entry",
   "可信 PROXY 上游 IP 或 CIDR": "Trusted PROXY upstream IPs or CIDRs",
@@ -2162,6 +2177,8 @@ export function formatEnglish(value,t) {
       .replace('，1 条需关注',', 1 needs attention').replace('，',', ').replace(' 条需关注',' need attention')
   }
   if (/^\d+ \/ \d+ 个节点在线$/.test(value)) return value.replace(' 个节点在线',' nodes online')
+  if (value==='1 条线路') return '1 route'
+  if (value==='1 条线路引用') return '1 linked route'
   if (/^\d+ 条线路(引用)?$/.test(value)) return value.replace(' 条线路引用',' linked routes').replace(' 条线路',' routes')
   if (/^\d+ 条已启用$/.test(value)) return value.replace(' 条已启用',' enabled')
   if (/^\d+ 个账户$/.test(value)) return value.replace(' 个账户',' accounts')
@@ -2198,5 +2215,5 @@ export function formatEnglish(value,t) {
   if (/^近 7 个 UTC 自然日（含今天）。.*最近更新于 [\d/: ]+。$/.test(value)) {
     return value.replace(/^.*最近更新于 (.+)。$/,'Last 7 UTC days including today. Green indicates all samples online, orange some, red none and gray no samples. Updated $1.')
   }
-  return formatNext(value,t)
+  return formatIntegration(formatNext(value,t),t)
 }

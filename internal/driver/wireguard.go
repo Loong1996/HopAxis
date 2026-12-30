@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"strings"
 
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -17,12 +16,27 @@ func (m *Manager) prepareWG(c *config) error {
 		}
 		return nil
 	}
+	if m.managedWG[c.WireGuard].ManagedVersion != c.WGVersion {
+		return errors.New("托管专网版本与监听不匹配，请同步后重试")
+	}
 	n := m.wire[c.WireGuard]
-	if n == nil || strings.HasPrefix(c.Strategy, "reverse") {
+	if n == nil {
 		return errors.New("未配置 WireGuard 网络或与出口策略不兼容")
 	}
 	c.wire = n
 	switch {
+	case c.Driver == "gost" && c.Strategy == "reverse-exit":
+		if c.Tunnel == nil || !n.CanDialPeer(c.Tunnel.Endpoint) || n.CanDialGOST(c.Tunnel.Endpoint) {
+			return errors.New("WireGuard 回连入口或端口未授权")
+		}
+	case c.Driver == "gost" && c.Strategy == "reverse":
+		if c.Tunnel == nil {
+			return errors.New("缺少反向入口")
+		}
+		ep, e := netip.ParseAddrPort(c.Tunnel.Endpoint)
+		if e != nil || ep.Addr() != n.Local || !n.CanListen(ep.Port()) {
+			return errors.New("反向入口不属于本机 WireGuard 私网或端口不可用")
+		}
 	case c.Driver == "native" && c.Role == "entry" && c.Tunnel == nil:
 		// Do not expose a dedicated Relay port as a raw TCP target.
 		if !n.CanDial(c.Target) || n.CanDialGOST(c.Target) && c.Protocol != "udp" {
@@ -115,7 +129,11 @@ func (w *worker) acceptPrivate() {
 				defer conn.Close()
 				stop := context.AfterFunc(w.ctx, func() { conn.Close() })
 				defer stop()
-				w.serveRelay(conn)
+				if w.cfg.Strategy == "reverse-accept" {
+					w.acceptReverse(conn)
+				} else {
+					w.serveRelay(conn)
+				}
 			})
 		default:
 			conn.Close()

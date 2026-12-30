@@ -1,3 +1,4 @@
+import {statementDialog} from './commerce-statements.js'
 import {html, $, icon, input, status} from './ui.js'
 import {request} from './state.js'
 import {captions, stateLabel, words} from './commerce-view.js'
@@ -12,8 +13,9 @@ const money = value => {
 }
 const utc = seconds => new Date(seconds*1000).toISOString().slice(0,19).replace('T',' ')
 
-function view(){
+function view(data){
   return html`<div id="portal-ledger">
+    ${data?.statement_export&&!data.support&&html`<div class="actions"><button class="btn small" type="button" data-statement>${icon('backup')}导出 Excel 账单</button></div>`}
     <div class="tabs" role="group" aria-label="账单类型">
       <button type="button" data-book="ledger" aria-pressed="true">余额流水</button>
       <button type="button" data-book="orders" aria-pressed="false">套餐订单</button>
@@ -256,6 +258,11 @@ async function mount(data,refresh,host){
     revision++
     progress.hidden = true
     download.disabled = false
+  }
+  const excel=get('[data-statement]')
+  if(excel)excel.onclick=()=>{
+    try{statementDialog(data,false,current?.filter||filters(form,type))}
+    catch(e){error.textContent=e.message;error.hidden=false}
   }
   form.oninput = reset
   form.onsubmit = e=>{ e.preventDefault(); search() }

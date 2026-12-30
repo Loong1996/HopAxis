@@ -1,3 +1,4 @@
+import {pageLinks} from './site-links.js'
 import { modules, moduleById } from './modules.js'
 import { html, icon, status, tool, symbol, title, $, $$ } from './ui.js'
 import { ui, activeJob } from './state.js'
@@ -81,6 +82,7 @@ export function morePage() {
       ${groups.map(([g,items])=>html`<section class="surface block module-group"><h2>${g}</h2>
         ${items.map(([action,id,label,glyph])=>html`<button class="module-link" data-do="${action}" data-id="${id}" type="button" data-keywords="${label} ${g} ${keywords[id] || ''}">${symbol(glyph)}${label}${icon('next')}</button>`)}
       </section>`)}
+      ${pageLinks(ui.state.site_pages,'all')}
     </div>
     <p id="no-feature" role="status" data-i18n hidden>未找到匹配的功能，请换个关键词。</p>`
 }
@@ -150,6 +152,7 @@ export function navigation(themeTool,failed) {
       ${visibleSections(true).map(([heading,items])=>html`<div class="nav-group">
         <h2>${heading}</h2>${items.map(item)}
       </div>`)}
+      ${pageLinks(ui.state.site_pages,'desktop')}
       </div>
       <div class="nav-group preference">${canOpen('settings')?item(settings):item(['page','staff','我的账号','people'])}</div>
     </nav>

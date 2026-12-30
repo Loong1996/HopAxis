@@ -19,8 +19,14 @@ type consolePreview struct {
 }
 
 func (s *Server) browserPreview(r *http.Request, p principal, base int64, c spec.Catalog, rollback *int64) (any, error) {
+	if p.scope != "admin" && rollback == nil {
+		if err := restoreSelfMetadata(s.db, base, &c); err != nil {
+			return nil, err
+		}
+	}
 	out, err := s.preview(p.actor, base, c, rollback)
 	if err != nil || p.scope != "admin" || p.staff != nil {
+		publicSelfPlan(&out.Plan)
 		return out, err
 	}
 	s.mu.Lock()

@@ -1,6 +1,7 @@
 import {html,$,title,button,check,input,notice,empty,status,size,stamp} from './ui.js'
 import {ui,request,catalog} from './state.js'
 import {open,close,notify} from './sheet.js'
+import {metricsActions} from './metrics-editor.js'
 import {historyList} from './statusboard-common.js'
 
 let selected='node'
@@ -12,7 +13,7 @@ function resources(){
     ...catalog().services.map(s=>({kind:'service',id:s.id,label:s.name||s.id}))]
 }
 function view(){
-  return html`${title('状态看板','汇总管理连接的在线样本。实际业务是否可用，请另行检测。',button('sb-config','公开状态页','globe'))}
+  return html`${title('状态看板','汇总管理连接的在线样本。实际业务是否可用，请另行检测。',html`<div class="inline">${button('metrics-config','公开主机监控','pulse')}${button('sb-config','公开状态页','globe')}</div>`)}
   <div class="sb-root" id="sb-content"><p>正在获取在线率…</p></div>`
 }
 function counters(){
@@ -117,5 +118,4 @@ async function configure(){
   tally()
 }
 export default {id:'statusboard',label:'状态看板',group:'运行与维护',icon:'display',view,mount,
- actions:{'sb-config':configure,'sb-window':id=>{windowDays=+id;return mount()},'sb-kind':id=>{selected=id;page=0;return mount()},'sb-page':id=>{page=+id;return mount()}}}
-
+ actions:{...metricsActions,'sb-config':configure,'sb-window':id=>{windowDays=+id;return mount()},'sb-kind':id=>{selected=id;page=0;return mount()},'sb-page':id=>{page=+id;return mount()}}}

@@ -73,6 +73,9 @@ func validateWireGuardPlan(c spec.Catalog, plan *spec.Plan) error {
 		}
 		addr, err := netip.ParseAddrPort(tunnel.Endpoint)
 		src, dst := sources[from.NodeID], addr.Addr()
+		if from.WGVersion != 0 {
+			src = plan.ManagedWG[from.WireGuard][from.NodeID].Local
+		}
 		if err != nil || !spec.WireGuardIP(src) || !spec.WireGuardIP(dst) || src.BitLen() != dst.BitLen() {
 			return nil, fmt.Errorf("WireGuard %s → %s 的实际出口 IP 和下一跳必须使用同地址族的私网 IP", from.NodeID, to.NodeID)
 		}
@@ -96,7 +99,20 @@ func validateWireGuardPlan(c spec.Catalog, plan *spec.Plan) error {
 	// that appear only in a standby chain.
 	for i := range plan.Listeners {
 		l := &plan.Listeners[i]
-		if l.WireGuard == "" || l.Role != "entry" || l.Tunnel == nil {
+		if l.WireGuard != "" && l.Strategy == "reverse-exit" {
+			if l.Tunnel == nil {
+				return fmt.Errorf("WireGuard 回连缺少入口配置")
+			}
+			carrier, err := edge(l, l.Tunnel)
+			if err != nil {
+				return err
+			}
+			if carrier.Strategy != "reverse-accept" {
+				return fmt.Errorf("反向承载未绑定到对应入口")
+			}
+			continue
+		}
+		if l.WireGuard == "" || l.Role != "entry" || l.Tunnel == nil || l.Strategy == "reverse" {
 			continue
 		}
 		check := func(hops, exits []spec.Tunnel) error {

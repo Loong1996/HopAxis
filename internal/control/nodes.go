@@ -36,12 +36,19 @@ func (s *Server) registration(id string, revoke bool) (map[string]any, error) {
 			if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'", id); err != nil {
 				return err
 			}
+			if err = s.revokeHealth(tx, id); err != nil {
+				return err
+			}
+			if err = revokeIngress(tx, id); err != nil {
+				return err
+			}
 			if err = s.revokeManagementRelays(tx, id); err != nil {
 				return err
 			}
 			if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
 				return err
 			}
+			persist.Notify(tx, "identity", id)
 			return audit(tx, "admin", "revoke", id)
 		}
 		n, err := status(tx, id)
@@ -145,6 +152,7 @@ func (s *Server) renew(peer *x509.Certificate, csr []byte) (string, error) {
 		if _, e = tx.Exec("UPDATE nodes SET cert=? WHERE id=?", cert, id); e != nil {
 			return e
 		}
+		persist.Notify(tx, "identity", id)
 		return audit(tx, id, "renew", id)
 	})
 	return cert, err
@@ -196,9 +204,20 @@ func recordUsageBatch(tx *sql.Tx, id string, b spec.Batch) (bool, error) {
 	return true, nil
 }
 func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, error) {
-	var reply spec.Reply
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.ensureCommunication(); err != nil {
+		return spec.Reply{}, err
+	}
+	reply, err := s.exchangeLocked(peer, r, nil)
+	if err == nil {
+		delete(s.traffic.nodes, peer.Subject.CommonName)
+	}
+	return reply, err
+}
+
+func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *spec.Pulse) (spec.Reply, error) {
+	var reply spec.Reply
 	id := peer.Subject.CommonName
 	if id != r.Status.ID || len(r.Status.Error) > 4096 || len(r.Status.MeterError) > 4096 || len(r.Operation) > 80 || len(r.Status.Drivers) > spec.MaxNodeCapabilities || len(r.Status.Interfaces) > 1024 || len(r.Status.Version) > 128 {
 		return reply, problem(400, "节点上报格式错误")
@@ -229,6 +248,13 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 			return e
 		}
 		st.Diverged = r.Applied > a.Generation || (r.Applied == a.Generation && r.Operation != a.Operation)
+		if pulse != nil && pulse.Reconcile && pulse.Configuration != "" && !st.Diverged && a.Generation == r.Applied && a.Generation > 0 {
+			full, err := read[spec.Assignment](tx, "SELECT body FROM assignments WHERE id=?", id)
+			if err != nil {
+				return err
+			}
+			st.Diverged = spec.ConfigurationDigest(full) != pulse.Configuration
+		}
 		diverged = st.Diverged
 		if st.Diverged {
 			st.Error = "控制器与节点版本分歧，暂停下发和用量确认，请核对控制器备份与节点"
@@ -258,12 +284,20 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 			return err
 		}
 		reply.Interfaces = slices.Clone(catalog.interfaces[id])
+		if pulse != nil && pulse.Traffic != nil {
+			if err := persist.Save(tx, communicationMeter+id, pulse.Traffic); err != nil {
+				return err
+			}
+		}
 		d, err := loadDeployment(tx, &s.inflight)
 		if err != nil {
 			return err
 		}
 		if d.Job.ID != "" && d.Job.Nodes[d.Job.Completed] == id && a.Generation > 0 {
 			reason, err := targetRestoreConflict(tx, d)
+			if err == nil && reason == "" {
+				reason, err = addressSyncConflict(tx, d, now)
+			}
 			if err == nil && reason == "" {
 				reason, err = gostWGConflict(tx, d, id)
 			}
@@ -307,10 +341,27 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 				return err
 			}
 			if ok {
+				if slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool { return l.Stream != nil }) {
+					if !slices.Contains(st.Drivers, spec.StreamFeature) {
+						return problem(409, "请核对授权的 Nginx 运行时")
+					}
+					if err = s.issueStreamMaterial(tx, &a, identity.Fingerprint(peer)); err != nil {
+						return err
+					}
+				}
 				reply.Target = &a
 			}
 		}
 		reply.Features = []string{"limits-v1", "maint-v1", spec.UpdateStateFeature, spec.PluginFeature, spec.NICLimitFeature, spec.PluginBBRFeature}
+		for _, feature := range []string{spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.SelfTargetFeature} {
+			if slices.Contains(st.Drivers, feature) {
+				reply.Features = append(reply.Features, feature)
+			}
+		}
+		if hint := s.communicationHint(id, st.Drivers, catalog.billing[id]); hint != nil {
+			reply.Communication = hint
+			reply.Features = append(reply.Features, spec.CommunicationFeature)
+		}
 		if slices.Contains(st.Drivers, spec.GOSTWireGuardFeature) {
 			reply.Features = append(reply.Features, spec.GOSTWireGuardFeature)
 		}
@@ -341,14 +392,34 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 			return err
 		}
 		if s.appEnabled("observe") {
-			if err := s.observeExchange(tx, id, r, &reply); err != nil {
+			if err := s.observeExchangeCurrent(tx, id, r, &reply, sampleForPulse(pulse)); err != nil {
+				return err
+			}
+			if err := s.healthExchange(tx, id, r, &reply); err != nil {
 				return err
 			}
 		}
-		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Kernels == nil && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil
+		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Kernels == nil && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil && (reply.HealthChecks == nil || reply.HealthChecks.Task == nil)
 		reply.Plugin, err = pluginExchange(tx, id, r.Plugin, eligible)
 		if err != nil {
 			return err
+		}
+		if err := s.ingressExchange(tx, r, &reply); err != nil {
+			return err
+		}
+		if err := managedWGExchange(tx, r, &reply); err != nil {
+			return err
+		}
+		if err := s.entryExchange(tx, r, &reply, now, d, catalog); err != nil {
+			return err
+		}
+		if err = s.sharedExchange(tx, r, &reply, st.Diverged, now, d); err != nil {
+			return err
+		}
+		if slices.Contains(st.Drivers, spec.PowerFeature) {
+			if err = s.powerExchange(tx, r, &reply, identity.Fingerprint(peer), now, fresh, d.Job.ID != ""); err != nil {
+				return err
+			}
 		}
 		accountCacheTouched = true
 		return s.accountLimitExchange(tx, r, &reply, st.Diverged, now, d, fresh)
@@ -361,6 +432,12 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 	}
 	if e == nil && !diverged {
 		s.externalServiceExchange(r, &reply)
+		if s.carrier.active != nil {
+			s.carrierExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
+		}
+		if slices.Contains(r.Status.Drivers, spec.SupportFeature) {
+			s.captureSupport(r, &reply, identity.Fingerprint(peer), time.Now())
+		}
 	}
 	if e == nil && !diverged && s.appEnabled("sources") {
 		s.sourceExchange(r, &reply)
