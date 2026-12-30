@@ -47,6 +47,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        panel.suspendIcons()
         guard let window else { return }
         cover.frame = window.bounds
         cover.backgroundColor = .systemBackground
@@ -57,6 +58,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         cover.removeFromSuperview()
         panel.checkRecovery()
+        panel.resumeIcons()
     }
     func sceneDidEnterBackground(_ scene: UIScene) { panel.enterBackground() }
 }
@@ -71,6 +73,11 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private weak var spinner: UIActivityIndicatorView?
     private var site: Controller?
     private var generation = 0
+    private var iconEpoch = 0
+    private var iconTask: DispatchWorkItem?
+    private var changingIcon = false
+    private var iconFollower = IconFollower()
+    private var followsIcon: Bool { defaults.bool(forKey: ThemeIcon.preference) }
     private var summaryTicket: UUID?
     private weak var updateProgress: UIAlertController?
     private var scheduling = false
@@ -115,6 +122,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     func enterBackground() {
+        suspendIcons()
         authentication?.invalidate()
         authentication = nil
         if lockEnabled { showLock() }
@@ -194,6 +202,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func reset() {
+        suspendIcons()
         generation += 1
         summaryTicket = nil
         updateProgress?.dismiss(animated: false)
@@ -257,7 +266,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private func configure() {
         guard !locked else { return }
         reset()
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "桌面图标",
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: ThemeIcon.menuTitle,
             style: .plain, target: self, action: #selector(chooseIcon))
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: lockEnabled ? "关闭设备锁" : "开启设备锁",
             style: .plain, target: self, action: #selector(toggleLock))
@@ -375,7 +384,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
                 guard self?.generation == ticket else { return }
                 self?.remind()
             },
-            UIAction(title: "桌面图标", image: UIImage(systemName: "app")) { [weak self] _ in
+            UIAction(title: ThemeIcon.menuTitle, image: UIImage(systemName: "app")) { [weak self] _ in
                 guard self?.generation == ticket else { return }
                 self?.chooseIcon()
             },
@@ -423,7 +432,10 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        if view === web { spinner?.removeFromSuperview() }
+        if view === web {
+            spinner?.removeFromSuperview()
+            resumeIcons()
+        }
     }
 
     private func failed(_ reason: String, offline: Bool = false) {
@@ -527,6 +539,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if view === web {
+            suspendIcons()
             summaryTicket = nil
             updateProgress?.dismiss(animated: false)
             updateProgress = nil
@@ -661,42 +674,117 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    // Poll the active document locally. No network request, native script
+    // bridge or privileged message handler is exposed to WebKit.
+    func suspendIcons() {
+        iconTask?.cancel()
+        iconTask = nil
+        iconEpoch &+= 1
+        iconFollower.reset()
+    }
+
+    func resumeIcons() {
+        suspendIcons()
+        guard followsIcon, UIApplication.shared.supportsAlternateIcons else { return }
+        scheduleIconRead()
+    }
+
+    private func scheduleIconRead() {
+        guard iconTask == nil, followsIcon, !locked, let web, let site,
+              !web.isLoading, site.allows(web.url), favorites.current?.site == site,
+              view.window?.windowScene?.activationState == .foregroundActive else { return }
+        let epoch = iconEpoch
+        let task = DispatchWorkItem { [weak self, weak web] in
+            guard let self, self.iconEpoch == epoch, let web, self.web === web else { return }
+            self.iconTask = nil
+            guard self.followsIcon, !self.locked, !web.isLoading, site.allows(web.url),
+                  self.favorites.current?.site == site,
+                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+            if self.changingIcon || self.presentedViewController != nil {
+                self.scheduleIconRead()
+                return
+            }
+            web.callAsyncJavaScript(ThemeIcon.observation, arguments: ["origin": site.origin],
+                                    in: nil, in: .defaultClient) { [weak self, weak web] result in
+                guard let self, self.iconEpoch == epoch, let web, self.web === web,
+                      !self.locked, self.followsIcon, self.favorites.current?.site == site,
+                      !web.isLoading, site.allows(web.url),
+                      self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+                let hint = (try? result.get()) as? String
+                if self.presentedViewController == nil,
+                   let icon = self.iconFollower.next(hint, current: UIApplication.shared.alternateIconName,
+                                                    now: ProcessInfo.processInfo.systemUptime) {
+                    self.setIcon(icon, following: true)
+                }
+                self.scheduleIconRead()
+            }
+        }
+        iconTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: task)
+    }
+
+    private func setIcon(_ icon: ThemeIcon, following: Bool) {
+        let app = UIApplication.shared
+        guard !locked, !changingIcon, app.supportsAlternateIcons, app.alternateIconName != icon.name,
+              view.window?.windowScene?.activationState == .foregroundActive else { return }
+        let ticket = generation
+        changingIcon = true
+        app.setAlternateIconName(icon.name) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.changingIcon = false
+                guard self.generation == ticket, error != nil else { return }
+                if following {
+                    self.defaults.set(false, forKey: ThemeIcon.preference)
+                    self.suspendIcons()
+                }
+                if !self.locked, self.presentedViewController == nil {
+                    self.alert(following ? ThemeIcon.label("系统未能更换图标，已暂停自动跟随。可在桌面图标中重新开启。", "Icon change failed. You can re-enable automatic changes under App icon.") : ThemeIcon.label("未能更换桌面图标，请稍后重试。", "Could not change the icon. Try again later."))
+                }
+            }
+        }
+    }
+
     @objc private func chooseIcon() {
-        guard !locked, presentedViewController == nil else { return }
+        guard !locked, !changingIcon, presentedViewController == nil else { return }
         guard UIApplication.shared.supportsAlternateIcons else {
-            alert("当前设备不支持更换桌面图标。")
+            alert(ThemeIcon.label("当前设备不支持更换桌面图标。", "This device does not support alternate icons."))
             return
         }
         guard let site, let web, !web.isLoading, site.allows(web.url) else { showIcons(nil); return }
-        web.callAsyncJavaScript(ThemeIcon.query, arguments: ["origin": site.origin],
+        let epoch = iconEpoch
+        web.callAsyncJavaScript(ThemeIcon.observation, arguments: ["origin": site.origin],
                                 in: nil, in: .defaultClient) { [weak self, weak web] result in
-            guard let self, let web, self.web === web, !self.locked, self.presentedViewController == nil,
-                  !web.isLoading, site.allows(web.url) else { return }
-            let color = (try? result.get()) as? String
-            self.showIcons(color.flatMap(ThemeIcon.suggested))
+            guard let self, self.iconEpoch == epoch, let web, self.web === web, !self.locked,
+                  self.presentedViewController == nil, !web.isLoading, site.allows(web.url) else { return }
+            self.showIcons(ThemeIcon.observed((try? result.get()) as? String))
         }
     }
 
     private func showIcons(_ suggested: ThemeIcon?) {
         let current = UIApplication.shared.alternateIconName
-        let box = UIAlertController(title: "桌面图标", message: "仅更改本机应用图标，切换控制器后仍保留。",
-                                    preferredStyle: .alert)
+        let box = UIAlertController(title: ThemeIcon.menuTitle, message:
+            ThemeIcon.label("自动跟随当前打开的面板和明暗模式。离线或颜色无法识别时保留原图标。手选会关闭跟随。系统可能提示图标已更换。", "Follow the open panel and light or dark mode. Keep the current icon offline or for unknown colors. A manual choice stops following. iOS may display a confirmation."),
+            preferredStyle: .alert)
         let ticket = generation
+        let following = followsIcon
+        box.addAction(UIAlertAction(title: following ? ThemeIcon.label("关闭跟随，保留当前图标", "Stop following and keep this icon") : ThemeIcon.label("自动跟随当前面板", "Follow the open panel"), style: .default) { [weak self] _ in
+            guard let self, self.generation == ticket, !self.locked else { return }
+            self.defaults.set(!following, forKey: ThemeIcon.preference)
+            self.resumeIcons()
+        })
         for icon in ThemeIcon.allCases {
-            let title = (icon.name == current ? "✓ " : "") + icon.title + (icon == suggested ? " · 面板同色" : "")
+            let title = (icon.name == current ? "✓ " : "") + icon.title + (icon == suggested ? ThemeIcon.label(" · 面板同色", " · Panel match") : "")
             let choice = UIAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self, self.generation == ticket, !self.locked else { return }
-                UIApplication.shared.setAlternateIconName(icon.name) { [weak self] error in
-                    DispatchQueue.main.async {
-                        guard let self, self.generation == ticket, error != nil else { return }
-                        self.alert("未能更换桌面图标，请稍后重试。")
-                    }
-                }
+                self.defaults.set(false, forKey: ThemeIcon.preference)
+                self.suspendIcons()
+                self.setIcon(icon, following: false)
             }
-            choice.isEnabled = icon.name != current
+            choice.isEnabled = following || icon.name != current
             box.addAction(choice)
         }
-        box.addAction(UIAlertAction(title: "取消", style: .cancel))
+        box.addAction(UIAlertAction(title: ThemeIcon.label("取消", "Cancel"), style: .cancel))
         present(box, animated: true)
     }
 

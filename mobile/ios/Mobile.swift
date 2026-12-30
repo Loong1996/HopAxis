@@ -54,17 +54,29 @@ enum MobileUpdate: Equatable {
     }
 }
 
-/// Only the panel's color hint leaves WebKit. The user chooses a bundled icon.
+/// Only the panel's color hint leaves WebKit. The user can choose or follow a bundled icon.
 enum ThemeIcon: String, CaseIterable {
     case blue = "AppIcon", tide = "Tide", iris = "Iris", copper = "Copper"
 
+    case glacierNight = "GlacierNight", tideNight = "TideNight", irisNight = "IrisNight", copperNight = "CopperNight"
+
     var name: String? { self == .blue ? nil : rawValue }
+    static func label(_ zh: String, _ en: String) -> String {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true ? zh : en
+    }
+
+    static var menuTitle: String { label("桌面图标", "App icon") }
+
     var title: String {
         switch self {
-        case .blue: return "冰川蓝（默认）"
-        case .tide: return "潮汐青"
-        case .iris: return "鸢尾紫"
-        case .copper: return "赤铜橙"
+        case .blue: return Self.label("冰川蓝（系统默认）", "Glacier (system default)")
+        case .tide: return Self.label("潮汐青", "Tide")
+        case .iris: return Self.label("鸢尾紫", "Iris")
+        case .copper: return Self.label("赤铜橙", "Copper")
+        case .glacierNight: return Self.label("冰川蓝 · 深色", "Glacier · Dark")
+        case .tideNight: return Self.label("潮汐青 · 深色", "Tide · Dark")
+        case .irisNight: return Self.label("鸢尾紫 · 深色", "Iris · Dark")
+        case .copperNight: return Self.label("赤铜橙 · 深色", "Copper · Dark")
         }
     }
 
@@ -87,6 +99,58 @@ enum ThemeIcon: String, CaseIterable {
         case "#913c17": return .copper
         default: return nil
         }
+    }
+
+    // All choices are fixed native resources. The panel can supply only a
+    // palette hint from the active, same-origin, top-level document.
+    static let preference = "followPanelIcon"
+    static let observation = """
+    if (location.origin !== origin || location.pathname !== '/' || document.hidden) return null;
+    const root = document.documentElement;
+    const dark = root.dataset.dark;
+    if (dark !== 'true' && dark !== 'false') return null;
+    let color = root.dataset.brandColor;
+    if (color === 'custom') {
+      color = root.style.getPropertyValue(dark === 'true' ? '--custom-dark' : '--custom-light').trim();
+      if (!/^#[0-9a-f]{6}$/i.test(color)) return null;
+    } else if (!['blue','teal','violet'].includes(color)) return null;
+    return (dark === 'true' ? 'dark/' : 'light/') + color;
+    """
+
+    static func observed(_ hint: String?) -> ThemeIcon? {
+        guard let hint, hint.utf8.count <= 16 else { return nil }
+        switch hint.lowercased() {
+        case "light/blue", "light/#0750aa": return .blue
+        case "light/teal", "light/#005c59", "light/#006259": return .tide
+        case "light/violet", "light/#5f389e", "light/#54329d": return .iris
+        case "light/#913c17": return .copper
+        case "dark/blue", "dark/#9ccaff": return .glacierNight
+        case "dark/teal", "dark/#57d2c6": return .tideNight
+        case "dark/violet", "dark/#c1a7ff": return .irisNight
+        case "dark/#ffc2a0": return .copperNight
+        default: return nil
+        }
+    }
+}
+
+/// The first reading can be the startup palette while the published theme
+/// loads. Require two matching observations before asking the OS to switch.
+struct IconFollower {
+    private var candidate: ThemeIcon?
+    private var changedAt: TimeInterval?
+
+    mutating func reset() { candidate = nil }
+
+    mutating func next(_ hint: String?, current: String?, now: TimeInterval) -> ThemeIcon? {
+        guard let icon = ThemeIcon.observed(hint), icon.name != current else {
+            reset()
+            return nil
+        }
+        guard candidate == icon else { candidate = icon; return nil }
+        if let changedAt, now - changedAt < 6 { return nil }
+        changedAt = now
+        reset()
+        return icon
     }
 }
 

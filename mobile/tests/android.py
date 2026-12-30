@@ -81,14 +81,14 @@ def check(work, cache, offline, debug, version):
     build.run("javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8",
               "-classpath", os.pathsep.join(map(str, [work / "classes", cache / "android.jar"])),
               "-d", work / "classes", mobile / "tests/AndroidFlow.java", mobile / "tests/androidSecurity.java",
-              mobile / "tests/AndroidUpdates.java")
+              mobile / "tests/AndroidUpdates.java", mobile / "tests/AndroidIcons.java")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidFlow")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.androidSecurity")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidUpdates")
+    build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidIcons")
     info = subprocess.check_output([work / "aapt2", "dump", "badging", debug], text=True)
     assert "package: name='io.hopaxis.mobile.debug'" in info
     assert f"versionCode='{build.version_code(version)}' versionName='{version[1:]}'" in info
-    assert "launchable-activity: name='io.hopaxis.mobile.MainActivity'" in info
     assert "minSdkVersion:'28'" in info and "targetSdkVersion:'35'" in info
     assert set(re.findall("uses-permission: name='([^']+)'", info)) == {
         "android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS"}
@@ -97,9 +97,25 @@ def check(work, cache, offline, debug, version):
     for name in ("allowBackup", "usesCleartextTraffic"):
         assert re.search(r":" + name + r"\(0x\w+\)=false", xml)
     assert "io.hopaxis.mobile.Reminder" in xml and ":debuggable" not in xml
+    # AAPT badging does not enumerate activity-alias launchers. Check both
+    # compiled manifests, including the debug build's rewritten package.
+    for apk_file in (debug, unsigned):
+        contents = subprocess.check_output([work / "aapt2", "dump", "xmltree", apk_file,
+                                            "--file", "AndroidManifest.xml"], text=True)
+        aliases = contents.split("E: activity-alias")[1:]
+        assert len(aliases) == 8
+        enabled = [alias for alias in aliases if re.search(r":enabled\(0x\w+\)=true", alias)]
+        assert len(enabled) == 1 and re.search(r':name\(0x\w+\)="(?:io.hopaxis.mobile)?\.MainActivity"', enabled[0])
+        assert contents.count("android.intent.category.LAUNCHER") == 16
+        for alias in aliases:
+            assert re.search(r':targetActivity\(0x\w+\)="io.hopaxis.mobile.PanelActivity"', alias)
+            assert re.search(r":exported\(0x\w+\)=true", alias)
+            assert "android.intent.action.MAIN" in alias and "android.intent.category.LAUNCHER" in alias
     resources = subprocess.check_output([work / "aapt2", "dump", "resources", debug], text=True)
     assert "style/HopAxis" in resources and "(night) (style)" in resources
     assert "drawable/axis_mark" in resources
+    for theme in ["tide", "iris", "copper", "blue_night", "tide_night", "iris_night", "copper_night"]:
+        assert "drawable/axis_launcher_" + theme in resources
     for folder in ["drawable", "drawable-v33"]:
         icon = subprocess.check_output([work / "aapt2", "dump", "xmltree", debug,
                                         "--file", f"res/{folder}/axis_launcher.xml"], text=True)

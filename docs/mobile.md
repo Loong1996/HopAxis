@@ -2,7 +2,7 @@
 
 Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS 15.4 及以上使用 WKWebView。请更新系统 WebView，确保支持面板所用的现代 JavaScript、CSS 和对话框。首次打开时没有预设服务器。
 
-两端均可命名收藏、隔离会话、设置设备锁、离线重试和检查版本。Android 可使用随包控制台资源，iOS 可手动保存脱敏状态供离线查阅。分别参阅 [Android 客户端](android.md)与 [iOS 客户端](ios.md)。
+两端均可命名收藏、隔离会话、设置设备锁、离线重试和检查版本。Android 可使用随包控制台资源，iOS 可手动保存脱敏状态供离线查阅。两端在首次启动时保持原图标，可开启[桌面图标跟随当前面板](next-mobile-icons.md)。分别参阅 [Android 客户端](android.md)与 [iOS 客户端](ios.md)。
 
 ## 连接与切换
 

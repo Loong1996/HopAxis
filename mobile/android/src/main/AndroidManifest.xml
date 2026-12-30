@@ -6,14 +6,66 @@
     <application android:label="HopAxis" android:icon="@drawable/axis_launcher"
         android:theme="@style/HopAxis"
         android:allowBackup="false" android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true"
+        <!-- Keep the original launch component name for existing installations. -->
+        <activity android:name=".PanelActivity" android:exported="false"
             android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
-            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize">
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize"/>
+        <activity-alias android:name=".MainActivity" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="true" android:exported="true" android:icon="@drawable/axis_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".Tide" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_tide">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".Iris" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_iris">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".Copper" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_copper">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".GlacierNight" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_blue_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".TideNight" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_tide_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IrisNight" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_iris_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".CopperNight" android:targetActivity="io.hopaxis.mobile.PanelActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/axis_launcher_copper_night">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <receiver android:name=".Reminder" android:exported="false"/>
     </application>
 </manifest>

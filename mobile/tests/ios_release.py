@@ -39,5 +39,5 @@ with zipfile.ZipFile(out / "HopAxis-unsigned.ipa") as ipa:
     for key in ["CFBundleIcons", "CFBundleIcons~ipad"]:
         icons = info[key]
         assert icons["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon"
-        assert set(icons["CFBundleAlternateIcons"]) == {"Tide", "Iris", "Copper"}
+        assert set(icons["CFBundleAlternateIcons"]) == {"Tide", "Iris", "Copper", "GlacierNight", "TideNight", "IrisNight", "CopperNight"}
 print(f"iOS unsigned release {args.version} ({args.build}), iOS 15.4 and iPhone/iPad icon declarations passed")

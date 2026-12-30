@@ -71,7 +71,7 @@ public final class Reminder extends BroadcastReceiver {
         cancel(context);
         NotificationManager service = context.getSystemService(NotificationManager.class);
         if (!enabled(service)) return;
-        PendingIntent open = PendingIntent.getActivity(context, 2, new Intent(context, MainActivity.class),
+        PendingIntent open = PendingIntent.getActivity(context, 2, new Intent(context, PanelActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         service.notify(1, new Notification.Builder(context, CHANNEL)
                 .setContentTitle("HopAxis · 复查线路").setContentText("打开控制台核对节点与变更状态。")

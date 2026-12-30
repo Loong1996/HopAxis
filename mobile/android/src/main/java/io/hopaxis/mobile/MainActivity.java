@@ -30,7 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public final class MainActivity extends Activity {
+public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private Controllers controllers;
     private LinearLayout root;
@@ -43,6 +43,11 @@ public final class MainActivity extends Activity {
     private Future<?> updateTask;
     private boolean updateRequested;
     private boolean resumed;
+    private LauncherIcons icons;
+    private final IconPalette palette = new IconPalette();
+    private final Runnable iconRead = this::observeIcon;
+    private int iconGeneration;
+    private boolean loaded;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -65,6 +70,7 @@ public final class MainActivity extends Activity {
         worker.setAllowFileAccess(false);
         worker.setAllowContentAccess(false);
         worker.setBlockNetworkLoads(true);
+        icons = new LauncherIcons(this);
         controllers = new Controllers(prefs.getAll());
         lock = new DeviceLock(getSharedPreferences("security", MODE_PRIVATE).getBoolean("deviceLock", false));
         enter();
@@ -111,6 +117,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        pauseIconReads();
         if (lock.enabled()) {
             root.setVisibility(View.INVISIBLE);
             if (dialog != null) dialog.dismiss();
@@ -131,6 +138,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        scheduleIconRead();
         root.setVisibility(View.VISIBLE);
     }
 
@@ -142,6 +150,8 @@ public final class MainActivity extends Activity {
     }
 
     private void clear() {
+        pauseIconReads();
+        loaded = false;
         controllers.invalidate();
         if (updateTask != null) updateTask.cancel(true);
         updateTask = null;
@@ -239,6 +249,7 @@ public final class MainActivity extends Activity {
         form.addView(logo, dp(52), dp(52));
         form.addView(label("HopAxis", 28));
         form.addView(label(clientVersion(), 14));
+        form.addView(button(IconPalette.label("桌面图标", "App icon"), this::chooseIcon));
         form.addView(button(lock.enabled() ? "关闭设备验证锁" : "开启设备验证锁",
                 () -> verify(lock.enabled() ? DeviceLock.Action.DISABLE : DeviceLock.Action.ENABLE)));
         form.addView(label("开启后，启动或从后台返回时需验证设备并重新登录。", 14));
@@ -365,6 +376,10 @@ public final class MainActivity extends Activity {
         notice.setVisibility(View.GONE);
         String name = controllers.favorites().get(c.origin);
         host.setOnClickListener(v -> show(new AlertDialog.Builder(this)
+                .setView(button(IconPalette.label("桌面图标", "App icon"), () -> {
+                    if (dialog != null) dialog.dismiss();
+                    chooseIcon();
+                }))
                 .setTitle(name.isEmpty() ? "当前控制器" : name)
                 .setMessage(c.origin + "\n" + clientVersion()).setPositiveButton("关闭", null)
                 .setNegativeButton("检查更新", (d, which) -> checkUpdates(c, notice, true))
@@ -444,6 +459,10 @@ public final class MainActivity extends Activity {
                 }
 
                 @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                    if (view == panel) {
+                        loaded = false;
+                        pauseIconReads();
+                    }
                     if (!c.allows(url, true)) {
                         view.stopLoading();
                         fail(view, "已阻止非控制台页面。");
@@ -451,6 +470,10 @@ public final class MainActivity extends Activity {
                 }
 
                 @Override public void onPageFinished(WebView view, String url) {
+                    if (view == panel && c.allows(url, true)) {
+                        loaded = true;
+                        scheduleIconRead();
+                    }
                     loading.setVisibility(View.GONE);
                     if (view == panel && !checked && c.allows(url, true)) {
                         checked = true;
@@ -473,6 +496,73 @@ public final class MainActivity extends Activity {
             });
             root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
             panel.loadUrl(c.origin + "/");
+        });
+    }
+
+    private void chooseIcon() {
+        if (lock.locked() || !resumed) return;
+        if (!icons.supported()) {
+            message(IconPalette.label("当前启动器无法更换桌面图标。", "This launcher does not support alternate icons."));
+            return;
+        }
+        final boolean automatic = icons.following();
+        final IconPalette.Icon current = icons.current();
+        final IconPalette.Icon[] options = IconPalette.Icon.values();
+        String[] choices = new String[options.length + 1];
+        choices[0] = automatic ? IconPalette.label("关闭跟随，保留当前图标", "Stop following and keep this icon") : IconPalette.label("自动跟随当前面板", "Follow the open panel");
+        for (int i = 0; i < options.length; i++) {
+            choices[i + 1] = (current == options[i] ? "✓ " : "") + options[i].title;
+        }
+        TextView heading = label(IconPalette.label("桌面图标\n跟随当前打开的面板和明暗模式。离线或颜色无法识别时保留原图标。手选会关闭跟随。", "App icon\nFollow the open panel and light or dark mode. Keep this icon offline or for unknown colors. Manual choices stop following."), 16);
+        heading.setPadding(dp(24), dp(20), dp(24), dp(12));
+        show(new AlertDialog.Builder(this).setCustomTitle(heading).setItems(choices, (d,index) -> {
+            if (!resumed || lock.locked() || isDestroyed()) return;
+            pauseIconReads();
+            if (index == 0) {
+                icons.follow(!automatic);
+                scheduleIconRead();
+            } else {
+                icons.follow(false);
+                if (!icons.select(options[index - 1])) message(IconPalette.label("未能更换桌面图标，请稍后重试。", "Could not change the icon. Try again later."));
+            }
+        }).setNegativeButton(IconPalette.label("取消", "Cancel"), null));
+    }
+
+    private void pauseIconReads() {
+        root.removeCallbacks(iconRead);
+        iconGeneration++;
+        palette.reset();
+    }
+
+    private boolean mayReadIcon() {
+        return resumed && !isDestroyed() && !lock.locked() && icons.following() && loaded
+                && panel != null && controllers.current() != null && controllers.current().allows(panel.getUrl(), true);
+    }
+
+    private void scheduleIconRead() {
+        root.removeCallbacks(iconRead);
+        if (mayReadIcon()) root.postDelayed(iconRead, 1300);
+    }
+
+    private void observeIcon() {
+        if (!mayReadIcon()) return;
+        if (dialog != null && dialog.isShowing()) {
+            scheduleIconRead();
+            return;
+        }
+        final int turn = iconGeneration;
+        final Controller source = controllers.current();
+        final WebView view = panel;
+        // No JavaScript bridge or network access. The return value must be a
+        // short allow-listed palette and can never name a package component.
+        view.evaluateJavascript(IconPalette.query(source), value -> {
+            if (turn != iconGeneration || source != controllers.current() || view != panel || !mayReadIcon()) return;
+            IconPalette.Icon next = palette.next(value, icons.current(), android.os.SystemClock.elapsedRealtime());
+            if (next != null && !icons.select(next)) {
+                icons.follow(false);
+                message(IconPalette.label("系统未能更换图标，已暂停自动跟随。可在桌面图标中重新开启。", "Icon change failed. You can re-enable automatic changes under App icon."));
+            }
+            scheduleIconRead();
         });
     }
 
