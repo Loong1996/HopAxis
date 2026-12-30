@@ -93,6 +93,21 @@ func (p runningPanel) reopen(t *testing.T) runningPanel {
 	return servePanel(t, p.host)
 }
 
+func TestSetupCapabilityRequiresPanelHost(t *testing.T) {
+	_, _, standalone := appTestConsole(t, lightTestOptions(t))
+	if _, res := standalone.call(t, "GET /state", "", 200); res.Header.Get("X-HopAxis-Setup") != "" {
+		t.Fatal("a standalone HTTP handler advertised an unavailable setup wizard")
+	}
+	standalone.call(t, "GET /setup/status", "", 409)
+
+	host, _ := panelFixture(t)
+	admin := servePanel(t, host).guest.login(t)
+	if _, res := admin.call(t, "GET /state", "", 200); res.Header.Get("X-HopAxis-Setup") != "v1" {
+		t.Fatal("missing setup capability in the managed panel")
+	}
+	admin.call(t, "GET /setup/status", "", 200)
+}
+
 func TestPanelSetupAndExisting(t *testing.T) {
 	h, _ := panelFixture(t)
 	p := servePanel(t, h)

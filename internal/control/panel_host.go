@@ -230,6 +230,14 @@ type PanelSession struct {
 
 type panelContextKey struct{}
 
+func (s *Server) panelSession(r *http.Request) *PanelSession {
+	p, _ := r.Context().Value(panelContextKey{}).(*PanelSession)
+	if p == nil || p.s != s {
+		return nil
+	}
+	return p
+}
+
 func (p *PanelSession) TLSConfig() *tls.Config { return p.config }
 func (p *PanelSession) certificate() (*tls.Certificate, error) {
 	if p.config.GetCertificate != nil {
@@ -251,7 +259,7 @@ func (p *PanelSession) Handler() http.Handler {
 			write(w, nil, problem(503, "管理入口试用中，请先确认或撤销"))
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
+		if r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
 			r = r.WithContext(context.WithValue(r.Context(), panelContextKey{}, p))
 		}
 		next.ServeHTTP(w, r)
