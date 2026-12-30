@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const databaseArchiveLimit = 2 << 30
+const databaseArchiveLimit int64 = 2 << 30
 
 var databaseSHA = regexp.MustCompile("^[a-f0-9]{64}$")
 
