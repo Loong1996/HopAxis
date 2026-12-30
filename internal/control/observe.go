@@ -21,8 +21,11 @@ CREATE TABLE IF NOT EXISTS observe_tasks(id TEXT PRIMARY KEY,created INTEGER NOT
 CREATE INDEX IF NOT EXISTS observe_active ON observe_tasks(active,created);
 `
 
+const hostHistoryMinutes = 72 * 60
+
 type recordPoint struct {
 	At     int64    `json:"at"`
+	Load   *float64 `json:"load,omitempty"`
 	CPU    *float64 `json:"cpu"`
 	Memory *float64 `json:"memory"`
 	Disk   *float64 `json:"disk"`
@@ -54,7 +57,10 @@ func sampleResources(tx *sql.Tx, id string, r spec.NodeStatus, now time.Time) er
 		}
 	}
 	minute := now.Unix() / 60
-	p := recordPoint{now.Unix(), x.CPU, x.Memory, x.Disk, x.TCP, x.UDP, r.RXRate, r.TXRate}
+	p := recordPoint{At: now.Unix(), CPU: x.CPU, Memory: x.Memory, Disk: x.Disk, TCP: x.TCP, UDP: x.UDP, RX: r.RXRate, TX: r.TXRate}
+	if x.HasLoad {
+		p.Load = &x.Load[0]
+	}
 	b, e := json.Marshal(p)
 	if e != nil {
 		return e
@@ -64,7 +70,7 @@ func sampleResources(tx *sql.Tx, id string, r spec.NodeStatus, now time.Time) er
 		return e
 	}
 	if n, _ := result.RowsAffected(); n > 0 {
-		if _, e = tx.Exec("DELETE FROM observe_samples WHERE node=? AND minute<=?", id, minute-1440); e != nil {
+		if _, e = tx.Exec("DELETE FROM observe_samples WHERE node=? AND minute<=?", id, minute-hostHistoryMinutes); e != nil {
 			return e
 		}
 	}
@@ -278,7 +284,7 @@ func (s *Server) observeHistory(r *http.Request) (any, error) {
 	if id == "" || len(id) > 64 {
 		return nil, problem(400, "请选择节点")
 	}
-	rows, e := s.db.QueryContext(r.Context(), "SELECT body FROM observe_samples WHERE node=? AND minute>? ORDER BY minute", id, time.Now().Unix()/60-1440)
+	rows, e := s.db.QueryContext(r.Context(), "SELECT body FROM observe_samples WHERE node=? AND minute>? ORDER BY minute", id, time.Now().Unix()/60-hostHistoryMinutes)
 	if e != nil {
 		return nil, e
 	}

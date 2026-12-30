@@ -13,6 +13,7 @@ import (
 // Heartbeats never block on a running test. Results live until acknowledgement
 // or expiry, and replaying the same command cannot start a second transfer.
 type observation struct {
+	exits  exitSampler
 	trace  observe.TraceRunner
 	sample observe.Sampler
 	cancel context.CancelFunc
@@ -31,6 +32,7 @@ func (o *observation) close() {
 	if o.cancel != nil {
 		o.cancel()
 	}
+	o.exits.stop()
 	o.wg.Wait()
 }
 
@@ -47,6 +49,7 @@ func (n *Node) observeReport(r *spec.Report) {
 		sample.LinuxTools = &tools
 	}
 	r.Status.Resources = &sample
+	r.PublicExit = o.exits.report(&sample)
 	for {
 		select {
 		case result := <-o.result:
@@ -65,6 +68,7 @@ func (n *Node) observeReport(r *spec.Report) {
 
 func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 	o := &n.observer
+	o.exits.update(ctx, reply.Features, time.Now(), &o.wg)
 	if o.latest != nil && o.latest.ID == reply.ProbeAck {
 		o.latest = nil
 	}

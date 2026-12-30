@@ -394,6 +394,9 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 	if err := syncBudgets(tx, next.Plan); err != nil {
 		return err
 	}
+	if err := pruneHostInventory(tx, next, removed); err != nil {
+		return err
+	}
 	if err := pruneCommunication(tx, removed); err != nil {
 		return err
 	}

@@ -15,7 +15,7 @@ const chain = () => kind.endsWith('-chain-rate')
 const intervalOptions=[['0','关闭'],['5','每 5 分钟'],['15','每 15 分钟'],['30','每 30 分钟'],['60','每小时']]
 const pct = x => Number.isFinite(x) ? x.toFixed(1)+'%' : '—'
 const num = x => Number.isFinite(x) ? +x.toFixed(2) : '—'
-const modes={cpu:'CPU',memory:'内存',disk:'磁盘',tcp:'TCP',udp:'UDP',rx:'接收',tx:'发送'}
+const modes={cpu:'CPU',load:'负载',memory:'内存',disk:'磁盘',tcp:'TCP',udp:'UDP',rx:'接收',tx:'发送'}
 const format=(field,n)=>!Number.isFinite(n)?'—': ['rx','tx'].includes(field)?rate(n):['cpu','memory','disk'].includes(field)?pct(n):String(n)
 
 function choose(label,id,values,value){
@@ -52,7 +52,7 @@ function metrics(){
        ['采集时间',html`<span data-live-time>${stamp(m.sampled_at)}</span>`],
       ])}
     </div>`}
-    <div class="between"><h3>最近 24 小时</h3>${tabs('observe-mode',modes,mode,'监控指标')}</div>
+    <div class="between"><h3>最近 72 小时</h3>${tabs('observe-mode',modes,mode,'监控指标')}</div>
     <div class="observe-chart" id="observe-chart">读取历史中…</div>
     <p>每分钟保留一个样本。曲线断开表示缺少读数，容器内的读数以节点可见的资源为准。</p>
   </section>`
@@ -67,7 +67,7 @@ function renderChart(series){
   }
   const now=Math.max(Date.now()/1000,points.at(-1).at)
   const max=['cpu','memory','disk'].includes(mode)?100:Math.max(1,...points.map(p=>p[mode]))
-  const x=p=>Math.max(0,Math.min(100,(p.at-now+86400)/864))
+  const x=p=>Math.max(0,Math.min(100,(p.at-now+259200)/2592))
   const y=p=>100-100*p[mode]/max
   const d=points.map((p,i)=>(!i||p.at-points[i-1].at>100?'M':'L')+x(p).toFixed(3)+' '+y(p).toFixed(2)).join(' ')
   const last=points.at(-1)
@@ -78,7 +78,7 @@ function renderChart(series){
       <path d="${d}" stroke="currentColor" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
       ${points.map((p,i)=>html`<path d="M${x(p)} ${y(p)} l.01 0" stroke="currentColor" stroke-width="${i===points.length-1?6:1.5}" stroke-linecap="round" vector-effect="non-scaling-stroke"><title>${stamp(p.at*1000)} · ${format(mode,p[mode])}</title></path>`)}
     </svg>
-    <div class="observe-legend"><span>24 小时前</span><span>12 小时前</span><span>现在</span></div>`
+    <div class="observe-legend"><span>72 小时前</span><span>36 小时前</span><span>现在</span></div>`
 }
 const pathKey=r=>r.service_id+'/'+r.entry
 function route(){return ui.state.plan.routes.find(r=>pathKey(r)===path)}

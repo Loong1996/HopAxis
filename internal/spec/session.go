@@ -26,6 +26,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	PublicExit       *PublicExitSample      `json:"public_exit,omitempty"`
 	AccessDigest     string                 `json:"access_digest,omitempty"`
 	Carrier          *CarrierResult         `json:"carrier_check,omitempty"`
 	Power            *PowerReport           `json:"power,omitempty"`

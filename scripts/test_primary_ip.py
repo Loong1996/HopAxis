@@ -33,6 +33,7 @@ def exercise(browser, width, output):
                              "ipv6": {"candidates": [v6], "selected": v6}}}
     state = {"version": "unit", "revision": 1, "catalog": catalog,
              "nodes": [{"id": "a", "online": True, "enrolled": True, "resources": resources}]}
+    exit_requests = []
     previews = []
     rules = []
 
@@ -47,6 +48,14 @@ def exercise(browser, width, output):
             return route.fulfill(path=DASHBOARD / "index.html")
         if path.startswith("/assets/") and ".." not in path:
             return route.fulfill(path=DASHBOARD / path[1:])
+        if path == "/api/v2/plugins/sidebar" and req.method == "GET":
+            return route.fulfill(json=[])
+        if path == "/api/v2/management-traffic/live" and req.method == "POST":
+            assert req.post_data_json == {"nodes": ["a"]}
+            return route.fulfill(json={"nodes": state["nodes"]})
+        if path == "/api/v2/hosts/a/public-exit" and req.method == "GET":
+            exit_requests.append(path)
+            return route.fulfill(json={"revision": 1, "identity": "fixture", "ipv4": False, "ipv6": False})
         if path == "/api/v2/public/theme":
             return route.fulfill(json={})
         if path == "/api/v2/state":
@@ -91,6 +100,13 @@ def exercise(browser, width, output):
         expect(field("primary_ipv6")).to_have_value(v6)
         expect(field("address")).to_have_value("edge.example.org")
         expect(loc("[data-primary-state=ipv4]")).to_contain_text(ips[0])
+        assert not exit_requests
+        loc("[data-public-exit]").click()
+        expect(field("ipv4")).not_to_be_checked()
+        expect(field("ipv6")).not_to_be_checked()
+        expect(loc("[data-copy-exit]")).to_have_count(0)
+        loc("#sheet [data-do=back]").click()
+        assert len(exit_requests) == 1
         shot("primary-editor")
         field("primary_ipv4").select_option(ips[1])
         field("primary_ipv6").select_option("custom")

@@ -407,6 +407,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			return err
 		}
 		if s.appEnabled("observe") {
+			if err := publicExitExchange(tx, id, identity.Fingerprint(peer), r.PublicExit, &reply, now); err != nil {
+				return err
+			}
 			if err := s.observeExchangeCurrent(tx, id, r, &reply, sampleForPulse(pulse)); err != nil {
 				return err
 			}

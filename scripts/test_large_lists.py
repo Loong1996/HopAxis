@@ -248,6 +248,8 @@ def check_directories(page, click):
 
 def exercise(browser, engine):
     state = fixture()
+    inventory = False
+    live_requests = []
     errors = []
     page = browser.new_page(viewport={"width": 1360, "height": 880}, locale="zh-CN",
                             reduced_motion="reduce", service_workers="block")
@@ -260,6 +262,12 @@ def exercise(browser, engine):
             return route.fulfill(json={})
         url = route.request.url
         path = urlsplit(url).path
+        if url == ORIGIN + "/api/v2/management-traffic/live" and route.request.method == "POST":
+            ids = route.request.post_data_json["nodes"]
+            assert 0 < len(ids) <= 32 and len(set(ids)) == len(ids)
+            assert not state.get("staff")
+            live_requests.append(ids)
+            return route.fulfill(json={"nodes": [n for n in state["nodes"] if n["id"] in ids]})
         if url == ORIGIN + "/api/v2/plans" and route.request.method == "POST":
             return route.fulfill(json=dict(id="preview", plan=dict(changes=["编辑节点"])))
         if url.startswith(ORIGIN + "/") and route.request.method == "GET":
@@ -267,7 +275,17 @@ def exercise(browser, engine):
                 return route.fulfill(path=ROOT / "index.html", headers={"Content-Security-Policy": CSP + "; form-action 'none'"})
             if path.startswith("/assets/") and (ROOT / path[1:]).is_file():
                 return route.fulfill(path=ROOT / path[1:])
+            if path == "/api/v2/plugins/sidebar":
+                return route.fulfill(json=[])
+            if inventory and path == "/api/v2/hosts/inventory":
+                ids = [n["id"] for n in state["nodes"]]
+                directory = dict(revision=1, catalog=state["revision"], order=ids, countries={"exit-249": "HK"},
+                                 groups=[dict(name="倒序", members=ids[::-1])])
+                return route.fulfill(json={"directory": directory, "detected": {}})
             if path == "/api/v2/state":
+                if inventory:
+                    return route.fulfill(json=state, headers={
+                        "X-HopAxis-Appearance": '{"account":"admin","revision":1,"nodes":"list","motion":"system"}'})
                 return route.fulfill(json=state)
             if path == "/api/v2/onboarding/entry-249":
                 return route.fulfill(json=dict(id="entry-249", catalog=1, phase="online", node_key="mock"))
@@ -469,6 +487,26 @@ def exercise(browser, engine):
     click(".inventory-body")
     expect(loc("#sheet-title")).to_have_text("entry-249")
     expect(loc("#sheet [data-do=enroll]:visible, #sheet [data-do=edit-nodes]:visible")).to_have_count(0)
+    expect(loc("#host-list")).to_have_count(0)
+    # Simulate a new admin login with synchronized layout. Ordering precedes
+    # pagination and the live request is restricted to visible rows.
+    inventory = True
+    state = fixture()
+    live_requests.clear()
+    page.set_viewport_size({"width": 1360, "height": 880})
+    page.goto(ORIGIN + "/#resources")
+    page.reload(wait_until="networkidle")
+    picker = loc("[data-host-filter]")
+    picker.select_option("group/倒序")
+    expect(loc("#host-list .inventory-row")).to_have_count(50)
+    expect(loc("#host-list .inventory-body").first).to_have_attribute("data-id", "exit-249")
+    expect(loc("#host-list .inventory-body").first).to_contain_text("HK")
+    page.wait_for_load_state("networkidle")
+    assert live_requests
+    loc("#catalog-pages select").select_option("20")
+    click("[data-do=refresh]:visible")
+    expect(loc("[data-host-filter]")).to_have_value("group/倒序")
+    expect(loc("#host-list .inventory-body").last).to_have_attribute("data-id", "entry-000")
     assert not errors, errors
     page.close()
 

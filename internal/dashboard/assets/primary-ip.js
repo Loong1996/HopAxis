@@ -1,5 +1,7 @@
-import { $, html, select, details, stamp, notice } from './ui.js'
-import { node } from './state.js'
+import { $, html, select, details, stamp, notice, check } from './ui.js'
+import { node, ui, request } from './state.js'
+import {open,back,guarded} from './sheet.js'
+import {editMatrix} from './host-inventory.js'
 
 const families = ['ipv4', 'ipv6']
 const label = key => key === 'ipv4' ? 'IPv4' : 'IPv6'
@@ -49,9 +51,13 @@ export function primaryFields(item) {
     <p>首选暂时消失时，在同一地址族和网络范围内回退。恢复上报后自动选回。未检测到的手填 IP 只保存偏好。</p>
     ${p?.reason ? notice(p.reason, 'warn') : !p && notice('节点接入并上报网卡后可选择候选地址。')}
     <div class="fields">${families.map(field)}</div>
+    ${item.id&&node(item.id).enrolled&&!ui.state.staff&&!ui.state.disabled_pages?.includes('observe')&&html`
+      <button type="button" class="btn small" data-public-exit>公网出口回退与授权</button>`}
     <small>动态 DNS 可跟随网卡主地址。填入对外地址并确认预览后，入口和模板默认下一跳使用这次选定的值。后续网卡变化不改线路，也不覆盖按上游指定的地址。</small>
     <datalist id="node-addresses">${families.flatMap(k => (p?.[k]?.candidates || []).map(ip => html`<option value="${ip}"></option>`))}</datalist>
-  </details>`
+  </details>
+  ${item.id&&ui.themePreferences&&!ui.state.staff&&!ui.state.disabled_pages?.includes('notifications')&&html`
+    <button type="button" class="btn small" data-host-notify>管理上下线通知</button>`}`
 }
 
 export function updatePrimary(form) {
@@ -59,6 +65,10 @@ export function updatePrimary(form) {
   if (!root) return
   const resources = node(root.dataset.node).resources || {}, p = resources.primary
   const address = form.elements.address
+  const exit=$('[data-public-exit]',root)
+  if(exit)exit.onclick=()=>guarded(()=>editPublicExit(root.dataset.node,address))
+  const matrix=$('[data-host-notify]',form)
+  if(matrix)matrix.onclick=()=>guarded(()=>editMatrix(ui.state.catalog.nodes.filter(n=>n.id===root.dataset.node),root.dataset.node,true))
   address.oninput = () => {
     for (const field of form.querySelectorAll('input[name^="reach_"]')) {
       field.placeholder = address.value.trim() || '默认地址'
@@ -96,4 +106,36 @@ export function readPrimary(data) {
     if (value === 'custom' && !pin) throw new Error('请填写首选 ' + label(k) + ' 或改为自动选择。')
     return [key, pin || undefined]
   }))
+}
+
+async function editPublicExit(id,address){
+  const path='/hosts/'+encodeURIComponent(id)+'/public-exit'
+  const v=await request(path)
+  if(!address.isConnected)return
+  const source=(key,host)=>check('IPv'+key+' · '+host,'ipv'+key,v['ipv'+key])
+  open({title:'公网出口回退',apply:'保存独立授权',push:true,body:html`
+    <p>本机缺少同族公网网卡候选时，允许此 Node 直接向指定服务查询出口 IP。各族默认关闭，换机后须重新授权。</p>
+    ${source(4,'api.ipify.org')}${source(6,'api6.ipify.org')}
+    ${check('我同意所选服务获取此主机的出口地址','consent',false,'保存后独立生效。关闭全部选项无需勾选。')}
+    ${notice('出口可能是共享 NAT 或运营商代理。请核实入站可达性、端口映射和监听地址，再复制到编辑表单。','warn')}
+    ${v.at?html`<small>最近查询 ${stamp(v.at*1000)}</small>`:'暂无近期查询结果。'}
+    ${[4,6].map(k=>v['fallback'+k]&&html`<div class="between"><code>${v['fallback'+k]}</code>
+      <button type="button" class="btn small" data-copy-exit="${k}">填入对外地址</button></div>`)}
+    <p>仅显示在线节点最近 3 分钟的有效结果。未授权、有同族网卡公网地址、旧版节点或查询失败时不提供回退。只授权不修改线路，复制后仍需预览并确认。</p>`,
+    confirm:async data=>{
+      await request(path,{revision:v.revision,identity:v.identity,ipv4:data.has('ipv4'),ipv6:data.has('ipv6'),confirm:data.has('consent')})
+      back()
+      $('[data-public-exit]').textContent='已保存授权 · 重新查看公网出口'
+    }})
+  for(const el of document.querySelectorAll('#sheet [data-copy-exit]')){
+    el.onclick=()=>guarded(async()=>{
+      const latest=await request(path),key='fallback'+el.dataset.copyExit
+      if(!el.isConnected)return
+      if(latest.revision!==v.revision||latest[key]!==v[key]||!latest[key])throw new Error('出口已变化或过期，请重新查看')
+      back()
+      address.value=latest[key]
+      address.dispatchEvent(new Event('input',{bubbles:true}))
+      address.focus()
+    })
+  }
 }

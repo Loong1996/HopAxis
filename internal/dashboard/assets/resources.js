@@ -2,6 +2,7 @@ import {accessName} from './access-fields.js'
 import { startNodeUsage } from './management-traffic.js'
 import { nodeTheme, bindings } from './theme-runtime.js'
 import { limitStatus } from './limits.js'
+import {hostRows,hostActions,bindHostActions} from './host-inventory.js'
 import { primaryDetails } from './primary-ip.js'
 import { fxpV3Description } from './fxp-v3.js'
 import {
@@ -39,7 +40,7 @@ function nodeRow(item) {
     const values={address:item.address,drivers:drivers(info),pool:item.pool||'手动指定端口',
       limit:limitText(item),version:info.version||'—',last_seen:lastSeen(info)}
     return html`<div class="item-title">${symbol('node')}
-      <div><h3>${item.name}</h3>${nodeStatus(info)}</div></div>
+      <div><h3>${item.name}</h3><span data-host-reading="status">${nodeStatus(info)}</span></div></div>
       <div class="theme-node-fields">${fields.map(k=>html`<div data-theme-field="${k}">
         <small data-i18n>${bindings.node_fields[k]}</small>
         <span translate="${['address','version'].includes(k)?'no':'yes'}" data-i18n>${values[k]||'—'}</span></div>`)}</div>`
@@ -48,7 +49,7 @@ function nodeRow(item) {
     <div class="item-title">${symbol('node')}
       <div><h3>${item.name}</h3><small>${item.address}</small></div>
     </div>
-    <div>${nodeStatus(info)}<small>${drivers(info)}</small></div>
+    <div><span data-host-reading="status">${nodeStatus(info)}</span><small>${drivers(info)}</small></div>
     <div><span>${item.pool ? '端口池 ' + item.pool : '手动指定端口'}</span><small>${limitText(item)}</small></div>`
 }
 function templateRow(item) {
@@ -84,13 +85,10 @@ export function resourcesPage() {
   const add = noNode ? button('new-nodes','接入节点','add','primary') :
     button('new-'+kind,titles[kind],'add','primary')
   const headings = {nodes:'节点管理',destinations:'落地资源',templates:'线路模板',mappings:'商家映射'}
-  return html`${title(headings[kind],items.length ? explain[kind] : '',items.length > 0 && add)}
-    <div class="surface block resources">
-      ${tabs('select-resource',resources,kind,'资源类型')}
-      ${items.length ? html`<div class="inventory">${catalogRows(kind,items,item =>
-        html`<div class="inventory-row">
+  const render=(item,custom,live,strip)=>
+        html`<div class="inventory-row" ${live&&node(item.id).enrolled&&html`data-live-node="${item.id}"`}>
           <button type="button" data-do="inspect-${kind}" data-id="${item.id}" class="inventory-body">
-            ${rows[kind](item)}
+            ${custom||rows[kind](item)}${strip}
           </button>
           <div class="actions">
             ${kind === 'nodes' && button('enroll',node(item.id).enrolled?'换机':'接入','link','small',item.id)}
@@ -99,7 +97,10 @@ export function resourcesPage() {
             ${tool('delete-'+kind,'删除'+resources[kind],'trash',item.id,'red')}
           </div>
         </div>`
-      )}</div>` : empty(glyphs[kind],'暂无'+resources[kind],
+  return html`${title(headings[kind],items.length ? explain[kind] : '',items.length > 0 && add)}
+    <div class="surface block resources">
+      ${tabs('select-resource',resources,kind,'资源类型')}
+      ${items.length ? (kind==='nodes'?hostRows(items,render,drivers,startNodeUsage):html`<div class="inventory">${catalogRows(kind,items,item=>render(item))}</div>`) : empty(glyphs[kind],'暂无'+resources[kind],
         noNode ? '要配置入口组与固定中转，请先接入一个节点。' : explain[kind],add)}
     </div>`
 }
@@ -110,6 +111,7 @@ function nodeDetails(item) {
     <div class="between">${nodeStatus(info)}<small>上次上报　${lastSeen(info)}</small></div>
     ${!ui.state.staff&&info.enrolled&&html`<section class="mt-inline" data-live-node="${item.id}" data-traffic-card><small data-i18n>读取通信数据…</small></section>`}
     ${limitStatus('nodes',item)}
+    ${hostActions(item)}
     ${primaryDetails(item)}
     ${info.error && notice(info.error,'bad')}
     ${info.meter_error && notice('计量异常，'+info.meter_error,'warn')}
@@ -163,5 +165,5 @@ export function inspect(kind,id) {
     secondary:html`${button('edit-'+kind,'编辑','edit','',id)}
       ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
   })
-  if(kind==='nodes'&&!ui.state.staff)startNodeUsage()
+  if(kind==='nodes'&&!ui.state.staff){bindHostActions(item);startNodeUsage()}
 }

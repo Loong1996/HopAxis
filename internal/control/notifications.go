@@ -428,8 +428,11 @@ func (s *Server) checkNotices(ctx context.Context) error {
 	// Monitoring and history work even without a delivery channel.
 	if !c.Enabled && !schedule.Enabled {
 		rules, err := loadNoticeRules(s.db)
-		if err != nil || !rules.active() {
+		if err != nil {
 			return err
+		}
+		if !rules.active() {
+			return s.trackHostTransitions()
 		}
 	}
 	st, e := s.state("", true)
@@ -541,6 +544,10 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 	if e := s.filterHostAlerts(st, now, next, states); e != nil {
 		return e
 	}
+	masks, err := s.hostDeliveryMasks(st, now, next, states)
+	if err != nil {
+		return err
+	}
 	type result struct {
 		kind      string
 		confirmed time.Time
@@ -555,7 +562,7 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 		}
 		d := ch.Destination
 		prev := states[d.Kind]
-		batch := noticeChanges(c, st, now, muted.visible(next, prev.Open), prev)
+		batch := noticeChanges(c, st, now, masks[d.Kind].visible(muted.visible(next, prev.Open), prev.Open), prev)
 		if batch == nil {
 			if prev.Pending != nil && len(prev.Pending.PowerKeys) > 0 && now.Sub(prev.Last) >= 5*time.Minute {
 				prev.Pending = nil

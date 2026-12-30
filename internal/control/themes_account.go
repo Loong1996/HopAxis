@@ -37,6 +37,7 @@ func (c *themeColumns) valid() bool {
 }
 
 type themePreferences struct {
+	Hosts    *hostLayout   `json:"hosts,omitempty"`
 	Account  string        `json:"account"`
 	Revision int64         `json:"revision"`
 	Motion   string        `json:"motion"`
@@ -45,8 +46,8 @@ type themePreferences struct {
 }
 
 func (p themePreferences) valid(portal bool) bool {
-	return slices.Contains([]string{"system", "off"}, p.Motion) && (portal && p.Nodes == "" && p.Columns == nil ||
-		!portal && slices.Contains([]string{"list", "cards"}, p.Nodes) && p.Columns.valid())
+	return slices.Contains([]string{"system", "off"}, p.Motion) && (portal && p.Hosts == nil && p.Nodes == "" && p.Columns == nil ||
+		!portal && slices.Contains([]string{"list", "cards"}, p.Nodes) && p.Columns.valid() && p.Hosts.valid())
 }
 
 func readThemePreferences(db persist.DB, account string, portal bool) (themePreferences, error) {
@@ -85,7 +86,7 @@ func (s *Server) themePreferences(r *http.Request, portal bool) (any, error) {
 		if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind != "application/json" {
 			return nil, problem(415, "需发送 application/json")
 		}
-		if err := readThemeRequest(r, 2048, &in); err != nil {
+		if err := readThemeRequest(r, 4096, &in); err != nil {
 			return nil, err
 		}
 		if !in.valid(portal) {

@@ -479,3 +479,9 @@ SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=
 
 -- mobile_customer.go
 SELECT service,expires FROM commerce_subscriptions WHERE account=? AND expires>? ORDER BY expires
+
+-- commerce_inventory.go
+SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','awaiting') AND o.kind IN ('purchase','gift','renew','online','redeem','contract') AND NOT EXISTS (SELECT 1 FROM commerce_subscriptions s WHERE s.account=o.account AND s.plan=o.plan AND s.expires>?) GROUP BY o.plan
+
+-- host_history.go
+DELETE FROM observe_samples WHERE minute<=?
