@@ -40,3 +40,10 @@ go test ./internal/access ./internal/geodata
 ```
 
 更新前复核 [生成器](../../scripts/build_access_operators.py) 的来源摘要、匹配条件和新增或移除的 ASN。节点对使用运营商条件的规则组一并核对映射版本。
+
+
+## 线路地图的地区标注点
+
+[地区标注点](labels.json)取自 [Natural Earth 的公开领域数据](https://www.naturalearthdata.com/about/terms-of-use/)。重建请取[固定修订的 1:10m 数据目录](https://github.com/nvkelso/natural-earth-vector/tree/ca96624a56bd078437bca8184e78163e5039ad19/10m_cultural)中的 `ne_10m_admin_0_countries.dbf` 和 `ne_10m_admin_1_states_provinces.dbf`，去掉文件名的 `ne_10m_` 前缀放入同一离线目录。执行 `python3 -B scripts/build_map_labels.py /offline/labels`。脚本先按固定 SHA-256 校验输入，再从表中提取地区代码与示意经纬度。控制器与浏览器运行时都不需要下载这两份表。
+
+生成文件含 270 个标注点。定位先按 IP 匹配当前离线地址库的地区代码，再选对应标注点，缺少省级数据时回退到国家或地区。专用、保留或无法识别的地址不会被指派默认坐标。这些点用于解释大致分布，不能代表个人、机房或设备的实际位置。

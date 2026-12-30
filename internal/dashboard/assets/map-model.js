@@ -5,6 +5,12 @@ import {indexServices} from './service-index.js'
 // addresses, candidate chain branches and the names of reused resources.
 const cache=new WeakMap()
 const key=(kind,id)=>kind+'/'+id
+export function setRegionRows(result){
+ if(ui.state.staff||!ui.earth||result&&ui.state.revision!==result.revision)return false
+ ui.earth.lookup=result
+ cache.delete(indexServices())
+ return true
+}
 export function mapIndex(){
  const state=ui.state
  const rows=indexServices()
@@ -20,6 +26,23 @@ export function mapIndex(){
   }
  }
  const service=new Map(rows.map(r=>[r.item.id,r]))
+ const lookup=ui.earth?.lookup
+ if(!state.staff&&lookup?.revision===state.revision)for(const row of lookup.rows){
+  let data=assets.get(row.key)
+  if(!data&&row.key.startsWith('services/')){
+   const item=service.get(row.key.slice(9))?.item
+   if(!item)continue
+   data={id:row.key,kind:'services',item,label:item.targets?(item.name||item.id):item.target}
+  }
+  if(!data||data.geo||!row.regions?.length)continue
+  const candidates=row.regions.map((geo,i)=>{
+   const pin={...data,id:i?row.key+'#'+geo.code:row.key,geo,estimate:row,label:data.label+' · '+geo.code}
+   assets.set(pin.id,pin)
+   located.push(pin)
+   return pin
+  })
+  candidates[0].alternates=candidates.slice(1)
+ }
  const listeners=new Map(state.plan.listeners.map(l=>[l.id,l]))
  const usage=new Map(),month=new Date().toISOString().slice(0,7)
  for(const u of state.usage){
@@ -98,6 +121,7 @@ export function routeBranches(model,row){
     if(e&&chain.at(-1)?.item.id!==e.node_id)chain.push(at('nodes',e.node_id))
     if(config?.mapping)chain.push(at('mappings',config.mapping))
     if(row.item.destination_id)chain.push(at('destinations',row.item.destination_id))
+    else if(at('services',row.item.id))chain.push(at('services',row.item.id))
     const recent=live?.branch===branch&&(live.relay_path||0)===leg
     const via=e?.via||(!e?path.via||[]:[...(path.via||[]).slice(0,-1),e.endpoint])
     branches.push({r,leg,branch,exit:e,chain,recent,via,report:live,
@@ -120,14 +144,21 @@ export function projection(model,rows,selected,branches,tracking){
  for(const row of selected?[selected]:rows){
   if(row.item.disabled)continue
   for(const b of selected?branches:routeBranches(model,row)){
-   b.chain.forEach(use)
-   for(let i=1;i<b.chain.length;i++){
-    const start=b.chain[i-1],end=b.chain[i]
-    if(!start?.geo||!end?.geo||start.id===end.id)continue
-    const k=start.id+'>'+end.id
-    if(links.size>=1000&&!links.has(k)){cropped=true;continue}
-    const old=links.get(k)
-    links.set(k,{a:start.id,b:end.id,selected:!!selected,active:!!selected&&(b.recent||old?.active)})
+   const candidates=p=>p?[p,...p.alternates||[]]:[]
+   // Multiple regional estimates are alternatives, never successive hops.
+   let previous=[]
+   for(const asset of b.chain){
+    const next=candidates(asset)
+    next.forEach(use)
+    for(const start of previous)for(const end of next){
+     if(!start.geo||!end.geo||start.id===end.id)continue
+     const k=start.id+'>'+end.id
+     if(links.size>=1000&&!links.has(k)){cropped=true;break}
+     const old=links.get(k)
+     const reported=b.recent&&!start.estimate&&!end.estimate
+     links.set(k,{a:start.id,b:end.id,selected:!!selected,active:!!selected&&(reported||old?.active)})
+    }
+    previous=next
    }
   }
   if(cropped)break

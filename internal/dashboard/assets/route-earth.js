@@ -1,8 +1,12 @@
-import {html,icon,title,notice,tool,button,tabs,stamp,size,options,status,empty,$} from './ui.js'
-import {ui,driverName,protocolName,activeJob,jobStatus} from './state.js'
+import {html,icon,title,notice,tool,button,tabs,stamp,size,options,status,empty,check,$} from './ui.js'
+import {ui,driverName,protocolName,activeJob,jobStatus,request} from './state.js'
 import {isSubscription} from './service-index.js'
-import {mapIndex,mapMatches,routeBranches,projection} from './map-model.js'
+import {mapIndex,mapMatches,routeBranches,projection,setRegionRows} from './map-model.js'
 import {coast} from './land.js'
+import {open,close,notify} from './sheet.js'
+import {attribution} from './region-labels.js'
+import {t} from './i18n.js'
+import './map-en.js'
 
 const limit=50
 const state=()=>ui.earth??={mode:'plane',camera:{},zoom:1,filter:'',page:1,focus:'',sort:'total',point:'',branchPage:1}
@@ -18,11 +22,42 @@ function toolbar(){
  return html`<div class="hx-map-toolbar">
   <label class="search">${icon('search')}<input type="search" id="geo-query" placeholder="搜索线路、端口、节点或路径" maxlength="160" aria-label="搜索线路、端口、节点或路径" value="${q.filter}" autocomplete="off"></label>
   ${meters()&&html`<select id="geo-sort" data-filter="geo-sort" aria-label="流量排行">${options([['total','本月总量'],['rx','本月入向'],['tx','本月出向'],['order','目录顺序']],q.sort)}</select>`}
+  ${hostMode()&&button('geo-locate','定位落地','target','small')}
   ${tabs('map-mode',viewNames,q.mode,'地图视图')}
  </div>`
 }
+function locate(){
+ const model=mapIndex(),q=state(),revision=ui.state.revision
+ const rows=mapMatches(model,q.filter,meters()?q.sort:'order')
+ const selected=model.service.get(q.focus)
+ const paged=rows.length>256
+ const services=selected?[selected.item.id]:(paged?rows.slice((q.page-1)*limit,q.page*limit):rows).map(r=>r.item.id)
+ if(!services.length){notify(t('没有匹配的线路。'),true);return}
+ open({title:'定位落地',apply:'开始定位',body:html`<div class="stack">
+  <strong>${t(selected?'当前线路':paged?'当前页':'当前筛选')} · ${services.length}</strong>
+  <p data-i18n>用本地地址库估算未标注的节点和落地。多地址可对应多个地区，结果不改变线路配置。</p>
+  ${check('更新域名解析','resolve',false,'勾选后，控制器向系统 DNS 查询所选线路的域名。每批最多 128 个域名，失败时沿用上次成功结果。')}
+  ${attribution()}
+ </div>`,confirm:async form=>{
+    const result=await request('/map/locations',{revision,services,resolve:form.has('resolve')})
+    if(q!==ui.earth||!setRegionRows(result))throw new Error(t('目录已变化，请刷新后重试。'))
+    q.point=''
+    close();refresh()
+ }})
+}
+function lookupStatus(){
+ const data=state().lookup
+ if(!hostMode()||!data||data.revision!==ui.state.revision)return ''
+ const count=data.rows.filter(r=>r.regions?.length).length
+ const stale=data.rows.filter(r=>r.stale).length
+ return html`<div class="between" id="geo-result" role="status"><small>
+  ${t('地区估算')} ${count} / ${data.rows.length}${stale>0&&html` · ${t('解析失败沿用缓存')} ${stale}`}
+  </small>${button('geo-reset','清除估算','close','small plain')}</div>
+  ${!count&&notice('无可用地区。专用地址和保留地址需要手动标注，域名可勾选更新解析。')}
+  ${attribution()}`
+}
 function mapView(){
- return html`${title('线路地图','只使用本地标注。选中一条线路可查看各分支及节点回执。',button('global-focus','显示全部','globe'))}
+ return html`${title('线路地图','选中线路查看路径与节点回执。手动标注的位置优先。',button('global-focus','显示全部','globe'))}
  <section class="surface block fleet-map">
   ${toolbar()}<div id="geo-content">${body()}</div>
  </section>`
@@ -76,8 +111,10 @@ function locationControls(asset){
     ${host&&observe()&&html`<small>${host.online?'在线':'离线'} · v${host.revision??'—'} ${stamp(host.last_seen)}</small>`}
    </div>
    <div class="inline">
-    ${(kind!=='nodes'||observe())&&button('inspect-'+kind,'查看详情','info','small plain',item.id)}
-    ${hostMode()&&button('edit-'+kind,geo?'修正位置':'标注位置','edit','small',item.id)}
+    ${asset.estimate&&html`<small>${[t('地区估算'),asset.estimate.stale&&t('解析失败沿用缓存'),asset.estimate.cached&&stamp(asset.estimate.cached)].filter(Boolean).join(' · ')}</small>`}
+    ${kind==='services'&&button('global-focus','查看线路','route','small',item.id)}
+    ${kind!=='services'&&(kind!=='nodes'||observe())&&button('inspect-'+kind,'查看详情','info','small plain',item.id)}
+    ${hostMode()&&kind!=='services'&&button('edit-'+kind,geo?'修正位置':'标注位置','edit','small',item.id)}
     ${tool('geo-clear','关闭','close')}
    </div>
  </div>`
@@ -91,7 +128,8 @@ function branchItem(model,row,b){
     ${shared>1&&status(shared+' 条路径共享','muted')}</div>
    <div class="hx-geo-flow">
    ${chain.map((p,i)=>html`${i?icon('next'):''}${p?html`<button data-do="geo-mark" data-id="${p.id}" type="button" class="hx-geo-stop"><span translate="no">${p.label}</span>${!p.geo&&icon('edit')}</button>`:html`<small>暂无坐标</small>`}`)}
-   ${!row.item.destination_id&&html`${icon('next')}<span translate="no">${row.item.target}</span>`}
+   ${!row.item.destination_id&&chain.at(-1)?.kind!=='services'&&html`${icon('next')}<span translate="no">${row.item.target}</span>`}
+   ${chain.flatMap(p=>p?.alternates||[]).map(p=>button('geo-mark',html`<span translate="no">${p.label}</span>`,'target','small plain',p.id))}
    </div>
    <div class="hx-geo-hop" translate="no">${[r.endpoint,...via].filter(Boolean).join(' → ')}</div>
    ${meters()&&totals&&html`<small><span data-i18n>此入口合计</span>　↓ ${values(totals,'rx')}　↑ ${values(totals,'tx')}</small>`}
@@ -164,11 +202,11 @@ function body(){
  const branches=routeBranches(model,selected)
  view=q.mode==='list'?null:projection(model,rows,selected,branches,observe())
  const controls=view?.points||[]
- return html`<div class="hx-geo-layout ${!selected&&!q.point?'hx-geo-default':''} ${q.mode==='list'?'hx-geo-lists':''}">
+ return html`${lookupStatus()}<div class="hx-geo-layout ${!selected&&!q.point?'hx-geo-default':''} ${q.mode==='list'?'hx-geo-lists':''}">
   ${view&&html`<div class="hx-geo-stage">${panel(view)}
   ${controls.length>0&&html`<div class="hx-geo-assets">
     ${controls.slice(0,18).map(p=>{
-      const asset=model.assets.get(p.id),inspect=asset.kind!=='nodes'||observe()
+      const asset=model.assets.get(p.id),inspect=!asset.estimate&&(asset.kind!=='nodes'||observe())
       return button(inspect?'inspect-'+asset.kind:'geo-mark',html`<span translate="no">${p.label}</span>`,asset.kind==='nodes'?'node':'target','small',inspect?asset.item.id:p.id)
     })}
     ${controls.length>18&&html`<small data-i18n>仅列出前 18 个位置，可点击图上标记定位。</small>`}
@@ -242,6 +280,7 @@ const actions={
   $('#geo-title')?.focus({preventScroll:true})
   $('.hx-map-details')?.scrollIntoView({block:'nearest'})
  },
+ 'geo-locate':locate,'geo-reset':()=>{setRegionRows(null);state().point='';refresh()},
  'geo-page':delta=>{state().page+=Number(delta);refresh()},
  'geo-branches':delta=>{state().branchPage+=Number(delta);refresh()},
  'geo-mark':choose,'geo-clear':()=>choose(''),
