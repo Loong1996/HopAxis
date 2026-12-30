@@ -180,6 +180,12 @@ func (w *worker) forwardClient(conn *net.TCPConn) {
 		return
 	}
 	var client net.Conn = conn
+	if w.cfg.Role == "transit" && w.cfg.FXP != nil && w.cfg.FXP.Routed && w.cfg.Driver != "fxp-v2udp" {
+		client = w.routeTCPClient(conn)
+		if client == nil {
+			return
+		}
+	}
 	p := proxyInfo{conn.RemoteAddr().(*net.TCPAddr).AddrPort(), conn.LocalAddr().(*net.TCPAddr).AddrPort()}
 	t := w.cfg.Transport
 	if t != nil && t.ProxyReceive {
@@ -210,6 +216,13 @@ func (w *worker) forwardClient(conn *net.TCPConn) {
 		return
 	}
 	defer remote.Close()
+	if w.cfg.fxpHTTPHost != "" {
+		r := bufio.NewReaderSize(conn, 32<<10)
+		if err := fxpRequestHost(conn, r, remote, w.cfg.fxpHTTPHost); err != nil {
+			return
+		}
+		client = &bufferedClient{conn, r}
+	}
 	if t != nil {
 		if t.TLSServerName != "" {
 			stream, e := wrapStream(ctx, remote, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: t.TLSServerName}, t.WebSocketPath)

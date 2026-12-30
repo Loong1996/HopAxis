@@ -68,10 +68,13 @@ func label(l spec.Listener) string {
 		next = l.FXP.Endpoint + " → " + l.Target
 	}
 	if l.FXP != nil && l.FXP.Routed && l.Role == "entry" {
-		next = fmt.Sprintf("FXP V2 UDP · %d 个授权分支 · %s", len(l.FXPAlternates)+1, next)
+		next = fmt.Sprintf("%s · %d 个授权分支 · %s", strings.ToUpper(l.Driver), len(l.FXPAlternates)+1, next)
 	}
 	if l.Driver == "fxp-v3" && l.FXP != nil {
 		next = fxpV3Label(l.FXP) + " · " + next
+		if l.FXP.V3Options != nil {
+			next += " · 自定义连接参数"
+		}
 	}
 	if t := l.Tunnel; t != nil {
 		if t.Endpoint != "" {

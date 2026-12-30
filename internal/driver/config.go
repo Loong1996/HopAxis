@@ -22,6 +22,7 @@ type config struct {
 	// Ephemeral internal ports are only chosen after the original tuple
 	// has been reserved. They never appear in assignments or reports.
 	servicePorts [2]int
+	fxpHTTPHost  string // runtime loopback bridge only; never a user-stream transform
 	access       *access.Runtime
 	targetAccess *access.Runtime
 	selfPeers    *managementPeers

@@ -138,6 +138,12 @@ func (m *Manager) Capabilities() []string {
 	if m.binaries["fxp-v2udp"] != "" && fxpStreamAvailable() {
 		result = append(result, "fxp-v2-stream-v1", spec.FXPRouteFeature)
 	}
+	if fxpKnownBuild() && (m.binaries["fxp-v1"] != "" || m.binaries["fxp-v3"] != "") {
+		result = append(result, spec.FXPMultiFeature)
+	}
+	if fxpKnownBuild() && m.binaries["fxp-v3"] != "" {
+		result = append(result, spec.FXPOptionsFeature)
+	}
 	if m.binaries["fxp-v3"] != "" && fxpV3PlaintextAvailable() {
 		result = append(result, spec.FXPV3HTTPFeature, spec.FXPV3WSFeature)
 	}

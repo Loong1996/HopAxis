@@ -1,6 +1,6 @@
 import { accessFields, readAccess, updateAccess } from './access-fields.js'
 import { primaryFields, readPrimary, updatePrimary } from './primary-ip.js'
-import { fxpV3Fields, readFXPV3, updateFXPV3, fxpV3Description } from './fxp-v3.js'
+import { fxpV3Fields, readFXPV3, readFXPOptions, updateFXPV3, fxpV3Description } from './fxp-v3.js'
 import { locationFields, getLocation } from './fleet.js'
 import { wireguardFields, readWireguard } from './wireguard.js'
 import { policyFields, readPolicy, updatePolicy } from './policy.js'
@@ -224,7 +224,7 @@ function parseTemplate(form, data, draft) {
   }
   const access = readAccess(form,data,draft)
   return {
-    ...paths,...familyData(data,'tpl_'), stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data), policy, exit_group:data.get('exit_group')||undefined,
+    ...paths,...familyData(data,'tpl_'), stream_profile:driver==='nginx'?data.get('stream_profile')||undefined:undefined,carrier, fxp_v3_transport:readFXPV3(form,data),fxp_v3_options:readFXPOptions(data), policy, exit_group:data.get('exit_group')||undefined,
     ...access, external_profile:data.get('driver')==='external'?data.get('external_profile').trim():undefined,protocol:data.get('protocol'), driver, transport:readTransport(data), wireguard,
     meter: ['entry','transit'].includes(data.get('meter')), transit_meter: data.get('meter') === 'transit',
   }
@@ -369,9 +369,9 @@ export function updateEditor(form) {
   el.textContent = ({
     native:'内置 TCP / UDP 转发，无需额外安装内核。',
     external:'仅支持直连。请预先配置 HOPAXIS_TRANSPORT_FILE 并核对本机固定服务的目标及协议。',
-    'fxp-v1':'两端需在 Linux Node 授权安装受信 FXP 程序。每个入口请选择一台自管出口，限制出口网络访问范围。',
+    'fxp-v1':'两端需在 Linux Node 授权安装受信 FXP 程序。固定路径最后一跳为出口，也可指定出口组。中转节点不接触分支密钥。',
     'fxp-v2udp':'入口和出口授权使用受信 FXP。固定路径的末级为出口，也可另选出口组。中继仅传递 UDP 帧，分支两端需支持 fxp-v2-route-v1。',
-    'fxp-v3':'每个入口请选择一台互信自管出口。TCP 默认使用 TLS，UDP 使用 FXP 数据报，不受 TCP 连接类型影响。',
+    'fxp-v3':'可选固定多跳和出口组。TCP 默认使用 TLS，UDP 使用 FXP 数据报，不受 TCP 连接类型影响。',
     realm:'请先在每个相关节点安装 Realm 并检查驱动状态。',
     gost:wg?'支持 TCP 和 UDP 业务。请为每个入口指定一个固定出口或使用正向多出口策略。':
       '直连需在入口安装 GOST。自管隧道支持固定多跳、备选中转和多出口。固定路径末级为出口，默认不切换。反向回连需直达入口。',

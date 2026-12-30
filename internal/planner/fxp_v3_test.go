@@ -113,6 +113,8 @@ func TestFXPV3InvalidTemplates(t *testing.T) {
 	tpl.Driver, tpl.FXPV3Transport, tpl.Carrier = "fxp-v3", "ws", "tls"
 	reject(t, c, "正向 GOST")
 	tpl.Carrier = ""
-	tpl.Paths[0].Hops = []string{"x", "y"}
-	reject(t, c, "FXP 需要一台自管出口")
+	tpl.Paths[0].Hops = nil
+	reject(t, c, "FXP 需要自管固定路径")
+	tpl.Paths[0].Hops = []string{"x", "x"}
+	reject(t, c, "重复")
 }

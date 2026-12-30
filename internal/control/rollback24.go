@@ -7,6 +7,9 @@ import (
 )
 
 func pre24Rollback(db persist.DB) error {
+	if err := commercePre24Rollback(db); err != nil {
+		return err
+	}
 	cur, e := current(db)
 	if e != nil {
 		return e
@@ -15,7 +18,7 @@ func pre24Rollback(db persist.DB) error {
 		return problem(409, accessRollbackWarning)
 	}
 	if slices.ContainsFunc(cur.Catalog.Services, func(s spec.Service) bool { return s.Targets.Timed() || s.ListenFamily != "" || s.TargetFamily != "" }) || slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.Requires24) || slices.ContainsFunc(cur.Catalog.Templates, func(t spec.Template) bool {
-		return spec.ManagedNAT(t.Driver) || t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
+		return t.FXPV3Options != nil || (t.Driver == "fxp-v3" || t.Driver == "fxp-v1") && (t.Policy != nil || slices.ContainsFunc(t.Paths, func(p spec.Path) bool { return len(p.Hops) > 1 })) || spec.ManagedNAT(t.Driver) || t.ListenFamily != "" || t.TargetFamily != "" || t.Driver == "socat" && t.Protocol != "tcp"
 	}) {
 		return problem(409, "请先迁移旧节点不支持的转发设置并核对回执")
 	}

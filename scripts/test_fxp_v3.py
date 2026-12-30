@@ -89,7 +89,13 @@ def exercise(browser, width, locale, output):
         expect(ack).not_to_be_checked()
         assert len(previews) == 1
         ack.check()
+        loc('#fxp-v3-fields summary').click()
+        loc('[name=v3_host]').fill('edge.example.org')
+        loc('[name=v3_path]').fill('/service')
+        loc('[name=v3_multiplex]').select_option('no')
+        expect(loc('[name=v3_server_name]')).to_be_hidden()
         saved = preview()
+        assert saved["fxp_v3_options"] == dict(host="edge.example.org", path="/service", multiplex=False)
         assert saved["fxp_v3_transport"] == "http" and "fxp_plaintext_ack" not in saved
         expect(loc("#sheet")).not_to_contain_text("fxp-v3-http-v1")
         back.click()
@@ -99,6 +105,7 @@ def exercise(browser, width, locale, output):
         ack.check()
         shot("form")
         assert preview()["fxp_v3_transport"] == "ws"
+        assert previews[-1]["templates"][0]["fxp_v3_options"]["multiplex"] is False
         expect(loc("#sheet")).to_contain_text("出口乙 · fxp-v3-ws-v1")
         expect(loc("#sheet")).not_to_contain_text("入口甲 · fxp-v3-ws-v1")
         shot("preview")
@@ -107,6 +114,7 @@ def exercise(browser, width, locale, output):
         expect(mode).to_be_disabled()
         expect(mode).to_be_hidden()
         assert "fxp_v3_transport" not in preview()
+        assert "fxp_v3_options" not in previews[-1]["templates"][0]
         expect(loc("#sheet")).not_to_contain_text("TLS")
         back.click()
         protocol.select_option("tcp")

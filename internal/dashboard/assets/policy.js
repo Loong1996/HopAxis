@@ -57,7 +57,7 @@ export function readPolicy(data) {
   const group=groupByID('exit_groups',id)
   if (id && !strategy) throw new Error('引用出口组前请明确选择出口策略，或解除出口组引用。')
   if (!strategy) return undefined
-  if (data.get('driver')!=='gost' && !((data.get('driver')==='fxp-v2udp'||data.get('driver')==='nginx'&&data.get('stream_profile')) && strategy!=='reverse')) throw new Error('正向多出口请选择 GOST、FXP V2 UDP 或受管 Nginx Stream，反向回连请选择 GOST。')
+  if (data.get('driver')!=='gost' && !((['fxp-v1','fxp-v2udp','fxp-v3'].includes(data.get('driver'))||data.get('driver')==='nginx'&&data.get('stream_profile')) && strategy!=='reverse')) throw new Error('正向多出口请选择 GOST、FXP 或受管 Nginx Stream，反向回连请选择 GOST。')
   const exits = group?.nodes.slice() || data.getAll('policy_exit').filter(Boolean)
   if (new Set(exits).size!==exits.length) throw new Error('请勿重复选择同一个出口。')
   if (strategy==='reverse' ? exits.length!==1 : exits.length<2 || exits.length>8) {

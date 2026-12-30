@@ -58,7 +58,8 @@ function compactPreview(plan, ctx, requirements=[]) {
       (l.strategy==='chain-fixed' || l.relay_paths?.length || l.strategy?.startsWith('chain-backup-') ||
         l.targets && (l.strategy||l.wireguard)) && !node(l.node_id).drivers?.includes('gost-chain-v2') ||
       l.stream && !node(l.node_id).drivers?.includes('nginx-stream-v1') ||
-      l.fxp?.routed && !node(l.node_id).drivers?.includes('fxp-v2-route-v1') ||
+      l.fxp?.routed && !node(l.node_id).drivers?.includes(l.driver==='fxp-v2udp'?'fxp-v2-route-v1':'fxp-multi-v1') ||
+      l.fxp?.v3_options && !node(l.node_id).drivers?.includes('fxp-v3-options-v1') ||
       l.wireguard_revision && !node(l.node_id).drivers?.includes('wg-managed-v1') ||
       l.driver==='fxp-v2udp' && l.fxp?.protocol!=='udp' && !node(l.node_id).drivers?.includes('fxp-v2-stream-v1') ||
       privateGOST(l.tunnel?.carrier) && (!l.wireguard || !node(l.node_id).drivers?.includes('gost-wg-tcp-v1')) ||

@@ -105,6 +105,7 @@ func TestFXPV3Handshake(t *testing.T) {
 			entry, _ := fxpRules(t, "fxp-v3", "tcp", "127.0.0.1:443")
 			entry.FXP.Endpoint = server.Addr().String()
 			if mode != "tls" {
+				entry.FXP.V3Options = &spec.FXPV3Options{Host: "service.test:8443", Path: "/pipe", UserAgent: "HopAxis-Test/2.4"}
 				entry.FXP.V3Transport = mode
 			}
 			apply(t, m, entry)
@@ -133,6 +134,9 @@ func TestFXPV3Handshake(t *testing.T) {
 				t.Fatal("missing HTTP handshake")
 			}
 			defer req.Body.Close()
+			if req.Host != "service.test:8443" || req.URL.Path != "/pipe" || req.UserAgent() != "HopAxis-Test/2.4" {
+				t.Fatalf("V3 request metadata mismatch %q %q %q", req.Host, req.URL.Path, req.UserAgent())
+			}
 			upgrade := strings.EqualFold(req.Header.Get("Upgrade"), "websocket")
 			if upgrade != (mode == "ws") {
 				t.Fatal("unexpected WebSocket upgrade")
@@ -149,6 +153,8 @@ func TestFXPV3OuterWorkers(t *testing.T) {
 				m := manager(t, Options{})
 				entry, exit := fxpRules(t, "fxp-v3", protocol, echo(t))
 				entry.FXP.V3Transport, exit.FXP.V3Transport = mode, mode
+				entry.FXP.V3Options = &spec.FXPV3Options{Host: "service.test:8443", Path: "/pipe", UserAgent: "HopAxis-Test/2.4"}
+				exit.FXP.V3Options = entry.FXP.V3Options.Clone()
 				if !slices.Contains(m.Capabilities(), entry.FXP.V3Feature()) {
 					t.Fatal("missing selected V3 capability")
 				}
@@ -180,6 +186,10 @@ func TestFXPV3OuterWorkers(t *testing.T) {
 					c.Close()
 					fxpServerFirst(t, m, entry, exit)
 					exit.FXP.V3Transport = ""
+					if e := m.Apply(t.Context(), []spec.Listener{exit, entry}); e == nil {
+						t.Fatal("TLS exit accepted leftover HTTP metadata")
+					}
+					exit.FXP.V3Options = nil
 					apply(t, m, exit, entry)
 					fxpCheckDenied(t, entry, "V3 outer connection mismatch")
 					exit.FXP.V3Transport = mode

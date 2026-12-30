@@ -153,7 +153,7 @@ func carrierModel(t spec.Template, transport string, stream streamInfo) string {
 	return value
 }
 func carrierMatch(t spec.Template, nodes []string, p spec.CarrierPath) bool {
-	if p.Template != t.ID || p.Driver != t.Driver || p.WireGuard != t.WireGuard || p.Carrier != t.Carrier || p.FXPV3Transport != t.FXPV3Transport ||
+	if p.Template != t.ID || p.Driver != t.Driver || p.WireGuard != t.WireGuard || p.Carrier != t.Carrier || p.FXPV3Transport != t.FXPV3Transport || p.FXPV3Options.Scope() != t.FXPV3Options.Scope() ||
 		p.Stream != t.StreamProfile || p.Protocol != t.Protocol || p.Reverse != (t.Policy != nil && t.Policy.Strategy == "reverse") || len(nodes) != len(p.Nodes) {
 		return false
 	}
@@ -180,7 +180,7 @@ func (c *carrierCatalog) branch(t spec.Template, nodes []string) carrierBranch {
 		b.reject("path")
 		return b
 	}
-	p := spec.CarrierPath{Template: t.ID, Driver: t.Driver, Protocol: t.Protocol, WireGuard: t.WireGuard, Carrier: t.Carrier, FXPV3Transport: t.FXPV3Transport, Stream: t.StreamProfile,
+	p := spec.CarrierPath{Template: t.ID, Driver: t.Driver, Protocol: t.Protocol, WireGuard: t.WireGuard, Carrier: t.Carrier, FXPV3Options: t.FXPV3Options.Clone(), FXPV3Transport: t.FXPV3Transport, Stream: t.StreamProfile,
 		Reverse: t.Policy != nil && t.Policy.Strategy == "reverse", Sink: 52890}
 	network := c.wg.Networks[t.WireGuard]
 	transport := ""
@@ -231,8 +231,17 @@ func (c *carrierCatalog) branch(t spec.Template, nodes []string) carrierBranch {
 		if driver == "nginx" {
 			driver = spec.StreamFeature
 		}
-		if t.Driver == "fxp-v2udp" && i != 0 && i != len(nodes)-1 {
-			driver = "native"
+		if spec.FXPDriver(t.Driver) {
+			if i != 0 && i != len(nodes)-1 {
+				driver = "native"
+			} else {
+				if t.FXPV3Options != nil && !slices.Contains(st.Drivers, spec.FXPOptionsFeature) {
+					b.reject("upgrade")
+				}
+				if len(nodes) > 2 && t.Driver != "fxp-v2udp" && !slices.Contains(st.Drivers, spec.FXPMultiFeature) {
+					b.reject("upgrade")
+				}
+			}
 		}
 		if !slices.Contains(st.Drivers, driver) || t.WireGuard != "" && !slices.Contains(st.Drivers, "wireguard-v1") {
 			b.reject("runtime")

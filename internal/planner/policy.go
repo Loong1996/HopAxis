@@ -18,8 +18,8 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 	if p == nil {
 		return nil
 	}
-	if t.Driver != "gost" && (t.Driver != "fxp-v2udp" && t.StreamProfile == "" || p.Strategy == "reverse") {
-		return fmt.Errorf("多出口与反向隧道仅支持 GOST，FXP V2 UDP 可用正向多出口")
+	if t.Driver != "gost" && (!spec.FXPDriver(t.Driver) && t.StreamProfile == "" || p.Strategy == "reverse") {
+		return fmt.Errorf("多出口与反向隧道仅支持 GOST，FXP 及 Nginx Stream 可用正向多出口")
 	}
 	if p.ReversePort < 0 || p.ReversePort > 65535 || p.Strategy != "reverse" && (p.ReverseAddress != "" || p.ReversePort != 0) {
 		return fmt.Errorf("回连地址和独立承载端口仅适用于反向隧道")
@@ -209,7 +209,7 @@ func (b *builder) resolvePolicies() error {
 			}
 			continue
 		}
-		if l.Driver == "fxp-v2udp" && len(r.Exits) > 0 {
+		if spec.FXPDriver(l.Driver) && len(r.Exits) > 0 {
 			if err := b.resolveFXP(r, l); err != nil {
 				return err
 			}

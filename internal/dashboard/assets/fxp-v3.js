@@ -1,4 +1,4 @@
-import { html, $, notice, check } from './ui.js'
+import { html, $, notice, check, input, select } from './ui.js'
 import { node } from './state.js'
 import { expandedPaths } from './group-paths.js'
 
@@ -11,12 +11,24 @@ const warning = () => notice(html`<span data-i18n>${risk}</span>`,'warn')
 
 export function fxpV3Fields(item) {
   const mode = item.fxp_v3_transport || 'tls'
+  const options=item.fxp_v3_options||{}
   return html`<div id="fxp-v3-fields" class="group-routing" hidden>
     <label class="field"><span>FXP V3 的 TCP 连接类型</span>
       <select name="fxp_v3_transport" data-original="${item.fxp_v3_transport||''}" disabled>
         ${modes.map(([key,label])=>html`<option data-i18n value="${key}" ${mode===key?'selected':''}>${label}</option>`)}
       </select>
     </label>
+    <details class="fold" ${item.fxp_v3_options?'open':''}>
+      <summary>FXP V3 连接参数</summary>
+      <small>可选。仅用于已授权的服务端。参数随线路目录保存，请勿填写密钥。</small>
+      <fieldset id="fxp-v3-options" disabled><div class="fields">
+        ${input('请求 Host','v3_host',options.host||'',html`maxlength="260" spellcheck="false" placeholder="edge.example.org"`)}
+        ${input('请求路径','v3_path',options.path||'',html`maxlength="4096" spellcheck="false" placeholder="/service"`)}
+        ${input('客户端标识','v3_user_agent',options.user_agent||'',html`maxlength="512" spellcheck="false" placeholder="HopAxis"`)}
+        ${input('TLS 服务名','v3_server_name',options.server_name||'',html`maxlength="253" spellcheck="false" placeholder="edge.example.org"`)}
+        ${select('连接复用','v3_multiplex',[['','运行时默认'],['yes','启用'],['no','关闭']],options.multiplex==null?'':options.multiplex?'yes':'no')}
+      </div></fieldset>
+    </details>
     <div class="fxp-plaintext group-routing" hidden>
       ${warning()}
       <small class="fxp-ws-note" data-i18n hidden>${wsNote}</small>
@@ -37,6 +49,24 @@ export function updateFXPV3(form) {
   ack.disabled = $('.fxp-plaintext',fields).hidden = !plain(mode.value)
   $('.fxp-ws-note',fields).hidden = mode.value!=='ws'
   ack.required = plain(mode.value)
+  $('#fxp-v3-options',fields).disabled=fields.hidden
+  const server=form.elements.v3_server_name
+  server.disabled=server.closest('label').hidden=plain(mode.value)
+  for(const key of ['v3_path','v3_host','v3_user_agent']){
+    const el=form.elements[key]
+    el.disabled=el.closest('label').hidden=!plain(mode.value)
+  }
+}
+
+export function readFXPOptions(d){
+ if(d.get('driver')!=='fxp-v3'||d.get('protocol')==='udp')return
+ const options={}
+ for(const key of ['host','path','server_name','user_agent']){
+  const v=String(d.get('v3_'+key)||'').trim()
+  if(v)options[key]=v
+ }
+ if(d.get('v3_multiplex'))options.multiplex=d.get('v3_multiplex')==='yes'
+ return Object.keys(options).length?options:undefined
 }
 
 export function readFXPV3(form,data) {
@@ -76,6 +106,7 @@ export function fxpV3Preview(template, draft, listeners, involved, nodeName) {
   }
   for (const l of listeners) {
     if (l.driver==='fxp-v3' && involved.has(l.id) && l.fxp) {
+      if(l.fxp.v3_options&&!node(l.node_id)?.drivers?.includes('fxp-v3-options-v1'))missing.add(nodeName(l.node_id)+' · fxp-v3-options-v1')
       inspect(l.node_id,l.fxp.protocol,l.fxp.v3_transport)
       if (l.role==='entry') exits.add(l.fxp.link_id)
     }

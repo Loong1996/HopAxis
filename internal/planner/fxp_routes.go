@@ -8,7 +8,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
-// The V2 frames are opaque at each fixed transit. Each branch has its own
+// The FXP frames are opaque at each fixed transit. Each branch has its own
 // reserved sockets, next-hop grant and independent end-to-end FXP credentials.
 // No relay receives an FXP key. Entries never have a route around a fixed hop.
 func (b *builder) expandFXP(t spec.Template, path spec.Path, entry *spec.Listener, scope string) spec.Route {
@@ -31,9 +31,13 @@ func (b *builder) expandFXP(t spec.Template, path spec.Path, entry *spec.Listene
 		last := len(nodes) - 1
 		ids[last] = b.transit(t, branch, b.nodes[exit], b.nodes[nodes[last-1]], entry.Target, "")
 		b.listeners[ids[last]].FXP.Routed = true
-		udp := spec.Template{Driver: "native", Protocol: "udp", TransitMeter: t.TransitMeter}
+		carrier := t.Protocol
+		if t.Driver == "fxp-v2udp" {
+			carrier = "udp"
+		}
+		transit := spec.Template{Driver: "native", Protocol: carrier, TransitMeter: t.TransitMeter}
 		for i := last - 1; i > 0; i-- {
-			ids[i] = b.transit(udp, branch, b.nodes[nodes[i]], b.nodes[nodes[i-1]], "", ids[i+1])
+			ids[i] = b.transit(transit, branch, b.nodes[nodes[i]], b.nodes[nodes[i-1]], "", ids[i+1])
 		}
 		if r.ListenerIDs == nil {
 			r.ListenerIDs = slices.Clone(ids)
@@ -53,7 +57,8 @@ func (b *builder) resolveFXP(r *spec.Route, entry *spec.Listener) error {
 			return fmt.Errorf("FXP 分支的第一跳地址冲突")
 		}
 		seen[addr] = true
-		link := spec.FXPLink{LinkID: branch.ListenerID, Protocol: entry.Protocol, Routed: true, Endpoint: addr, Next: branch.ListenerIDs[1]}
+		exit := b.listeners[branch.ListenerID].FXP
+		link := spec.FXPLink{V3Transport: exit.V3Transport, V3Options: exit.V3Options.Clone(), LinkID: branch.ListenerID, Protocol: entry.Protocol, Routed: true, Endpoint: addr, Next: branch.ListenerIDs[1]}
 		if i == 0 {
 			entry.FXP = &link
 		} else {

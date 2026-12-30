@@ -26,6 +26,7 @@ type CarrierPoint struct {
 	Port    int    `json:"port"`
 }
 type CarrierPath struct {
+	FXPV3Options   *FXPV3Options  `json:"fxp_v3_options,omitempty"`
 	Template       string         `json:"template"`
 	Driver         string         `json:"driver"`
 	Protocol       string         `json:"protocol"`
@@ -48,9 +49,12 @@ func (p CarrierPath) Validate() error {
 		p.WireGuard != "" && !WireGuardName(p.WireGuard) || p.Stream != "" && !WireGuardName(p.Stream) || p.Reverse && (len(p.Nodes) != 2 || p.Driver != "gost") {
 		return ErrCarrierPermit
 	}
+	if e := p.FXPV3Options.Validate(p.Driver, p.Protocol, p.FXPV3Transport); e != nil {
+		return e
+	}
 	switch {
 	case FXPDriver(p.Driver):
-		if p.Stream != "" || p.WireGuard != "" || p.Carrier != "" || len(p.Nodes) > 2 && p.Driver != "fxp-v2udp" {
+		if p.Stream != "" || p.WireGuard != "" || p.Carrier != "" {
 			return ErrCarrierPermit
 		}
 		if _, e := NormalizeFXPV3(p.Driver, p.Protocol, p.FXPV3Transport); e != nil {

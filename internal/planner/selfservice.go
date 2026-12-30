@@ -32,6 +32,7 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 		// A UDP-only rule never instantiates the template's TCP carrier.
 		if r.Protocol == "udp" && t.Protocol == "both" && t.Driver == "fxp-v3" {
 			t.FXPV3Transport = ""
+			t.FXPV3Options = nil
 		}
 		t.Protocol = r.Protocol
 	}

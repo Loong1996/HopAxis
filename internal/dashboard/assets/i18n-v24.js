@@ -1,5 +1,14 @@
 // Literal interface text only. Customer-provided values stay in their original language.
 export const v24English={
+  'FXP V3 连接参数':'FXP V3 connection options',
+  '请求 Host':'Request host',
+  '请求路径':'Request path',
+  '客户端标识':'User agent',
+  'TLS 服务名':'TLS server name',
+  '连接复用':'Multiplexing',
+  '运行时默认':'Runtime default',
+  '可选。仅用于已授权的服务端。参数随线路目录保存，请勿填写密钥。':'Optional. Use only with authorized servers. These settings are stored in the catalog. Do not enter secrets.',
+  '可选固定多跳和出口组。TCP 默认使用 TLS，UDP 使用 FXP 数据报，不受 TCP 连接类型影响。':'Use fixed hops or an exit group. TCP defaults to TLS. UDP uses FXP datagrams independently of the TCP settings.',
   '拖入证书和私钥，或选择 PEM 文件':'Drop certificate and key files or select PEM files',
   '可使用一份合并文件，也可分开添加。文件在浏览器中拆分，确认前不上传。':'Select a combined file or separate files. They are parsed in the browser and only uploaded after confirmation.',
   '导入失败，请重新选择文件或手动核对后修改。':'Import failed. Choose the files again or review and edit the fields manually.',

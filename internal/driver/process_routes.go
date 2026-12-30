@@ -189,6 +189,9 @@ func (p *routeProcess) ready(ctx context.Context, d *net.Dialer, network string)
 	if p.cfg.Stream != nil {
 		return p.streamReady(ctx, d, network)
 	}
+	if network == "tcp" && p.cfg.Driver != "fxp-v2udp" {
+		return p.tcpTest.checkFXP(ctx, d, p.cfg.FXP)
+	}
 	return p.test.check(ctx, d, p.cfg.FXP.Endpoint, p.cfg.FXP.Key)
 }
 func (w *worker) dialPath(ctx context.Context, network string, source netip.Addr) (net.Conn, error) {

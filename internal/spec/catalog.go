@@ -66,27 +66,28 @@ type Mapping struct {
 	Sources   []string  `json:"sources"`
 }
 type Template struct {
-	ListenFamily    string      `json:"listen_family,omitempty"`
-	TargetFamily    string      `json:"target_family,omitempty"`
-	AccessGroup     string      `json:"access_group,omitempty"`
-	StreamProfile   string      `json:"stream_profile,omitempty"`
-	FXPV3Transport  string      `json:"fxp_v3_transport,omitempty"`
-	Carrier         string      `json:"carrier,omitempty"`
-	EntryGroup      string      `json:"entry_group,omitempty"`
-	ExitGroup       string      `json:"exit_group,omitempty"`
-	GroupPath       *Path       `json:"group_path,omitempty"`
-	ExternalProfile string      `json:"external_profile,omitempty"`
-	WireGuard       string      `json:"wireguard,omitempty"`
-	Policy          *ExitPolicy `json:"policy,omitempty"`
-	Transport       *Transport  `json:"transport,omitempty"`
-	ID              string      `json:"id"`
-	Name            string      `json:"name"`
-	Driver          string      `json:"driver"`
-	Protocol        string      `json:"protocol"`
-	Paths           []Path      `json:"paths"`
-	Allow           []string    `json:"allow"`
-	Meter           bool        `json:"meter"`
-	TransitMeter    bool        `json:"transit_meter"`
+	FXPV3Options    *FXPV3Options `json:"fxp_v3_options,omitempty"`
+	ListenFamily    string        `json:"listen_family,omitempty"`
+	TargetFamily    string        `json:"target_family,omitempty"`
+	AccessGroup     string        `json:"access_group,omitempty"`
+	StreamProfile   string        `json:"stream_profile,omitempty"`
+	FXPV3Transport  string        `json:"fxp_v3_transport,omitempty"`
+	Carrier         string        `json:"carrier,omitempty"`
+	EntryGroup      string        `json:"entry_group,omitempty"`
+	ExitGroup       string        `json:"exit_group,omitempty"`
+	GroupPath       *Path         `json:"group_path,omitempty"`
+	ExternalProfile string        `json:"external_profile,omitempty"`
+	WireGuard       string        `json:"wireguard,omitempty"`
+	Policy          *ExitPolicy   `json:"policy,omitempty"`
+	Transport       *Transport    `json:"transport,omitempty"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Driver          string        `json:"driver"`
+	Protocol        string        `json:"protocol"`
+	Paths           []Path        `json:"paths"`
+	Allow           []string      `json:"allow"`
+	Meter           bool          `json:"meter"`
+	TransitMeter    bool          `json:"transit_meter"`
 }
 type Path struct {
 	HopCandidates [][]string `json:"hop_candidates,omitempty"`
@@ -164,13 +165,14 @@ type Route struct {
 const FXPRouteFeature = "fxp-v2-route-v1"
 
 type FXPLink struct {
-	Routed      bool   `json:"routed,omitempty"`
-	Next        string `json:"next,omitempty"`
-	V3Transport string `json:"v3_transport,omitempty"`
-	LinkID      string `json:"link_id"`
-	Protocol    string `json:"protocol"`
-	Endpoint    string `json:"endpoint,omitempty"`
-	Key         string `json:"key,omitempty"`
+	V3Options   *FXPV3Options `json:"v3_options,omitempty"`
+	Routed      bool          `json:"routed,omitempty"`
+	Next        string        `json:"next,omitempty"`
+	V3Transport string        `json:"v3_transport,omitempty"`
+	LinkID      string        `json:"link_id"`
+	Protocol    string        `json:"protocol"`
+	Endpoint    string        `json:"endpoint,omitempty"`
+	Key         string        `json:"key,omitempty"`
 }
 
 func FXPDriver(driver string) bool {

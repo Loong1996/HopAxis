@@ -83,7 +83,7 @@ func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
 	}
 	c = selected
 	var bridge *worker
-	if c.FXP != nil && c.Role == "entry" && (c.udp() || c.Driver == "fxp-v2udp") {
+	if c.FXP != nil && c.Role == "entry" && (c.udp() || c.Driver == "fxp-v2udp" || c.FXP.V3Options != nil && c.FXP.V3Options.Host != "") {
 		var err error
 		bridge, err = fxpBridge(ctx, c, limits)
 		if err != nil {

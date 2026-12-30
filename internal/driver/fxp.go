@@ -72,6 +72,14 @@ func fxpV3Transport(c *config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if v := c.FXP.V3Options; v != nil {
+		if !fxpKnownBuild() {
+			return "", errFXPDisabled
+		}
+		if e := v.Validate(c.Driver, c.FXP.Protocol, mode); e != nil {
+			return "", e
+		}
+	}
 	if mode != "" && !fxpV3PlaintextAvailable() {
 		return "", errors.New("FXP V3 plaintext outer connection requires local authorization and a compatible runtime")
 	}
@@ -83,11 +91,11 @@ func (m *Manager) prepareFXP(c *config) (*config, error) {
 		return nil, errFXPDisabled
 	}
 	if c.FXP.Routed {
-		if c.Driver != "fxp-v2udp" || !fxpKnownBuild() || c.WireGuard != "" || c.FXP.V3Transport != "" {
+		if !spec.FXPDriver(c.Driver) || !fxpKnownBuild() || c.WireGuard != "" {
 			return nil, errFXPDisabled
 		}
 		if c.Role == "transit" && (c.FXP.Next != "" || len(c.FXPAlternates) > 0) || c.Role == "entry" && len(c.FXP.Next) != 24 {
-			return nil, errors.New("invalid V2 route")
+			return nil, errors.New("invalid FXP route")
 		}
 	} else if c.FXP.Next != "" || len(c.FXPAlternates) != 0 || c.Strategy != "" {
 		return nil, errors.New("unexpected routed FXP configuration")
@@ -101,7 +109,7 @@ func (m *Manager) prepareFXP(c *config) (*config, error) {
 	seen := map[string]bool{c.FXP.LinkID: true, c.FXP.Endpoint: true}
 	c.FXPAlternates = slices.Clone(c.FXPAlternates)
 	for i, link := range c.FXPAlternates {
-		if !link.Routed || seen[link.LinkID] || seen[link.Endpoint] || len(link.Next) != 24 || link.Protocol != c.FXP.Protocol || link.V3Transport != "" {
+		if !link.Routed || seen[link.LinkID] || seen[link.Endpoint] || len(link.Next) != 24 || link.Protocol != c.FXP.Protocol || link.V3Transport != c.FXP.V3Transport || link.V3Options.Scope() != c.FXP.V3Options.Scope() {
 			return nil, errors.New("duplicate or invalid FXP alternate")
 		}
 		v := *c
@@ -128,6 +136,7 @@ func (m *Manager) prepareFXPLink(c *config) (*config, error) {
 		return nil, errFXPDisabled
 	}
 	link := *c.FXP
+	link.V3Options = link.V3Options.Clone()
 	c.FXP = &link
 	mode, err := fxpV3Transport(c)
 	if err != nil {
@@ -202,11 +211,14 @@ func fxpBridge(ctx context.Context, c *config, limits *slots) (*worker, error) {
 		Listener: spec.Listener{Driver: "native", Bind: local.Addr().String(), Port: port, Protocol: carrier, Target: c.FXP.Endpoint},
 		address:  local, hosts: map[netip.Addr]bool{local.Addr(): true},
 	}
+	if v := c.FXP.V3Options; v != nil && (c.FXP.V3Transport == "http" || c.FXP.V3Transport == "ws") {
+		out.fxpHTTPHost = v.Host
+	}
 	return start(ctx, out, flow{}, limits)
 }
 
 // Only pass fields required by the standalone worker. No panel, control
-// socket, custom handshake fields or external traffic reporter is enabled.
+// socket or external traffic reporter is enabled.
 func fxpConfig(c *config, port int, bridge *worker) ([]byte, error) {
 	mode, err := fxpV3Transport(c)
 	if err != nil {
@@ -231,6 +243,16 @@ func fxpConfig(c *config, port int, bridge *worker) ([]byte, error) {
 			mode = "tls"
 		}
 		cfg["v3Transport"] = mode
+		if v := c.FXP.V3Options; v != nil {
+			for k, val := range map[string]string{"v3Host": v.Host, "v3Path": v.Path, "v3UserAgent": v.UserAgent, "v3ServerName": v.ServerName} {
+				if val != "" {
+					cfg[k] = val
+				}
+			}
+			if v.Multiplex != nil {
+				cfg["v3Multiplex"] = *v.Multiplex
+			}
+		}
 	}
 	if c.Role == "entry" {
 		peer := c.FXP.Endpoint

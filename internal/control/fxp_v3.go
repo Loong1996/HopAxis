@@ -20,7 +20,7 @@ func fxpV3PeerChecks(before, after spec.Plan) map[string]bool {
 	exits := make(map[string]bool)
 	for i := range after.Listeners {
 		l := &after.Listeners[i]
-		if l.Role == "entry" && l.FXP != nil && (l.FXP.V3Feature() != "" || l.FXP.Routed) && !reflect.DeepEqual(prior[l.ID], l) {
+		if l.Role == "entry" && l.FXP != nil && (l.FXP.V3Feature() != "" || l.FXP.Routed || l.FXP.V3Options != nil) && !reflect.DeepEqual(prior[l.ID], l) {
 			exits[l.FXP.LinkID] = true
 			for _, alt := range l.FXPAlternates {
 				exits[alt.LinkID] = true

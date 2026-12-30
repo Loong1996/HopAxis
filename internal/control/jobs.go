@@ -260,11 +260,14 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.SelfTargets != nil && !slices.Contains(n.Drivers, spec.SelfTargetFeature) {
 				return nil, problem(409, "节点 "+id+" 尚未支持实际落地地址保护，请先升级")
 			}
-			if l.FXP != nil && l.FXP.Routed && !slices.Contains(n.Drivers, spec.FXPRouteFeature) {
-				return nil, problem(409, "节点 "+id+" 的 FXP 运行时未通过 V2 路径验证")
+			if feature := l.FXPRouteCapability(); feature != "" && !slices.Contains(n.Drivers, feature) {
+				return nil, problem(409, "节点 "+id+" 的 FXP 运行时未通过路径验证 · "+feature)
 			}
 			if l.WGVersion != 0 && !slices.Contains(n.Drivers, spec.ManagedWGFeature) {
 				return nil, problem(409, "节点 "+id+" 不再允许托管 WireGuard")
+			}
+			if l.FXP != nil && l.FXP.V3Options != nil && !slices.Contains(n.Drivers, spec.FXPOptionsFeature) {
+				return nil, problem(409, "节点 "+id+" 不支持逐隧道 FXP V3 连接参数")
 			}
 			if feature := l.FXP.V3Feature(); feature != "" && !slices.Contains(n.Drivers, feature) {
 				return nil, problem(409, "节点 "+id+" 缺少 "+feature+"，请核对 FXP 运行时和两端的明文外层授权")

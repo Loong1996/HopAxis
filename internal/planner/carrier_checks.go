@@ -43,7 +43,11 @@ func CarrierPlan(p spec.CarrierPath, id, proto string, wgVersion uint64) (spec.P
 		return empty, spec.ErrCarrierPermit
 	}
 	t := spec.Template{ID: p.Template, Driver: p.Driver, Protocol: proto, Allow: []string{"127.0.0.1"}, Carrier: p.Carrier, StreamProfile: p.Stream,
-		FXPV3Transport: p.FXPV3Transport, WireGuard: p.WireGuard}
+		FXPV3Options: p.FXPV3Options.Clone(), FXPV3Transport: p.FXPV3Transport, WireGuard: p.WireGuard}
+	if proto == "udp" && t.Driver == "fxp-v3" {
+		t.FXPV3Transport = ""
+		t.FXPV3Options = nil
+	}
 	path := spec.Path{Entry: p.Nodes[0].ID}
 	service := spec.Service{ID: "check-" + id, Owner: "hopaxis-check", TemplateID: t.ID, Target: net.JoinHostPort("127.0.0.1", strconv.Itoa(p.Sink)), Port: p.Nodes[0].Port}
 	c := spec.Catalog{Services: []spec.Service{service}}
