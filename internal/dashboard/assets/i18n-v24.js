@@ -1,5 +1,18 @@
 // Literal interface text only. Customer-provided values stay in their original language.
 export const v24English={
+  '全站转发方式':'Global forwarding settings',
+  '设置转发方式':'Manage forwarding methods',
+  '全站停用转发方式':'Disable forwarding methods site-wide',
+  '停用转发方式':'Disable methods',
+  '重新允许的转发方式':'Re-enable methods',
+  '全站已停用':'Disabled site-wide',
+  '隧道与路径':'Tunnels and routes',
+  '业务协议':'Service protocol',
+  '多级中转':'Multi-hop relay',
+  '命中转发方式':'Restricted method',
+  '解除转发方式':'Method restriction lifted',
+  '勾选要停用的项目。只要命中其中一项，系统就会阻止新建、修改、启用和购买。双协议线路同时受 TCP 和 UDP 限制。':'Select methods to disable. Any match blocks new services, changes, activation and purchases. Both TCP and UDP restrictions apply to dual-protocol services.',
+  '所有转发方式均可按权限使用。':'All methods are available according to your permissions.',
   '监听与回源地址族':'Listener and destination IP families',
   '沿用模板':'From template',
   '仅 IPv4':'IPv4 only',

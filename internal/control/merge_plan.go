@@ -414,6 +414,9 @@ func (s *Server) buildMerge(ctx context.Context, tx *sql.Tx, src *mergeSource, r
 		if e != nil {
 			return nil, problem(409, "目标目录存在不可合并的引用或数量冲突")
 		}
+		if err := guardTargetPolicy(tx, p.cur.Catalog, next); err != nil {
+			return nil, err
+		}
 		p.next.Catalog = next
 		planned, e := planner.Build(next, p.cur.Plan)
 		if e != nil {

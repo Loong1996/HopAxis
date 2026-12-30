@@ -23,10 +23,11 @@ const (
 // The deny list is independent of the catalog history. A configuration
 // rollback must pass the current policy and cannot roll the policy back.
 type targetPolicy struct {
-	Version   int64    `json:"version"`
-	Targets   []string `json:"targets"`
-	Automatic bool     `json:"automatic"`
-	Managed   bool     `json:"managed"`
+	DisabledMethods []string `json:"disabled_methods,omitempty"`
+	Version         int64    `json:"version"`
+	Targets         []string `json:"targets"`
+	Automatic       bool     `json:"automatic"`
+	Managed         bool     `json:"managed"`
 }
 
 func canonicalTargets(raw []string) ([]string, error) {
@@ -62,7 +63,7 @@ func loadTargetPolicy(db persist.DB) (targetPolicy, error) {
 	if normalized, err := canonicalTargets(p.Targets); err != nil || p.Version < 1 || !slices.Equal(normalized, p.Targets) || p.Managed && !p.Automatic {
 		return p, errors.New("全局禁止转发目标配置无效")
 	}
-	return p, nil
+	return p, validateStoredMethods(p)
 }
 
 type targetHit struct {
@@ -157,20 +158,27 @@ func guardTargetPolicy(db persist.DB, old, next spec.Catalog) error {
 }
 
 func guardTargetChanges(p targetPolicy, old, next spec.Catalog) error {
-	if len(p.Targets) == 0 || len(next.Services) == 0 {
+	if err := guardMethodTemplates(old, next, p.DisabledMethods); err != nil {
+		return err
+	}
+	if len(p.Targets) == 0 && len(p.DisabledMethods) == 0 || len(next.Services) == 0 {
 		return nil
 	}
 	before := make(map[string]spec.Service, len(old.Services))
 	for _, v := range old.Services {
 		before[v.ID] = v
 	}
-	prior, proposed := indexTargets(old, p.Targets), indexTargets(next, p.Targets)
+	prior, proposed := p.index(old), p.index(next)
 	oldBinding, newBinding := targetBindings(old), targetBindings(next)
-	denied := problem(409, "线路命中全局禁止转发目标，请更换主目标、备用目标或商家映射，或联系管理员")
+	targetError := problem(409, "线路命中全局禁止转发目标，请更换主目标、备用目标或商家映射，或联系管理员")
 	for _, v := range next.Services {
 		hits := proposed.hits(v)
 		if len(hits) == 0 {
 			continue
+		}
+		denied := targetError
+		if slices.ContainsFunc(hits, func(h targetHit) bool { return h.Kind == "method" }) {
+			denied = problem(409, "所选转发方式已全局停用，请更换线路模板或联系管理员")
 		}
 		prev, ok := before[v.ID]
 		if !ok {

@@ -4,7 +4,7 @@ import {ui, request} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
 
 const resource = '/target-policy'
-const kind = {primary:'主目标', alternate:'备用目标', mapping:'商家映射', resolution:'域名可用范围（需重新确认出口限制）'}
+const kind = {method:'转发方式', primary:'主目标', alternate:'备用目标', mapping:'商家映射', resolution:'域名可用范围（需重新确认出口限制）'}
 const actions = {stop:'停用', restore:'恢复', set:'保存名单', retry:'重试联动', keep:'改为人工停用'}
 const modes = [['manual','手动审核'],['ordinary','自动联动普通线路'],['managed','自动联动普通线路和托管线路']]
 const mode = data=>data.managed?'managed':data.automatic?'ordinary':'manual'
@@ -12,6 +12,22 @@ const modeLabel = data=>modes.find(([value])=>value===mode(data))[1]
 const states = {pending:'下发中', rolling_back:'回退中', failed:'已失败并回退', partial:'部分成功', succeeded:'已完成', skipped:'已跳过', unknown:'待核对'}
 const pageSize = 40
 
+function methodNames(data,list) {
+  return list?.map(id=>t(data.method_options?.find(v=>v.id===id)?.label||id))||[]
+}
+function methodPanel(data) {
+  if (!data.method_options?.length) return ''
+  const disabled=new Set(data.disabled_methods)
+  const section=(key,label)=>html`<h3>${label}</h3><div class="fields">
+    ${data.method_options.filter(v=>v.id.startsWith(key+'/')).map(v=>html`<label class="check">
+      <input type="checkbox" name="block_method" value="${v.id}" ${disabled.has(v.id)?'checked':''}><span>${t(v.label)}</span></label>`)}
+    </div>`
+  return html`<details class="fold" ${disabled.size?'open':''} id="method-options">
+    <summary>全站停用转发方式</summary>
+    <p>勾选要停用的项目。只要命中其中一项，系统就会阻止新建、修改、启用和购买。双协议线路同时受 TCP 和 UDP 限制。</p>
+    ${section('driver','转发内核')}${section('mode','隧道与路径')}${section('protocol','业务协议')}
+    </details>`
+}
 function view() {
   return html`${title('禁止转发目标','全局按主机和端口精确匹配。保存名单后，新建、修改和启用线路都会检查主目标、备用目标和商家映射。',button('refresh','刷新','refresh'))}
     <div id="target-policy" aria-live="polite">正在核对转发目标…</div>`
@@ -91,6 +107,9 @@ async function mount() {
       <div class="between"><h2>禁止列表 · ${data.targets.length}</h2>
         ${button('target-edit','编辑名单','edit','primary small')}</div>
       <small>名单版本 ${data.version} · 目录版本 ${data.revision}</small>
+      ${data.method_options?.length>0&&html`<div class="between"><strong>全站转发方式</strong>
+        ${button('method-edit','设置转发方式','settings','small')}</div>
+        ${data.disabled_methods?.length ? addresses('全站已停用',methodNames(data,data.disabled_methods)) : notice('所有转发方式均可按权限使用。')}`}
       ${data.targets.length ? addresses('当前禁止的目标',data.targets) : html`<p>名单为空。可添加域名、IPv4 或带方括号的 IPv6 地址和端口。</p>`}
       ${data.automatic ? html`<div class="between">
         ${status(modeLabel(data),'warn')}
@@ -153,9 +172,10 @@ async function mount() {
   render()
 }
 
-function edit() {
+function edit(showMethods=false) {
   const data = $('#target-policy').report
   open({title:'编辑禁止列表',apply:'预览名单变更',body:html`
+    ${methodPanel(data)}
     <label class="field"><span>每行一个主机和端口，最多 4096 项</span>
       <textarea name="targets" rows="10" translate="no" autocapitalize="off" spellcheck="false"
         placeholder="example.org:443&#10;192.0.2.10:8080&#10;[2001:db8::10]:443">${data.targets.join('\n')}</textarea>
@@ -165,8 +185,10 @@ function edit() {
     ${select('保存时的处理方式','target_mode',modes,mode(data))}
     <p>自动联动会停用新命中的线路。解除最后一项限制时，仅恢复由联动停用、原配置与授权仍有效的线路。切回手动后，已停用的线路保持停用。</p>
     ${notice('授权托管线路将同时处理订阅、自助和按量线路。暂停期间订阅期限继续计算，计费授权保留。请在下一步核对实际动作。','warn')}`,
-    confirm:form=>preview(data,{action:'set',targets:form.get('targets').split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
+    confirm:form=>preview(data,{action:'set',disabled_methods:data.method_options?.length?form.getAll('block_method'):undefined,targets:form.get('targets').split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
       automatic:['ordinary','managed'].includes(form.get('target_mode')),managed:form.get('target_mode')==='managed'})})
+  const options=$('#method-options')
+  if(showMethods===true&&options)options.open=true
 }
 
 function selectServices(action, id) {
@@ -183,7 +205,8 @@ async function preview(data, command) {
   const editing = action==='set'
   const automatic = (editing || action==='retry') && p.automatic
   const planned = p.services.filter(row=>row.planned)
-  const label = editing ? (automatic?(p.targets.length?'保存并联动':'清空并联动'):p.targets.length?'保存名单':'清空名单') :
+  const hasRules=p.targets.length||p.disabled_methods?.length
+  const label = editing ? (automatic?(hasRules?'保存并联动':'清空并联动'):hasRules?'保存名单':'清空名单') :
     action==='retry'||action==='keep' ? actions[action] : actions[action]+' '+p.services.length+' 条线路'
   const warning = automatic ? '名单立即生效。下发将中断停用线路的全部入口，恢复会重新开放入口。跳过或回退的线路维持原状，仍可能转发。'
     : action==='keep' ? '将取消自动恢复资格。移出名单后该线路仍会保持停用，需在转发管理中手动启用。'
@@ -192,7 +215,7 @@ async function preview(data, command) {
       : '将重新开放下列线路的入口。请确认分配到的端口及访问范围。'
   ask('确认'+label,html`
     ${notice(warning,'warn')}
-    ${editing && html`${addresses('新增禁止',p.added)}${addresses('解除禁止',p.removed)}`}
+    ${editing && html`${addresses('停用转发方式',methodNames(p,p.suspended))}${addresses('重新允许的转发方式',methodNames(p,p.resumed))}${addresses('新增禁止',p.added)}${addresses('解除禁止',p.removed)}`}
     ${automatic ? html`<h3>${modeLabel(p)}</h3><div class="inline">
         ${status('将停用 '+planned.filter(row=>row.planned==='stop').length,'warn')}
         ${status('将恢复 '+planned.filter(row=>row.planned==='restore').length,'ok')}
@@ -216,7 +239,7 @@ async function preview(data, command) {
 }
 
 export default {id:'target-policy',label:'禁止转发目标',group:'转发管理',icon:'lock',view,mount,
-  actions:{'target-edit':edit,'target-one':id=>selectServices('',id),'target-selected':action=>selectServices(action),
+  actions:{'method-edit':()=>edit(true),'target-edit':edit,'target-one':id=>selectServices('',id),'target-selected':action=>selectServices(action),
     'target-retry':()=>preview($('#target-policy').report,{action:'retry'}),
     'target-keep':id=>preview($('#target-policy').report,{action:'keep',services:[id]}),
     'target-page':step=>$('#target-policy').turn(Number(step))}}

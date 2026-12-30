@@ -155,6 +155,9 @@ func (r *targetReview) autoPlan(tx *sql.Tx, cur snapshot, stops targetStops, ret
 				continue
 			}
 		} else if len(row.Hits) == 0 || !retry && slices.ContainsFunc(row.Hits, func(h targetHit) bool {
+			if h.Kind == "method" {
+				return !slices.Contains(r.Suspended, h.Target)
+			}
 			_, added := slices.BinarySearch(r.Added, h.Target)
 			return !added
 		}) {

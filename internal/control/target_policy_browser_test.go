@@ -103,6 +103,17 @@ with sync_playwright() as p:
         edit('','将恢复')
         expect(loc('#target-last')).to_contain_text('已完成',timeout=10000)
         expect(loc('#target-policy')).to_contain_text('暂无待处理线路')
+        loc('[data-do=method-edit]').click()
+        loc('[name=block_method][value="driver/native"]').check()
+        loc('[name=target_mode]').select_option('manual')
+        loc('#sheet button[type=submit]').click()
+        expect(loc('#sheet')).to_contain_text('停用转发方式')
+        expect(loc('#sheet')).to_contain_text('命中转发方式')
+        loc('#sheet button[type=submit]').click()
+        expect(loc('#target-policy')).to_contain_text('全站已停用')
+        loc('[data-do=method-edit]').click()
+        expect(loc('[name=block_method][value="driver/native"]')).to_be_checked()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         assert not errors, errors
     finally:
         browser.close()

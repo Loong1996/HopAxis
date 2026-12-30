@@ -21,13 +21,14 @@ const targetTicketKey = "target-policy/preview/v1"
 func init() { register(module{Routes: (*Server).targetPolicyRoutes}) }
 
 type targetCommand struct {
-	Revision  *int64   `json:"revision"`
-	Version   *int64   `json:"version"`
-	Action    string   `json:"action"`
-	Targets   []string `json:"targets"`
-	Services  []string `json:"services"`
-	Automatic *bool    `json:"automatic"`
-	Managed   bool     `json:"managed"`
+	DisabledMethods []string `json:"disabled_methods"`
+	Revision        *int64   `json:"revision"`
+	Version         *int64   `json:"version"`
+	Action          string   `json:"action"`
+	Targets         []string `json:"targets"`
+	Services        []string `json:"services"`
+	Automatic       *bool    `json:"automatic"`
+	Managed         bool     `json:"managed"`
 }
 
 type targetTicket struct {
@@ -52,6 +53,9 @@ type targetService struct {
 }
 
 type targetReview struct {
+	Options   []forwardMethod `json:"method_options,omitempty"`
+	Suspended []string        `json:"suspended,omitempty"`
+	Resumed   []string        `json:"resumed,omitempty"`
 	targetPolicy
 	Revision int64           `json:"revision"`
 	Services []targetService `json:"services"`
@@ -80,8 +84,8 @@ func targetProtection(v spec.Service) string {
 }
 
 func targetReport(db persist.DB, cur snapshot, policy targetPolicy, stops targetStops, cmd targetCommand) (targetReview, error) {
-	out := targetReview{targetPolicy: policy, Revision: cur.Revision, Services: []targetService{}}
-	if cmd.Action != "set" && (cmd.Automatic != nil || cmd.Managed) {
+	out := targetReview{Options: forwardMethods, targetPolicy: policy, Revision: cur.Revision, Services: []targetService{}}
+	if cmd.Action != "set" && (cmd.Automatic != nil || cmd.Managed || cmd.DisabledMethods != nil) {
 		return out, problem(422, "只能在编辑名单时设置联动授权")
 	}
 	if cmd.Action == "retry" && (!policy.Automatic || cmd.Targets != nil || cmd.Services != nil) {
@@ -102,7 +106,23 @@ func targetReport(db persist.DB, cur snapshot, policy targetPolicy, stops target
 		if out.Managed && !out.Automatic {
 			return out, problem(422, "请先启用自动联动再授权托管线路")
 		}
-		if slices.Equal(targets, policy.Targets) && out.Automatic == policy.Automatic && out.Managed == policy.Managed {
+		if cmd.DisabledMethods != nil {
+			out.DisabledMethods, err = normalizeMethods(cmd.DisabledMethods)
+			if err != nil {
+				return out, err
+			}
+			for _, k := range out.DisabledMethods {
+				if !slices.Contains(policy.DisabledMethods, k) {
+					out.Suspended = append(out.Suspended, k)
+				}
+			}
+			for _, k := range policy.DisabledMethods {
+				if !slices.Contains(out.DisabledMethods, k) {
+					out.Resumed = append(out.Resumed, k)
+				}
+			}
+		}
+		if len(out.Suspended)+len(out.Resumed) == 0 && slices.Equal(targets, policy.Targets) && out.Automatic == policy.Automatic && out.Managed == policy.Managed {
 			return out, problem(409, "禁止列表与联动授权没有变化")
 		}
 		for _, addr := range policy.Targets {
@@ -134,15 +154,15 @@ func targetReport(db persist.DB, cur snapshot, policy targetPolicy, stops target
 			selected[id] = true
 		}
 	}
-	idx := indexTargets(cur.Catalog, out.Targets)
-	removed := indexTargets(cur.Catalog, out.Removed)
+	idx := out.targetPolicy.index(cur.Catalog)
+	removed := (targetPolicy{Targets: out.Removed, DisabledMethods: out.Resumed}).index(cur.Catalog)
 	binding := targetBindings(cur.Catalog)
 	for _, v := range cur.Catalog.Services {
 		if len(selected) > 0 && !selected[v.ID] {
 			continue
 		}
 		row := targetService{ID: v.ID, Name: v.Name, Target: v.Target, Disabled: v.Disabled, Hits: idx.hits(v)}
-		if len(out.Removed) > 0 {
+		if len(out.Removed)+len(out.Resumed) > 0 {
 			row.Cleared = removed.hits(v)
 		}
 		row.Stopped = v.Disabled && stops.Stopped[v.ID] != "" && stops.Stopped[v.ID] == binding(v)
@@ -372,6 +392,9 @@ func (s *Server) targetOperation(r *http.Request, mode string) (any, error) {
 		}
 		digest := memberHash([]any{report, next.Plan, report.run})
 		detail := fmt.Sprintf("action=%s revision=%d version=%d added=%d removed=%d services=%d", cmd.Action, cur.Revision, report.Version, len(report.Added), len(report.Removed), len(report.Services))
+		if len(report.Resumed)+len(report.Suspended) > 0 {
+			detail += fmt.Sprintf(" suspend=%v resume=%v", report.Suspended, report.Resumed)
+		}
 		detail += fmt.Sprintf(" automatic=%t managed=%t planned=%d skipped=%d", report.Automatic, report.Managed, len(report.run.Steps), len(report.run.Skipped))
 		now := time.Now().UTC()
 		if mode == "preview" {

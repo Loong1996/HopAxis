@@ -204,7 +204,7 @@ func diagnosisRule(tx *sql.Tx, account, id string) (snapshot, spec.Service, stri
 		if e != nil {
 			return cur, v, "", e
 		}
-		if len(indexTargets(cur.Catalog, policy.Targets).hits(v)) > 0 {
+		if len(policy.index(cur.Catalog).hits(v)) > 0 {
 			return cur, v, "", denied
 		}
 		for _, l := range cur.Plan.Listeners {

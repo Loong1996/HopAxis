@@ -228,6 +228,9 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 		if !ok || !p.eligible(cmd.Account) {
 			return nil, problem(403, "当前账户不能申请此按量资源")
 		}
+		if e := guardSaleMethods(tx, cur.Catalog, "", &p.Grant); e != nil {
+			return nil, e
+		}
 		if p.Version != m.Version || p.Rate != *m.Rate || p.Direction != m.Direction || offer.Binding != selfBinding(cur.Catalog, p.Grant) {
 			return nil, problem(409, "按量价格或授权范围已更新，请刷新后重新确认")
 		}

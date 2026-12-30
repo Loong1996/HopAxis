@@ -127,6 +127,15 @@ func authorizedProduct(tx *sql.Tx, cur snapshot, user string, p commercePlan, si
 		}
 	}
 	if kind != "stop" {
+		if kind != "bonus_expire" {
+			var g *selfGrant
+			if p.Self != nil {
+				g = &p.Self.Grant
+			}
+			if e := guardSaleMethods(tx, cur.Catalog, p.Template, g); e != nil {
+				return p, e
+			}
+		}
 		binding, e := commerceBinding(cur.Catalog, p)
 		if e != nil || !identity.Matches(binding, p.Binding) {
 			return p, problem(409, "套餐对应的线路配置已变更，请联系管理员复核")

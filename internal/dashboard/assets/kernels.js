@@ -46,7 +46,7 @@ const busy=node=>data()?.tasks.some(job=>job.node===node.id&&active(job))
 
 function view(){
   return html`${title('转发内核管理','查看节点实际驱动，单独管理外置 Realm 和 GOST。HopAxis 本体升级仍在节点维护中进行。',
-    html`<div class="page-actions inline kernel-actions">${button('kernel-batch','批量维护','layers')}
+    html`<div class="page-actions inline kernel-actions">${button('page','全站转发方式','lock','small','target-policy')}${button('kernel-batch','批量维护','layers')}
     ${button('kernel-batch','仅安装缺失内核','package','primary','install')}</div>`)}
     <div id="kernel-list"><p role="status" data-i18n>正在读取内核状态…</p></div>`
 }

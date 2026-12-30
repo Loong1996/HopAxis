@@ -19,6 +19,13 @@ func pre24Rollback(db persist.DB) error {
 	}) {
 		return problem(409, "请先迁移旧节点不支持的转发设置并核对回执")
 	}
+	policy, e := loadTargetPolicy(db)
+	if e != nil {
+		return e
+	}
+	if len(policy.DisabledMethods) > 0 {
+		return problem(409, "存在全局停用的转发方式，旧版本无法执行该策略")
+	}
 	rules, e := list[dnsState](db, "SELECT body FROM ddns")
 	if e != nil {
 		return e

@@ -410,6 +410,9 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 // Caller owns the writer transaction and has checked the principal, base
 // revision, active deployment, protected resources and required nodes.
 func startDeployment(tx *sql.Tx, actor, id string, cur, next snapshot, ids []string) (spec.Job, error) {
+	if err := guardTargetPolicy(tx, cur.Catalog, next.Catalog); err != nil {
+		return spec.Job{}, err
+	}
 	if err := checkSharedPlan(tx, next.Plan); err != nil {
 		return spec.Job{}, err
 	}
