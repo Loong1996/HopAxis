@@ -2,6 +2,7 @@
 # Install HopAxis files only. Start each role explicitly after reviewing its configuration.
 set -eu
 umask 077
+unset DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE SYSTEMD_OFFLINE SYSTEMD_UNIT_PATH
 unset CDPATH ENV BASH_ENV
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -11,16 +12,36 @@ export LC_ALL
 roles=
 offline=
 upgrade=0
-drivers=0
+drivers=0 manage=0 manage_only=0 init=auto sync_time=0
+tools= packages=0 fxp= fxp_sha= fxp_trust=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
         controller|node|both) [ -z "$roles" ] || fail 'Specify one role or both.'; roles=$1 ;;
         --drivers) drivers=1 ;;
+        --init|--tools|--mirror)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "缺少 $1 参数。"
+            case "$1" in
+                --init) init=$2 ;;
+                --tools) tools=$2 ;;
+                --mirror) HOPAXIS_MIRRORS=$2 HOPAXIS_MIRROR_ONLY=1; export HOPAXIS_MIRRORS HOPAXIS_MIRROR_ONLY ;;
+            esac
+            shift ;;
+        --time-sync) sync_time=1 ;;
+        --manage) manage=1 ;;
+        --manage-only) manage=1 manage_only=1 ;;
+        --tools-only) tools_only=1 ;;
+        --packages) packages=1 ;;
+        --fxp) [ "$#" -ge 3 ] || fail '--fxp 需要本地程序路径和可信 SHA-256。'; fxp=$2 fxp_sha=$3; shift 2 ;;
+        --trusted-fxp-peers) fxp_trust=1 ;;
         --upgrade) upgrade=1 ;;
         --offline) [ "$#" -gt 1 ] && [ -d "$2" ] || fail 'Expected a trusted release directory.'; offline=$(CDPATH= cd -P -- "$2" && pwd -P); shift ;;
         --help|-h)
             printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--upgrade] [--offline DIRECTORY]' \
+               '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
+               '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp' \
+               '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
+               'FXP 需 --fxp /绝对路径 SHA256 --trusted-fxp-peers，须已授权且仅连接可信对端。' \
                'Use trusted --offline files or HOPAXIS_MIRRORS=https://host/path,... with' \
                'HOPAXIS_SUMS_FILE or HOPAXIS_SUMS_SHA256. Set HOPAXIS_MIRROR_ONLY=1 to prohibit fallback.' \
                'Default: install only /usr/local/bin/hopaxis. No services are started or stopped.'; exit 0 ;;
@@ -210,11 +231,119 @@ case "$(uname -m)" in
     armv7|armv7l) arch=armv7 ;;
     *) fail 'Linux amd64, arm64 and armv7 are supported.' ;;
 esac
-if [ -n "$roles" ]; then
-    command -v systemctl >/dev/null || fail 'Install only the binary on systems without systemd.'
-    revision=$(systemctl --version | awk 'NR==1 {print $2}')
-    [ "$revision" -ge 247 ] || fail 'These units require systemd 247 or newer.'
+# Shared service manager selection. No fallback from a running systemd host.
+select_init() {
+    case "$init" in
+        auto)
+            if [ -d /run/systemd/system ]; then init=systemd
+            elif command -v rc-service >/dev/null && command -v rc-update >/dev/null; then init=openrc
+            elif command -v update-rc.d >/dev/null && [ -d /etc/init.d ]; then init=sysv
+            else init=systemd; fi ;;
+        systemd|openrc|sysv) ;;
+        *) fail '--init 仅允许 auto、systemd、openrc 或 sysv。' ;;
+    esac
+    case "$init" in
+        systemd)
+            command -v systemctl >/dev/null || fail '未找到 systemd，请指定 --init openrc 或 --init sysv。'
+            revision=$(systemctl --version | awk 'NR==1 {print $2}')
+            [ "$revision" -ge 247 ] || fail 'These units require systemd 247 or newer.' ;;
+        openrc|sysv)
+            [ ! -d /run/systemd/system ] && [ -d /etc/init.d ] || fail '不能在运行 systemd 的机器上混装，或缺少 /etc/init.d。'
+            if [ "$init" = openrc ]; then
+                command -v rc-service >/dev/null && command -v rc-update >/dev/null && [ -x /sbin/openrc-run ] ||
+                    fail '需要 OpenRC 的 openrc-run、rc-service 和 rc-update。'
+            else
+                command -v update-rc.d >/dev/null && ! command -v rc-service >/dev/null || fail '需要 SysV 的 update-rc.d，不能混用 OpenRC。'
+            fi
+            python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '需要 Python 3.9 或更新版本。' ;;
+    esac
+}
+# End shared service manager selection.
+# Shared opt-in time sync. Never replace a provider, change the clock directly,
+# install packages or edit the host's server/peer configuration.
+enable_time_sync() (
+    [ "$(id -u)" = 0 ] || fail '配置宿主校时需要 root。'
+    command -v flock >/dev/null && command -v ps >/dev/null || fail '校时检查需要 flock 和 ps。'
+    [ ! -L /run/hopaxis-clock.lock ] || fail '校时锁文件异常。'
+    exec 8>>/run/hopaxis-clock.lock
+    flock -n 8 || fail '已有校时操作。'
+    running=$(ps -e -o comm=) || fail '无法核对宿主校时进程。'
+    if printf '%s\n' "$running" | grep -Eq '^[[:space:]]*(chronyd|ntpd|ntpsec|openntpd|systemd-timesyn[^ ]*|ptp4l|phc2sys|timemaster|ntpdate|sntp|busybox ntpd)[[:space:]]*$'; then
+        printf '%s\n' '已有校时进程，保留当前策略。'; exit 0
+    fi
+    providers='chronyd chrony ntpd ntp ntpsec openntpd systemd-timesyncd ptp4l phc2sys timemaster'
+    candidate=
+    if [ -d /run/systemd/system ]; then
+        if command -v timedatectl >/dev/null; then
+            enabled=$(timedatectl show --property=NTP --value) || fail '无法核对 NTP 策略。'
+            case "$enabled" in yes) printf '%s\n' 'NTP 已启用，保留当前策略。'; exit 0 ;;
+                no) ;; *) fail '无法确认 NTP 状态。' ;; esac
+        fi
+        for name in $providers; do
+            unit=$name.service
+            loaded=$(systemctl --system show "$unit" --property=LoadState --value) || fail '无法核对时钟服务。'
+            case "$loaded" in not-found) continue ;; loaded) ;; *) fail "时钟服务 $unit 状态不明或已屏蔽，请人工核对。" ;; esac
+            active=$(systemctl --system show "$unit" --property=ActiveState --value) || exit 1
+            policy=$(systemctl --system show "$unit" --property=UnitFileState --value) || exit 1
+            case "$active/$policy" in
+                active/*|*/enabled|*/enabled-runtime) printf '保留现有时钟服务 %s (%s)，请核实同步状态。\n' "$unit" "$active"; exit 0 ;;
+                inactive/disabled) case "$name" in ptp4l|phc2sys|timemaster) ;; *) candidate=${candidate:-$unit} ;; esac ;;
+                inactive/alias|inactive/static) ;;
+                *) fail "时钟服务 $unit 状态不明，请人工核对。" ;;
+            esac
+        done
+        [ -n "$candidate" ] || fail '没有可安全启用的校时服务，请先准备 chrony 或 systemd-timesyncd。'
+        systemctl --system enable --now "$candidate"
+        systemctl --system is-active --quiet "$candidate"
+    else
+        for name in $providers; do
+            for link in /etc/runlevels/*/"$name" /etc/rc?.d/S[0-9][0-9]"$name"; do
+                if [ -e "$link" ] || [ -L "$link" ]; then printf '保留已注册的时钟服务 %s。\n' "$name"; exit 0; fi
+            done
+            case "$name" in ptp4l|phc2sys|timemaster) continue ;; esac
+            if [ -x "/etc/init.d/$name" ]; then candidate=${candidate:-$name}; fi
+        done
+        [ -n "$candidate" ] || fail '请先通过可信系统源准备 chrony 或 ntpd。'
+        if command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
+            rc-update add "$candidate" default
+            rc-service "$candidate" start
+            rc-service "$candidate" status
+        else
+            update-rc.d "$candidate" defaults
+            update-rc.d "$candidate" enable
+            "/etc/init.d/$candidate" start
+            "/etc/init.d/$candidate" status
+        fi
+    fi
+    printf '校时服务 %s 已启动。请再核实同步结果和时间偏差。\n' "$candidate"
+)
+# End shared opt-in time sync.
+if [ "$manage_only" = 1 ] || [ "$tools_only" = 1 ]; then
+    [ -z "$roles" ] && [ "$manage_only$tools_only" != 11 ] || fail '独立维护不能同时选择服务或其他独立操作。'
 fi
+if [ "$manage_only" = 1 ]; then [ -z "$tools$fxp" ] && [ "$drivers$packages" = 00 ] || fail '仅安装管理命令。'; fi
+if [ "$tools_only" = 1 ]; then [ -n "$tools" ] || fail '请指定 --tools。'; fi
+if [ -n "$roles" ] || [ "$tools_only" = 1 ]; then
+    select_init
+    if [ "$init" != systemd ] && [ -n "$roles" ]; then manage=1; fi
+fi
+case "$tools" in *[!a-z,]*|,*|*,|*,,*) fail '工具名用英文逗号分隔。' ;; esac
+selected() { case ",$tools," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+for tool in $(printf '%s' "$tools" | tr , ' '); do
+    case "$tool" in realm|gost) drivers=1 ;; nginx|socat|fxp) ;; *) fail "未知工具 $tool" ;; esac
+done
+if selected fxp; then
+    case "$fxp" in /*) ;; *) fail 'FXP 只接受已获授权的本地绝对路径。' ;; esac
+    [ "$fxp_trust" = 1 ] && [ -f "$fxp" ] && [ ! -L "$fxp" ] && [ "${#fxp_sha}" = 64 ] ||
+        fail '请提供 FXP 常规文件、独立核验摘要并明确 --trusted-fxp-peers。'
+else
+    [ -z "$fxp$fxp_sha" ] && [ "$fxp_trust" = 0 ] || fail '请指定 --tools fxp。'
+fi
+if [ "$packages" = 1 ]; then
+    [ -z "$offline$mirrors" ] && [ "$mirror_only" = 0 ] && { selected nginx || selected socat; } ||
+        fail '仅普通在线模式可明确授权安装系统包。镜像或离线请预装 Nginx Stream 和 socat。'
+fi
+if [ "$sync_time" = 1 ]; then enable_time_sync; fi
 binary=hopaxis-linux-$arch
 work=$(mktemp -d /tmp/hopaxis-install.XXXXXXXX)
 staged=
@@ -277,13 +406,29 @@ check_elf() {
         }' || fail "无效的 Linux $arch 程序 ${1##*/}，请重新核对发布包架构。"
 }
 verify_release
-checked "$binary" 134217728
-check_elf "$work/$binary"
-mv "$work/$binary" "$work/hopaxis"
+if [ "$manage_only$tools_only" = 00 ]; then
+    checked "$binary" 134217728
+    check_elf "$work/$binary"
+    mv "$work/$binary" "$work/hopaxis"
+fi
+if [ "$manage" = 1 ]; then
+    python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '管理助手需要 Python 3.9 或更新版本。'
+    for file in hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh install.sh install-panel-docker.sh; do
+        checked "$file" 4194304
+    done
+    mv "$work/hopaxis-manage.sh" "$work/hopaxis-manage"
+fi
 case "$roles" in
     both) roles='controller node' ;;
 esac
-for role in $roles; do checked "hopaxis-$role.service"; done
+for role in $roles; do
+    if [ "$init" = systemd ]; then
+        [ ! -e "/etc/init.d/hopaxis-$role" ] && [ ! -L "/etc/init.d/hopaxis-$role" ] || fail '已有同名 init.d 服务。'
+        checked "hopaxis-$role.service"
+    else
+        python3 -I -B "$work/hopaxis-manage-linux.py" render "$role" "$init" >"$work/hopaxis-$role"
+    fi
+done
 if [ "$drivers" = 1 ]; then
     small=hopaxis-drivers-linux-$arch.tar.gz
     small_sum=$(checksum "$small")
@@ -325,6 +470,37 @@ if [ "$drivers" = 1 ]; then
     check_elf "$work/gost"
 fi
 
+if selected fxp; then
+    [ "$roles" = node ] || [ "$roles" = 'controller node' ] || [ "$tools_only" = 1 ] || fail '安装 FXP 需选择 node、both 或 --tools-only。'
+    if [ "$tools_only" = 1 ]; then
+        if [ "$init" = systemd ]; then service_path=/etc/systemd/system/hopaxis-node.service
+        else service_path=/etc/init.d/hopaxis-node; fi
+        marker=/etc/hopaxis/.installed-${service_path##*/}
+        [ -f "$service_path" ] && [ ! -L "$service_path" ] && [ -f "$marker" ] && [ ! -L "$marker" ] &&
+            [ "$(hash "$service_path")" = "$(cat "$marker")" ] || fail '请先安装受管 Node 服务或随 node 一起安装 FXP。'
+    fi
+    cp -- "$fxp" "$work/fxp"
+    [ "$(hash "$work/fxp")" = "$fxp_sha" ] || fail 'FXP 摘要不符。'
+    check_elf "$work/fxp"
+    printf '%s\n' HOPAXIS_FXP=/usr/local/lib/hopaxis/fxp "HOPAXIS_FXP_SHA256=$fxp_sha" HOPAXIS_FXP_TRUSTED_PEERS=yes >"$work/fxp.env"
+    printf '%s\n' '[Service]' 'EnvironmentFile=/etc/hopaxis/fxp.env' >"$work/60-fxp.conf"
+fi
+install_packages() (
+    set --
+    if command -v apt-get >/dev/null; then
+        if selected nginx; then set -- nginx libnginx-mod-stream; fi
+        if selected socat; then set -- "$@" socat; fi
+        DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove install "$@" </dev/null
+    elif command -v apk >/dev/null; then
+        if selected nginx; then set -- nginx nginx-mod-stream; fi
+        if selected socat; then set -- "$@" socat; fi
+        apk add "$@" </dev/null
+    elif command -v dnf >/dev/null; then
+        if selected nginx; then set -- nginx nginx-mod-stream; fi
+        if selected socat; then set -- "$@" socat; fi
+        dnf -y install "$@" </dev/null
+    else fail '请用本机可信软件源预装对应工具后重试。'; fi
+)
 # Shared systemd ownership check. A missing /etc unit may still be supplied
 # by a package, a generator or another unit search path. Never mask it.
 guard_unit() (
@@ -368,7 +544,10 @@ guard_unit() (
 # never be silently overwritten, even when --upgrade is explicitly supplied.
 config=/etc/hopaxis
 [ ! -L "$config" ] || fail "$config is a symlink."
-for role in $roles; do guard_unit "$role"; done
+if [ "$init" = systemd ]; then
+    for role in $roles; do guard_unit "$role"; done
+    if [ "$tools_only" = 1 ] && selected fxp; then guard_unit node; fi
+fi
 if [ ! -d "$config" ]; then install -d -m 0700 "$config"; fi
 [ "$(stat -c '%u:%a' "$config")" = 0:700 ] || fail "$config must be root-owned, mode 0700."
 mkdir "$work/checks" "$work/previous"
@@ -415,8 +594,22 @@ component() {
     fi
 }
 components() {
-    component hopaxis /usr/local/bin 0755
-    for role in $roles; do component "hopaxis-$role.service" /etc/systemd/system 0644; done
+    if [ "$manage_only$tools_only" = 00 ]; then component hopaxis /usr/local/bin 0755; fi
+    if [ "$manage" = 1 ]; then
+        component hopaxis-manage /usr/local/bin 0755
+        for file in hopaxis-manage-linux.py join-node.sh install.sh install-panel-docker.sh; do
+            component "$file" /usr/local/lib/hopaxis 0755
+        done
+    fi
+    for role in $roles; do
+        if [ "$init" = systemd ]; then component "hopaxis-$role.service" /etc/systemd/system 0644
+        else component "hopaxis-$role" /etc/init.d 0755; fi
+    done
+    if selected fxp; then
+        component fxp /usr/local/lib/hopaxis 0755
+        component fxp.env /etc/hopaxis 0600
+        if [ "$init" = systemd ]; then component 60-fxp.conf /etc/systemd/system/hopaxis-node.service.d 0644; fi
+    fi
     if [ "$drivers" = 1 ]; then
         for file in realm gost; do
             component "$file" /usr/local/lib/hopaxis 0755
@@ -447,8 +640,37 @@ if [ "$change" = 1 ]; then
         done
     fi
 fi
-for role in $roles; do guard_unit "$role"; done
+if [ "$init" = systemd ]; then
+    for role in $roles; do guard_unit "$role"; done
+    if [ "$tools_only" = 1 ] && selected fxp; then guard_unit node; fi
+fi
+if [ "$packages" = 1 ]; then install_packages; fi
+if selected nginx; then
+    flags=$(nginx -V 2>&1) || fail '缺少 nginx，请预装或授权 --packages。'
+    case " $flags " in
+        *' --with-stream '*) ;;
+        *' --with-stream=dynamic '*)
+            found=0
+            for module in /usr/lib/nginx/modules /usr/lib64/nginx/modules /usr/local/nginx/modules; do
+                if [ -f "$module/ngx_stream_module.so" ]; then found=1; fi
+            done
+            [ "$found" = 1 ] || fail 'Nginx 缺少 ngx_stream_module.so。' ;;
+        *) fail 'Nginx 未编入 Stream。' ;;
+    esac
+    printf 'Nginx Stream 可用 %s\n' "$(command -v nginx)"
+fi
+if selected socat; then
+    flags=$(socat -V 2>&1) || fail '缺少 socat，请预装或授权 --packages。'
+    printf '%s\n' "$flags" | grep -Fq 'define WITH_TCP 1' || fail 'socat 缺少 TCP 支持。'
+    printf 'socat 可用 %s\n' "$(command -v socat)"
+fi
+
+if [ "$init" = openrc ] || [ "$init" = sysv ]; then
+    for role in $roles; do python3 -I -B "$work/hopaxis-manage-linux.py" prepare "$role" "$init"; done
+fi
 stage=install
 components
-if [ -n "$roles" ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+if [ "$manage" = 1 ]; then printf '%s\n' '已安装全局命令 hopaxis-manage menu。'; fi
+if [ -d /run/systemd/system ] && { [ -n "$roles" ] || selected fxp; }; then systemctl daemon-reload; fi
+if [ "$manage_only$tools_only" != 00 ]; then printf '%s\n' '所选维护已完成，不自动重启服务。'; exit 0; fi
 printf '已安装 HopAxis %s (%s)，服务尚未启动。手动配置请参阅离线包 docs/linux.md。\n' "$version" "$arch"

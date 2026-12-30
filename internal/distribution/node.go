@@ -30,7 +30,7 @@ func NodeLimit(name string) int64 {
 		return MaxManifest
 	case DriverVersionsName:
 		return 4096
-	case "join-node.sh", "install.sh", "load-image.sh", "hopaxis-node.service":
+	case "join-node.sh", "install.sh", "load-image.sh", "hopaxis-node.service", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "install-panel-docker.sh":
 		return 256 << 10
 	case "hopaxis-dev-linux.tar.gz", "hopaxis-offline-linux.tar.gz":
 		return 512 << 20
@@ -83,6 +83,13 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 	names := []string{"join-node.sh"}
 	if sel.Native {
 		names = append(names, "install.sh", "hopaxis-node.service")
+	}
+	// Optional global management and non-systemd companions. Old manifests remain usable.
+	if s.Files["hopaxis-manage-linux.py"] != "" {
+		names = append(names, "hopaxis-manage.sh", "hopaxis-manage-linux.py", "install-panel-docker.sh")
+		if !sel.Native {
+			names = append(names, "install.sh")
+		}
 	}
 	if sel.Docker {
 		names = append(names, "load-image.sh")

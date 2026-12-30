@@ -7,7 +7,7 @@ LC_ALL=C
 export LC_ALL
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
-    echo 'Usage: sh fetch-drivers.sh amd64|arm64|armv7 OUTPUT_DIRECTORY [--offline ARCHIVE_DIRECTORY | --mirror-only]' >&2
+    echo 'Usage: sh fetch-drivers.sh amd64|arm64|armv7 OUTPUT_DIRECTORY [--offline ARCHIVE_DIRECTORY | --mirror-only | --mirror HTTPS_ROOTS]' >&2
     exit 2
 }
 offline=
@@ -15,8 +15,11 @@ case "$#" in
     2) ;;
     3) [ "$3" = --mirror-only ] || usage
        HOPAXIS_MIRROR_ONLY=1 ;;
-    4) [ "$3" = --offline ] && [ -d "$4" ] || usage
-       offline=$(CDPATH= cd -P -- "$4" && pwd -P) ;;
+    4) case "$3" in
+           --offline) [ -d "$4" ] || usage; offline=$(CDPATH= cd -P -- "$4" && pwd -P) ;;
+           --mirror) [ -n "$4" ] || usage; HOPAXIS_MIRRORS=$4 HOPAXIS_MIRROR_ONLY=1 ;;
+           *) usage ;;
+       esac ;;
     *) usage ;;
 esac
 [ -n "$2" ] || usage
@@ -241,6 +244,8 @@ stage_driver() {
     file="$staging/$1.tar.gz"
     archive=${2##*/}
     if [ -n "$offline" ]; then
+        [ -f "$offline/$archive" ] && [ ! -L "$offline/$archive" ] &&
+            [ "$(wc -c <"$offline/$archive")" -le 52428800 ] || fail "缺少离线常规文件或超出大小限制 $archive"
         cp "$offline/$archive" "$file"
         [ "$(hash "$file")" = "$3" ] || fail "SHA-256 verification failed for $1"
     else

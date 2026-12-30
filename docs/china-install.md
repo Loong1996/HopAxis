@@ -6,6 +6,25 @@
 
 从 [v2.3.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.3.0) 或已核验的内网制品库取得同版安装器、清单和制品。v2.0.0 原版脚本没有镜像选项。
 
+## 面板优先与严格镜像入口
+
+新版 `install.sh`、`join-node.sh` 和 `fetch-drivers.sh` 均接受 `--mirror https://repo.example.cn/releases`，多站点用英文逗号连接。此参数强制禁回源，覆盖进程里原有的回源允许值。Docker 面板使用可重复的 `--mirror` 并显式追加 `--mirror-only`。SSH 全局菜单第 7 项可为本次安装流程设置自控镜像和独立清单摘要，退出后不持久化。只用自管、无重定向的 HTTPS 站点，镜像应直接提供原始字节，禁止服务端再跳转或对外代理。私有 CA 通过 `HOPAXIS_CA_FILE` 指定，下载地址不写账号、令牌或查询参数。
+
+先从独立可信渠道核对 `SHA256SUMS` 的 SHA-256，在下列变量中填写真实版本、摘要和已校验的节点登记参数。部署目标为原生、Docker 主机或独立备料机时分别选择对应命令。
+
+```sh
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" HOPAXIS_SUMS_SHA256="$TRUSTED_SUMS_SHA256" \
+  sh ./install.sh controller --manage --mirror https://repo.example.cn/releases
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" HOPAXIS_SUMS_SHA256="$TRUSTED_SUMS_SHA256" \
+  sh ./join-node.sh native --id "$NODE_ID" --controller "$PANEL" --fingerprint "$PIN" \
+  --panel-first --mirror https://repo.example.cn/releases --manage
+sh ./fetch-drivers.sh amd64 ./drivers --mirror https://repo.example.cn/releases
+```
+
+`--panel-first` 仅用于在线新机，优先按清单摘要查 `/node-packages/<摘要>/<版本>/`，其次查同一管理源的 `/releases/<版本>/`，最后仅尝试另行指定的镜像。先在[节点安装包](node-packages.md)中导入同一版完整包。面板专用 CA 由 `HOPAXIS_PANEL_CA` 指定，作用范围限管理源。登记公钥指纹、分发 TLS 证书、清单摘要分别核验。
+
+离线场景直接使用 `--offline`，不要使用 `--panel-first`。全局管理功能需要在已核验目录中同时保留 `install.sh`、`join-node.sh`、`hopaxis-manage.sh`、`hopaxis-manage-linux.py`、`install-panel-docker.sh` 及匹配的清单。解压原生整包后核对内层清单，不能把整包的外层清单摘要当作内层摘要。离线安装文件不会回源，节点上线仍要求目标节点能连接控制器。
+
 ## 先确认脚本和清单的来源
 
 脚本运行后才会核对下载的文件。执行前先独立确认 `install.sh`、`load-image.sh` 或 `fetch-drivers.sh` 本身可信。自行修改的脚本需要由维护者审阅，再从独立可信渠道发布**该脚本的摘要**。原版清单中的同名条目只适用于原版脚本。不要将未经校验的镜像响应直接交给 `sudo sh`。

@@ -32,6 +32,54 @@ awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS | sha256sum -c -
 
 主程序在 `/usr/local/bin/hopaxis`，服务定义在 `/etc/systemd/system/hopaxis-*.service`。`--drivers` 依赖 `tar`、`gzip`，会校验并安装两个固定版本的上游程序及许可至 `/usr/local/lib/hopaxis/`。内置转发和 GOST 共享隧道无需额外安装。详见[驱动能力和限速](drivers.md)。
 
+## 选择服务管理器和全局命令
+
+本节用于含 `hopaxis-manage-linux.py` 的新版完整发行包。旧发布包仍按对应版本说明操作。先独立核验发行包、脚本与清单，把 `HOPAXIS_VERSION` 设置为包内程序版本。在解压的 `hopaxis/` 目录中，以下示例任选其一。
+
+```sh
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh controller --offline . --manage
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh both --offline . --init openrc
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh node --offline . --init sysv
+```
+
+`--init auto` 优先选正在运行的 systemd，随后识别 OpenRC、带 `update-rc.d` 的 SysV。原 systemd 单元仍要求 247 以上，使用独立动态用户。OpenRC、SysV 使用 `/etc/init.d/hopaxis-controller` 和 `/etc/init.d/hopaxis-node`，需要 Linux 的 `/proc`、`/usr/bin/python3` 3.9 以上、`useradd` 或 Alpine 的 `adduser` 与 `addgroup`，并会安装[全局管理命令](manage.md)。普通文件安装不启停角色。处于 systemd 管理下或已有不同管理器的同名服务时禁止混装。
+
+OpenRC 和 SysV 创建独立的禁止登录账号，清空附加组并开启 `no_new_privs`。服务数据在 `/var/lib/hopaxis/<角色>`，目录权限 0700。日志写入仅 root 可读的 `/var/log/hopaxis-<角色>.log`，按本机策略轮转。与 systemd 的沙箱和崩溃重启行为有差别，需单独安排监控。配置文件沿用 `/etc/hopaxis/controller.env` 与 `node.env`，每行写一项 `HOPAXIS_变量=值`，采用字面量，不执行 shell，不能更改数据目录。Node 初次接入凭据由 root 复制到 `/run/hopaxis-node` 的受限文件。优先用 `join-node.sh native --init openrc` 或 `--init sysv` 配合原有登记参数完成令牌输入、开机注册和心跳校验。不得把实际令牌写入命令行。
+
+```sh
+# 仅为已配置好的面板选择本机对应的两行
+sudo rc-update add hopaxis-controller default
+sudo rc-service hopaxis-controller start
+
+sudo update-rc.d hopaxis-controller defaults
+sudo /etc/init.d/hopaxis-controller start
+```
+
+配置监听地址后通过 SSH 隧道检查 HTTPS 与初始密码。首次启动前可查看下文的地址示例。要查看持续事件，执行 `sudo hopaxis-manage controller follow`。原有受管更新需要 systemd 的地方仍有此要求，OpenRC 与 SysV 请先备份停机，再用受信任的同架构发行包升级。
+
+### 按需启用校时
+
+原生和 Docker 面板安装命令都可附加 `--time-sync`，默认不操作时钟。该选项授权 root 启用已安装的时间服务，请提前用可信系统源配置 chrony、ntpd 或 systemd-timesyncd，确认时钟源和出站策略。安装器通过进程、服务状态、自启注册及可用的 timedatectl 判断是否已有策略，发现已有 NTP 或 PTP 服务时保留原状，状态不明则中止。它不会卸载软件、改写时间服务器、直接调节系统时间或为校时安装软件包。与安装文件离线读取相互独立，启用的服务可能连接其配置的时间源。要求全程断网的主机请省略此选项。启用后另行检查 `chronyc tracking` 或 `timedatectl status` 中的同步结果。
+
+### 单独选择转发工具
+
+```sh
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh node --offline . --manage --tools realm,gost,nginx,socat
+sudo hopaxis-manage node inventory
+sudo hopaxis-manage node tools
+```
+
+- `realm` 和 `gost` 成对安装，等同 `--drivers`。验证摘要和 ELF 架构，保留两份许可。独立维护用 `sh ./install.sh --tools-only --tools realm,gost --offline .`，沿用安装时的版本和清单。仅替换已登记且未被手工修改的文件才可附加 `--upgrade`。
+- `nginx` 核对 Stream 静态编译参数或动态模块，`socat` 核对 TCP 支持。普通在线模式加 `--packages` 后，才会使用已配置的 apt、dnf 或 apk 软件源安装所选系统包。包的维护脚本可能启动 Nginx，请先核实端口占用。镜像或离线环境请先从已批准的系统仓库或本地包预装依赖，安装器拒绝调用在线包管理器。
+- `fxp` 要求部署方持有授权，先核实目标架构与独立摘要，仅在所有对端可信时授权。原生 Node 安装时，或对已安装的 Node 执行以下命令。程序安装到 `/usr/local/lib/hopaxis/fxp`，`/etc/hopaxis/fxp.env` 固定绝对路径及摘要。systemd 使用受管的 `60-fxp.conf` 加载该文件。不会授权明文握手、内核远程维护或其他额外权限。详见 [FXP](fxp.md)。
+
+```sh
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh --offline . --tools-only --tools fxp \
+  --fxp /srv/verified/fxp "$FXP_SHA256" --trusted-fxp-peers
+```
+
+工具清单显示本机程序路径和实际摘要。维护后再启动或重启 Node，在面板检查心跳上报的版本与能力。本机工具不会被注入容器，Docker Node 需要匹配的已核验镜像。
+
 ## 启动控制器
 
 默认监听 `127.0.0.1:9810`。同机部署或通过 SSH 隧道管理时可以直接启动。远程 Node 需直接接入时，先编辑 `sudoedit /etc/hopaxis/controller.env`，替换为控制器实际可达的监听地址和管理域名。仅向可信管理来源和 Node 开放该端口。以下配置要求主机拥有指定 IP。

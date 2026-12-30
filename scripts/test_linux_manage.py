@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""Release tools on relocated trees, fake Docker/systemd/OpenRC and synthetic data only."""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import test_china_install as china
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+SHA = "a" * 64
+CID = "c" * 64
+IMAGE = "sha256:" + "b" * 64
+
+
+def helper():
+    spec = importlib.util.spec_from_file_location("linux_manager", SCRIPTS / "hopaxis-manage-linux.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        self.host = h = china.Downloads()
+        h.setUp()
+        self.addCleanup(h.doCleanups)
+        self.root = h.root
+        self.offline = ["--offline", h.release]
+        self.tools = h.commands
+        self.cli = h.local_install
+        raw = self.cli.read_text().replace("/etc/init.d", '"$ROOT"/etc/init.d').replace(
+            "/etc/runlevels", '"$ROOT"/etc/runlevels').replace("/etc/rc?", '"$ROOT"/etc/rc?')
+        self.cli.write_text(raw)
+        h.stub("python3", 'exec "' + sys.executable + '" "$@"')
+        for name in ("apt-get", "dnf", "apk", "rc-update", "rc-service", "update-rc.d"):
+            h.stub(name, 'echo "$0 $*" >> "$ROOT/forbidden"; exit 97')
+        h.stub("flock", '[ "$*" = "-n 8" ]')
+        h.stub("ps", 'echo "${PROVIDER:-init}"')
+        h.stub("timedatectl", 'echo "${NTP:-no}"')
+        h.stub("systemctl", r"""
+case "$*" in
+    --version) echo 'systemd 253' ;;
+    *chronyd.service*LoadState*) echo loaded ;;
+    *LoadState*) echo not-found ;;
+    *ActiveState*) echo inactive ;;
+    *UnitFileState*) echo disabled ;;
+    *'enable --now chronyd.service') echo "$*" >> "$ROOT/time" ;;
+    *'is-active --quiet chronyd.service') test -s "$ROOT/time" ;;
+    *) exit 9 ;;
+esac""")
+        (self.root / "run/systemd/system").mkdir(parents=True)
+        self.files = dict(h.files, **china.WORKERS)
+        for name in ("hopaxis-manage.sh", "hopaxis-manage-linux.py", "join-node.sh", "install-panel-docker.sh"):
+            self.files[name] = (SCRIPTS / name).read_bytes()
+        self.files["install.sh"] = self.cli.read_bytes()
+        for name, data in self.files.items():
+            dst = h.release / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+        (h.release / "SHA256SUMS").write_bytes(china.manifest(self.files))
+
+    def execute(self, *args, **env):
+        return self.host.run_script(self.cli, *args, *self.offline, **env)
+
+    def tearDown(self):
+        self.assertFalse((self.root / "forbidden").exists())
+
+    def test_time_opt_in_and_preservation(self):
+        self.execute()
+        for env in ({"PROVIDER": "chronyd"}, {"PROVIDER": "systemd-timesyn"}, {"PROVIDER": "ptp4l"}, {"NTP": "yes"}):
+            self.execute("--time-sync", **env)
+        log = self.root / "time"
+        self.assertFalse(log.exists())
+        self.execute("--time-sync")
+        self.assertEqual(log.read_text().splitlines(), ["--system enable --now chronyd.service"])
+        self.execute("--time-sync", NTP="unknown", ok=False)
+        for script in (self.cli, SCRIPTS / "install-panel-docker.sh"):
+            self.assertIn("enable_time_sync", script.read_text())
+        blocks = [p.read_text().split("# Shared opt-in time sync.")[1].split("# End shared opt-in time sync.")[0]
+                  for p in (ROOT / "install.sh", SCRIPTS / "install-panel-docker.sh")]
+        self.assertEqual(*blocks)
+
+    def test_manager_install_and_tamper(self):
+        file = self.host.release / "hopaxis-manage-linux.py"
+        file.write_bytes(b"tampered")
+        self.execute("--manage-only", ok=False)
+        installed = self.root / "usr/local/bin/hopaxis-manage"
+        self.assertFalse(installed.exists())
+        file.write_bytes(self.files[file.name])
+        self.execute("--manage-only")
+        self.assertEqual(installed.read_bytes(), self.files["hopaxis-manage.sh"])
+        self.assertFalse(self.host.program.exists())
+        installed.write_bytes(b"custom")
+        self.execute("--manage-only", "--upgrade", ok=False)
+        self.assertEqual(installed.read_bytes(), b"custom")
+
+    def test_tools_offline_and_grants(self):
+        h = self.host
+        h.stub("nginx", "echo 'configure arguments: --with-stream'")
+        h.stub("socat", 'test "$1" = -V && echo "#define WITH_TCP 1"')
+        self.execute("--tools-only", "--tools", "nginx,socat,realm,gost")
+        lib = self.root / "usr/local/lib/hopaxis"
+        self.assertEqual((lib / "gost").read_bytes(), b"gost")
+        self.assertFalse(h.program.exists())
+        self.execute("--tools-only", "--tools", "socat", "--packages", ok=False)
+        h.stub("nginx", "echo 'configure arguments: --with-stream_ssl_module'")
+        self.execute("--tools-only", "--tools", "nginx", ok=False)
+        source = self.root / "authorized-fxp"
+        source.write_bytes(b"synthetic")
+        pin = hashlib.sha256(source.read_bytes()).hexdigest()
+        args = ["--tools-only", "--tools", "fxp", "--fxp", source]
+        self.execute(*args, pin, ok=False)
+        self.execute(*args, SHA, "--trusted-fxp-peers", ok=False)
+        self.assertFalse((lib / "fxp").exists())
+        h.stub("systemctl", """case "$*" in
+    --version) echo 'systemd 253' ;;
+    *LoadState*) echo not-found ;;
+    *ActiveState*) echo inactive ;;
+    *FragmentPath*|daemon-reload) : ;;
+    *) exit 9 ;;
+esac""")
+        self.execute("node")
+        self.execute(*args, pin, "--trusted-fxp-peers")
+        self.assertEqual((lib / "fxp").read_bytes(), b"synthetic")
+        env = (self.root / "etc/hopaxis/fxp.env").read_text()
+        self.assertIn("HOPAXIS_FXP_SHA256=" + pin, env)
+        self.assertNotIn("PLAINTEXT", env)
+        self.assertTrue((self.root / "etc/systemd/system/hopaxis-node.service.d/60-fxp.conf").exists())
+
+    def test_packages_are_explicit_and_fixed(self):
+        h = self.host
+        h.stub("apt-get", 'echo "$*" >>"$ROOT/packages"')
+        h.stub("nginx", "echo 'configure arguments: --with-stream'")
+        h.stub("socat", 'test "$1" = -V && echo "#define WITH_TCP 1"')
+        sums = str(h.release / "SHA256SUMS")
+        args = [self.cli, "--tools-only", "--tools", "nginx,socat"]
+        h.run_script(*args, HOPAXIS_SUMS_FILE=sums)
+        self.assertFalse((self.root / "packages").exists())
+        h.run_script(*args, "--packages", "--mirror", china.MIRROR, HOPAXIS_SUMS_FILE=sums, ok=False)
+        self.assertFalse((self.root / "packages").exists())
+        h.run_script(*args, "--packages", HOPAXIS_SUMS_FILE=sums)
+        self.assertEqual((self.root / "packages").read_text().splitlines(),
+                         ["-y --no-remove install nginx libnginx-mod-stream socat"])
+
+    def test_panel_offline_manage_and_clock(self):
+        # Run the Bash bootstrap through verified installation, Compose creation
+        # and health checks, replacing only host paths, OS getters and commands.
+        h = self.host
+        script = self.root / "panel.sh"
+        raw = (SCRIPTS / "install-panel-docker.sh").read_text()
+        raw = raw.replace("$EUID", "0").replace("EUID", "0")
+        raw = raw.replace("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                          'export PATH="$ROOT/commands:/usr/bin:/bin"')
+        raw = raw.replace("env -i PATH=", 'env -i ROOT="$ROOT" PATH=')
+        raw = raw.replace("/run/hopaxis-clock.lock", str(self.root / "run/hopaxis-clock.lock"))
+        raw = raw.replace("/run/systemd/system", str(self.root / "run/systemd/system"))
+        raw = raw.replace("/proc/sys/kernel/random/uuid", str(self.root / "uuid"))
+        raw = raw.replace("/tmp/hopaxis-panel.", str(self.root / "tmp/hopaxis-panel."))
+        raw = raw.replace("/var/run/docker.sock", str(self.root / "socket")).replace("-S $socket", "-f $socket")
+        raw = raw.replace("while [[ $p != / ]]", 'while [[ $p != "$ROOT" ]]')
+        # macOS ships Bash 3.2, use already-lowercase fixture values.
+        if subprocess.check_output(["bash", "-c", 'echo "${BASH_VERSINFO[0]}"']).strip() == b"3":
+            raw = raw.replace("${pin,,}", "$pin").replace("${2,,}", "$2").replace("${host,,}", "$host")
+            raw = raw.replace("local -a mirrors=() roots=()", "local -a mirrors=() roots=()\n    set +u")
+        script.write_text(raw)
+        self.assertNotIn("/proc/sys", raw)
+        self.assertNotIn("unix:///var/run", raw)
+        (self.root / "uuid").write_text("a" * 32)
+        (self.root / "socket").touch()
+        h.stub("flock", 'test "$*" = "-n 8" || test "$*" = "-n 7"')
+        h.stub("stat", 'case "$2" in %s) wc -c < "$3";; %a) echo 700;; %u) echo 0;; *) echo 0:700;; esac')
+        h.stub("curl", """case "$*" in *'https://127.0.0.1:9810/healthz'*) echo '{"ok":true}' ;;
+*) echo forbidden >>"$ROOT/forbidden"; exit 97 ;; esac""")
+        h.stub("sleep", "exit 97")
+        hash_code = "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
+        h.stub("sha256sum", f'exec "{sys.executable}" -I -B -c "{hash_code}"')
+        h.stub("docker", r'''
+project=hopaxis-panel
+marker=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+image=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+case "$*" in
+    'compose version') : ;;
+    'info --format {{.Architecture}}') echo amd64 ;;
+    'container ls '*volume=*) echo "$id" ;;
+    'container ls '*) if [ -f "$ROOT/created" ]; then echo "$id"; fi ;;
+    'network ls '*|'volume ls '*|'image ls '*) : ;;
+    'load -i '*) : ;;
+    'image inspect --format {{.Id}} '*) echo "$image" ;;
+    'image inspect --format '*) echo "linux/amd64 65532:65532 [/usr/local/bin/hopaxis] dev" ;;
+    'compose '*"config --quiet") : ;;
+    'compose '*"create --pull never --no-build --no-recreate controller") touch "$ROOT/created" ;;
+    'container inspect '*State.Running*) echo false ;;
+    'container inspect '*)
+        echo "$image 65532:65532 $marker $ROOT/panel/compose.yaml"
+        echo 'false true unless-stopped [ALL] 2'
+        echo 'volume hopaxis-panel-data true'
+        echo 'volume hopaxis-panel-packages true' ;;
+    'volume inspect '*) echo "local local default $marker" ;;
+    "start $id") touch "$ROOT/started" ;;
+    'cp '*) echo synthetic >"$3" ;;
+    *) echo "$*" >>"$ROOT/forbidden"; exit 97 ;;
+esac''')
+        image = china.archive({"manifest.json": json.dumps([{"Config": "blobs/sha256/" + "b"*64}]).encode(),
+                               "index.json": json.dumps({"digest": IMAGE}).encode()})
+        self.files["hopaxis-docker-linux-amd64.tar.gz"] = image
+        (h.release / "hopaxis-docker-linux-amd64.tar.gz").write_bytes(image)
+        manifest = china.manifest(self.files)
+        (h.release / "SHA256SUMS").write_bytes(manifest)
+        args = ["bash", script, "install", "--offline", h.release, "--dir", self.root / "panel", "--node-cache",
+                "--time-sync", "--manage", "--version", "dev", "--sha256", china.digest(manifest)]
+        env = dict(ROOT=str(self.root), TMPDIR=str(self.root / "tmp"), PATH=str(self.tools) + ":/usr/bin:/bin")
+        for extra in (["--check"], []):
+            result = subprocess.run([*args, *extra], env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for path in ("created", "started", "time", "usr/local/bin/hopaxis-manage", "panel/.ready"):
+                self.assertEqual((self.root / path).exists(), not extra)
+        self.assertIn("hopaxis-panel-packages", (self.root / "panel/compose.yaml").read_text())
+
+    def test_explicit_mirror_no_fallback(self):
+        self.host.serve(china.MIRROR + "/" + china.VERSION, {**self.files, "SHA256SUMS": china.manifest(self.files)})
+        pin = china.digest(china.manifest(self.files))
+        for mirror, ok in (("https://github.com", False), ("https://trusted.test/missing", False), (china.MIRROR, True)):
+            urls = self.host.run_script(self.cli, "--mirror", mirror, HOPAXIS_SUMS_SHA256=pin,
+                                        HOPAXIS_MIRROR_ONLY="0", ok=ok)
+            self.assertTrue(all(url.startswith(mirror + "/") for url in urls))
+
+
+
+class NativeJoin(unittest.TestCase):
+    def fixture(self):
+        import test_join_node as join
+        h = join.TestJoinNode()
+        h.setUp()
+        self.addCleanup(h.doCleanups)
+        return join, h
+
+    def test_panel_first_and_backup(self):
+        join, h = self.fixture()
+        log = h.invoke(["native", *join.PUBLIC, "--panel-first"], [join.CHOOSE, join.SECRET],
+                       **dict(h.mirror, HOPAXIS_MIRROR_ONLY="0"))
+        pin = h.mirror["HOPAXIS_SUMS_SHA256"]
+        self.assertLess(log.index("https://[::1]:9810/node-packages/" + pin), log.index("https://[::1]:9810/releases"))
+        self.assertLess(log.index("https://[::1]:9810/releases"), log.index("https://download.example.cn"))
+        self.assertNotIn("github.com", log)
+
+    def test_join_alternate_managers(self):
+        for init in ("openrc", "sysv"):
+            with self.subTest(init=init):
+                join, h = self.fixture()
+                (h.root / "run/systemd/system").rmdir()
+                (h.root / "etc/init.d").mkdir()
+                for name in ("install.sh", "join-node.sh", "hopaxis-manage.sh"):
+                    path = h.release / name
+                    raw = path.read_text().replace("/etc/init.d", str(h.root / "etc/init.d"))
+                    path.write_text(raw.replace("/sbin/openrc-run", str(h.tools / "openrc-run")))
+                # Exercise the real shell installer and join flow. A fake Python
+                # launcher records init operations instead of touching accounts.
+                for name in ("hopaxis-manage-linux.py", "install-panel-docker.sh"):
+                    (h.release / name).write_bytes((SCRIPTS / name).read_bytes())
+                join.write(h.tools / "python3", r'''
+case "$3" in -c) exit 0 ;; esac
+case "$4" in
+  render) echo '#!/bin/sh'
+          echo "# HopAxis $6"
+          echo 'if [ "$1" = start ]; then echo active >"$ROOT/state"; fi' ;;
+  prepare) test "$5" = node ;;
+  init) cat "$ROOT/state" ;;
+  *) exit 9 ;;
+esac''')
+                if init == "openrc":
+                    join.write(h.tools / "openrc-run", "exit 98")
+                    join.write(h.tools / "rc-update", 'test "$*" = "add hopaxis-node default"')
+                    join.write(h.tools / "rc-service", 'test "$*" = "hopaxis-node start"; echo active >"$ROOT/state"')
+                else:
+                    join.write(h.tools / "update-rc.d", 'test "$1" = hopaxis-node')
+                manifest = h.release / "SHA256SUMS"
+                manifest.write_text("".join(join.sha(p) + "  " + p.name + "\n" for p in sorted(h.release.iterdir()) if p != manifest))
+                log = h.invoke(["native", *join.PUBLIC, "--init", init, *h.offline], [join.CHOOSE, join.SECRET])
+                self.assertNotIn("systemctl ", log)
+                self.assertFalse(h.unit.exists())
+                self.assertTrue((h.root / "etc/init.d/hopaxis-node").is_file())
+                self.assertTrue((h.root / "usr/local/bin/hopaxis-manage").is_file())
+                self.assertIn("已上线", h.out)
+                self.assertTrue((h.cfg / ".node-install/online").is_file())
+                self.assertFalse((h.cfg / "enrollment-token").read_bytes())
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.h = h = helper()
+        for key in ("CONFIG", "LIB", "INIT", "SYSTEM", "STATE", "PRIVATE", "RUN", "PROC", "LOG"):
+            path = self.root / key
+            path.mkdir(mode=0o700)
+            setattr(h, key, path)
+        h.JOURNAL = h.CONFIG / ".node-install"
+        h.PROGRAM = h.LIB / "hopaxis"
+        h.DOCKER_SOCKET = self.root / "socket"
+        h.UPDATE_DIR = self.root / "updates"
+        h.safe_dir = self.safe
+        h.run = mock.Mock(side_effect=AssertionError("unmocked command"))
+        self.calls = []
+        self.state = "inactive"
+        self.drop = ""
+        self.silent = contextlib.redirect_stdout(io.StringIO())
+        self.silent.__enter__()
+        self.addCleanup(self.silent.__exit__, None, None, None)
+        (h.PROC / "self").mkdir()
+        self.mounts = h.PROC / "self/mountinfo"
+        self.mounts.write_text("1 0 1:2 / / rw - ext4 local rw\n")
+
+    def safe(self, path, private=False):
+        self.assertIn(self.root, path.parents)
+        self.h.require(path.resolve(strict=True) == path and path.is_dir(), "目录不符")
+        if private:
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+
+    def install(self, path, value):
+        path.write_text(value)
+        (self.h.CONFIG / (".installed-" + path.name)).write_text(self.h.digest(path))
+
+    def system(self, *args, **kw):
+        self.calls.append(args)
+        if args[0] == self.h.PROGRAM:
+            self.assertEqual(kw["input"], b"temporary-test-credential")
+            return ""
+        self.assertEqual(args[0], "systemctl")
+        for field, value in (("ActiveState", self.state), ("FragmentPath", str(self.service)), ("DropInPaths", self.drop)):
+            if "--property=" + field in args:
+                return value
+        self.assertTrue("daemon-reload" in args or "disable" in args)
+        return ""
+
+    def native(self, role):
+        h = self.h
+        self.service = h.SYSTEM / ("hopaxis-" + role + ".service")
+        self.install(self.service, "unit")
+        self.install(h.PROGRAM, "binary")
+        self.data = h.PRIVATE / role
+        self.data.mkdir(mode=0o700)
+        (h.STATE / role).symlink_to(self.data, target_is_directory=True)
+        (self.data / (role + ".db")).write_bytes(b"test")
+        (h.CONFIG / (role + ".env")).write_text("HOPAXIS_PROFILE=light")
+        h.run = self.system
+
+    def test_native_purge_stop_link_mount_confirmation(self):
+        h = self.h
+        self.native("controller")
+        other = h.STATE / "node"
+        other.mkdir()
+        (other / "node.db").write_text("must remain")
+        self.state = "active"
+        with self.assertRaises(SystemExit):
+            h.native("controller", "purge")
+        self.state = "inactive"
+        self.mounts.write_text(f"1 0 1:2 / {self.data}/backup rw - none local rw\n")
+        with self.assertRaises(SystemExit):
+            h.native("controller", "purge")
+        self.mounts.write_text("1 0 1:2 / / rw - none local rw\n")
+        with mock.patch.object(sys.stdin, "isatty", return_value=True), mock.patch.object(sys.stderr, "isatty", return_value=True), \
+                mock.patch("builtins.input", return_value="yes"), self.assertRaises(SystemExit):
+            h.native("controller", "purge")
+        self.assertTrue((self.data / "controller.db").exists())
+        h.confirm = lambda phrase: self.assertEqual(phrase, f"DELETE controller {self.data} BACKUP-VERIFIED")
+        with h.lock(self.data / "controller.db.lock"), self.assertRaises(BlockingIOError):
+            h.native("controller", "purge")
+        self.assertTrue(self.service.exists())
+        (self.data / "elsewhere").symlink_to(other, target_is_directory=True)
+        h.native("controller", "purge")
+        self.assertFalse(self.data.exists())
+        self.assertFalse((h.STATE / "controller").is_symlink())
+        self.assertFalse(self.service.exists())
+        self.assertEqual((other / "node.db").read_text(), "must remain")
+        self.assertTrue(h.PROGRAM.exists())
+
+    def test_node_keep_and_data(self):
+        h = self.h
+        self.native("node")
+        h.confirm = lambda message: self.assertEqual(message, "uninstall hopaxis-node")
+        h.native("node", "uninstall")
+        self.assertFalse(self.service.exists())
+        self.assertEqual((self.data / "node.db").read_bytes(), b"test")
+        self.assertTrue((h.CONFIG / "node.env").is_file())
+
+    def test_shared_cleanup_requires_no_roles_and_owned_files(self):
+        h = self.h
+        self.install(h.PROGRAM, "official")
+        self.install(h.LIB / "realm", "recorded")
+        (h.LIB / "unknown").touch()
+        h.confirm = lambda msg: self.assertIn("shared-programs BACKUP-VERIFIED", msg)
+        (h.STATE / "node").mkdir()
+        with self.assertRaises(SystemExit):
+            h.cleanup_shared()
+        (h.STATE / "node").rmdir()
+        (h.LIB / "realm").write_text("modified")
+        with self.assertRaises(SystemExit):
+            h.cleanup_shared()
+        self.assertTrue(h.PROGRAM.exists())
+        (h.LIB / "realm").write_text("recorded")
+        h.cleanup_shared()
+        self.assertTrue((h.LIB / "unknown").exists())
+        self.assertFalse(h.PROGRAM.exists())
+
+    def test_password_hidden_and_stopped(self):
+        h = self.h
+        self.native("controller")
+        h.confirm = lambda msg: self.assertEqual(msg, f"passwd {self.data}")
+        h.password = lambda: b"temporary-test-credential"
+        h.native("controller", "passwd")
+        self.assertEqual(self.calls[-1], (h.PROGRAM, "passwd", "--data", self.data))
+        (self.data / "controller.db.external").touch()
+        with self.assertRaises(SystemExit):
+            h.native("controller", "passwd")
+
+    def test_alternative_init_render_and_environment(self):
+        h = self.h
+        for manager in ("openrc", "sysv"):
+            rendered = h.render("node", manager)
+            self.assertIn("# HopAxis " + manager, rendered)
+            self.assertIn("init node", rendered)
+            subprocess.run(["/bin/sh", "-n"], input=rendered, text=True, check=True)
+            self.assertNotIn("source", rendered)
+        path = h.CONFIG / "node.env"
+        path.write_text('HOPAXIS_NODE_NAME="literal $(uname)"\nHOPAXIS_NODE_ID=edge\n')
+        self.assertEqual(h.service_env("node")["HOPAXIS_NODE_NAME"], "literal $(uname)")
+        path.write_text("LD_PRELOAD=/invalid")
+        with self.assertRaises(SystemExit):
+            h.service_env("node")
+        self.install(h.INIT / "hopaxis-node", h.render("node", "openrc"))
+        with self.assertRaises(SystemExit):
+            h.render("node", "sysv")
+
+    def test_service_credentials_and_unprivileged_start(self):
+        h = self.h
+        self.install(h.INIT / "hopaxis-node", h.render("node", "openrc"))
+        self.install(h.PROGRAM, "test")
+        (h.CONFIG / "node.env").write_text("HOPAXIS_NODE_ID=edge")
+        (h.CONFIG / "enrollment-token").write_text("test-token")
+        user = types.SimpleNamespace(pw_uid=32021, pw_gid=32022)
+        h.account = lambda role: user
+        h.ensure_data = lambda role, owner: self.assertEqual(owner, user)
+        pid = h.PROC / "741"
+        pid.mkdir()
+        (pid / "stat").write_text("0 " * 22)
+        h.pid_status = mock.Mock(side_effect=[None, 741])
+        with mock.patch.object(h.os, "chown"), mock.patch.object(h.ctypes, "CDLL") as libc, \
+                mock.patch.object(h.subprocess, "Popen") as popen, mock.patch.object(h.time, "sleep"):
+            libc.return_value.prctl.return_value = 0
+            popen.return_value.pid = 741
+            popen.return_value.poll.return_value = None
+            h.init_service("node", "start")
+            self.assertEqual(popen.call_args.kwargs["user"], 32021)
+            self.assertEqual(popen.call_args.kwargs["extra_groups"], [])
+            self.assertNotIn("test-token", str(popen.call_args))
+            self.assertEqual((h.RUN / "hopaxis-node/enrollment-token").stat().st_mode & 0o777, 0o400)
+            libc.return_value.prctl.assert_called_once_with(38, 1, 0, 0, 0)
+
+    def docker_setup(self, role, compose=True):
+        h = self.h
+        self.project = "hopaxis-panel" if role == "controller" else "hopaxis-node"
+        self.cid = CID
+        self.state = "exited"
+        self.changed = ""
+        self.deleted = []
+        marker = "a" * 32
+        if role == "controller":
+            folder = self.root / "panel"
+            folder.mkdir(mode=0o700)
+            config = folder / "compose.yaml"
+            config.write_text("verified compose")
+            (folder / ".install").write_text(f"{marker} dev light 127.0.0.1 9810 - {SHA} 1 {IMAGE} {h.digest(config)}\n")
+            (folder / ".ready").touch()
+            (folder / "admin-password").write_text("synthetic")
+        else:
+            h.JOURNAL.mkdir(mode=0o700)
+            for key, value in dict(request=f"docker\n{int(compose)}\ndev\namd64\nedge\nhttps://controller\n{SHA}\n\n\n0\n0\n",
+                                   marker=marker, image=IMAGE, ready="", online="", cid=CID, proxy="system").items():
+                (h.JOURNAL / key).write_text(value)
+            secrets = h.CONFIG / ("compose-node" if compose else "docker-node." + marker)
+            secrets.mkdir(mode=0o700)
+            (secrets / "proxy").write_text("system")
+            (secrets / "token").touch()
+            folder = secrets if compose else h.CONFIG
+            if compose:
+                config = secrets / "compose.yaml"
+                config.write_text("verified compose")
+                (h.JOURNAL / "compose.sha256").write_text(h.digest(config))
+        self.folder = folder
+        self.target = lambda: h.DockerInstall(role, folder, self.project, str(self.root))
+        self.site = self.target()
+        h.run = self.docker
+        self.h.confirm = lambda msg: self.calls.append(msg)
+
+    def docker(self, *args, **kw):
+        self.assertEqual(args[0], "docker")
+        self.assertEqual(kw["env"]["DOCKER_HOST"], "unix:///var/run/docker.sock")
+        self.assertNotIn("--force", args)
+        self.calls.append(args)
+        d = self.site
+        if args[1:3] == ("container", "ls"):
+            if self.changed == "shared" and args[-1].startswith("volume="):
+                return self.cid + "\n" + SHA
+            return self.cid
+        if args[1:3] == ("network", "ls"):
+            return ""
+        if args[1:3] == ("volume", "inspect"):
+            return json.dumps(dict(Name=args[-1], Driver="local", Scope="local", Options={},
+                                   Labels={"io.hopaxis.install": "unknown" if self.changed == "owner" else d.marker}))
+        if args[1:3] == ("image", "inspect"):
+            return json.dumps({"Id": "other" if self.changed == "tag" else IMAGE})
+        if args[1:3] == ("container", "inspect"):
+            labels = {"io.hopaxis.install": d.marker}
+            if d.compose:
+                labels.update({"com.docker.compose." + k: v for k, v in [
+                    ("project", d.project), ("service", d.role), ("oneoff", "False"), ("project.config_files", str(d.yaml)),
+                    ("project.working_dir", "/other" if self.changed == "dir" else str(d.folder))]})
+            mounts = [dict(Destination=dst, Type="volume", Name=name, RW=True) for dst, name in d.volumes.items()]
+            mounts.extend(dict(Destination=dst, Type="bind", Source=src, RW=False) for dst, src in d.binds.items())
+            if self.changed == "mount":
+                mounts[-1]["RW"] = not mounts[-1]["RW"]
+            return json.dumps(dict(Id=self.cid, Image=IMAGE, State={"Status": self.state}, Mounts=mounts,
+                                   Config=dict(User="65532:65532", Entrypoint=["/usr/local/bin/hopaxis"], Cmd=d.cmd, Labels=labels),
+                                   HostConfig=dict(Privileged=False, ReadonlyRootfs=True, CapDrop=["ALL"],
+                                                   RestartPolicy={"Name": "unless-stopped"}, SecurityOpt=["no-new-privileges:true"], NetworkMode="host")))
+        if args[1:3] == ("container", "rm"):
+            self.assertEqual(args[-1], self.cid)
+            self.cid = ""
+            return ""
+        if args[1] == "compose" and "config" in args:
+            return ""
+        if args[1] == "compose" or args[1:3] == ("container", "create"):
+            self.assertIn("never", args)
+            self.cid = "d" * 64
+            self.state = "created"
+            return ""
+        if args[1:3] == ("volume", "rm"):
+            self.assertFalse(self.cid)
+            self.deleted.append(args[-1])
+            return ""
+        self.fail(args)
+
+    def test_compose_binding_refusals(self):
+        self.docker_setup("controller")
+        for reason in ("shared", "mount", "owner", "tag", "dir"):
+            self.changed = reason
+            with self.assertRaises(SystemExit):
+                self.target().operate("reinstall")
+            self.assertEqual(self.cid, CID)
+        self.changed = ""
+        self.h.confirm = lambda msg: setattr(self, "state", "running")
+        with self.assertRaises(SystemExit):
+            self.target().operate("purge")
+        self.assertEqual(self.cid, CID)
+        self.assertFalse(self.deleted)
+        self.site.yaml.write_text("tamper")
+        with self.assertRaises(SystemExit):
+            self.target().operate("purge")
+
+    def test_compose_controller_keep_reinstall_purge(self):
+        self.docker_setup("controller")
+        self.target().operate("uninstall")
+        self.assertTrue((self.folder / ".removed").is_file())
+        self.assertFalse(self.deleted)
+        self.target().operate("reinstall")
+        self.assertNotEqual(self.cid, CID)
+        self.target().operate("purge")
+        self.assertEqual(self.deleted, ["hopaxis-panel-data", "hopaxis-panel-packages"])
+        self.assertIn("DELETE hopaxis-panel hopaxis-panel-data hopaxis-panel-packages BACKUP-VERIFIED", self.calls)
+        self.assertFalse(self.folder.exists())
+
+    def test_docker_node_compose_and_standalone(self):
+        for compose in (True, False):
+            self.docker_setup("node", compose)
+            self.changed = "mount"
+            with self.assertRaises(SystemExit):
+                self.target().operate("purge")
+            self.changed = ""
+            self.target().operate("reinstall")
+            self.assertEqual(self.h.read(self.h.JOURNAL / "cid"), self.cid)
+            self.target().operate("purge")
+            self.assertEqual(self.deleted, ["hopaxis-node-data"])
+            self.assertFalse(self.h.JOURNAL.exists())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

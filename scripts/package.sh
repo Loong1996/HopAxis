@@ -45,7 +45,7 @@ lines[lines.index(copy)] = "COPY ca-certificates.crt /etc/ssl/certs/"
 PY
   dockerfile="$work/Dockerfile.offline"
 fi
-cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh deploy/systemd/hopaxis-*.service "$out/"
+cp install.sh deploy/docker/load-image.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh deploy/systemd/hopaxis-*.service "$out/"
 if [ "$version" = dev ]; then
   sed -E 's@ghcr.io/loong1996/hopaxis:[0-9.]+@hopaxis:dev@; s/^name: hopaxis$/name: hopaxis-dev/' compose.yaml > "$out/compose.yaml"
   cp docs/try-dev.md "$out/TRY.md"
@@ -88,7 +88,7 @@ for arch in amd64 arm64 armv7; do
 done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
-cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+cp -R "$work/licenses" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
 mkdir -p "$bundle/scripts" "$bundle/integrations/forwardxwg"
 cp scripts/build-forwardxwg.sh scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
 cp integrations/forwardxwg/adapter.go.in "$bundle/integrations/forwardxwg/"
@@ -103,9 +103,9 @@ for arch in amd64 arm64 armv7; do
   cp "$work/$arch/realm" "$work/$arch/gost" "$work/$arch/"LICENSE.* "$bundle/drivers/$arch/"
 done
 (cd "$bundle" && if command -v sha256sum >/dev/null; then
-  sha256sum *.service *.sh hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  sha256sum *.service *.sh hopaxis-manage-linux.py hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 else
-  shasum -a 256 *.service *.sh hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  shasum -a 256 *.service *.sh hopaxis-manage-linux.py hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 fi)
 tar -czf "$out/$archive" -C "$work/archive" hopaxis
 python3 - "$out" <<'PY'

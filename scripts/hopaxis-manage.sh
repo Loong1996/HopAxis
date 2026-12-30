@@ -5,7 +5,7 @@ set -eu
 umask 077
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
-unset CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_TLS \
+unset CDPATH ENV BASH_ENV DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM DOCKER_AUTH_CONFIG DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_TLS \
     DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE
 export LC_ALL=C
 
@@ -13,16 +13,157 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' \
         '用法  hopaxis-manage.sh [--compose 目录 --project 项目名] controller|node [操作]' \
-        '查看  status（默认）、logs [行数 1–200]、version' \
+        '全局入口 hopaxis-manage menu，所有角色清理后可选 cleanup，独立 Docker Node 用 --docker-node node [操作]' \
+        '查看  status（默认）、logs 或 follow [行数 1–200]、version' \
         '维护  start、stop、restart，必须在交互终端确认具体服务。' \
         'Node 向导  node menu，可选 install、retry、repair、upgrade、uninstall（保留配置与数据）。' \
-        '默认使用本机 systemd。Compose 模式只管理本机现有容器。'
+        '面板/Node  reinstall、uninstall、purge（永久删除）、controller passwd、node tools|inventory|proxy' \
+        '默认使用本机 systemd、OpenRC 或 SysV。容器清理仅支持安装器登记的部署。'
+}
+
+sha() { result=$(sha256sum <"$1") || exit 1; printf '%s\n' "${result%% *}"; }
+prompt() { printf '%s\n' "$1" >&2; IFS= read -r answer || fail '已取消。'; }
+terminal() { [ -t 0 ] && [ -t 2 ] || fail '请从交互式 SSH 终端运行向导。'; }
+managed_file() {
+    record=/etc/hopaxis/.installed-${1##*/}
+    [ -f "$1" ] && [ ! -L "$1" ] && [ ! -L "$record" ] && [ -f "$record" ] &&
+        [ "$(sha "$1")" = "$(cat "$record")" ] || fail '缺少校验记录或已被手工修改，拒绝操作。'
+}
+# Installed companions are pinned by the root-only installation records.
+# Portable copies must have a verified release manifest next to the manager.
+companion() {
+    case "$0" in
+        /usr/local/bin/hopaxis-manage)
+            [ ! -L /etc/hopaxis ] && [ "$(stat -c '%u:%a' /etc/hopaxis)" = 0:700 ] || fail '配置目录权限异常。'
+            managed_file "$0"
+            helper=/usr/local/lib/hopaxis/$1
+            managed_file "$helper" ;;
+        *)
+            here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+            helper=$here/$1
+            [ -f "$helper" ] && [ ! -L "$helper" ] && [ -f "$here/SHA256SUMS" ] && [ ! -L "$here/SHA256SUMS" ] ||
+                fail '请在经核验的完整发行目录使用，或先安装全局命令。'
+            expected=$(awk -v file="$1" '{sub(/^\*/, "", $2); sub(/^\.\//,"",$2)}
+              $2==file {if(++n>1||NF!=2)exit 1;print tolower($1)} END{if(n!=1)exit 1}' "$here/SHA256SUMS")
+            [ "$(sha "$helper")" = "$expected" ] || fail '管理组件摘要不符。' ;;
+    esac
+}
+linux_helper() (
+    companion hopaxis-manage-linux.py
+    exec python3 -I -B "$helper" "$@"
+)
+choose_action() {
+    printf '%s\n' '1 状态  2 版本  3 日志摘要  4 持续日志（Ctrl+C 结束）' \
+        '5 启动  6 停止  7 重启  8 保留数据重装  9 保留数据卸载  10 彻底清理' >&2
+    if [ "$role" = controller ]; then printf '%s\n' '11 离线改密（保留两步验证）' >&2; fi
+    if [ -z "$directory" ]; then
+        printf '%s\n' '12 安装  13 修复  14 从发行包升级' >&2
+        if [ "$role" = node ]; then printf '%s\n' '15 首次接入代理  16 安装或更新转发工具  17 工具清单  18 重试登记' >&2; fi
+    fi
+    prompt '选择操作，回车退出'
+    case "$answer" in
+        1) action=status ;; 2) action=version ;; 3) action=logs ;; 4) action=follow ;;
+        5) action=start ;; 6) action=stop ;; 7) action=restart ;; 8) action=reinstall ;;
+        9) action=uninstall ;; 10) action=purge ;; 11) action=passwd ;; 12) action=install ;;
+        13) action=repair ;; 14) action=upgrade ;; 15) action=proxy ;; 16) action=tools ;;
+        17) action=inventory ;; 18) action=retry ;; ''|0) exit 0 ;; *) fail '无效操作。' ;;
+    esac
+}
+main_menu() {
+    terminal
+    printf '%s\n' 'HopAxis · 本机管理' '1 原生面板  2 原生 Node  3 一键 Docker 面板' \
+        '4 Compose Node  5 独立 Docker Node  6 其他 Compose 项目' \
+        '7 自控下载镜像（本次会话禁回源）  8 一键安装 Docker 面板  9 清理共享程序  0 退出' >&2
+    prompt '请选择部署方式'
+    case "$answer" in
+        1) role=controller ;;
+        2) role=node ;;
+        3) prompt '安装目录（默认 /opt/hopaxis）'; directory=${answer:-/opt/hopaxis}; project=hopaxis-panel; role=controller ;;
+        4) role=node; directory=/etc/hopaxis/compose-node; project=hopaxis-node ;;
+        5) role=node; directory=/etc/hopaxis; project=hopaxis-node; standalone=1 ;;
+        6) prompt 'Compose 项目绝对路径'; directory=$answer; prompt '项目名'; project=$answer
+           prompt '角色 controller 或 node'; role=$answer ;;
+        7) prompt '受控 HTTPS 镜像根地址，英文逗号分隔'
+           [ -n "$answer" ] || fail '未设置镜像。'
+           HOPAXIS_MIRRORS=$answer HOPAXIS_MIRROR_ONLY=1
+           prompt '从独立可信渠道取得的 SHA256SUMS 摘要'
+           HOPAXIS_SUMS_SHA256=$answer
+           [ "${#answer}" = 64 ] || fail '需要 64 位摘要。'
+           export HOPAXIS_MIRRORS HOPAXIS_MIRROR_ONLY HOPAXIS_SUMS_SHA256
+           exec /bin/sh "$0" menu ;;
+        9) linux_helper cleanup; exit 0 ;;
+        8) companion install-panel-docker.sh
+           prompt '已核验的发布版本（v2.x.y 或 dev）'
+           set -- install --version "$answer"
+           if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then
+               prompt '独立核验的清单摘要'; set -- "$@" --sha256 "$answer"
+               prompt '离线目录（回车使用官方来源）'; if [ -n "$answer" ]; then set -- "$@" --offline "$answer"; fi
+           fi
+           prompt '默认只监听本机。输入 install controller 确认'
+           [ "$answer" = 'install controller' ] || fail '已取消。'
+           exec bash "$helper" "$@" ;;
+        ''|0) exit 0 ;; *) fail '无效部署方式。' ;;
+    esac
+    choose_action
+    if [ "$standalone" = 1 ]; then exec /bin/sh "$0" --docker-node node "$action"; fi
+    if [ -n "$directory" ]; then exec /bin/sh "$0" --compose "$directory" --project "$project" "$role" "$action"; fi
+    exec /bin/sh "$0" "$role" "$action"
+}
+release_wizard() {
+    terminal
+    companion install.sh
+    if [ "$action" = tools ]; then
+        prompt '选择工具（英文逗号分隔 realm,gost,nginx,socat,fxp，Realm 与 GOST 成对安装）'
+        list=$answer
+        set -- --tools-only --tools "$list"
+        case ",$list," in
+            *,fxp,*) prompt '获授权的本机 FXP 程序绝对路径'; set -- "$@" --fxp "$answer"
+                prompt 'FXP 的独立可信 SHA-256'; set -- "$@" "$answer"
+                prompt '仅与可信对端通信，输入 trusted peers 明确授权'
+                [ "$answer" = 'trusted peers' ] || fail '已取消。'
+                set -- "$@" --trusted-fxp-peers ;;
+        esac
+        prompt '升级已安装的受管工具？输入 upgrade 开启，其他输入仅新增'
+        if [ "$answer" = upgrade ]; then set -- "$@" --upgrade; fi
+    else
+        set -- "$role"
+        if [ "$action" = upgrade ]; then set -- "$@" --upgrade; fi
+    fi
+    if [ -z "${HOPAXIS_VERSION:-}" ]; then
+        prompt '发布版本（v2.x.y 或 dev）'
+        HOPAXIS_VERSION=$answer; export HOPAXIS_VERSION
+    fi
+    if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then
+        prompt '已核验的离线发布目录（回车改用在线清单摘要）'
+        if [ -n "$answer" ]; then set -- "$@" --offline "$answer"
+        else
+            prompt '独立核验的清单 SHA-256'
+            [ "${#answer}" = 64 ] || fail '需输入有效的清单摘要。'
+            HOPAXIS_SUMS_SHA256=$answer; export HOPAXIS_SUMS_SHA256
+        fi
+    fi
+    if [ "$action" = tools ] && [ -n "${HOPAXIS_SUMS_SHA256:-}" ] && [ -z "${HOPAXIS_MIRRORS:-}" ]; then
+        case ",$list," in *,nginx,*|*,socat,*)
+            prompt '允许从已配置系统源安装选中软件包？可能启动 Nginx。输入 packages 开启'
+            if [ "$answer" = packages ]; then set -- "$@" --packages; fi ;;
+        esac
+    fi
+    prompt "保留本机数据和配置。请先停机并备份，输入 $action $role 确认"
+    [ "$answer" = "$action $role" ] || fail '已取消。'
+    exec /bin/sh "$helper" "$@"
 }
 
 directory=
+standalone=0 proxy_only=0
 project=
 case ${1:-} in
     ''|-h|--help) usage; exit 0 ;;
+    cleanup) [ "$#" = 1 ] || fail '多余参数。'; terminal; linux_helper cleanup; exit 0 ;;
+    menu) [ "$#" = 1 ] || fail '多余参数。'; main_menu ;;
+    --docker-node)
+        [ "${2:-}" = node ] || fail '仅适用于独立 Docker Node。'
+        standalone=1 directory=/etc/hopaxis project=hopaxis-node
+        shift ;;
     --compose)
         [ "$#" -ge 5 ] && [ "$3" = --project ] && [ -n "$2" ] || fail '请同时指定 Compose 目录和项目名。'
         project=$4
@@ -37,6 +178,54 @@ esac
 role=${1:-}
 case $role in controller|node) ;; *) usage >&2; exit 2 ;; esac
 action=${2:-status}
+if [ "$action" = menu ] && { [ -n "$directory" ] || [ "$role" = controller ]; }; then
+    terminal
+    [ "$#" = 2 ] || fail '多余参数。'
+    choose_action
+fi
+if [ -n "$directory" ]; then
+    case "$action" in
+        uninstall|purge|reinstall|passwd)
+            [ "$#" = 2 ] || fail '多余参数。'
+            terminal
+            linux_helper docker "$role" "$action" "$directory" "$project"; exit 0 ;;
+        status|version|logs|follow|start|stop|restart) ;;
+        *) fail '该操作不适用于容器。' ;;
+    esac
+fi
+init_file=/etc/init.d/hopaxis-$role
+init=systemd
+if [ -z "$directory" ] && { [ -e "$init_file" ] || [ -L "$init_file" ]; }; then
+    managed_file "$init_file"
+    if grep -Fxq '# HopAxis openrc' "$init_file"; then init=openrc
+    elif grep -Fxq '# HopAxis sysv' "$init_file"; then init=sysv
+    else fail '不支持的 init.d 服务。'; fi
+fi
+if [ -z "$directory" ]; then
+    case "$action" in
+        purge|passwd|uninstall|install|repair|upgrade|reinstall|proxy|tools|inventory)
+            [ "$#" = 2 ] || fail '多余参数。'
+            if [ "$action" != inventory ]; then terminal; fi ;;
+    esac
+    case "$role/$action" in
+        node/purge|controller/purge|controller/passwd|controller/uninstall)
+            linux_helper native "$role" "$action"; exit 0 ;;
+        node/uninstall) if [ "$init" != systemd ]; then linux_helper native node uninstall; exit 0; fi ;;
+        node/reinstall) action=repair ;;
+        node/proxy)
+            printf '%s\n' '仅调整首次接入文件。已在线配置优先，请在节点维护 → 管理代理中验证并切换。' >&2
+            action=retry; proxy_only=1 ;;
+        controller/install|controller/repair|controller/upgrade|controller/reinstall|node/tools) release_wizard ;;
+        node/inventory)
+            for item in /usr/local/lib/hopaxis/realm /usr/local/lib/hopaxis/gost /usr/local/lib/hopaxis/fxp nginx socat; do
+                path=$(command -v "$item" || :)
+                if [ -n "$path" ] && [ -x "$path" ]; then
+                    printf '%s  %s  SHA-256 %s\n' "${item##*/}" "$path" "$(sha "$path")"
+                else printf '%s  未安装\n' "${item##*/}"; fi
+            done
+            exit 0 ;;
+    esac
+fi
 case $action in
     menu|install|retry|repair|upgrade|uninstall)
         [ "$role" = node ] && [ -z "$directory" ] && [ "$#" -eq 2 ] ||
@@ -48,18 +237,22 @@ case $action in
                 '3  修复并启动          4  从发布包升级' \
                 '5  卸载服务并保留数据  6  查看状态' \
                 '7  日志摘要            8  停止' \
-                '9  启动                0  退出' >&2
+                '9  启动               10  持续日志' \
+                '11 工具清单           12  安装工具' \
+                '13 彻底清理           14  首次接入代理    0 退出' >&2
             IFS= read -r choice || exit 1
             case "$choice" in
                 1) action=install ;; 2) action=retry ;; 3) action=repair ;;
-                4) action=upgrade ;; 5) action=uninstall ;; 6) action=status ;;
+                4) action=upgrade ;; 5) exec /bin/sh "$0" node uninstall ;; 6) action=status ;;
                 7) action=logs ;; 8) action=stop ;; 9) action=start ;;
+                10) action=follow ;; 11) exec /bin/sh "$0" node inventory ;; 12) action=tools; release_wizard ;;
+                13) exec /bin/sh "$0" node purge ;; 14) exec /bin/sh "$0" node proxy ;;
                 0|'') exit 0 ;; *) fail '无效选项。' ;;
             esac
         fi ;;
 esac
 case $action in
-    logs)
+    logs|follow)
         [ "$#" -le 3 ] || fail '请只提供一个行数。'
         lines=${3:-30}
         case $lines in [1-9]|[1-9][0-9]|1[0-9][0-9]|200) ;; *) fail '行数须为 1 到 200。' ;; esac ;;
@@ -72,18 +265,26 @@ system_unit() { systemctl --system --no-pager --no-ask-password "$@" "$unit" 2>/
 local_docker() { docker --host unix:///var/run/docker.sock "$@"; }
 inspect_field() { local_docker container inspect --format "$1" "$id" 2>/dev/null; }
 resolve() {
-    if [ -z "$directory" ]; then
+    if [ "$init" != systemd ]; then
+        managed_file "$init_file"
+        state=$(linux_helper init "$role" state) || fail '无法核实进程状态。'
+        target=$init/hopaxis-$role
+    elif [ -z "$directory" ]; then
         [ "$(system_unit show --property=LoadState --value)" = loaded ] || fail '单元未加载，请确认已安装且有访问权限。'
         state=$(system_unit show --property=ActiveState --value) || fail '无法读取服务状态。'
         target=$unit
     else
         # Direct Docker queries avoid parsing untrusted Compose files, using
         # remote contexts, resolving dependencies or creating any resources.
-        id=$(local_docker container ls --all --quiet --no-trunc \
+        if [ "$standalone" = 1 ]; then
+            id=$(linux_helper docker node identify "$directory" "$project")
+        else
+            id=$(local_docker container ls --all --quiet --no-trunc \
             --filter "label=com.docker.compose.project=$project" \
             --filter "label=com.docker.compose.project.working_dir=$directory" \
             --filter "label=com.docker.compose.service=$role" \
             --filter 'label=com.docker.compose.oneoff=False' 2>/dev/null) || fail '无法连接本机 Docker。'
+        fi
         case $id in ''|*[!0-9a-f]*) fail '未找到唯一的现有服务容器，请核对目录、项目名和角色。' ;; esac
         [ "${#id}" -eq 64 ] || fail '容器 ID 不完整。'
         [ "$(inspect_field '{{index .Config.Entrypoint 0}}')" = /usr/local/bin/hopaxis ] &&
@@ -106,13 +307,29 @@ show_status() {
 
 # Output only fixed event descriptions and an ISO timestamp. Free-form error
 # strings, command lines, URLs, connection details and credentials stay local.
-recent_logs() {
+log_source() {
+    set --
+    if [ "$action" = follow ]; then set -- -f; fi
     if [ -n "$directory" ]; then
-        records=$(local_docker container logs --timestamps --tail "$lines" "$id" 2>&1) || fail '无法读取容器日志。'
+        local_docker container logs --timestamps --tail "$lines" "$@" "$id" 2>&1
+    elif [ "$init" != systemd ]; then
+        tail "$@" -n "$lines" "/var/log/hopaxis-$role.log" 2>/dev/null
     else
-        records=$(journalctl --system --no-pager --output=short-iso -u "$unit" -n "$lines" 2>/dev/null) || fail '无法读取系统日志。'
+        journalctl --system --no-pager --output=short-iso -u "$unit" -n "$lines" "$@" 2>/dev/null
     fi
-    printf '%s\n' "$records" | awk '
+}
+recent_logs() {
+    if [ "$action" = follow ]; then
+        # Keep the filter streaming. Never expose raw errors, even on failure.
+        { log_source || printf '\n%s\n' 'HOPAXIS_STREAM_FAILED'; } | filter_events
+    else
+        records=$(log_source) || fail '无法读取服务日志。'
+        printf '%s\n' "$records" | filter_events
+    fi
+}
+filter_events() {
+    awk '
+    /^HOPAXIS_STREAM_FAILED$/ {failed=1; exit 1}
     NF {
         event=""
         if (/HopAxis .* Controller https:/) event="控制器开始监听"
@@ -134,21 +351,26 @@ recent_logs() {
         stamp=substr($1,1,19)
         if (stamp !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/) stamp="--"
         print stamp, event
+        fflush()
         shown++
     }
     END {
+        if (failed) exit 1
         if (!shown) print "暂无可显示的标准事件。"
         if (hidden) print "已隐藏其他日志行数", hidden
     }'
 }
 
-sha() { result=$(sha256sum <"$1") || exit 1; printf '%s\n' "${result%% *}"; }
-prompt() { printf '%s\n' "$1" >&2; IFS= read -r answer || fail '已取消。'; }
-
 # Execute only a verified companion, never a script discovered via PATH.
 node_wizard() {
     [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] || fail '请在 Linux 上以 root 运行。'
+    pinned=
     here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
+    if [ "$0" = /usr/local/bin/hopaxis-manage ]; then
+        companion join-node.sh
+        pinned=$(sha "$helper")
+        here=/usr/local/lib/hopaxis
+    fi
     helper=$here/join-node.sh
     [ -f "$helper" ] && [ ! -L "$helper" ] || fail '请在同一目录准备经核验的 join-node.sh。'
     work=$(mktemp -d /tmp/hopaxis-manage.XXXXXXXX)
@@ -156,7 +378,9 @@ node_wizard() {
     trap 'exit 1' INT TERM HUP
     cp "$helper" "$work/join-node.sh"
     helper=$work/join-node.sh
-    if [ -f "$here/SHA256SUMS" ] && [ ! -L "$here/SHA256SUMS" ]; then
+    if [ -n "${pinned:-}" ]; then
+        expected=$pinned
+    elif [ -f "$here/SHA256SUMS" ] && [ ! -L "$here/SHA256SUMS" ]; then
         expected=$(awk '
             {sub(/^\*/, "", $2); sub(/^\.\//,"",$2)}
             $2=="join-node.sh" {if(++n>1 || NF!=2)exit 1;print tolower($1)}
@@ -168,9 +392,9 @@ node_wizard() {
     [ "${#expected}" -eq 64 ] && [ "$(sha "$helper")" = "$expected" ] || fail '接入脚本校验失败。'
     set -- "$action"
     if [ "$action" = install ]; then
-        prompt '部署方式（回车为 native，或输入 docker）'
+        prompt '部署方式（回车为 native，或输入 docker、compose）'
         deployment=${answer:-native}
-        case "$deployment" in native|docker) ;; *) fail '部署方式无效。' ;; esac
+        case "$deployment" in native|docker|compose) ;; *) fail '部署方式无效。' ;; esac
         prompt '节点 ID'
         node_id=$answer
         prompt '管理地址（https://主机:端口）'
@@ -179,7 +403,8 @@ node_wizard() {
         printf '%s\n' "$address" | grep -Eq '^https://([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?$' ||
             fail '管理地址仅允许 HTTPS 主机和端口，不得包含凭据。'
         prompt '控制器公钥指纹（64 位十六进制）'
-        set -- "$deployment" --id "$node_id" --controller "$address" --fingerprint "$answer"
+        if [ "$deployment" = compose ]; then set -- docker --compose; else set -- "$deployment"; fi
+        set -- "$@" --id "$node_id" --controller "$address" --fingerprint "$answer"
     fi
     if [ "$action" != retry ]; then
         if [ -z "${HOPAXIS_VERSION:-}" ]; then
@@ -188,15 +413,25 @@ node_wizard() {
             export HOPAXIS_VERSION
         fi
         if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then
-            prompt '已核验的离线发布目录（回车为脚本所在目录）'
+            if [ -n "$pinned" ]; then
+                prompt '已核验的离线发布目录（请填写完整路径）'
+                [ -n "$answer" ] || fail '缺少离线目录，请先指定镜像和清单摘要或准备离线包。'
+            else
+                prompt '已核验的离线发布目录（回车为脚本所在目录）'
+            fi
             set -- "$@" --offline "${answer:-$here}"
+        fi
+        if [ "$action" = install ] && [ -n "${HOPAXIS_SUMS_SHA256:-}" ]; then
+            prompt '从面板缓存优先下载并禁回源？输入 yes 开启'
+            if [ "$answer" = yes ]; then set -- "$@" --panel-first; fi
         fi
         if [ "$1" != docker ]; then
             prompt '同时安装外置 Realm 和 GOST？输入 yes 开启，回车跳过'
             if [ "$answer" = yes ]; then set -- "$@" --drivers; fi
         fi
     fi
-    if [ "$action" != upgrade ]; then
+    if [ "${proxy_only:-0}" = 1 ]; then set -- "$@" --proxy
+    elif [ "$action" != upgrade ]; then
         prompt '设置首次接入管理代理？输入 yes 开启，回车跳过'
         if [ "$answer" = yes ]; then set -- "$@" --proxy; fi
     fi
@@ -204,11 +439,6 @@ node_wizard() {
     exit 0
 }
 
-managed_file() {
-    record=/etc/hopaxis/.installed-${1##*/}
-    [ -f "$1" ] && [ ! -L "$1" ] && [ ! -L "$record" ] && [ -f "$record" ] &&
-        [ "$(sha "$1")" = "$(cat "$record")" ] || fail '缺少校验记录或已被手工修改，拒绝删除。'
-}
 can_remove_binary() {
     [ "$(systemctl --system show hopaxis-controller.service --property=LoadState --value)" = not-found ] || return 1
     [ ! -e /etc/systemd/system/hopaxis-controller.service ] && [ ! -e /etc/hopaxis/.installed-hopaxis-controller.service ] || return 1
@@ -236,7 +466,8 @@ uninstall_node() {
     managed_file "$file"
     system_unit disable >/dev/null || fail '无法禁用服务。'
     managed_file "$file"
-    rm "$file" "$record"
+    # Keep the digest for a same-release repair with preserved drop-ins.
+    rm "$file"
     systemctl --system daemon-reload
     printf '%s\n' '已卸载 Node 服务，保留节点数据。'
     if [ -f /usr/local/bin/hopaxis ] && can_remove_binary; then
@@ -259,7 +490,7 @@ resolve
 show_status
 case $action in
     status) exit 0 ;;
-    logs) recent_logs; exit 0 ;;
+    logs|follow) recent_logs; exit 0 ;;
     version)
         if [ -n "$directory" ]; then
             version=$(inspect_field '{{index .Config.Labels "org.opencontainers.image.version"}}') || fail '无法获取镜像版本。'
@@ -289,7 +520,9 @@ resolve
 if [ -n "$directory" ]; then
     local_docker container "$action" "$id" >/dev/null 2>&1 || fail '容器操作失败，请查看本机日志。'
 else
-    system_unit "$action" >/dev/null || fail '服务操作失败，请检查权限和本机日志。'
+    if [ "$init" = openrc ]; then rc-service "hopaxis-$role" "$action"
+    elif [ "$init" = sysv ]; then "$init_file" "$action"
+    else system_unit "$action" >/dev/null; fi || fail '服务操作失败，请检查权限和本机日志。'
 fi
 original=$id
 resolve

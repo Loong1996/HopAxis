@@ -1,17 +1,42 @@
 # 通过 SSH 管理本机服务
 
-登录已部署 HopAxis 的 Linux 主机，进入源码目录，运行 `sh scripts/hopaxis-manage.sh` 查看帮助。离线包根目录中如有同名文件，可将路径换成 `./hopaxis-manage.sh`。执行前先核对来源和校验值。脚本只管理登录主机上的一个现有角色，不连接面板或其他服务器。
+登录目标 Linux 主机，进入独立核验过的同版完整发行目录，设置好 `HOPAXIS_VERSION`。新版可以随[原生部署](linux.md)或[一键 Docker 面板](install-panel.md)添加 `--manage`，也可只安装管理命令。旧版缺少管理助手时，继续使用原有查询命令。
+
+```sh
+sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh --offline . --manage-only
+sudo hopaxis-manage menu
+```
+
+全局入口位于 `/usr/local/bin/hopaxis-manage`，受管助手在 `/usr/local/lib/hopaxis/`。管理组件需要 Python 3.9 以上，原生和容器清理须在 Linux root 的交互终端操作。每次调用助手前按 `/etc/hopaxis/.installed-*` 重新核对摘要。完整发行目录也可用 `sh ./hopaxis-manage.sh menu`，先独立验证同目录的清单与脚本。源码树中的 `sh scripts/hopaxis-manage.sh --help` 和常规查询不依赖单独安装管理命令。
+
+先选原生面板、原生 Node、一键 Docker 面板、Compose Node、独立 Docker Node 或其他 Compose 项目，再选操作。菜单第 7 项设置本次下载使用的[自控镜像](china-install.md)，第 8 项进入本地 Docker 面板安装。执行一次后退出。菜单和子命令采用相同的检查及确认逻辑。停止、重启、卸载会中断管理或转发，请提前安排窗口。
 
 | 操作 | 说明 |
 | --- | --- |
 | `status` | 默认操作，显示目标和当前状态。读取成功即可返回 0，停机时也能查询 |
 | `logs [行数]` | 最近 30 行的事件摘要，可传 1 到 200 |
+| `follow [行数]` | 持续跟随同一服务或容器的脱敏事件，默认从最近 30 行开始。按 Ctrl+C 结束 |
 | `version` | 查看已安装程序的版本或已有容器的镜像版本标签 |
 | `start` | 启动当前已停止的服务 |
 | `stop` | 停止正在运行的服务 |
 | `restart` | 重启正在运行的服务。已停止时需明确使用 `start` |
 
-## systemd
+## 原生服务
+
+`controller menu` 与 `node menu` 分别进入对应角色。OpenRC、SysV 使用安装器登记的 init.d 服务，查询和启停命令与 systemd 相同。运行中的角色使用各自的 PID 和启动时间记录，停止前会再次核对账号、可执行文件和角色目录，异常时不强杀。
+
+```sh
+sudo hopaxis-manage controller follow 50
+sudo hopaxis-manage node install
+sudo hopaxis-manage node inventory
+sudo hopaxis-manage node tools
+```
+
+原生 Node 的 `retry` 用于原机重试登记，`proxy` 用于修改首次管理代理并重试。提示时输入无凭据的代理地址和端口、`direct` 或 `system`。已保存的代理设置优先，在线节点请在「节点维护 → 管理代理」验证并切换。安装与更新工具见[转发工具](linux.md#单独选择转发工具)。
+
+`controller install` 安装本机面板服务文件，配置并启动参见 [Linux](linux.md)。`repair` 或 `reinstall` 按原版本恢复安装器管理的文件，保留配置、身份和数据。Node 会尝试启动并验证认证心跳，面板需自行启动。`upgrade` 选择经核验的新发行包，需要先备份并停止共用程序的两个角色。受管更新或手工定制部署需遵循[更新中心](update-center.md)的恢复说明。启停不会自动重新注册开机自启，保留卸载重装后需按原服务管理器重新启用。
+
+### systemd
 
 适用于[原生安装](linux.md)的 `hopaxis-controller.service` 与 `hopaxis-node.service`。本机同时承担两种角色时分别管理。使用有权限的账号执行，脚本不会自动提权。
 
@@ -35,7 +60,45 @@ sh scripts/hopaxis-manage.sh --compose /srv/hopaxis --project hopaxis node versi
 sh scripts/hopaxis-manage.sh --compose /srv/hopaxis --project hopaxis node restart
 ```
 
-重启示例的确认语为 `restart hopaxis/node`。先核对显示的目录、完整容器 ID、项目和角色。只读取本机 `/var/run/docker.sock`，使用 Compose 项目、工作目录、角色和常规服务容器标签定位目标，核对标准镜像入口和角色参数。没有匹配项、存在多个副本、使用自定义入口或确认期间目标发生变化时，脚本会停止操作。容器尚未创建时请按部署文档单独初始化。此脚本不会加载 `.env`、下载镜像、重建容器、创建卷或应用新的 Compose 设置。仅支持标准本机 Docker 套接字。
+重启示例的确认语为 `restart hopaxis/node`。先核对显示的目录、完整容器 ID、项目和角色。只读取本机 `/var/run/docker.sock`，使用 Compose 项目、工作目录、角色和常规服务容器标签定位目标，核对标准镜像入口和角色参数。没有匹配项、存在多个副本、使用自定义入口或确认期间目标发生变化时，脚本会停止操作。容器尚未创建时请按部署文档单独初始化。常规查询和启停不会加载 `.env`、下载镜像、创建卷或重建容器。仅支持标准本机 Docker 套接字。
+
+安装器创建的部署使用以下定位参数。其他项目限查询、日志和启停。
+
+```sh
+sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller menu
+sudo hopaxis-manage --compose /etc/hopaxis/compose-node --project hopaxis-node node menu
+sudo hopaxis-manage --docker-node node menu
+```
+
+若面板使用 `--dir`，需把 `/opt/hopaxis` 换成原目录。仅安装器登记的 root 项目支持下面的生命周期管理。主机不会向容器提供 Docker 套接字。
+
+## 保留卸载、重装与清理
+
+先停止对应角色，备份控制器数据库、证书和密钥、Node 私有目录及相关配置。外部主库另做同一时点备份。把备份放在待删除目录和卷之外，验证可还原后再操作。节点永久下线还要在控制器撤销身份。卸载本机程序不会从控制器删除登记记录。
+
+| 命令 | 范围与结果 |
+| --- | --- |
+| `uninstall` | 默认保留数据。移除选中原生服务，或移除安装器登记的已停止容器。保留配置、身份、卷、安装记录和共享工具 |
+| `reinstall` | 原生使用经核验的同版安装包。容器仅使用已记录的本机镜像和原卷，可从已停止或保留卸载状态重建，禁拉取、禁构建。重建后仍需启动和验证 |
+| `purge` | 永久删除单个角色。要求输入含角色和实际目录或项目及卷名的完整确认语。其他输入、空回车、非终端均取消。原生已保留卸载的服务先按原版重装并停机，再选清理 |
+| `hopaxis-manage cleanup` | 所有角色均移除后单独确认删除受管共享程序、外置驱动、安装助手、全局命令及对应校验记录。发现本机角色、受管卷、更新目录、在用程序或文件被改写时停止。不会移除系统包、系统账号、镜像或手工文件 |
+
+例如，一键面板保留数据重装可在交互终端分步执行。每次先核实显示的完整容器 ID 和目标。
+
+```sh
+sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller stop
+sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller uninstall
+sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller reinstall
+sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller start
+sudo bash ./install-panel-docker.sh status --dir /opt/hopaxis
+```
+
+- **原生清理** 会列出本角色整个私有数据目录、已知配置、安装器写入的覆盖项和接入记录。检查目录来源、数据库独占锁、挂载点、服务状态与文件归属。跨角色链接、额外挂载、自定义覆盖或受管更新记录会阻止永久清理。证书等文件若放在角色数据目录内，也会被删除。
+- **容器清理** 逐一核对安装标记、镜像 ID、角色命令、权限、项目工作目录、Compose 摘要、实际读写挂载与卷使用者。面板使用 `hopaxis-panel-data` 以及启用缓存时的 `hopaxis-panel-packages`，Node 使用 `hopaxis-node-data`。只删除对应的独占本地卷、面板空项目网络和已列出的安装文件。Node 的两处只读凭据绑定必须匹配。任意宿主目录挂载、外部卷驱动、共享卷、旧版缺少摘要的 Compose Node、容器被替换或修改 YAML 时拒绝接管。保留卸载后需保管好原目录、镜像、卷和 `.removed` 记录。Docker 操作分步执行，中途失败请先核对剩余卷和备份，勿盲目初始化空库。
+
+## 离线改密
+
+停写备份后，原生面板执行 `sudo hopaxis-manage controller passwd`，一键 Docker 面板执行 `sudo hopaxis-manage --compose /opt/hopaxis --project hopaxis-panel controller passwd`。确认目标后隐藏输入两遍 12–72 字节的新密码。使用原版 `hopaxis passwd` 从标准输入读取密码，Docker 使用原镜像和独占数据卷，禁用网络。改密不会关闭[管理员两步验证](admin-factor.md)，原始密码文件不再有效。重新启动面板后用新密码和动态码登录，确认后清理旧密码副本。此菜单适用于标准 SQLite 部署，外部主库必须在已绑定的原目录及相同主库环境中按[运维指南](operations.md)操作。
 
 ## 查看结果
 
@@ -43,3 +106,5 @@ sh scripts/hopaxis-manage.sh --compose /srv/hopaxis --project hopaxis node resta
 - 日志仅输出识别出的启动、配置生效、连接异常、证书续期、采样失败等事件及时间，其他内容隐藏并计数。系统日志沿用主机时间，容器日志取 Docker 的时间戳。脚本不展示命令行、环境变量、原始错误和连接串。排障需要原文时，在受控终端单独查看，分享前请脱敏。
 - 版本命令识别正式版本号与 `dev`。若已替换磁盘程序但尚未重启，或使用 Node 自升级，实际运行版本请在面板「节点维护」核实。
 - 在源码目录执行 `python3 -B scripts/test_manage.py` 可检查参数、命令范围、日志隐藏、交互确认与目标变化保护。此测试使用临时模拟命令和伪终端，不调用真实 systemd 或 Docker。
+
+另可运行 `python3 -B scripts/test_linux_manage.py`、`python3 -B scripts/test_join_node.py` 和 `python3 -B scripts/test_china_install.py`。这些用例使用临时路径、模拟命令与合成数据，不要求真实系统服务或 Docker 守护进程。安装好项目指定的 Go 工具链并备齐本地模块缓存后，运行 `sh scripts/test_linux_password.sh` 可用临时 SQLite 库和实际命令检查停机保护、改密、二次验证及恢复码单次使用。

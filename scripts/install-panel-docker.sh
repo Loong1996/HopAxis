@@ -3,6 +3,7 @@
 # an incomplete piped script cannot start an installation. No eval or sourcing.
 set -Eeuo pipefail
 umask 077
+unset DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE SYSTEMD_OFFLINE SYSTEMD_UNIT_PATH
 export LC_ALL=C
 language=zh-CN
 show() { if [[ $language == en-US ]]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
@@ -22,8 +23,13 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
   --install-docker       Allow Linux package manager to install missing Docker tools
+  --time-sync            Opt in to a preinstalled host time service (root)
+  --manage               Install the verified global hopaxis-manage command (root)
+  --mirror-only          Never fall back to the official source
   --node-cache           Authorize a separate local volume for offline Node packages
   --check                Validate inputs and Docker environment only
+  安装 --manage 后使用 hopaxis-manage menu 查看状态、持续日志、离线改密、保留重装或卸载。
+  仅显式 --time-sync 会启用可用的宿主校时服务。已有策略保持原样。
 支持中文和英文。只安装控制器，不覆盖已有项目，不更改防火墙。旧版升级请查阅迁移说明。
 HELP
 }
@@ -104,6 +110,65 @@ fetch() {
     done
     fail "未取得已核验的 $name。检查 HTTPS、版本和清单，或指定 --offline。" "No verified $name. Check TLS, version and manifest or use --offline."
 }
+# Shared opt-in time sync. Never replace a provider, change the clock directly,
+# install packages or edit the host's server/peer configuration.
+enable_time_sync() (
+    [ "$(id -u)" = 0 ] || fail '配置宿主校时需要 root。'
+    command -v flock >/dev/null && command -v ps >/dev/null || fail '校时检查需要 flock 和 ps。'
+    [ ! -L /run/hopaxis-clock.lock ] || fail '校时锁文件异常。'
+    exec 8>>/run/hopaxis-clock.lock
+    flock -n 8 || fail '已有校时操作。'
+    running=$(ps -e -o comm=) || fail '无法核对宿主校时进程。'
+    if printf '%s\n' "$running" | grep -Eq '^[[:space:]]*(chronyd|ntpd|ntpsec|openntpd|systemd-timesyn[^ ]*|ptp4l|phc2sys|timemaster|ntpdate|sntp|busybox ntpd)[[:space:]]*$'; then
+        printf '%s\n' '已有校时进程，保留当前策略。'; exit 0
+    fi
+    providers='chronyd chrony ntpd ntp ntpsec openntpd systemd-timesyncd ptp4l phc2sys timemaster'
+    candidate=
+    if [ -d /run/systemd/system ]; then
+        if command -v timedatectl >/dev/null; then
+            enabled=$(timedatectl show --property=NTP --value) || fail '无法核对 NTP 策略。'
+            case "$enabled" in yes) printf '%s\n' 'NTP 已启用，保留当前策略。'; exit 0 ;;
+                no) ;; *) fail '无法确认 NTP 状态。' ;; esac
+        fi
+        for name in $providers; do
+            unit=$name.service
+            loaded=$(systemctl --system show "$unit" --property=LoadState --value) || fail '无法核对时钟服务。'
+            case "$loaded" in not-found) continue ;; loaded) ;; *) fail "时钟服务 $unit 状态不明或已屏蔽，请人工核对。" ;; esac
+            active=$(systemctl --system show "$unit" --property=ActiveState --value) || exit 1
+            policy=$(systemctl --system show "$unit" --property=UnitFileState --value) || exit 1
+            case "$active/$policy" in
+                active/*|*/enabled|*/enabled-runtime) printf '保留现有时钟服务 %s (%s)，请核实同步状态。\n' "$unit" "$active"; exit 0 ;;
+                inactive/disabled) case "$name" in ptp4l|phc2sys|timemaster) ;; *) candidate=${candidate:-$unit} ;; esac ;;
+                inactive/alias|inactive/static) ;;
+                *) fail "时钟服务 $unit 状态不明，请人工核对。" ;;
+            esac
+        done
+        [ -n "$candidate" ] || fail '没有可安全启用的校时服务，请先准备 chrony 或 systemd-timesyncd。'
+        systemctl --system enable --now "$candidate"
+        systemctl --system is-active --quiet "$candidate"
+    else
+        for name in $providers; do
+            for link in /etc/runlevels/*/"$name" /etc/rc?.d/S[0-9][0-9]"$name"; do
+                if [ -e "$link" ] || [ -L "$link" ]; then printf '保留已注册的时钟服务 %s。\n' "$name"; exit 0; fi
+            done
+            case "$name" in ptp4l|phc2sys|timemaster) continue ;; esac
+            if [ -x "/etc/init.d/$name" ]; then candidate=${candidate:-$name}; fi
+        done
+        [ -n "$candidate" ] || fail '请先通过可信系统源准备 chrony 或 ntpd。'
+        if command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
+            rc-update add "$candidate" default
+            rc-service "$candidate" start
+            rc-service "$candidate" status
+        else
+            update-rc.d "$candidate" defaults
+            update-rc.d "$candidate" enable
+            "/etc/init.d/$candidate" start
+            "/etc/init.d/$candidate" status
+        fi
+    fi
+    printf '校时服务 %s 已启动。请再核实同步结果和时间偏差。\n' "$candidate"
+)
+# End shared opt-in time sync.
 docker_tools() {
     if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then return; fi
     ((allow_docker)) || fail '需要 Docker Engine 和 Compose v2+。安装后重试，或在已配置软件源的 Linux 上显式追加 --install-docker。' 'Docker Engine and Compose v2+ required. Install them or add --install-docker to use configured OS repositories.'
@@ -124,7 +189,9 @@ docker_tools() {
         if ! command -v docker >/dev/null; then pkgs+=(docker-ce docker-ce-cli containerd.io); fi
         dnf -y install "${pkgs[@]}" docker-compose-plugin </dev/null
     else fail '请先安装 Docker 和 Compose v2。' 'Install Docker Engine and Compose v2 first.'; fi
-    systemctl enable --now docker
+    if [[ -d /run/systemd/system ]]; then systemctl enable --now docker
+    elif command -v rc-update >/dev/null; then rc-update add docker default; rc-service docker start
+    else update-rc.d docker defaults; /etc/init.d/docker start; fi
 }
 # Confine Compose to a fixed local daemon, empty environment and our own file.
 engine() { env -i PATH="$PATH" LC_ALL=C HOME="$stage" DOCKER_CONFIG="$stage" DOCKER_HOST="unix://$socket" COMPOSE_DISABLE_ENV_FILE=1 docker "$@" </dev/null; }
@@ -206,7 +273,7 @@ panel_main() {
     case $action in install|status) ;; help|--help|-h) help_panel;return;; *) help_panel >&2;exit 2;; esac
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
     bind=127.0.0.1 port=9810 advertise= profile=light cache=0 allow_docker=0 check=0 offline=
-    project=hopaxis-panel
+    project=hopaxis-panel sync_time=0 manage=0
     version=${HOPAXIS_VERSION:-v2.3.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
@@ -221,6 +288,9 @@ panel_main() {
             --help|-h) help_panel;return;;
             --install-docker) allow_docker=1;shift;continue;;
             --check) check=1;shift;continue;;
+            --time-sync) sync_time=1;shift;continue;;
+            --manage) manage=1;shift;continue;;
+            --mirror-only) HOPAXIS_MIRROR_ONLY=1;shift;continue;;
             --node-cache) cache=1;shift;continue;;
         esac
         (($#>=2)) || fail "缺少参数 $1" "Missing argument for $1"
@@ -229,7 +299,8 @@ panel_main() {
             --bind) bind=$2;; --port) port=$2;; --profile) profile=$2;;
             --advertise) advertise=${2%/};; --dir) dir=${2%/};;
             --version) version=$2;; --sha256) pin=${2,,};;
-            --offline) offline=$2;; --mirror) mirrors+=("$2");;
+            --offline) [[ -n $2 ]] || fail '离线目录不能为空。' 'Offline directory cannot be empty.'; offline=$2;;
+            --mirror) mirrors+=("$2");;
             *) fail "未知选项 $1" "Unknown option: $1";;
         esac
         shift 2
@@ -249,6 +320,7 @@ panel_main() {
     local mode=${HOPAXIS_MIRROR_ONLY:-} root host
     [[ -z $mode || $mode == 1 || $mode == 0 ]] || fail 'HOPAXIS_MIRROR_ONLY 参数无效。' 'Invalid mirror policy.'
     if [[ $action == status ]]; then
+        ((sync_time==0 && manage==0)) || fail '状态查询不能启用校时或安装管理命令。'
         : # Inspect only the recorded deployment, no source is required.
     elif [[ -n $offline ]]; then
         [[ -d $offline && ${#mirrors[@]} == 0 ]] || fail '离线目录无效或同时设置了镜像。' 'Choose either a valid offline directory or a mirror.'
@@ -274,6 +346,8 @@ panel_main() {
     if [[ $pin || ( $action == install && $check == 0 ) ]]; then
         [[ $pin =~ ^[a-f0-9]{64}$ ]] || fail '请指定可信的 SHA256SUMS 文件摘要 --sha256。' 'Specify a trusted SHA256SUMS digest with --sha256.'
     fi
+    if ((manage || sync_time)); then ((EUID==0)) || fail '安装全局管理命令或配置校时需要 root。'; fi
+    if ((sync_time && !check)); then enable_time_sync; fi
     docker_tools
     socket=/var/run/docker.sock
     if ((EUID!=0)) && [[ -S /run/user/$EUID/docker.sock ]]; then socket=/run/user/$EUID/docker.sock; fi
@@ -296,6 +370,18 @@ panel_main() {
     [[ $(stat -c '%u:%a' "$dir") == "$EUID:700" ]] || fail '安装目录须由当前用户持有且权限为 0700。' 'Expected a private 0700 directory owned by the caller.'
     exec 7<"$dir"
     flock -n 7 || fail '已有安装正在进行。' 'Another installation is active.'
+    if ((manage)); then
+        # Verify all companions against this exact manifest, even on a retry.
+        fetch SHA256SUMS 1048576 "$pin"
+        local tool_name tool_sum
+        for tool_name in install.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh install-panel-docker.sh; do
+            tool_sum=$(awk -v n="$tool_name" '$2==n {if(++i!=1||NF!=2)exit 1;print $1}' "$stage/SHA256SUMS")
+            [[ $tool_sum =~ ^[a-f0-9]{64}$ ]] || fail '清单缺少管理工具，请准备同版完整发行目录。'
+            fetch "$tool_name" 4194304 "$tool_sum"
+        done
+        env -i PATH="$PATH" HOPAXIS_VERSION="$version" HOPAXIS_SUMS_SHA256="$pin" \
+            sh "$stage/install.sh" --offline "$stage" --manage-only
+    fi
     local journal=$dir/.install fresh=0
     if [[ -e $journal || -L $journal ]]; then
         [[ -f $journal && ! -L $journal ]] || fail '安装记录异常。' 'Invalid installation record.'

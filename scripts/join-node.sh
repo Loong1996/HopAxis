@@ -21,6 +21,9 @@ usage() {
         'sh join-node.sh native|docker --id ID --controller https://主机:端口 --fingerprint SHA256' \
         'sh join-node.sh retry|repair|upgrade' \
         '选项  --compose（仅 Docker 新机）、--proxy（隐藏输入管理代理）' \
+        '      --init auto|systemd|openrc|sysv、--manage（同时安装全局管理命令）' \
+        '      --tools realm,gost,nginx,socat（原生，系统包预装）、--panel-first（面板优先且禁止回源）' \
+        '      --mirror HTTPS根地址[,备用地址]（仅自控镜像，禁回源）' \
         '      --drivers（原生安装 Realm 和 GOST）、--offline 发布目录' \
         '      --announce-address 业务地址 [--name 名称]（仅批量发现）' \
         '      --kernel-actions install,upgrade,remove（只授予所列操作，绑定本次可信清单）' \
@@ -37,7 +40,7 @@ case "$mode" in
     *) usage >&2; exit 2 ;;
 esac
 id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0 automated=0 announce= name=
-kernel_actions= allow_relays=0
+kernel_actions= allow_relays=0 init=auto tools= manage=0 panel_first=0
 normalize_actions() {
     case "$1" in ''|,*|*,|*,,*|*[!a-z,]*) return 1 ;; esac
     result=
@@ -54,10 +57,13 @@ while [ "$#" -gt 0 ]; do
     case " $seen " in *" $1 "*) fail '请勿重复指定选项。' ;; esac
     seen="$seen $1"
     case "$1" in
-        --id|--controller|--fingerprint|--offline|--announce-address|--name|--kernel-actions)
+        --id|--controller|--fingerprint|--offline|--announce-address|--name|--kernel-actions|--init|--tools|--mirror)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail '选项缺少值。'
             case "$1" in
                 --id) id=$2 ;;
+                --init) init=$2 ;;
+                --tools) tools=$2 ;;
+                --mirror) HOPAXIS_MIRRORS=$2 HOPAXIS_MIRROR_ONLY=1; export HOPAXIS_MIRRORS ;;
                 --controller) controller=$2 ;;
                 --fingerprint) fingerprint=$2 ;;
                 --announce-address) announce=$2 ;;
@@ -70,6 +76,8 @@ while [ "$#" -gt 0 ]; do
             shift ;;
         --proxy) proxy=1 ;;
         --drivers) drivers=1 ;;
+        --panel-first) panel_first=1 ;;
+        --manage) manage=1 ;;
         --automated) automated=1 ;;
         --allow-management-relays) allow_relays=1 ;;
         --compose) [ "$mode" = docker ] || fail '--compose 仅限 Docker 新机安装。'; compose=1 ;;
@@ -141,6 +149,17 @@ case "$mode" in
             fail '维护仅允许在原机交互确认并复用原配置，不能增加授权。'
         [ "$mode" != upgrade ] || [ "$proxy" = 0 ] || fail '升级不修改管理连接。' ;;
 esac
+if [ "$panel_first" = 1 ]; then
+    [ -n "$controller" ] && [ -z "$offline" ] || fail '--panel-first 仅适用于在线新机。'
+    hex "${HOPAXIS_SUMS_SHA256:-}" || fail '面板优先需要独立核验的清单摘要。'
+    cache_pin=$(printf '%s' "$HOPAXIS_SUMS_SHA256" | tr A-F a-f)
+    HOPAXIS_MIRRORS=$controller/node-packages/$cache_pin,$controller/releases${HOPAXIS_MIRRORS:+,$HOPAXIS_MIRRORS}
+    HOPAXIS_PANEL_ORIGIN=$controller HOPAXIS_MIRROR_ONLY=1
+    export HOPAXIS_MIRRORS HOPAXIS_PANEL_ORIGIN
+fi
+if [ "$mode" = docker ]; then [ "$init" = auto ] && [ -z "$tools" ] || fail '容器不安装宿主工具和服务。'; fi
+if [ "$mode" = retry ]; then [ "$manage" = 0 ] && [ -z "$tools" ] || fail 'retry 不安装工具。'; fi
+case ",$tools," in *,realm,*|*,gost,*) drivers=1 ;; esac
 if [ "$automated" = 1 ]; then
     [ ! -t 0 ] && { [ -p /dev/stdin ] || [ -S /dev/stdin ]; } || fail '自动部署只接受受保护的标准输入管道。'
 else
@@ -393,6 +412,34 @@ checked() {
     fi
 }
 # End shared release verification.
+# Shared service manager selection. No fallback from a running systemd host.
+select_init() {
+    case "$init" in
+        auto)
+            if [ -d /run/systemd/system ]; then init=systemd
+            elif command -v rc-service >/dev/null && command -v rc-update >/dev/null; then init=openrc
+            elif command -v update-rc.d >/dev/null && [ -d /etc/init.d ]; then init=sysv
+            else init=systemd; fi ;;
+        systemd|openrc|sysv) ;;
+        *) fail '--init 仅允许 auto、systemd、openrc 或 sysv。' ;;
+    esac
+    case "$init" in
+        systemd)
+            command -v systemctl >/dev/null || fail '未找到 systemd，请指定 --init openrc 或 --init sysv。'
+            revision=$(systemctl --version | awk 'NR==1 {print $2}')
+            [ "$revision" -ge 247 ] || fail 'These units require systemd 247 or newer.' ;;
+        openrc|sysv)
+            [ ! -d /run/systemd/system ] && [ -d /etc/init.d ] || fail '不能在运行 systemd 的机器上混装，或缺少 /etc/init.d。'
+            if [ "$init" = openrc ]; then
+                command -v rc-service >/dev/null && command -v rc-update >/dev/null && [ -x /sbin/openrc-run ] ||
+                    fail '需要 OpenRC 的 openrc-run、rc-service 和 rc-update。'
+            else
+                command -v update-rc.d >/dev/null && ! command -v rc-service >/dev/null || fail '需要 SysV 的 update-rc.d，不能混用 OpenRC。'
+            fi
+            python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '需要 Python 3.9 或更新版本。' ;;
+    esac
+}
+# End shared service manager selection.
 config=/etc/hopaxis
 journal=$config/.node-install
 project=hopaxis-node
@@ -424,9 +471,12 @@ if [ "$mode" = docker ]; then
     command -v docker >/dev/null 2>&1 || fail '需要本机 Docker，或改用 Linux 原生安装。'
     [ -S /var/run/docker.sock ] || fail '请确认本机 Docker 已启动，使用标准本机套接字。'
 else
-    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || fail '原生 Node 需要以 systemd 启动的 Linux，也可选择 Docker。'
-    revision=$(systemctl --version | awk 'NR==1 {print $2}')
-    [ "$revision" -ge 247 ] || fail '需要 systemd 247 或更高版本。'
+    select_init
+    if [ "$init" = systemd ]; then
+        [ -d /run/systemd/system ] || fail '需要运行中的 systemd。'
+    else
+        unit_file=/etc/init.d/hopaxis-node
+    fi
 fi
 now=$(date +%s)
 [ "$now" -ge 1704067200 ] && [ "$now" -lt 4102444800 ] || fail '系统时间异常，请校准日期和时间后重试。'
@@ -562,6 +612,9 @@ install_release() {
     else
         script=install.sh
         set -- node
+        if [ "$init" != systemd ]; then set -- "$@" --init "$init"; fi
+        if [ "$manage" = 1 ]; then set -- "$@" --manage; fi
+        if [ -n "$tools" ]; then set -- "$@" --tools "$tools"; fi
         if [ "$drivers" = 1 ]; then set -- "$@" --drivers; fi
         if [ "$mode" = upgrade ]; then set -- "$@" --upgrade; fi
     fi
@@ -571,7 +624,12 @@ install_release() {
         fail '需要支持清单校验与镜像隔离的新版安装器。'
     printf '%s\n' '2/3　逐项核验并安装'
     stage install
-    if [ "$mode" != docker ]; then guard_unit node; stopped; fi
+    if [ "$mode" != docker ]; then native_guard; stopped
+    elif [ "$manage" = 1 ]; then
+        checked install.sh 4194304
+        if [ -n "$offline" ]; then sh "$work/install.sh" --manage-only --offline "$offline" </dev/null
+        else sh "$work/install.sh" --manage-only </dev/null; fi
+    fi
     sh "$work/$script" "$@" </dev/null
 }
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail '发现已有配置、服务或数据，禁止覆盖。请核对原机状态，使用维护入口修复或升级。'; }
@@ -640,15 +698,46 @@ guard_unit() (
     fi
 )
 # End shared systemd ownership check.
+native_guard() {
+    if [ "$init" = systemd ]; then
+        absent /etc/init.d/hopaxis-node
+        guard_unit node
+    else
+        absent "/etc/systemd/system/$unit"
+        if [ -e "$unit_file" ] || [ -L "$unit_file" ]; then
+            managed "$unit_file"
+            managed /usr/local/lib/hopaxis/hopaxis-manage-linux.py
+            grep -Fxq "# HopAxis $init" "$unit_file" || fail '原生服务类型不符。'
+        fi
+    fi
+}
+native_state() {
+    if [ "$init" = systemd ]; then systemctl --system show "$unit" --property=ActiveState --value
+    elif [ ! -e "$unit_file" ]; then printf '%s\n' inactive
+    else python3 -I -B /usr/local/lib/hopaxis/hopaxis-manage-linux.py init node state; fi
+}
+native_active() {
+    if [ "$init" = systemd ]; then systemctl --system is-active --quiet "$unit"
+    else [ "$(native_state)" = active ]; fi
+}
 stopped() {
-    state=$(systemctl --system show "$unit" --property=ActiveState --value)
+    state=$(native_state)
     case "$state" in inactive|failed) ;; *) fail '请先确认本机 Node 已停止。' ;; esac
+}
+check_fxpoverride() {
+    managed "$drop/60-fxp.conf"
+    managed "$config/fxp.env"
+    managed /usr/local/lib/hopaxis/fxp
 }
 fresh() {
     for path in "$config/node.env" "$config/node-proxy" "$config/enrollment-token" "$config/node.token" \
-        "$data" /var/lib/private/hopaxis/node "$drop" "$folder" "$config"/docker-node.* "$journal"; do absent "$path"; done
+        "$data" /var/lib/private/hopaxis/node "$folder" "$config"/docker-node.* "$journal"; do absent "$path"; done
+    if [ "$mode" != docker ] && [ "$init" = systemd ] && [ -d "$drop" ] && [ ! -L "$drop" ]; then
+        check_fxpoverride
+        absent "$drop/30-onboarding.conf"
+    else absent "$drop"; fi
     if [ "$mode" = docker ]; then
-        for path in "$unit_file" "/run/systemd/system/$unit" "/lib/systemd/system/$unit" "/usr/lib/systemd/system/$unit" \
+        for path in /etc/init.d/hopaxis-node "$unit_file" "/run/systemd/system/$unit" "/lib/systemd/system/$unit" "/usr/lib/systemd/system/$unit" \
             "/usr/local/lib/systemd/system/$unit" "/var/lib/hopaxis-updates/$project" "/etc/systemd/system/hopaxis-update-$project-node.service"; do
             absent "$path"
         done
@@ -669,10 +758,14 @@ fresh() {
         # A partial file-only install can be continued only with its original
         # management hashes. A foreign unit, overrides or active service wins.
         if [ -e "$program" ] || [ -L "$program" ]; then managed "$program"; fi
-        guard_unit node
+        native_guard
         stopped
-        overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
-        [ -z "$overrides" ] || fail '发现已有 systemd 覆盖项。'
+        if [ "$init" = systemd ]; then
+            overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
+            if [ -d "$drop" ]; then
+                [ "$overrides" = "$drop/60-fxp.conf" ] || fail '非预期的 systemd 覆盖项。'
+            else [ -z "$overrides" ] || fail '发现已有 systemd 覆盖项。'; fi
+        fi
     fi
 }
 # Record only public deployment parameters and the original file digests in a
@@ -830,6 +923,11 @@ start_docker() {
         render_compose
         original=$(hash "$work/compose.yaml")
         owned_file "$work/compose.yaml" "$file" 0600
+        if [ ! -e "$journal/compose.sha256" ]; then
+            absent "$journal/compose.sha256"
+            printf '%s\n' "$original" >"$journal/compose.sha256"
+        fi
+        [ "$(cat "$journal/compose.sha256")" = "$original" ] || fail 'Compose 摘要记录不符。'
         dc config -q
     fi
     if [ ! -e "$journal/ready" ]; then
@@ -885,7 +983,7 @@ update_hint() {
     fi
 }
 start_native() {
-    guard_unit node
+    native_guard
     managed "$program"
     managed "$unit_file"
     actual=$("$program" version </dev/null)
@@ -899,9 +997,9 @@ start_native() {
             stopped
             absent "$data"
             absent /var/lib/private/hopaxis/node
-            if [ ! -e "$drop" ]; then install -d -m 0755 "$drop"; fi
+            if [ "$init" = systemd ] && [ ! -e "$drop" ]; then install -d -m 0755 "$drop"; fi
         fi
-        [ -d "$drop" ] && [ ! -L "$drop" ] || fail 'systemd 覆盖目录缺失或不是普通目录。'
+        [ "$init" != systemd ] || { [ -d "$drop" ] && [ ! -L "$drop" ]; } || fail 'systemd 覆盖目录缺失或不是普通目录。'
         printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
             "$id" "$controller" "$fingerprint" >"$work/node.env"
         if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
@@ -916,18 +1014,22 @@ start_native() {
         if [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
         printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
             'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
-        owned_file "$work/proxy.conf" "$drop/30-onboarding.conf" 0644
+        if [ "$init" = systemd ]; then owned_file "$work/proxy.conf" "$drop/30-onboarding.conf" 0644; fi
         owned_file "$work/node.env" "$config/node.env" 0600
         owned_file "$journal/proxy" "$config/node-proxy" 0600
         owned_file "$work/empty" "$config/enrollment-token" 0600
         if [ ! -e "$journal/ready" ]; then
-            systemctl --system daemon-reload
+            if [ "$init" = systemd ]; then systemctl --system daemon-reload; fi
             : >"$journal/ready"
         fi
-        overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
-        [ "$overrides" = "$drop/30-onboarding.conf" ] || fail '发现非预期的 systemd 覆盖项，请先人工核实。'
+        if [ "$init" = systemd ]; then
+            overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
+            expected_drop=$drop/30-onboarding.conf
+            if [ -e "$drop/60-fxp.conf" ]; then check_fxpoverride; expected_drop="$expected_drop $drop/60-fxp.conf"; fi
+            [ "$overrides" = "$expected_drop" ] || fail '发现非预期的 systemd 覆盖项，请先人工核实。'
+        fi
     elif [ "$proxy" = 1 ]; then
-        regular "$drop/30-onboarding.conf"
+        if [ "$init" = systemd ]; then regular "$drop/30-onboarding.conf"; fi
         regular "$config/node-proxy"
         install -m 0600 "$work/proxy" "$config/node-proxy"
         if [ -d "$journal" ]; then
@@ -935,6 +1037,22 @@ start_native() {
             regular "$journal/proxy"
             install -m 0600 "$work/proxy" "$journal/proxy"
         fi
+    fi
+    if [ "$init" != systemd ]; then
+        state=$(native_state)
+        if [ "$state" = active ]; then [ "$resume" = 1 ] || fail 'Node 已运行。'
+        else
+            if [ "$mode" = native ]; then absent "$journal/online"; fi
+            if [ "$init" = openrc ]; then
+                if [ "$mode" = native ]; then rc-update add hopaxis-node default; fi
+                rc-service hopaxis-node start
+            else
+                if [ "$mode" = native ]; then update-rc.d hopaxis-node defaults; update-rc.d hopaxis-node enable; fi
+                "$unit_file" start
+            fi
+        fi
+        native_active || fail '服务未启动。'
+        return
     fi
     [ "$(systemctl --system show "$unit" --property=FragmentPath --value)" = "$unit_file" ] ||
         fail 'systemd 加载的单元与已核验文件不同。'
@@ -976,7 +1094,7 @@ wait_for_heartbeat() {
         if answer=$(node_status 0 </dev/null 2>/dev/null); then
             [ "$answer" = online ] || fail '本机 Node 未返回有效的在线证明。'
             if [ "$mode" = docker ]; then check_container running
-            else systemctl --system is-active --quiet "$unit" || fail 'Node 服务已停止。'; fi
+            else native_active || fail 'Node 服务已停止。'; fi
             return 0
         fi
         case "$answer" in
@@ -1031,7 +1149,7 @@ else
     fingerprint=$(read_binding HOPAXIS_FINGERPRINT)
     announce=$(read_binding HOPAXIS_ANNOUNCE_ADDRESS)
     valid_id "$id" && hex "$fingerprint" || fail '无法安全读取原节点 ID 或指纹，请人工核对原配置。'
-    guard_unit node
+    native_guard
     stopped
     printf '保留原节点配置和私有数据，执行 %s。操作完成后启动 Node。\n' "$mode" >&2
     confirm "$mode $unit"

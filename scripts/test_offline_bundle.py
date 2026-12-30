@@ -13,7 +13,7 @@ import zipfile
 ARCH = {"amd64": ("x86_64", 2, 62), "arm64": ("aarch64_generic", 2, 183),
         "armv7": ("arm_cortex-a9_vfpv3-d16", 1, 40)}
 DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
-COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "join-node.sh", "setup-updates.sh", "install-panel-docker.sh",
+COMMON = {"install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "join-node.sh", "setup-updates.sh", "install-panel-docker.sh",
           "hopaxis-controller.service", "hopaxis-node.service",
           *(f"hopaxis-linux-{a}" for a in ARCH)}
 LINUX = "hopaxis-dev-linux.tar.gz"

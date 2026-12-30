@@ -25,6 +25,20 @@ ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-pan
 - 需要远端 Node 接入时，首次安装显式提供 `--bind 10.0.0.5 --port 9810 --advertise https://panel.example.org:9810`，换成实际管理网地址和 Node 可达的 HTTPS 地址。在上游限制访问，脚本不修改防火墙。内置证书不是公网 CA 证书。
 - 状态查看使用 `bash install-panel-docker.sh status`。重复安装使用原参数，核验容器、镜像、权限、数据卷和证书，不重置初始密码，也不唤醒维护中已停的控制器。遇到端口冲突，先解决冲突后用原命令重试。已变更的部署使用原 Compose 项目或[更新中心](update-center.md)维护。不要删除数据卷。
 
+## 新版宿主机维护选项
+
+支持全局管理助手的新版完整发行包可在安装时选 `--manage`，要求 Linux root、Python 3.9 以上及同版已核验的管理组件。只携带镜像的旧离线包和单文件试用包请省略该参数。使用新版本时显式传入版本和独立清单摘要。以下示例假定对应文件已放入 `$RELEASE_DIR`。
+
+```bash
+sudo bash ./install-panel-docker.sh install --offline "$RELEASE_DIR" \
+  --version "$HOPAXIS_VERSION" --sha256 "$TRUSTED_SUMS_SHA256" --manage --node-cache
+sudo hopaxis-manage menu
+```
+
+可选 `--time-sync` 仅在明确授权时检查并启用宿主机既有校时服务，存在正在运行或已启用的提供者时保留当前策略。详见[校时说明](linux.md#按需启用校时)。`--check` 与 `status` 不更改时钟。安装使用镜像时可加 `--mirror-only` 强制关闭官方回源。
+
+新版[本机管理菜单](manage.md)支持对安装器创建的项目执行停止、持续日志、离线改密、保留卷卸载与同镜像重建。永久清理前先停写，备份控制器数据与证书并验证可恢复性。程序将比对安装记录、实际卷挂载和其他使用者。不要直接运行 `docker compose down -v`。
+
 ## 国内镜像和离线
 
 下例中的两个地址均为示意地址。镜像站提供脚本及对应版本目录，含 `SHA256SUMS` 与 `hopaxis-docker-linux-<arch>.tar.gz`。可重复使用 `--mirror`。镜像只接受直达 HTTPS，指定镜像默认不会请求 GitHub，显式配置 `HOPAXIS_MIRROR_ONLY=0` 才允许补充官方源。私有 CA 由引导命令和安装脚本分别设置，不能关闭 TLS 校验。

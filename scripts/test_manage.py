@@ -128,12 +128,18 @@ def exercise(root):
     assert run()[1] == ""
     assert "hopaxis-controller.service" in run("controller")[0]
     assert "active" in run("node", "status")[0]
+    assert "active" in run("menu", answer="1\n1")[0]
+    assert "部署版本" in run("controller", "menu", answer="2")[0]
+    run("menu", ok=False)
     assert "v2.2.0" in run("node", "version")[0]
     assert "v2.1.1" in run(*compose, "version")[0]
     assert "running" in run(*compose)[0]
     for target in (["node"], compose):
         output, trace = run(*target, "logs", "19")
         assert "管理连接异常" in output and "Node 已启动" in output and "19" in trace
+        output, trace = run(*target, "follow", "18")
+        assert "管理连接异常" in output and "Node 已启动" in output and " -f" in trace
+        run(*target, "follow", "5000", ok=False)
         run(*target, "logs", "201", ok=False)
         run(*target, "stop", ok=False)
         run(*target, "stop", answer="yes", ok=False)

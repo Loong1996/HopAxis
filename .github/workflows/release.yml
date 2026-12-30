@@ -178,4 +178,4 @@ jobs:
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
             hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz \
-            hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS
+            hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS
