@@ -22,17 +22,18 @@ const (
 // No directory, filename, sysctl key or raw file content is supplied by
 // the controller. The same functions work on a private test root.
 type bbrConfig struct {
-	root *os.Root
+	root   *os.Root
+	locked bool
 }
 
 var errBBRConfig = errors.New("无法安全核验启动配置")
 
 func bbrPersistAllowed() bool {
-	return os.Getenv("HOPAXIS_ALLOW_BBR") == "1" && os.Getenv("HOPAXIS_ALLOW_BBR_PERSIST") == "1"
+	return bbrEnabled("HOPAXIS_ALLOW_BBR") && bbrEnabled("HOPAXIS_ALLOW_BBR_PERSIST")
 }
 
 func (cfg bbrConfig) directory() (*os.Root, error) {
-	if cfg.root == nil || !bbrPersistAllowed() {
+	if cfg.root == nil || cfg.locked || !bbrPersistAllowed() {
 		return nil, errBBRConfig
 	}
 	parent, err := cfg.root.Lstat("etc")
@@ -194,7 +195,7 @@ func (cfg bbrConfig) conflicts() ([]string, error) {
 }
 
 func (cfg bbrConfig) inspect(j bbrJournal) *spec.BBRStatus {
-	if !bbrPersistAllowed() {
+	if cfg.locked || !bbrPersistAllowed() {
 		return &spec.BBRStatus{State: "locked"}
 	}
 	dir, err := cfg.directory()

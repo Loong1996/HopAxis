@@ -112,7 +112,7 @@ func Run(ctx context.Context, version string, args []string) error {
 			}
 		}
 		return serveDatabaseController(ctx, o, *addr)
-	case "node-status", "node":
+	case "node-status", "node", "bbr-host":
 		return runWorker(ctx, version, cmd, fs, args)
 	case "openwrt":
 		return openWrt(ctx, version, args)

@@ -64,6 +64,9 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 		}
 		return nil, s.changePlugin(req)
 	})
+	s.adminRoute(mux, "GET /plugins/bbr/{task}", func(r *http.Request) (any, error) {
+		return s.bbrTaskState(r.PathValue("task"))
+	})
 	s.adminRoute(mux, "POST /plugins/prepare", func(r *http.Request) (any, error) {
 		var req bbrRequest
 		if err := runtimeRequest(r, &req); err != nil {

@@ -22,8 +22,15 @@ const (
 	bbrJournalKey = "plugin.bbr.journal"
 )
 
+// Unset means enabled. An explicit 0, blank or malformed value always
+// disables the grant. No write occurs unless an approved task arrives.
+func bbrEnabled(key string) bool {
+	v, set := os.LookupEnv(key)
+	return !set || v == "1"
+}
+
 func bbrAuthorized() bool {
-	return runtime.GOOS == "linux" && os.Getenv("HOPAXIS_ALLOW_BBR") == "1"
+	return runtime.GOOS == "linux" && bbrEnabled("HOPAXIS_ALLOW_BBR")
 }
 
 // Opening without O_TRUNC checks both permissions before either value changes.
@@ -52,21 +59,20 @@ func bbrPath(key string) string { return strings.ReplaceAll(key, ".", "/") }
 
 type bbrProc struct {
 	fs.FS
-	writable func() bool
-	canSet   func(string) bool
-	config   bbrConfig
-	set      func(string, string) error
+	writable   func() bool
+	canSet     func(string) bool
+	config     bbrConfig
+	set        func(string, string) error
+	requestBBR func() error
 }
 
 func newBBRProc(root *os.Root) bbrProc {
-	return bbrProc{FS: root.FS(), writable: func() bool { return bbrWritable(root) }, canSet: func(path string) bool {
-		return bbrCanWrite(root, path)
-	}, set: func(path, value string) error {
+	write := func(path, value string, kernelRequest bool) error {
 		key := strings.ReplaceAll(path, "/", ".")
-		if bbrPath(key) != path || !plugins.ValidBBRValue(key, value) || !bbrCanWrite(root, path) {
+		if bbrPath(key) != path || (!plugins.ValidBBRValue(key, value) && !(path == bbrQdisc && value == "pfifo_fast")) || !bbrCanWrite(root, path) {
 			return errors.New("不支持的参数或文件不可写")
 		}
-		if path == bbrAlgorithm {
+		if path == bbrAlgorithm && !kernelRequest {
 			data, err := root.ReadFile(bbrAvailable)
 			if err != nil || !slices.Contains(strings.Fields(string(data)), value) {
 				return errors.New("算法未加载")
@@ -78,7 +84,14 @@ func newBBRProc(root *os.Root) bbrProc {
 		}
 		_, err = f.WriteString(value + "\n")
 		return errors.Join(err, f.Close())
-	}}
+	}
+	return bbrProc{FS: root.FS(), writable: func() bool { return bbrWritable(root) },
+		canSet: func(path string) bool { return bbrCanWrite(root, path) },
+		set:    func(path, value string) error { return write(path, value, false) },
+		// The kernel can request its own tcp_bbr module on a sysctl write.
+		// The helper never runs modprobe or takes a module name from IPC.
+		requestBBR: func() error { return write(bbrAlgorithm, "bbr", true) },
+	}
 }
 
 // Capture the baseline once across consecutive changes. Pending is persisted
@@ -102,7 +115,7 @@ func (n *Node) loadBBR() (bbrJournal, error) {
 		return j, nil
 	}
 	owned := j.Original != nil && j.Original.Persist
-	if j.Original != nil && !plugins.ValidBBR(*j.Original) || j.Original == nil && j.Pending != "" ||
+	if j.Original != nil && !plugins.ValidBBRBaseline(*j.Original) || j.Original == nil && j.Pending != "" ||
 		j.Config != nil && (!owned || plugins.BBRFile(j.Config) == "") ||
 		j.NextConfig != nil && (!owned || j.Pending == "" || plugins.BBRFile(j.NextConfig) == "") ||
 		owned && j.Pending == "" && j.Config == nil {
@@ -262,7 +275,7 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 	if c.Node != n.o.ID || c.ID == "" || !now.Before(c.Expires) || c.Expires.After(now.Add(5*time.Minute)) || !plugins.ValidApproval(c) {
 		return fail("缺少有效确认，或节点、参数、时限不匹配")
 	}
-	if os.Getenv("HOPAXIS_ALLOW_BBR") != "1" || !p.writable() {
+	if !bbrEnabled("HOPAXIS_ALLOW_BBR") || !p.writable() {
 		return fail("节点未授权或参数不可写，保持只读")
 	}
 	j, err := n.loadBBR()
@@ -295,7 +308,8 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 	if before != c.Approval.Expected {
 		return fail("当前参数已变化，请重新检查并确认")
 	}
-	if !slices.Contains(snapshot.Available, before.Algorithm) || !slices.Contains(snapshot.Available, target.Algorithm) ||
+	tryKernel := c.Approval.KernelRequest && !slices.Contains(snapshot.Available, "bbr")
+	if !slices.Contains(snapshot.Available, before.Algorithm) || !tryKernel && !slices.Contains(snapshot.Available, target.Algorithm) ||
 		(j.Original != nil && !slices.Contains(snapshot.Available, j.Original.Algorithm)) {
 		return fail("目标或恢复算法未加载，未修改参数")
 	}
@@ -311,6 +325,16 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 	}
 	if !restore && len(writes) == 0 && (!target.Persist || snapshot.BBR.Stored != nil && *snapshot.BBR.Stored == target) {
 		return fail("目标值已生效，无需重复应用")
+	}
+
+	if tryKernel {
+		// Check the algorithm first. A kernel without BBR should not see
+		// even a transient change to the default queue.
+		i := slices.IndexFunc(writes, func(w bbrWrite) bool { return w.path == bbrAlgorithm })
+		if i < 0 || p.requestBBR == nil {
+			return fail("内核不支持按需启用 BBR")
+		}
+		writes[0], writes[i] = writes[i], writes[0]
 	}
 
 	prior := j
@@ -338,12 +362,17 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 
 	attempted := 0
 	for _, w := range writes {
-		if p.read(w.path) != w.old || !time.Now().Before(c.Expires) || os.Getenv("HOPAXIS_ALLOW_BBR") != "1" {
+		if p.read(w.path) != w.old || !time.Now().Before(c.Expires) || !bbrEnabled("HOPAXIS_ALLOW_BBR") {
 			err = errors.New("运行参数或授权已变化")
 			break
 		}
 		attempted++
-		if err = p.set(w.path, w.next); err != nil || p.read(w.path) != w.next {
+		if tryKernel && w.path == bbrAlgorithm {
+			err = p.requestBBR()
+		} else {
+			err = p.set(w.path, w.next)
+		}
+		if err != nil || p.read(w.path) != w.next {
 			err = errors.New("写入或核验运行参数失败")
 			break
 		}
@@ -379,6 +408,9 @@ func (n *Node) executeBBR(c spec.PluginCommand, p bbrProc) error {
 		fileOK = err == nil
 	}
 	failure := spec.PluginReceipt{ID: c.ID, Error: "变更未完成，已回退并核对本次操作前的参数"}
+	if tryKernel && attempted == 1 && err != nil {
+		failure.Error = "内核未能启用 BBR，请核对 tcp_bbr 模块、系统策略和写权限。已核对原参数。"
+	}
 	if !p.compensate(writes[:attempted]) || !fileOK {
 		failure.Error = "变更失败，补偿未能确认。原参数已保留，请立即检查并恢复"
 		prior = j

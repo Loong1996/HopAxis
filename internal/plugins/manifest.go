@@ -147,6 +147,12 @@ func allowed(action string) bool {
 	return false
 }
 
+// Some Linux distributions boot with pfifo_fast. Preserve this value for
+// restoration only. A plan must still choose fq or fq_codel.
+func ValidBBRBaseline(p spec.BBRParameters) bool {
+	return ValidBBR(p) || p.Qdisc == "pfifo_fast" && ValidAlgorithm(p.Algorithm) && validTuning(p)
+}
+
 func IsWrite(action string) bool {
 	return action == spec.PluginApply || action == spec.PluginRestore
 }
@@ -167,7 +173,7 @@ func ValidateAction(action string, target *spec.BBRParameters) error {
 		return errors.New("未知插件动作")
 	}
 	if action == spec.PluginPlan || IsWrite(action) {
-		if target == nil || !ValidAlgorithm(target.Algorithm) || !ValidQdisc(target.Qdisc) {
+		if target == nil || !ValidAlgorithm(target.Algorithm) || (!ValidQdisc(target.Qdisc) && !(action == spec.PluginRestore && target.Qdisc == "pfifo_fast")) {
 			return errors.New("请选择 bbr、cubic 或 reno 和 fq 或 fq_codel")
 		}
 		if !validTuning(*target) {

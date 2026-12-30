@@ -5,6 +5,7 @@ import {html, $, button, status, notice, details, input, select, empty, stamp, t
 import {catalog, name, node, request} from './state.js'
 import {open, ask, close, notify} from './sheet.js'
 
+import {quickBBR,currentBBR,waitBBR} from './bbr-quick.js'
 import {bbrForm,bindBBRForm,bbrTarget,bbrParams as params,bbrJob,bbrReview} from './plugin-bbr.js'
 import {widgetNames,showWidgets} from './plugin-widgets.js'
 import {refreshSidebar,runtimeActions,runtimeButtons,runtimeDetails,extensionBar} from './plugin-runtime.js'
@@ -28,7 +29,7 @@ const signedMark = p=>{
 }
 
 function view() {
-  return html`${hubHeader('仅接受声明式清单。BBR 默认只读，写入和恢复需要本机授权与管理员二次确认。',
+  return html`${hubHeader('仅接受声明式清单。启用插件不会自动修改节点或宿主机。',
     html`<div class="page-actions inline">${button('plugin-import','导入清单','add','primary')}</div>`)}
     <section id="plugin-center" class="surface block"><p>正在读取插件…</p></section>`
 }
@@ -151,14 +152,14 @@ function pluginRow(p) {
       ${installed ? [(p.enabled||!installed.blocked) && manage(p.enabled?'disable':'enable'),manage('uninstall','small plain')] :
         [!p.blocked && manage('install','small primary'),p.data_summary?manage('purge','small plain'):p.source!=='hopaxis' && manage('remove','small plain')]}
     </div></div>
-    <p>${displayed.description}</p>
+    ${currentBBR(displayed)?html`<p data-i18n>支持原生和 Docker 宿主机一键开启 BBR，也可手动配置 TCP 参数或恢复原值。</p>`:html`<p>${displayed.description}</p>`}
     <div class="between"><small>${sourceLabel(displayed)}　v${displayed.version}
       ${update && html`　可升级至 v${p.version}（${sourceLabel(p)}）`}</small>
       ${button('plugin-details','核对清单与摘要','key','small plain',p.id)}</div>
     ${installed?.blocked && notice(installed.blocked,'warn')}
     ${(!installed||update) && p.blocked && notice((update?'无法升级 · ':'无法安装 · ')+p.blocked,'warn')}
     ${!installed && p.data_summary && html`<small>已保留 v${p.data_summary.version} 数据 · ${p.data_summary.settings} 项设置 · ${p.data_summary.records} 条记录</small>`}
-    ${p.enabled && !installed.blocked && html`<div class="inline plugin-actions">${permissionButtons(installed)}${runtimeButtons(installed)}${installed.widgets?.length>0&&button('plugin-view','打开面板','grid','small primary',p.id)}${installed.actions.map(a=>
+    ${p.enabled && !installed.blocked && html`<div class="inline plugin-actions">${currentBBR(installed)&&button('bbr-quick','一键开启 BBR','play','small primary')}${permissionButtons(installed)}${runtimeButtons(installed)}${installed.widgets?.length>0&&button('plugin-view','打开面板','grid','small primary',p.id)}${installed.actions.map(a=>
       button('plugin-run',labels[a],a==='bbr.restore'?'history':changesNetwork(a)||a==='bbr.plan'?'settings':'eye','small',p.id+'/'+a))}</div>`}
   </article>`
 }
@@ -276,7 +277,7 @@ function focusPackage(id) {
 
 async function submit(path,payload,text,page,focus='') {
   const host=$('#plugin-center')
-  await request('/plugins/'+path,payload)
+  const result=await request('/plugins/'+path,payload)
   if(path==='manage')refreshSidebar()
   if(!host?.isConnected)return
   if(path==='sources')filters={query:focus,source:focus?'':payload.source,state:''}
@@ -284,6 +285,14 @@ async function submit(path,payload,text,page,focus='') {
   notify(text)
   section=page
   await mount()
+  if(path==='actions'&&payload.id==='bbr'&&changesNetwork(payload.action)&&result?.id){
+    const version=turn,active=()=>host.isConnected&&version===turn&&section==='jobs'
+    waitBBR(result.id,active,65).then(job=>{
+      if(job&&active())return mount()
+    }).catch(error=>{
+      if(active()&&error.status===401)window.dispatchEvent(new Event('session-expired'))
+    })
+  }
 }
 
 function importPackage() {
@@ -349,11 +358,12 @@ function run(key) {
   const available=catalog().nodes.filter(n=>{
     const state=node(n.id)
     return state.online&&!state.diverged&&state.drivers?.includes('plugins-v1') &&
+      (!currentBBR(p)||!state.drivers.includes('bbr-no-host-v1')) &&
       (!write||state.drivers.includes('bbr-write-v1') && (p.version!=='1.2.0'||state.drivers.includes('bbr-tuning-v1'))) &&
       (action!=='bbr.apply'||data.plans.some(plan=>plan.plugin===id&&plan.node===n.id))
   })
   if(!available.length)return open({title:labels[action],body:notice(write?
-    '没有符合条件的节点。请升级 Linux 节点，确认已在线、本机已设置 HOPAXIS_ALLOW_BBR=1 且参数可写。应用前还需保存该节点的方案。':
+    '请确认节点在线、宿主机服务正常、参数可写。手动应用前还需先保存方案。':
     '没有可用节点。请检查节点是否在线、版本同步且支持插件。')})
   if(write)return open({title:labels[action],apply:'预览变更',body:html`
     ${select('节点','node',available.map(n=>[n.id,(n.name||n.id)+' · '+n.id]),available[0].id)}
@@ -387,6 +397,7 @@ export default {id:'plugins',label:'功能插件',group:'应用与外观',icon:'
     ...sourceActions('plugin',()=>data,mount),
     ...runtime,'plugin-sidebar-open':sidebarOpen,
     ...pluginOperations(findPlugin,mount,submit),
+    'bbr-quick':()=>quickBBR(findPlugin('bbr')?.installed,submit),
     'plugin-focus':focusPackage,
     'plugin-tab':id=>{section=id;draw()},
     'plugin-reset':()=>{filters={query:'',source:'',state:''};draw();$('#plugin-query').focus()},

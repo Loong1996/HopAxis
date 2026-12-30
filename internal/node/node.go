@@ -45,6 +45,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	bbrBridge        bbrConnection
 	access           entryAccess
 	carrier          nodeCarrier
 	power            nodePower

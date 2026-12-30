@@ -200,7 +200,7 @@ func validBBRStatus(s *spec.BBRStatus) bool {
 // and the node's final check. Restoring only removes our own file, so other
 // files that have started defining these keys never prevent a safe removal.
 func CheckBBRTarget(before, target spec.BBRParameters, state *spec.BBRStatus, restore bool) error {
-	if !ValidBBR(target) {
+	if !ValidBBR(target) && !(restore && ValidBBRBaseline(target)) {
 		return errors.New("BBR 参数超出允许范围")
 	}
 	current := BBRFields(&before)
@@ -220,7 +220,7 @@ func CheckBBRTarget(before, target spec.BBRParameters, state *spec.BBRStatus, re
 	}
 	switch state.State {
 	case "locked":
-		return errors.New("启动配置需在节点另行设置 HOPAXIS_ALLOW_BBR_PERSIST=1")
+		return errors.New("本机未授权写入启动配置，请选择仅本次运行或核对 HOPAXIS_ALLOW_BBR_PERSIST")
 	case "unavailable":
 		return errors.New("无法安全检查 sysctl 配置，请核查目录权限和配置文件")
 	case "changed":
@@ -237,14 +237,17 @@ func CheckBBRTarget(before, target spec.BBRParameters, state *spec.BBRStatus, re
 }
 
 func validBBRApproval(c spec.PluginCommand) bool {
-	if !IsWrite(c.Action) || c.Target == nil || !ValidBBR(*c.Target) || c.Approval == nil {
+	if !IsWrite(c.Action) || c.Target == nil || ValidateAction(c.Action, c.Target) != nil || c.Approval == nil {
 		return false
 	}
 	a := c.Approval
+	if a.KernelRequest && (c.Action != spec.PluginApply || !c.BBRProbe || c.Target.Algorithm != "bbr" || c.Target.Qdisc != "fq") {
+		return false
+	}
 	if c.BBRAdvanced && !c.BBRProbe || !c.BBRAdvanced && (AdvancedBBR(c.Target) || AdvancedBBR(&a.Expected)) {
 		return false
 	}
-	if !a.Confirmed || !ValidBBR(a.Expected) || a.Expected.Persist {
+	if !a.Confirmed || !ValidBBRBaseline(a.Expected) || a.Expected.Persist {
 		return false
 	}
 	if !c.BBRProbe {
@@ -256,7 +259,7 @@ func validBBRApproval(c spec.PluginCommand) bool {
 	}
 	runtime := *c.Target
 	runtime.Persist = false
-	if CheckBBRTarget(a.Expected, runtime, nil, false) != nil {
+	if CheckBBRTarget(a.Expected, runtime, nil, c.Action == spec.PluginRestore) != nil {
 		return false
 	}
 	if !c.Target.Persist {

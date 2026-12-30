@@ -3,15 +3,18 @@ package spec
 import "time"
 
 const (
-	PluginFeature     = "plugins-v1"
-	PluginInfo        = "node.info"
-	PluginInspect     = "bbr.inspect"
-	PluginPlan        = "bbr.plan"
-	PluginApply       = "bbr.apply"
-	PluginRestore     = "bbr.restore"
-	PluginBBRWrite    = "bbr-write-v1"
-	PluginBBRFeature  = "bbr-tuning-v1"
-	PluginBBRAdvanced = "bbr-tuning-v2"
+	PluginFeature        = "plugins-v1"
+	PluginInfo           = "node.info"
+	PluginInspect        = "bbr.inspect"
+	PluginPlan           = "bbr.plan"
+	PluginApply          = "bbr.apply"
+	PluginRestore        = "bbr.restore"
+	PluginBBRWrite       = "bbr-write-v1"
+	PluginBBRFeature     = "bbr-tuning-v1"
+	PluginBBRAdvanced    = "bbr-tuning-v2"
+	PluginBBRHost        = "bbr-host-v1-"
+	PluginBBRUnavailable = "bbr-no-host-v1"
+	PluginBBRAuto        = "bbr-kernel-request-v1"
 )
 
 // The wire format has no extension payload, executable, path or URL.
@@ -42,13 +45,23 @@ type BBRStatus struct {
 
 // Only the controller sets this after consuming a session-bound confirmation.
 type BBRApproval struct {
-	Expected   BBRParameters `json:"expected"`
-	Digest     string        `json:"digest"`
-	Confirmed  bool          `json:"confirmed"`
-	ConfigHash string        `json:"config_hash,omitempty"`
+	KernelRequest bool          `json:"kernel_request,omitempty"`
+	Expected      BBRParameters `json:"expected"`
+	Digest        string        `json:"digest"`
+	Confirmed     bool          `json:"confirmed"`
+	ConfigHash    string        `json:"config_hash,omitempty"`
+}
+
+// BBRHostProof is present only on an authenticated command addressed to the
+// exact local helper advertised by the Node. It never carries a private key.
+type BBRHostProof struct {
+	Instance  string `json:"instance"`
+	PublicKey []byte `json:"public_key"`
+	Signature []byte `json:"signature"`
 }
 
 type PluginCommand struct {
+	Host          *BBRHostProof  `json:"bbr_host,omitempty"`
 	ID            string         `json:"id"`
 	Node          string         `json:"node"`
 	Action        string         `json:"action"`

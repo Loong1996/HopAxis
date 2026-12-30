@@ -1,6 +1,7 @@
 package control
 
 import (
+	"crypto"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 )
 
 type pluginAction struct {
+	Quick          string              `json:"quick,omitempty"`
 	TuningText     string              `json:"tuning_text,omitempty"`
 	Source         string              `json:"source,omitempty"`
 	ID             string              `json:"id"`
@@ -36,6 +38,9 @@ type pluginPlan struct {
 
 func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 	var c spec.PluginCommand
+	if req.Quick != "" && req.Action != spec.PluginApply {
+		return c, problem(422, "快速方案仅适用于开启 BBR")
+	}
 	if req.TuningText != "" {
 		if req.ID != plugins.BuiltinID || req.SHA256 != plugins.Builtin().SHA256 || req.Target == nil || req.Action != spec.PluginPlan {
 			return c, problem(422, "仅内置 BBR 保存方案时可用扩展文本")
@@ -84,12 +89,19 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 		if req.Target != nil && plugins.ExtendedBBR(*req.Target) && !c.BBRProbe {
 			return problem(409, "扩展参数仅适用于新版内置 BBR 插件和支持该功能的节点，请先升级")
 		}
+		host := plugins.BBRHost(n.Drivers)
+		if builtin && host == spec.PluginBBRUnavailable {
+			return problem(409, "未连接到 BBR 宿主机服务，请先检查本机服务")
+		}
 		if plugins.IsWrite(req.Action) {
 			if !slices.Contains(n.Drivers, spec.PluginBBRWrite) {
 				return problem(409, "节点未在本机授权 BBR 参数写入或没有权限")
 			}
-			if c.Approval, e = confirmBBR(tx, req); e != nil {
+			if c.Approval, e = confirmBBR(tx, req, host); e != nil {
 				return e
+			}
+			if c.Approval.KernelRequest && !slices.Contains(n.Drivers, spec.PluginBBRAuto) {
+				return problem(409, "节点内核能力已变化，请重新检查")
 			}
 			c.Expires = now.Add(time.Minute).Truncate(time.Second)
 		}
@@ -97,6 +109,15 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 			c.IncludeBackup = true
 			if plugins.IsWrite(c.Action) && !plugins.ValidApproval(c) {
 				return problem(409, "BBR 授权或节点能力已变化，请重新检查")
+			}
+			if host != "" {
+				if !c.BBRProbe || s.tls == nil || len(s.tls.Certificates) == 0 {
+					return problem(409, "宿主机操作需要新版内置插件和控制器签名")
+				}
+				key, _ := s.tls.Certificates[0].PrivateKey.(crypto.Signer)
+				if err := plugins.SignBBRHost(&c, host, key); err != nil {
+					return problem(409, "无法签发宿主机 BBR 任务，请检查控制器证书")
+				}
 			}
 			if e = beginBBRCheck(tx, c); e != nil {
 				return e
@@ -121,6 +142,8 @@ func (s *Server) queuePlugin(req pluginAction) (spec.PluginCommand, error) {
 		persist.Notify(tx, "task", c.Node)
 		return audit(tx, "admin", "plugin_queue", item.reference()+" "+c.Node+" "+c.Action+" "+c.ID)
 	})
+	// The signed command is only sent on the node's mTLS connection.
+	c.Host = nil
 	return c, err
 }
 
@@ -181,7 +204,7 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 			state = "failed"
 		}
 		if plugin == plugins.BuiltinID && c.IncludeBackup {
-			if err = endBBRCheck(tx, id, *r); err != nil {
+			if err = endBBRCheck(tx, id, *r, c.Host); err != nil {
 				return nil, err
 			}
 		}
@@ -201,7 +224,11 @@ func pluginExchange(tx *sql.Tx, id string, r *spec.PluginReceipt, ready bool) (*
 			if err != nil {
 				return nil, err
 			}
-			ready = (!plugins.IsWrite(c.Action) || slices.Contains(st.Drivers, spec.PluginBBRWrite)) &&
+			binding := ""
+			if c.Host != nil {
+				binding = c.Host.Instance
+			}
+			ready = (c.Approval == nil || !c.Approval.KernelRequest || slices.Contains(st.Drivers, spec.PluginBBRAuto)) && (!c.IncludeBackup || plugins.BBRHost(st.Drivers) == binding) && (!plugins.IsWrite(c.Action) || slices.Contains(st.Drivers, spec.PluginBBRWrite)) &&
 				(!c.BBRProbe || slices.Contains(st.Drivers, spec.PluginBBRFeature)) && (!c.BBRAdvanced || slices.Contains(st.Drivers, spec.PluginBBRAdvanced))
 		}
 		if ready {

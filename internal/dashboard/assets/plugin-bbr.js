@@ -43,7 +43,7 @@ export function bbrForm(p) {
       <button class="btn small" type="button" id="bbr-measured">填入最近实测值</button>
       <small id="bbr-text-note">只支持列出的四个键，节点须能读回可恢复的原值。重复项和命令会被拒绝。</small>
     </details>
-    ${check('将方案写入启动配置','persist',false,'应用时同步写入专用文件。节点还需授权 HOPAXIS_ALLOW_BBR_PERSIST=1。')}
+    ${check('将方案写入启动配置','persist',false,'应用时同步写入专用文件。节点可通过 HOPAXIS_ALLOW_BBR_PERSIST=0 关闭。')}
   </div>
   <small id="bbr-legacy" hidden>该节点只能核对算法和队列。请先升级节点再使用扩展参数和启动配置。</small>`
 }
@@ -124,10 +124,15 @@ export function bbrJob(job) {
     ${missing.length>0 && html`<small><span data-i18n>不可读取或超出恢复范围</span>　${missing.join(' · ')}</small>`}`
 }
 
+export function hostLabel(host){
+  if(host?.startsWith('bbr-host-v1-docker-'))return t('Docker 宿主机')
+  if(host?.startsWith('bbr-host-v1-native-'))return t('原生宿主机')
+  return t('节点本机')
+}
 export function bbrReview(p,label,expires) {
   const restore=p.action==='bbr.restore'
   const stored=p.bbr?.stored
-  const rows=[['节点',label],['确认有效期至',expires]]
+  const rows=[['节点',label],['执行位置',hostLabel(p.host)],['确认有效期至',expires]]
   const fields=[['algorithm','拥塞控制'],['qdisc','默认队列'],...allKeys]
   for(const [key,name] of fields) {
     if(!p.target[key])continue
@@ -140,7 +145,8 @@ export function bbrReview(p,label,expires) {
   }
   return html`${details(rows)}
     ${stored && p.target.persist && html`<details class="plugin-guide"><summary data-i18n>现有启动配置</summary><p>${bbrParams({...stored,persist:false})}</p></details>`}
-    ${notice('将修改节点可见的内核运行参数，可能影响同一网络命名空间内的其他服务。','warn')}
+    ${p.kernel_request&&notice(t('内核尚未列出 BBR，将尝试按需启用。若内核不支持，会核对并回退参数。'))}
+    ${notice(t(p.host?'将修改宿主机的 TCP 拥塞控制与默认队列，可能影响其他服务。':'将修改节点可见的内核运行参数，可能影响同一网络命名空间内的其他服务。'),'warn')}
     ${p.target.persist ? html`<label class="check"><input name="confirm_persist" type="checkbox" required>
       <span>${restore?'确认移除本机管理的启动配置':'确认写入本机专用启动配置'}<small>系统启动时是否加载此文件取决于节点的 sysctl 服务。</small></span></label>`
       :html`<small>本次只修改运行参数，已有启动配置保持不变。</small>`}`

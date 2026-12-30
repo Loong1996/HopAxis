@@ -22,7 +22,16 @@ func (n *Node) pluginReport(status *spec.NodeStatus) *spec.PluginReceipt {
 		return nil
 	}
 	status.Drivers = append(status.Drivers, spec.PluginFeature)
-	if len(status.Drivers) < spec.MaxNodeCapabilities && bbrAuthorized() {
+	bridge := n.bbrEndpoint(false)
+	if bridge.Instance != "" {
+		if len(status.Drivers) >= spec.MaxNodeCapabilities {
+			return nil
+		}
+		status.Drivers = append(status.Drivers, bridge.Instance)
+		if bridge.Writable && bbrAuthorized() && len(status.Drivers) < spec.MaxNodeCapabilities {
+			status.Drivers = append(status.Drivers, spec.PluginBBRWrite)
+		}
+	} else if len(status.Drivers) < spec.MaxNodeCapabilities && bbrAuthorized() {
 		if root, err := os.OpenRoot("/proc/sys"); err == nil {
 			if bbrWritable(root) {
 				status.Drivers = append(status.Drivers, spec.PluginBBRWrite)
@@ -35,6 +44,9 @@ func (n *Node) pluginReport(status *spec.NodeStatus) *spec.PluginReceipt {
 		if len(status.Drivers) < spec.MaxNodeCapabilities {
 			status.Drivers = append(status.Drivers, spec.PluginBBRAdvanced)
 		}
+	}
+	if len(status.Drivers) < spec.MaxNodeCapabilities && slices.Contains(status.Drivers, spec.PluginBBRWrite) {
+		status.Drivers = append(status.Drivers, spec.PluginBBRAuto)
 	}
 	if !slices.Contains(n.features, spec.PluginFeature) {
 		return nil
@@ -78,7 +90,13 @@ func (n *Node) pluginReply(reply *spec.PluginReply) error {
 		return n.bbrFailure(c.ID, "扩展参数未协商，请升级控制器及节点")
 	}
 	if plugins.IsWrite(c.Action) && !bbrAuthorized() {
-		return n.bbrFailure(c.ID, "节点未设置 HOPAXIS_ALLOW_BBR=1 或不是 Linux，保持只读")
+		return n.bbrFailure(c.ID, "节点已关闭 BBR 写入或不是 Linux，保持只读")
+	}
+	if c.Host != nil {
+		return n.sendBBRHost(*c)
+	}
+	if (c.IncludeBackup || plugins.IsWrite(c.Action)) && n.bbrEndpoint(true).Instance != "" {
+		return n.bbrFailure(c.ID, "宿主机操作需要支持签名指令的控制器和新版 BBR 插件")
 	}
 	if c.IncludeBackup || c.BBRProbe || plugins.IsWrite(c.Action) {
 		root, err := os.OpenRoot("/proc/sys")

@@ -297,6 +297,7 @@ INSERT INTO plugin_jobs(id,node,plugin,digest,status,created,expires,command) VA
   mysql INSERT INTO plugin_jobs(id,node,plugin,digest,status,created,expires,command) VALUES(?,?,?,?,'pending',?,?,?)
 INSERT INTO plugin_plans(plugin,node,body) VALUES(?,?,?) ON CONFLICT(plugin,node) DO UPDATE SET body=excluded.body
   mysql INSERT INTO plugin_plans(plugin,node,body) VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE body=incoming.body
+SELECT status,expires,receipt FROM plugin_jobs WHERE id=? AND plugin=?
 SELECT plugin,digest,command FROM plugin_jobs WHERE node=? AND status='pending'
 UPDATE plugin_jobs SET status='expired' WHERE status='pending' AND expires<=?
 UPDATE plugin_jobs SET status=?,receipt=? WHERE id=? AND node=? AND status='pending'

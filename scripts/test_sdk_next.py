@@ -20,6 +20,7 @@ PINS = dict(primary_ipv4="192.0.2.7", primary_ipv6="2001:db8::7")
 ADMIN_DRIVERS = ["plugins-v1", "bbr-write-v1", "bbr-tuning-v1", "self-target-v1",
                  "management-relay-v1", "management-relay-front-v1", "kernels-v1", "power-off-v1",
                  "support-pack-v1", "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1", "ingress-managed-v1",
+                 "bbr-host-v1-docker-" + "b"*32, "bbr-kernel-request-v1",
                  "bbr-tuning-v2", "lifecycle-v1", "external-services-v1",
                  "local-address-v1", "source-stats-v1", "source-conntrack-v1",
                  "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1", "health-probes-v1",

@@ -538,11 +538,11 @@ export class Client {
       retain(node, ['id', 'enrolled', 'online', 'last_seen', 'version', 'drivers', 'revision', 'error',
         'diverged', 'meter_error', 'limits', 'exits', 'interfaces', 'rx_rate', 'tx_rate'])
       if (node.drivers) node.drivers = node.drivers.filter(d =>
-        !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
-        !['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1', 'self-target-v1',
+        !d.startsWith('bbr-') && !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
+        !['plugins-v1', 'self-target-v1',
           'management-relay-v1', 'management-relay-front-v1', 'kernels-v1', 'power-off-v1',
           'support-pack-v1', 'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1', 'ingress-managed-v1',
-          'bbr-tuning-v2', 'lifecycle-v1', 'external-services-v1',
+          'lifecycle-v1', 'external-services-v1',
           'local-address-v1', 'source-stats-v1', 'source-conntrack-v1',
           'wg-managed-v1', 'forwardxwg-v1', 'mimic-0.7.1', 'health-probes-v1',
           'carrier-check-v1'].includes(d))

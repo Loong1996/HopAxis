@@ -22,7 +22,8 @@ func TestPluginBBRBrowser(t *testing.T) {
 		t.Skip("set HOPAXIS_TEST_BBR_UI=webkit or chromium with Python Playwright")
 	}
 	f := newBBRTestPeer(t)
-	f.report.Status.Drivers = append(f.report.Status.Drivers, spec.PluginBBRAdvanced)
+	f.report.Status.Drivers = append(f.report.Status.Drivers, spec.PluginBBRAdvanced,
+		spec.PluginBBRAuto, spec.PluginBBRHost+"docker-00112233445566778899aabbccddeeff")
 	f.current.TCPKeepaliveTime = "7200"
 	f.exchange(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
@@ -45,7 +46,8 @@ func TestPluginBBRBrowser(t *testing.T) {
 			if err != nil {
 				t.Fatalf("browser: %v\n%s", err, log.String())
 			}
-			if !slices.Equal(f.actions, []string{spec.PluginPlan, spec.PluginApply, spec.PluginRestore}) || f.stored != nil || f.original != nil {
+			if !slices.Equal(f.actions, []string{spec.PluginPlan, spec.PluginApply, spec.PluginRestore,
+				spec.PluginInspect, spec.PluginApply, spec.PluginRestore}) || f.stored != nil || f.original != nil {
 				t.Fatal("unexpected state", f.actions, f.stored)
 			}
 			return
@@ -56,7 +58,7 @@ func TestPluginBBRBrowser(t *testing.T) {
 }
 
 const bbrBrowserScript = `
-import json,os,sys
+import json,os,re,sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 engine,origin,token=json.load(sys.stdin)
@@ -159,6 +161,37 @@ with sync_playwright() as p:
                 loc('#plugin-center .record .plugin-guide summary').first.click()
                 expect(loc('#plugin-center .record').first).to_contain_text('还原目标')
                 fit()
+        # The quick action must inspect without overwriting the manual plan.
+        tab('store')
+        click('[data-do=bbr-quick]')
+        expect(loc('#sheet [type=submit]')).to_be_disabled()
+        expect(loc('#sheet [name=persist]')).to_be_checked()
+        loc('#sheet [name=confirm_node]').select_option('ix')
+        expect(loc('#bbr-install-host')).to_have_value(re.compile(r"^sudo sh ./setup-bbr.sh install --offline \. --id ix --fingerprint [a-f0-9]{64}$"))
+        expect(loc('#sheet [type=submit]')).to_be_disabled()
+        fit()
+        loc('#sheet [name=confirm_node]').select_option('a')
+        expect(loc('#bbr-quick')).to_contain_text('Docker 宿主机')
+        expect(loc('#sheet [name=confirm_persist]')).not_to_be_checked()
+        loc('#sheet [name=persist]').uncheck()
+        expect(loc('#bbr-quick')).to_contain_text('只修改运行参数')
+        expect(loc('#sheet [name=confirm_persist]')).to_have_count(0)
+        loc('#sheet [name=persist]').check()
+        expect(loc('#sheet [name=confirm_persist]')).to_be_visible()
+        fit()
+        shot('quick-mobile')
+        loc('#sheet [name=confirm_persist]').check()
+        submit()
+        expect(loc('#plugin-center .record').first).to_contain_text('已核验专用启动文件')
+        tab('plans')
+        expect(loc('#plugin-center')).to_contain_text('保活空闲秒数 600')
+        tab('store')
+        click('[data-id="bbr/bbr.restore"]')
+        submit()
+        loc('#sheet [name=confirm_node]').fill('a')
+        loc('#sheet [name=confirm_persist]').check()
+        submit()
+        receipt('专用启动文件尚未创建')
         assert not errors,errors
     finally:
         if errors: print(errors)

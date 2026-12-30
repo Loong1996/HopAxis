@@ -21,7 +21,7 @@ func CheckReceipt(c spec.PluginCommand, r spec.PluginReceipt) error {
 	if !validBBRReceipt(c, r) {
 		return bad
 	}
-	if r.Original != nil && (!ValidBBR(*r.Original) || r.Error != "" || c.Action == spec.PluginInfo) || r.Recovery && r.Original == nil {
+	if r.Original != nil && (!ValidBBRBaseline(*r.Original) || r.Error != "" || c.Action == spec.PluginInfo) || r.Recovery && r.Original == nil {
 		return bad
 	}
 	if r.Error != "" {

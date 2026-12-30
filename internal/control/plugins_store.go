@@ -59,6 +59,7 @@ func (s *Server) pluginStore() (pluginStoreView, error) {
 			if e = json.Unmarshal(command, &job.PluginCommand); e != nil {
 				return e
 			}
+			job.Host = nil
 			if receipt != nil {
 				if e = json.Unmarshal(receipt, &job.Receipt); e != nil {
 					return e

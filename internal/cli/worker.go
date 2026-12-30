@@ -14,6 +14,30 @@ import (
 )
 
 func runWorker(ctx context.Context, version string, cmd string, fs *flag.FlagSet, args []string) error {
+	if cmd == "bbr-host" {
+		var host node.BBRHostOptions
+		fs.StringVar(&host.Mode, "mode", "native", "部署类型 native 或 docker")
+		fs.StringVar(&host.ID, "id", "", "本机授权的节点 ID")
+		fs.StringVar(&host.Fingerprint, "fingerprint", "", "本机固定的控制器公钥 SHA-256 指纹")
+		fs.BoolVar(&host.ShareSocket, "share-socket", false, "同时在 /run/hopaxis-bbr 提供本机套接字，供独立网络容器只读挂载")
+		check := fs.Bool("check", false, "等待服务就绪并核对本机通道，不写入网络参数")
+		config := fs.Bool("from-config", false, "从本机受管配置读取绑定与开关")
+		if e := parse(fs, args); e != nil {
+			return e
+		}
+		if *config {
+			if host.ID != "" || host.Fingerprint != "" {
+				return errors.New("绑定配置不能与参数混用")
+			}
+			if e := host.LoadBinding(); e != nil {
+				return e
+			}
+		}
+		if *check {
+			return node.WaitBBRHost(ctx, host)
+		}
+		return node.RunBBRHost(ctx, host)
+	}
 	if cmd == "node-status" {
 		return localNodeStatus(fs, args)
 	}
@@ -54,5 +78,6 @@ func runWorker(ctx context.Context, version string, cmd string, fs *flag.FlagSet
 
 const workerCommands = `  hopaxis node         连接控制器并执行本机转发
   hopaxis node-status  在本机核实认证心跳与驱动，首次登记可从标准输入重试
+  hopaxis bbr-host     仅在 Linux 宿主机接收已签名的 BBR 参数任务
 `
 const workerNote = "管理机转发时，另起一个 Node 进程并使用独立数据目录。"

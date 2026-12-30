@@ -691,12 +691,12 @@ class Client:
                 del node[field]
             if node.get("drivers") is not None:
                 node["drivers"] = [d for d in node["drivers"]
-                                   if not d.startswith(("mimic-needs-", "forwardxwg-needs-"))
-                                   and d not in ("plugins-v1", "bbr-write-v1", "bbr-tuning-v1",
+                                   if not d.startswith(("bbr-", "mimic-needs-", "forwardxwg-needs-"))
+                                   and d not in ("plugins-v1",
                                                  "self-target-v1", "management-relay-v1", "management-relay-front-v1",
                                                  "kernels-v1", "power-off-v1", "support-pack-v1",
                                                  "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1", "ingress-managed-v1",
-                                                 "bbr-tuning-v2", "lifecycle-v1", "external-services-v1",
+                                                 "lifecycle-v1", "external-services-v1",
                                                  "local-address-v1", "source-stats-v1", "source-conntrack-v1",
                                                  "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1",
                                                  "health-probes-v1", "carrier-check-v1")]
