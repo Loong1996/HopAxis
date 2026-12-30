@@ -87,6 +87,11 @@ def run(args):
         port = server.server_port
         def install(cmd, ok=True):
             prefix = "export COMPOSE_ENV_FILES=/nonexistent HOPAXIS_MIRROR_ONLY=1 DOCKER_HOST=tcp://invalid.test:1; set -o pipefail; "
+            if args.defaults and cmd.startswith("install --language zh-CN"):
+                # Keep exactly the documented CLI. Only replace network delivery
+                # with the isolated HTTPS sources, never the embedded version/pin.
+                root = f"https://{lab.IP}:{port}"
+                prefix += f"export HOPAXIS_MIRRORS={root}/redirect,{root}/files; "
             return remote("bash -c " + shlex.quote(prefix + f"curl -fsSL https://{lab.IP}:{port}/{SCRIPT} | bash -s -- " + cmd), ok)
         try:
             machine("create", guest, "--docker", "--memory", "2048", "--ca", str(temp / "ca.crt"),
@@ -94,7 +99,9 @@ def run(args):
             print("PASS clean guest with isolated Docker", flush=True)
             root = f"https://{lab.IP}:{port}"
             opt = f"--version {args.version} --sha256 {args.sha256}"
-            main = f"install --language zh-CN {opt} --node-cache --mirror {root}/redirect --mirror {root}/files"
+            main = "install --language zh-CN"
+            if not args.defaults:
+                main += f" {opt} --node-cache --mirror {root}/redirect --mirror {root}/files"
             for bad in ["--port 70000", "--bind 0.0.0.0", "--dir /var/../root", "--profile other",
                         "--mirror http://invalid", "--mirror https://github.com", "--advertise https://u:p@test",
                         "--advertise https://host:22/path", "--unknown foo"]:
@@ -137,13 +144,14 @@ def run(args):
                     expect(page.locator("#login")).not_to_be_visible()
                     state = page.request.get(origin + "/api/v2/state")
                     assert state.ok and state.json()["version"] == args.version
-                    assert page.request.get(origin + "/api/v2/node-packages").json()["capabilities"]["cache"]
+                    cache = page.request.get(origin + "/api/v2/node-packages").json()["capabilities"].get("cache", False)
+                    assert cache == (not args.defaults)
                     page.screenshot(path=result / "controller.png")
                 finally:
                     browser.close()
             (result / "install.json").write_text(json.dumps(dict(version=args.version, manifest=args.sha256,
-                downloads=requests, script=hashlib.sha256(script).hexdigest(), restart=True, login=True), indent=2))
-            print("PASS cold boot, browser login, correct version and private Node cache")
+                default_arguments=args.defaults, cache=cache, downloads=requests, script=hashlib.sha256(script).hexdigest(), restart=True, login=True), indent=2))
+            print("PASS cold boot, browser login, version", args.version, "private Node cache", cache)
         finally:
             server.shutdown()
             t.join(timeout=3)
@@ -155,11 +163,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--version", default="v2.2.0")
+    parser.add_argument("--defaults", action="store_true", help="verify the documented default arguments and pinned stable build")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--out", type=Path, default=lab.ROOT/"evidence/panel-install")
     parser.add_argument("--publish", type=int, default=19837)
     args = parser.parse_args()
     import re
+    if args.defaults and args.version != "v2.2.0":
+        parser.error("the default bootstrap uses v2.2.0")
     if (not __debug__ or not re.fullmatch("dev|v2[.][0-9]{1,4}[.][0-9]{1,4}",args.version) or
             not re.fullmatch("[0-9a-f]{64}",args.sha256)):
         parser.error("use an exact version and approved release digest")
