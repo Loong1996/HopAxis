@@ -273,6 +273,9 @@ def run(binary, engine, pw):
         def local(route):
             req = route.request
             path = urlsplit(req.url).path
+            if (req.method == "POST" and req.url == origin + "/api/v2/management-traffic/live"
+                    and req.post_data_json == {"nodes": ["a"]}):
+                return route.continue_()
             if req.url.startswith(origin + "/") and (req.method == "GET" or
                     req.method == "POST" and path in ("/api/v2/login", "/api/v2/logout", "/api/v2/staff",
                                                       "/api/v2/staff/reader/grant")):

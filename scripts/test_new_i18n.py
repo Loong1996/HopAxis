@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE
+from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
 
 ACCOUNT = {"id": "a", "email": "demo@example.test", "cents": 200}
 ROUTES = deepcopy(STATE)
@@ -52,6 +52,8 @@ def exercise(engine):
     signed_in = None
 
     def serve(route):
+        if profile_read(route):
+            return
         if route.request.url == ORIGIN + "/api/v2/public/theme" and route.request.method == "GET":
             return route.fulfill(json={})
         nonlocal signed_in

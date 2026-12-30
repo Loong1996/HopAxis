@@ -118,7 +118,9 @@ class Visit:
         loaded = self.page.evaluate("() => [...document.styleSheets].map(s=>new URL(s.href).pathname)")
         assert styles == loaded, (styles, loaded)
         later = self.started[home:]
-        assert [path for path in later if path.startswith("/api/")] == [LOGIN, STATE], later
+        # The setup-capable console reads the wizard status once after state.
+        expected = [LOGIN, STATE] if baseline else [LOGIN, STATE, "/api/v2/setup/status"]
+        assert [path for path in later if path.startswith("/api/")] == expected, later
         if not baseline:
             assert self.ready and {ENTRY, "/assets/modules.js", "/assets/i18n-en.js",
                                    "/assets/staff-scope.css", "/assets/land.js"} <= set(later)

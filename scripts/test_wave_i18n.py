@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE
+from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
 
 
 def fixtures():
@@ -57,8 +57,12 @@ def exercise(engine):
     errors = []
 
     def serve(route):
+        if profile_read(route):
+            return
         req = route.request
         path = urlsplit(req.url).path
+        if req.method == "GET" and req.url == ORIGIN + "/api/v2/bulletins/developer":
+            return route.fulfill(json={"configured": False})
         if req.method == "POST" and req.url == ORIGIN+"/api/v2/sources/geography" and req.post_data_json == {}:
             return route.fulfill(json={"enabled":False, "areas":[], "total":0, "manifest":{"active":{"slot":0}}, "data":{}})
         if req.method == "GET" and req.url.startswith(ORIGIN + "/"):

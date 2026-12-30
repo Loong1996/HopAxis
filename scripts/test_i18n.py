@@ -22,12 +22,22 @@ STATE = {
     "plan": {"routes": [{"entry": "n", "service_id": "s", "port": 10000, "endpoint": "edge.test:10000"}]},
 }
 PORTAL = {
-    "accounts": [{"email": "demo@example.test", "cents": 200}],
+    "accounts": [{"id": "a", "email": "demo@example.test", "cents": 200}],
     "settings": {"tickets": True}, "subscriptions": [], "grants": [], "orders": [],
     "plans": [{"id": "p", "enabled": True, "valid": True,
                "body": {"name": "购买", "price": 125, "days": 7, "public": True}}],
     "tickets": [{"id": "q", "subject": "登录", "state": "open"}],
 }
+
+
+def profile_read(route):
+    """Only the signed-in fixture account may be read. Never accept a write."""
+    req = route.request
+    if req.method == "GET" and req.url == ORIGIN + "/api/v2/portal/profile?account=a":
+        route.fulfill(json={"account": "a", "name": "保存", "note": "登录", "preset": 1,
+                            "version": 1, "used": 0, "limit": 2})
+        return True
+    return False
 
 
 def exercise(engine, browser_name):
@@ -41,6 +51,8 @@ def exercise(engine, browser_name):
                                   viewport={"width": 1360, "height": 850}, service_workers="block")
 
     def serve(route):
+        if profile_read(route):
+            return
         if route.request.url == ORIGIN + "/api/v2/public/theme" and route.request.method == "GET":
             return route.fulfill(json={})
         url = route.request.url
@@ -49,10 +61,13 @@ def exercise(engine, browser_name):
             errors.append(url)
             return route.abort()
         if path.startswith("/api/v2/"):
-            if path == "/api/v2/login":
-                assert route.request.post_data_json["password"] == "登录"
+            if url == ORIGIN + "/api/v2/login" and route.request.method == "POST":
+                assert route.request.post_data_json == {"username": "admin", "password": "登录"}
                 session["logged_in"] = True
                 return route.fulfill(json={})
+            if route.request.method != "GET":
+                errors.append(route.request.method + " " + url)
+                return route.abort()
             if path == "/api/v2/state" and not session["logged_in"]:
                 return route.fulfill(status=401, json={})
             replies = {
@@ -201,6 +216,8 @@ def exercise(engine, browser_name):
         loc(".settings [data-id=dark]").click()
         fits()
         go("/portal")
+        expect(loc(".portal-identity strong bdi")).to_have_text("保存")
+        expect(loc("[data-profile-note]")).to_have_text("登录")
         expect(page).to_have_title("My<em>Lab User center")
         expect(loc(".biz-section")).to_contain_text("My subscriptions")
         loc(".tabs [data-do=tab][data-id=plans]").click()

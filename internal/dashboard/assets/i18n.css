@@ -139,7 +139,16 @@
 }
 /* Native macOS menus ignore touch-height constraints in a narrow WebKit view. */
 @media (max-width:600px) {
+  #sheet .field:has(> select):not(.path-entry .field),
+  :is(#host-overview,#selfservice-portal) .field {grid-template-columns:minmax(0,1fr)}
+  #sheet .field > select, :is(#host-overview,#selfservice-portal) .field select {
+    /* WebKit otherwise includes the full option in the parent's scroll area,
+       even when the closed control already displays an ellipsis. */
+    max-width:100%; min-width:0; width:100%; overflow:hidden
+  }
   :is(#rule-usage-options,#host-guard,#site-draft,#guide-flow,#dispatch-quota,.hx-map-toolbar,#notification-center) select,
+  :is(#host-overview,#selfservice-portal,#host-policy,#fg-edit,#group-settings) select:not([size]),
+  #sheet select:is([name=avatar],[name=rate_mode],[name=source],[name=target],[name=layout],[name=density]),
   select[name=guard-node],
   #sheet:has([name=stream-proto],[name=wg-transport],[name=include_entries],[name=shared_gib],[name=bill-query]) select {
     -webkit-appearance:none; appearance:none; box-sizing:border-box;

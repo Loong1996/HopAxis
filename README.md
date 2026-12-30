@@ -118,7 +118,7 @@ docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 
 ## 开发与验证
 
-使用 Go 1.26.12。`make build` 生成 `bin/hopaxis`，`make verify` 运行静态检查和竞态测试，`make smoke` 启动临时控制器与三台 Node 实测共享隧道、故障补偿和恢复。`make -j3 linux` 交叉编译三种架构。运行 `python3 scripts/test_ui.py --binary bin/hopaxis --browser both` 需要 Python Playwright、Chromium 和 WebKit。完整界面回归使用 `sh scripts/test_console.sh bin/hopaxis`。Docker、驱动、数据库和 SDK 的[验证命令](docs/capabilities.md#验收入口)可分别执行。
+使用 Go 1.26.12。`make build` 生成 `bin/hopaxis`，`make verify` 运行静态检查和竞态测试，`make smoke` 启动临时控制器与三台 Node 实测共享隧道、故障补偿和恢复。`make -j3 linux` 交叉编译三种架构。运行 `python3 scripts/test_ui.py --binary bin/hopaxis --browser both` 需要 Python Playwright、Chromium 和 WebKit。完整界面回归使用 `sh scripts/test_console.sh bin/hopaxis`。Docker、驱动、数据库和 SDK 的[验证命令](docs/capabilities.md#验收与性能记录)可分别执行。
 
 | 目录 | 内容 |
 | --- | --- |

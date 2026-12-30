@@ -143,4 +143,4 @@ def exercise(lab):
 
 
 if __name__=="__main__":
-    run(exercise)
+    run(exercise, {"HOPAXIS_MIRROR_ONLY": "1"})

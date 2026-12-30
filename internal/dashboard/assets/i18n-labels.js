@@ -5,6 +5,24 @@ import {bindings} from './theme-runtime.js'
 // checkbox labels, options, dialogs and table cells, so a document-wide string
 // replacement (even with exact matching) would corrupt business data.
 const slots = `
+  #setup-welcome > .inline > span, #database-health, #database-job, #database-job > p,
+  #database-health .details dd, #database-job .details dd,
+  #database-job > .notice:not(.warn) > div, section:has(> #database-job) + section > .notice > div,
+  #sheet section.record:has([id$="-digest"]) > h3, .sheet-body > h3:has(+ [data-store-list]),
+  [data-avatar-picker] > small, [data-directory-status], [data-chosen] > small, [data-results] > .notice > div,
+  .biz-section:has(> .field [data-directory-query]) [data-count],
+  .self-product-scope > .notice > div, .fold:has([name=product_dynamic]) > .notice > div,
+  #developer-feed .notice > div, #developer-feed .between h2,
+  #forward-groups, #forward-groups > section > h2, .fg-path > span:last-child, #forward-groups [data-group-id] > small,
+  #updates .up-overview > .notice:not(.warn,.bad) > div,
+  body:has(#forward-groups) .sheet-body > h3,
+  #fg-edit :is(h3,p,.between > strong,.fg-mode > small,[name=selected] + span),
+  #host-summary .host-dimensions > section, #host-summary :is(h2,h3,small),
+  #host-overview .host-toolbar small[role=status], #host-list .host-head > strong,
+  #host-list .host-cell > small, #host-list .host-rows > p, .inventory-body:has([data-host-reading=status]) > div:nth-child(2) > small,
+  #host-policy > :is(p,details), #host-policy details .between > span, #host-policy .notice > div,
+  #network-peer .probe-card > :is(small,div), #network-peer .between > strong,
+  #selfservice-portal .self-work > small, [data-live-gauges] > .notice > div, #sources > p,
   :is(#stream-list,#managed-wg,#site-editor,#host-guard,#bot-hub,#support-area,#guide-flow,#rule-usage,#wg-preflight,#geo-content) .notice > div,
   :is(#support-area,#site-editor,#bot-hub,#host-guard,#wg-preflight) :is(h2,h3,p,summary),
   :is(#managed-wg,#stream-list,#support-area) + details > :is(summary,p),
@@ -130,6 +148,14 @@ const slots = `
   .sheet-body > .details dd, .sheet-body > .fold > .details dd
 `
 const choices = `
+  #sheet select:is([name=avatar],[name=rate_mode],[name=decision]) > option[value],
+  #sheet select[name=source]:has([value=current]) > option[value],
+  #sheet select[name=target] > option[value=sqlite],
+  #fg-edit select:is([name=front],[name=step_type],[name=probe]) > option[value],
+  #host-overview [name=period] option[value], [data-host-filter] option[value=":ungrouped"],
+  #group-settings [name=group] option[value="-1"], #host-policy select[name^=channel-] option[value],
+  #sheet:has(#host-columns) select:is([name=density],[name=layout]) option[value],
+  #selfservice-portal [name=self_kind] option[value],
   select:is([name=scene],[name=captcha],[name=edit_mode],[name=description_format],[name=checkin_mode],[name=checkin_validity],[name=schedule],[name=term]) > option[value],
   #sheet:has([data-cancel-statement]) select[name=type] > option[value],
   #geo-sort option[value], #site-draft :is([name=icon],[name=layout]) option[value],
@@ -152,6 +178,7 @@ const choices = `
 `
 const brand = '.brand, [data-brand], .login h1'
 const skip = `
+  .host-rank progress, #sheet-error, #toast[role=alert], [data-host-error],
   .hx-geo-missing [data-do=geo-mark], .hx-geo-assets [data-do=geo-mark], [data-geo-pin],
   [translate=no], [data-no-i18n], [data-i18n-skip], [contenteditable]:not([contenteditable=false]), pre, kbd, samp, script, style,
   .notice.bad, .batch-reason, .assistant-analysis p, .observe-leg .bad,
@@ -208,6 +235,13 @@ export function bindLabels(t,prefs,themeControl) {
   }
   function localizedDetail(el) {
     const label = detailLabel(el)
+    if (el.closest('#database-health')) return label==='连接配置'
+    if (el.closest('#database-job')) return label==='任务'
+    if (el.closest('#sheet:has([data-do=customer-operation])')) return ['登录','客户两步验证','关联管理员'].includes(label)
+    if (el.closest('#sheet:has([data-do=biz-reset])')) return label==='邀请人'
+    if (el.closest('#sheet') && document.querySelector('#forward-groups') && label==='自动切换') return true
+    if (el.closest('#sheet:has([data-do=page][data-id=apps],[name=new_password],[name=origin],[data-do="copy"][data-id$="-pin"])') &&
+        ['已启用','已启用应用','当前公开地址'].includes(label)) return true
     if (el.closest('#dns-list')) return ['状态','观察窗口','优先级','取址顺序','成员地址','双栈策略','缺族处理','健康依据'].includes(label)
     if (el.closest('#handoff-source')) return label==='管理员验证'
     if (el.closest('.observe-addresses')) return ['运行时间','Linux 工具','网卡公网地址','其他网卡地址'].includes(label)
@@ -218,6 +252,43 @@ export function bindLabels(t,prefs,themeControl) {
   // These labels embed user-controlled names, so never pass the entire
   // string to a formatter. Translate only the fixed prefix or suffix.
   function renderLabel(el) {
+    if (el.matches('#host-guard dd')) {
+      const label=detailLabel(el)
+      const {ip,power}=el.closest('#host-guard').info||{}
+      if (label==='自动检查' && ip?.checks?.some(c=>c.id===ip.status.rule.check) ||
+          label==='计量网卡' && power?.interface || label==='供应商授权' && ip?.provider ||
+          label==='执行位置' && (ip?.executor || ip?.status.rule.executor)) return key=>key
+    }
+    if (el.matches('#host-guard .notice > div, #bot-hub .notice.warn > div')) {
+      // A server reason can be identical to a local label or status.
+      const {ip,power}=el.closest('#host-guard')?.info||{}
+      const inbound=el.closest('#bot-hub')?.data?.inbound
+      const reasons=[ip?.status.reason,power?.reason,inbound?.settings?.error]
+      return key=>reasons.some(reason=>reason?.trim()===key)?key:t(key)
+    }
+    if (el.matches('#sheet dd') && ['邀请人','关联管理员'].includes(detailLabel(el))) {
+      return key=>key==='无'?t(key):key
+    }
+    if (el.matches('#fg-edit :is([name=front],[name=step_type]) option[value]:not([value=""])')) {
+      // Only the driver suffix is fixed. The template name can contain separators.
+      const driver=el.parentElement.name==='front'
+        ? / · (nftables · 计费转发|iptables · 计费转发|内置转发|本机传输服务)(?= · (?:TCP|UDP|BOTH)$)/
+        : / · (nftables · 计费转发|iptables · 计费转发|内置转发|本机传输服务)$/
+      return key=>key.replace(driver,(_,label)=>' · '+t(label))
+    }
+    if (el.matches('#sheet .details dd') && ['已启用','已启用应用'].includes(detailLabel(el))) {
+      return key=>prefs.language==='en'?key.split('、').map(t).join(', '):key
+    }
+    if (el.matches('[data-directory-status]')) {
+      return key=>prefs.language==='en' && !el.closest('.biz-section').querySelector('[data-directory=retry]')
+        ? key.replace(/^(\d+) 个匹配 · 可登录 (\d+) · 第 (\d+ \/ \d+) 页$/,'Matches: $1 · Can sign in: $2 · Page $3')
+        : key
+    }
+    if (el.matches('.biz-section [data-count]')) return key=>prefs.language==='en'?key.replace(/^已选 (\d+)$/,'Selected: $1'):key
+    if (el.matches('#host-overview .host-toolbar small[role=status]')) {
+      return key=>prefs.language==='en'?key.replace(/^(.*) · (\d{4}-\d\d-\d\d – \d{4}-\d\d-\d\d) · 更新于 ([\d/: -]+)$/,
+        (_,account,range,at)=>(account==='全部用户'?t(account):account)+' · '+range+' · Updated '+at):key
+    }
     if (el.id==='batch-source') {
       // This hint is replaced by the original file name after import.
       return key=>key.startsWith('UTF-8 文件，最多 4 MiB。') ? t(key) : key
@@ -256,12 +327,16 @@ export function bindLabels(t,prefs,themeControl) {
     if (el.matches('.theme-order [data-move]')) {
       const label = bindings[el.closest('[data-binding]').dataset.binding]?.[el.parentElement.dataset.key]
       if (label) translate(el,'aria-label',()=>t(el.dataset.move==='up'?'上移':'下移')+' '+t(label))
+    } else if (el.matches('#host-columns input[aria-label]')) {
+      translate(el,'aria-label',key=>prefs.language==='en'?key.replace(/^(.+)列宽$/,(_,label)=>t(label)+' column width'):key)
+    } else if (el.matches('.ticket-results [name=selected]')) {
+      translate(el,'aria-label',key=>prefs.language==='en'?key.replace(/^选择 /,'Select '):key)
     } else if (el.hasAttribute('aria-label') && !el.matches('.station, [data-label]')) translate(el,'aria-label',t)
     if (el.matches('.tool, .usage-link, [data-i18n], .sb-days span')) translate(el,'title',t)
     if (el.matches('input:not([name^="reach_"]), textarea')) translate(el,'placeholder',t)
     if (el.matches('.pay-row img')) translate(el,'alt',t)
     if (el.matches('input, textarea, select, option:not([value])')) return
-    if (el.matches('dd') && el.closest('#dns-list,#handoff-source,.observe-addresses,.sheet-body') && !localizedDetail(el)) return
+    if (el.matches('dd') && el.closest('#dns-list,#handoff-source,.observe-addresses,.sheet-body,#database-health,#database-job') && !localizedDetail(el)) return
     // In a speed preview the intermediate rows use destination node names.
     if (el.matches('.details > div:nth-child(n+3):not(:last-child) > dt') && el.closest('.sheet-body') && document.querySelector('#observe-page')) return
     if (el.matches('dt') && el.closest('.sheet-body:has([name=profile]), .service > details:not(:last-child)')) return
@@ -272,7 +347,7 @@ export function bindLabels(t,prefs,themeControl) {
     // titles are business data too, even if they match a dictionary key.
     const sheet = el.id==='sheet-title' && !document.querySelector('#renewal-rules') &&
       !el.closest('dialog')?.querySelector(`.biz-thread:not(strong[dir=auto][translate=no] ~ .biz-thread), .sheet-foot [data-do^="edit-"], [data-do=biz-reset],
-        .plugin-pages, .sheet-body > .group-refs ~ .inline [data-do=group-reuse], .sheet-body > p[translate=no] ~ section.block > h3[data-i18n]`)
+        .plugin-pages, select[name=country], .sheet-body > .group-refs ~ .inline [data-do=group-reuse], .sheet-body > p[translate=no] ~ section.block > h3[data-i18n]`)
     if (!logo && !heading && !sheet && !el.matches(slots) && !el.matches(choices)) return
     const render = logo ? key=>key==='HopAxis' ? prefs.brand : key : heading ? title : renderLabel(el)
     for (const node of el.childNodes) {

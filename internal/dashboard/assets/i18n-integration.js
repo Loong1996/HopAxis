@@ -1,3 +1,5 @@
+import {formatV24} from './i18n-v24.js'
+
 // Labels for the new administrative and customer workflows.
 // Never translate names, commands, credentials or business content.
 export const integrationEnglish = {
@@ -852,5 +854,5 @@ export function formatIntegration(text,t) {
   if (/^原始 \d+ B · 当前 \d+ B$/.test(text)) return text.replace('原始','Raw').replace('当前','Current')
   if (/^重试 \d+ 次 · /.test(text)) return text.replace(/^重试 (\d+) 次/,'Attempts $1').replace('下次心跳重新核对',t)
   if (/^\d+ 分$/.test(text)) return text.replace(' 分',' CNY cents')
-  return text
+  return formatV24(text,t)
 }
