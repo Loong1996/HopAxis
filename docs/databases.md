@@ -175,3 +175,10 @@ hopaxis database restore --backend postgres --dsn-file /secure/pg.dsn \
 
 - `scripts/test_database_runtime.sh` 对每个引擎使用独立的新库，验证控制器登录、单写锁、目录与作业、重启、节点交换和去重、账户结算、双因素、插件与探测。
 - `scripts/test_database.sh` 验证在线 WAL、分块上传、跨库复制、错误口令、拒绝覆盖、事务回滚、损坏检测、恢复后的指纹和二进制数据。
+
+
+## 在隔离环境验证业务
+
+已有 `mysql:8.4` 和 `postgres:17-alpine` 本地镜像时，可在源码根目录执行 `sh scripts/test_database_runtime.sh v24`。脚本只用本机 Docker，创建禁外网的临时容器、随机测试口令及每项独占的空库，结束时销毁。它不连接运维人员提供的主库。
+
+每个引擎测试 41 项，包含客户目录检索、移动端摘要、工单生命周期与附件、支付策略和抵扣、套餐库存、按量价格、自助选号、资源历史、助手和账单导出。脚本核实实际主库中的目录版本表和订单索引。被跳过的用例、未建立表或错误回退到 SQLite 均判为失败。线上 TLS、实际支付机构和高延迟主从环境需要另行验证。

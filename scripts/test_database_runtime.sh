@@ -3,7 +3,12 @@
 # share a private loopback. No host paths, network ports or operator DSNs.
 set -eu
 umask 077
-case ${1:-all} in all|integration) suite=${1:-all} ;; *) echo 'usage: test_database_runtime.sh [integration]' >&2; exit 2 ;; esac
+group=${1:-all}
+case "$group" in
+    all) suite=all ;;
+    integration|v24) suite=integration ;;
+    *) echo 'usage: test_database_runtime.sh [integration|v24]' >&2; exit 2 ;;
+esac
 case "${DOCKER_HOST:-$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')}" in
   unix://*) ;;
   *) echo 'Database tests require a local Docker daemon.' >&2; exit 1 ;;
@@ -46,7 +51,17 @@ check() {
     engine=$1
     n=0
     failed=0
-    if [ "$suite" = integration ]; then
+    if [ "$group" = v24 ]; then
+        set -- MobileCustomer MobileCustomerSharedQuota CustomerProfileDirectory CustomerManagement CustomerRecoveryAndClosure \
+            CustomerClosureDependencies CustomerMail CustomerSupportIsolation \
+            TicketLifecycleConcurrencyAndLegacyFeedback TicketBatchApprovalAndRollback TicketFullQuotaAndPrivateAttachments TicketPurgeDropsQueuedEvents \
+            PaymentVaultLocalOnly PaymentPoliciesAndOwnerQuery PaymentPlanDeadlines PaymentReceiptBeforeSweeper PaymentExpiryCursorNeverClose \
+            CommerceTargetBalanceV24 CommerceDiscountV24 CommerceDiscountDirectReleaseV24 CommerceGoogleInvitationV24 CommerceInvitationV24 \
+            CommerceAdminPackV24 CommerceSharedPackV24 SelfSelectionPublicRandomOnly SelfSelectionRevokedMoveKeepsHistory \
+            V24Storefront V24SubscriptionInventory V24ContractAndDiscount V24ContractRollback V24MeteredFirstRule V24PreciseRate \
+            HostInventoryV24 HostResource72Hours HostConnectivityMatrix HostOverviewScope AssistantClientDetails AssistantProductsAndRecovery \
+            BulletinDeveloperSignedSource PortalLedgerHistory PortalLedgerIsolation
+    elif [ "$suite" = integration ]; then
         set -- CommunicationPulseCacheUsageAndIdentity CommunicationEventsCommitAndReplacement CommunicationPoliciesAndScope \
             CommunicationCapabilitiesSelectedPerNode CommunicationFullReconciliation StreamFullReconciliation \
             EntryGateQuotaAndAdjustment SharedBudgetControllerCommit LogicalUsageDedupAndHistory LogicalUsageFirstUpgradeRetainsOriginalAssignment ManagedWGAuthorization \

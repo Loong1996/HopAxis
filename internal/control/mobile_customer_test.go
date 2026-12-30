@@ -15,6 +15,18 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
+// Use the same reviewed statements for fixtures on all three engines.
+func mobileNodeFixture(tx *sql.Tx, id string, raw []byte) error {
+	if _, err := tx.Exec("INSERT INTO nodes(id,token,expires) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires", id, "", 0); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE nodes SET cert=? WHERE id=?", "test", id); err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE nodes SET status=? WHERE id=?", raw, id)
+	return err
+}
+
 func TestMobileCustomer(t *testing.T) {
 	s, _ := fixture(t)
 	guest := testConsole(t, s)
@@ -39,7 +51,7 @@ func TestMobileCustomer(t *testing.T) {
 			if _, err = tx.Exec("INSERT INTO commerce_plans VALUES(?,1,?)", r.service, []byte("{}")); err != nil {
 				return err
 			}
-			if _, err = tx.Exec("INSERT INTO commerce_subscriptions VALUES(?,?,?,?)", r.account, r.service, r.service, r.until); err != nil {
+			if _, err = tx.Exec("INSERT INTO commerce_subscriptions(account,plan,service,expires) VALUES(?,?,?,?)", r.account, r.service, r.service, r.until); err != nil {
 				return err
 			}
 		}
@@ -63,12 +75,14 @@ func TestMobileCustomer(t *testing.T) {
 			}
 			st := spec.NodeStatus{ID: id, LastSeen: &now, Limits: &spec.LimitReport{Entries: []spec.LimitUsage{{ServiceID: "own", UsedBytes: used}, {ServiceID: "other", UsedBytes: 9999}}}}
 			raw, _ := json.Marshal(st)
-			if _, err = tx.Exec("INSERT INTO nodes(id,cert,status) VALUES(?,?,?)", id, "test", raw); err != nil {
+			if err = mobileNodeFixture(tx, id, raw); err != nil {
 				return err
 			}
 		}
+		cur.Revision++
 		raw, _ := json.Marshal(cur)
-		_, err = tx.Exec("UPDATE versions SET body=? WHERE revision=?", raw, cur.Revision)
+		h, _ := json.Marshal(spec.History{Revision: cur.Revision, CreatedAt: now})
+		_, err = tx.Exec("INSERT INTO versions VALUES(?,?,?)", cur.Revision, raw, h)
 		return err
 	})
 	if err != nil {
@@ -122,8 +136,10 @@ func TestMobileCustomer(t *testing.T) {
 	if other := get(bob); other.Active != 1 || other.Expires != expiry-1 || other.Remaining != 0 || other.Quota != 200 || other.Session == first.Session {
 		t.Fatal(other)
 	}
-	if _, err := s.db.Exec("UPDATE nodes SET cert='' WHERE id IN ('entry1','entry2')"); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"entry1", "entry2"} {
+		if _, err := s.db.Exec("UPDATE nodes SET cert=? WHERE id=?", "", id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if partial := get(alice); !partial.Incomplete || partial.Remaining != 320 || partial.Quota != 320 {
 		t.Fatal(partial)
@@ -149,7 +165,7 @@ func TestMobileCustomerSharedQuota(t *testing.T) {
 		}
 		node := spec.NodeStatus{ID: "entry", Drivers: []string{spec.AccountLimitFeature}, LastSeen: &now}
 		data, _ := json.Marshal(node)
-		if _, err := tx.Exec("INSERT INTO nodes(id,cert,status) VALUES(?,?,?)", "entry", "test", data); err != nil {
+		if err := mobileNodeFixture(tx, "entry", data); err != nil {
 			return err
 		}
 		p := &accountPool{rule: rule, rx: 400, tx: 20, reported: map[string]bool{"route": true},
