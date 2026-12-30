@@ -258,6 +258,13 @@ func (m *Manager) Apply(ctx context.Context, listeners []spec.Listener) error {
 			return fmt.Errorf("duplicate listener %s", c.ID)
 		}
 		if c.Port > 0 {
+			if c.udp() {
+				for _, network := range m.wire {
+					if c.Port == int(network.ListenPort) {
+						return fmt.Errorf("UDP 端口 %d 已由 WireGuard 承载保留", c.Port)
+					}
+				}
+			}
 			for _, prev := range byPort[c.Port] {
 				if c.conflicts(prev) {
 					return fmt.Errorf("listeners %s and %s overlap on port %d", prev.ID, c.ID, c.Port)

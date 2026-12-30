@@ -74,7 +74,7 @@ func (m *Manager) SetManagedWG(name string, next *wgtunnel.Profile) error {
 		if !owned && len(m.managedWG) >= 16 {
 			return errors.New("limit")
 		}
-		for other, old := range m.managedWG {
+		for other, old := range m.wire {
 			if other != name && (old.Local == next.Local || next.ListenPort != 0 && old.ListenPort == next.ListenPort) {
 				return errors.New("conflict")
 			}
@@ -84,7 +84,7 @@ func (m *Manager) SetManagedWG(name string, next *wgtunnel.Profile) error {
 		if c.WireGuard == name {
 			return errors.New("in_use")
 		}
-		if next != nil && next.ListenPort != 0 && c.WireGuard == "" && c.Port == int(next.ListenPort) && c.Protocol != "tcp" {
+		if next != nil && next.ListenPort != 0 && c.Port == int(next.ListenPort) && c.udp() {
 			return errors.New("conflict")
 		}
 	}
@@ -142,6 +142,9 @@ func (m *Manager) BlockManagedWG(name string) error {
 	if err := m.wire[name].BlockManaged(); err != nil {
 		return err
 	}
+	p := m.managedWG[name]
+	p.Blocked = true
+	m.managedWG[name] = p
 	m.gostWGGrants = map[string]string{}
 	for id, network := range m.wire {
 		if id != name {

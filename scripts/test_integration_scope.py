@@ -36,7 +36,7 @@ FILES={
     """,
     "geodata":"geodata",
     "ingress":"policy",
-    "node":"communication_recovery communication health ingress power update_compatibility",
+    "node":"communication_recovery communication health ingress power update_compatibility managed_wg",
     "observe":"health_iperf health_public health_station health",
     "payments":"currency_recovery query",
     "persist":"notify",
@@ -113,6 +113,7 @@ def main():
     env={k:v for k,v in os.environ.items() if not k.startswith(("HOPAXIS_","TEST_DSN","TEST_MERGE_"))}
     env["GOMAXPROCS"]=env.get("GOMAXPROCS","3")
     env["GOPROXY"]="off"
+    env["HOPAXIS_TEST_SOURCE_DEADLINE"]="1"
     start=time.monotonic()
     results={}
     print(f"{label}: {len(cases)} top-level checks in {len(packages)} packages", flush=True)

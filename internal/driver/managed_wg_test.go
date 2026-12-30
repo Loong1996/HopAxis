@@ -1,10 +1,12 @@
 package driver
 
 import (
+	"net"
 	"net/netip"
 	"os"
 	"testing"
 
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
 
@@ -33,12 +35,33 @@ func TestManagedWGIsolated(t *testing.T) {
 		t.Fatal("unapproved endpoint", err)
 	}
 	t.Setenv("HOPAXIS_MANAGED_WG_PEERS", "127.0.0.1")
-	if err := m.SetManagedWG(p.Name, &p); err == nil {
-		t.Fatal("occupied UDP port accepted")
+	manual := p.ListenPort
+	p.ListenPort = uint16(freePort(t))
+	if err := m.SetManagedWG(p.Name, &p); err == nil || err.Error() != "conflict" {
+		t.Fatal("reused an existing network's local address")
+	}
+	p.Local = netip.MustParseAddr("10.91.4.3")
+	p.ListenPort = manual
+	if err := m.SetManagedWG(p.Name, &p); err == nil || err.Error() != "conflict" {
+		t.Fatal("manual network UDP port accepted")
+	}
+	occupied, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	p.ListenPort = uint16(occupied.LocalAddr().(*net.UDPAddr).Port)
+	if err := m.SetManagedWG(p.Name, &p); err == nil || err.Error() != "start" {
+		t.Fatal("unrelated occupied UDP port accepted", err)
 	}
 	p.ListenPort = uint16(freePort(t))
 	if err := m.SetManagedWG(p.Name, &p); err != nil {
 		t.Fatal(err)
+	}
+	collision := rule(t, "busy", echo(t))
+	collision.Port = int(p.ListenPort)
+	if err := m.Apply(t.Context(), []spec.Listener{collision}); err == nil {
+		t.Fatal("UDP listener overlapped a managed transport")
 	}
 	bad := p
 	bad.MTU = 1800
@@ -47,6 +70,9 @@ func TestManagedWGIsolated(t *testing.T) {
 	}
 	if e := m.BlockManagedWG(p.Name); e != nil {
 		t.Fatal(e)
+	}
+	if !m.managedWG[p.Name].Blocked {
+		t.Fatal("blocked state not retained")
 	}
 	if e := m.SetManagedWG(p.Name, nil); e != nil {
 		t.Fatal(e)

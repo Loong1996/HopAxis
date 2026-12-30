@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
+	"reflect"
 	"slices"
 
 	"github.com/Loong1996/HopAxis/v2/internal/driver"
@@ -18,6 +19,7 @@ import (
 
 type wgLocal struct {
 	Blocked        bool
+	RevokedThrough uint64
 	Version, Epoch uint64
 	Key, Public    string
 	Active         *spec.ManagedWGCommand
@@ -151,6 +153,15 @@ func (n *Node) applyManagedWG(c spec.ManagedWGCommand) (spec.ManagedWGReceipt, e
 	if n.managedWG.states == nil {
 		n.managedWG.states = map[string]wgLocal{}
 	}
+	// A delayed prepare/apply may arrive after the peer set was revoked.
+	// Only a newly authorised epoch can re-enable it. Preserve this floor
+	// while waiting for all members of the replacement network to prepare.
+	if old.Blocked && old.RevokedThrough == 0 {
+		old.RevokedThrough = old.Version
+	}
+	if (c.Action == "prepare" || c.Action == "apply") && c.Epoch <= old.RevokedThrough {
+		return fail("version")
+	}
 	state := old
 	switch c.Action {
 	case "prepare":
@@ -182,6 +193,9 @@ func (n *Node) applyManagedWG(c spec.ManagedWGCommand) (spec.ManagedWGReceipt, e
 		if c.Version != old.Version || c.Epoch != old.Epoch || old.Key == "" || old.Public != c.Public {
 			return fail("key")
 		}
+		if old.Active != nil && old.Active.Version == c.Version && !reflect.DeepEqual(*old.Active, c) {
+			return fail("version")
+		}
 		if len(c.Peers) == 0 || len(c.Peers) > 64 || !spec.WireGuardIP(c.Local) {
 			return fail("conflict")
 		}
@@ -198,6 +212,7 @@ func (n *Node) applyManagedWG(c spec.ManagedWGCommand) (spec.ManagedWGReceipt, e
 			return fail("recovery")
 		}
 		state.Blocked = true
+		state.RevokedThrough = c.Version
 		r.State = "blocked"
 	case "remove":
 		if err := n.driver.SetManagedWG(c.Name, nil); err != nil {

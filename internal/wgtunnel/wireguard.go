@@ -20,6 +20,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
+	wgtun "golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
@@ -61,14 +62,15 @@ type Peer struct {
 }
 
 type Network struct {
-	runtime interface{ Alive() bool }
-	Local   netip.Addr
-	device  *device.Device
-	stack   *netstack.Net
-	dial    map[netip.AddrPort]netip.Addr
-	accept  map[uint16]map[netip.Addr]bool
-	gost    map[netip.AddrPort]bool
-	grants  map[string]string
+	runtime    interface{ Alive() bool }
+	Local      netip.Addr
+	ListenPort uint16
+	device     *device.Device
+	stack      *netstack.Net
+	dial       map[netip.AddrPort]netip.Addr
+	accept     map[uint16]map[netip.Addr]bool
+	gost       map[netip.AddrPort]bool
+	grants     map[string]string
 
 	mu        sync.Mutex
 	ports     map[uint16]*relayPort
@@ -174,7 +176,7 @@ func start(p Profile) (*Network, error) {
 		return nil, errors.New("无效的 WireGuard 私钥")
 	}
 
-	n := &Network{Local: p.Local, dial: map[netip.AddrPort]netip.Addr{}, accept: map[uint16]map[netip.Addr]bool{}}
+	n := &Network{Local: p.Local, ListenPort: p.ListenPort, dial: map[netip.AddrPort]netip.Addr{}, accept: map[uint16]map[netip.Addr]bool{}}
 	var conf bytes.Buffer
 	defer func() { clear(conf.Bytes()) }()
 	fmt.Fprintf(&conf, "private_key=%x\nlisten_port=%d\n", private, p.ListenPort)
@@ -220,9 +222,22 @@ func start(p Profile) (*Network, error) {
 	if e != nil {
 		return nil, errors.New("初始化 WireGuard 用户态网络失败")
 	}
+	// CreateNetTUN queues one initial EventUp. If the device consumes it
+	// during IpcSetOperation, a failed bind resets its port to zero and the
+	// explicit Up can silently retry on an ephemeral port. Apply the whole
+	// configuration while down, then start exactly once on the chosen port.
+	var event wgtun.Event
+	select {
+	case event = <-tun.Events():
+	default:
+	}
+	if event != wgtun.EventUp {
+		tun.Close()
+		return nil, errors.New("WireGuard 私网启动状态异常")
+	}
 	n.stack = stack
 	n.device = device.NewDevice(tun, bind, device.NewLogger(device.LogLevelSilent, ""))
-	if n.device.IpcSetOperation(bytes.NewReader(conf.Bytes())) != nil || n.device.Up() != nil {
+	if !p.Blocked && (n.device.IpcSetOperation(bytes.NewReader(conf.Bytes())) != nil || n.device.Up() != nil) {
 		n.device.Close()
 		return nil, errors.New("启动 WireGuard 失败，请检查本地 UDP 端口和凭据")
 	}
