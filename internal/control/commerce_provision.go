@@ -175,6 +175,17 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 			q.carryBytes = new(uint64)
 		}
 		next, err = selfProductOrder(tx, p, o, q, cur)
+		if err == nil && o.Kind == "contract" {
+			for i, v := range next.Services {
+				if v.Self == nil || v.Self.Source != o.Service {
+					continue
+				}
+				prior := cur.Catalog.Services[i]
+				if !prior.Disabled && v.Disabled || prior.Disabled && !v.Disabled && oldUntil > now.Unix() {
+					return o, problem(409, "合同变更会改变已有规则的启停状态，请先核对规则和保留端口")
+				}
+			}
+		}
 		if err == nil {
 			planned, pending, err = selfProductPreflight(tx, p, o, cur, next)
 		}
@@ -202,7 +213,7 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 		return o, err
 	}
 	actor := "portal:" + o.Account
-	if o.Kind == "gift" || o.Kind == "stop" || o.Kind == "sync" || o.Kind == "admin_pack" {
+	if o.Kind == "gift" || o.Kind == "stop" || o.Kind == "sync" || o.Kind == "admin_pack" || o.Kind == "contract" {
 		actor = "admin"
 	} else if o.Kind == "renew" || o.Kind == "bonus_expire" {
 		actor = "system"
@@ -211,6 +222,9 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 	d := deployment{Job: j, Previous: cur, Next: snapshot{Revision: rev, Catalog: next, Plan: planned}}
 	if o.Kind != "stop" {
 		d.Deadline = now.Add(5 * time.Minute)
+		if o.Kind == "contract" && d.Deadline.Unix() >= o.Expires {
+			d.Deadline = time.Unix(o.Expires, 0).UTC()
+		}
 		if q.bonus != nil && d.Deadline.Unix() >= q.bonus.Expires {
 			d.Deadline = time.Unix(q.bonus.Expires, 0).UTC()
 		}
@@ -221,7 +235,7 @@ func provisionSubscription(tx *sql.Tx, cur snapshot, p commercePlan, o commerceO
 	if err = d.advance(tx); err != nil {
 		return o, err
 	}
-	if (p.Self != nil || o.Kind == "sync" || o.Kind == "bonus_expire") && d.Job.Status == "succeeded" {
+	if (p.Self != nil || o.Kind == "sync" || o.Kind == "contract" || o.Kind == "bonus_expire") && d.Job.Status == "succeeded" {
 		if err = commerceFinalize(tx, o); err != nil {
 			return o, err
 		}

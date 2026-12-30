@@ -1,3 +1,4 @@
+import {storeEditor,periodRow,readPeriods,updatePeriods,contractEditor} from './commerce-store.js'
 import {accessName} from './access-fields.js'
 import {t as tr} from './i18n.js'
 import {statementDialog} from './commerce-statements.js'
@@ -22,7 +23,7 @@ const password=html`type="password" minlength="12" autocomplete="new-password" r
 const labels=items=>items.map(i=>[i.id,i.name||i.id])
 const accountOptions=()=>data.accounts.map(a=>[a.id,a.email])
 const planOptions=account=>data.plans.filter(p=>p.enabled&&p.valid&&(p.inventory?.remaining!==0||
- p.inventory.mode==='active'&&data.subscriptions.some(s=>s.account===account&&s.plan===p.id&&s.expires>Date.now()/1000))).map(p=>[p.id,p.body.name])
+ data.subscriptions.some(s=>s.account===account&&s.plan===p.id&&(p.inventory.mode==='subscription'?s.expires>0:p.inventory.mode==='active'&&s.expires>Date.now()/1000)))).map(p=>[p.id,p.body.name])
 function view(){
  return html`${title('用户与套餐','用户门户独立登录，按账户和订阅分配入口。',html`<div class="actions">
    <a class="btn" href="/portal" target="_blank" rel="noopener">用户中心</a>${button('access-settings','账户安全策略','lock')}${button('biz-settings','设置','settings')}</div>`)}
@@ -44,12 +45,14 @@ function draw(){
       '余额 '+money(a.cents)+' · '+when(a.created),html`${a.enabled&&button('access-support','进入门户','eye','small plain',a.id)}${button('biz-adjust','调账','edit','small',a.id)}
       ${data.traffic_grants&&a.enabled&&data.subscriptions.some(s=>s.account===a.id&&s.expires>Date.now()/1000)&&button('biz-traffic','补流量','add','small',a.id)}${button('biz-account','管理','next','small',a.id)}`))}
     ${!data.accounts.length&&empty(tr('先添加用户，或在设置中开放注册。'))}`,
-  plans:()=>html`<div class="between"><h3 data-i18n>销售方案</h3>${button('biz-offer','新建套餐','add','primary')}</div>
+  plans:()=>html`<div class="between"><h3 data-i18n>销售方案</h3><div class="actions">${button('biz-store','商店开关与排序','settings')}${button('biz-offer','新建套餐','add','primary')}</div></div>
+    ${data.store_closed&&notice('商店已关闭，已暂停用户购买和续费。','warn')}
+    ${data.metered_closed&&notice('按量计费已关闭，请核对停服回执。','warn')}
     ${data.plans.map(({body:p,id,enabled,valid,inventory})=>row(html`${p.name}　${status(!enabled?'已下架':!valid?'需复核':p.public?'公开':'需授权',valid&&enabled?'ok':'warn')}`,
        html`${planDetails(p,inventory)}${data.plan_edit&&html`<br>v${p.version||1} · ${planPermissions(p)}`}<br>库存上限 ${p.stock||'不限'} · ${p.selfservice?selfProductSummary(p):html`${catalog().templates.find(t=>t.id===p.template)?.name||'模板缺失'} → ${catalog().destinations.find(d=>d.id===p.destination)?.name||'落地缺失'}`}`,
        html`${data.plan_edit&&button('plan-edit','编辑套餐','edit','small',id)}
         ${data.plan_edit&&p.version>1&&button('plan-progress','版本与进度','stack','small',id)}
-        ${inventory&&p.stock>0&&p.stock<(p.stock_mode==='sold'?1e9:5000)&&button('biz-restock','补货','add','small',id)}
+        ${inventory&&p.stock>0&&p.stock<(inventory.mode==='active'?5000:1e9)&&button('biz-restock','补货','add','small',id)}
        ${button('biz-listing',enabled?'下架':'上架',enabled?'pause':'play','small',id)}`))}
     ${!data.plans.length&&empty(tr('先创建带端口池的线路模板，再选择固定线路或自助权益。'))}`,
   orders:()=>html`${subscriptions(data,true)}${orderRows(data,true)}`,
@@ -143,13 +146,14 @@ const actions={
    e.amount.closest('.field').querySelector('span').textContent=tr(target?'目标余额（元）':'调账金额（元）')
   })
  },
+ 'biz-store':()=>storeEditor(mount),
+ 'biz-contract':id=>contractEditor(data,id,false,()=>ui.refresh()),
+ 'biz-archive':id=>contractEditor(data,id,true,()=>ui.refresh()),
  'biz-add-period':()=>{
   const list=$('#biz-periods')
   if(list.children.length>=12)throw new Error(tr('最多添加 12 个周期。'))
-  list.insertAdjacentHTML('beforeend',html`<div class="fields">
-    ${input('附加周期（天）','period_days','',html`required type="number" min="1" max="3650"`)}
-    ${amount('周期售价（元）','period_price','0')}
-    ${button('biz-remove-period','移除此周期','close','small plain')}</div>`)
+  list.insertAdjacentHTML('beforeend',periodRow())
+  updatePeriods(list.closest('form'))
   $('input',list.lastElementChild).focus()
  },
  'biz-remove-period':(_,el)=>el.closest('.fields').remove(),
@@ -158,7 +162,7 @@ const actions={
   const current=id?data.plans.find(plan=>plan.id===id):null
   const p=current?.body||{}
   const edit=!!current
-  const stockMode=p.stock_mode==='sold'?'sold':'active'
+  const stockMode=p.stock_mode||'active'
   const limits=p.limits||{}
   // 模板、落地和版本取自同一次加载，确认时不读取可能已刷新的目录。
   const {revision,catalog:{templates,destinations}}=ui.state
@@ -170,17 +174,14 @@ const actions={
    <div class="fields">${select('线路模板','template',labels(templates),p.template)}${select('指定落地','destination',labels(destinations),p.destination,html`required`)}
    ${input('售价（元）','price',edit?(p.price/100).toFixed(2):'',html`type="number" min="0" max="1000000000" step="0.01" required`)}${input('每次购买天数','days',p.days||30,html`required type="number" min="1" max="3650"`)}</div>
    <div class="between"><h3 data-i18n>可选周期</h3>${button('biz-add-period','添加周期','add','small')}</div>
-   <div id="biz-periods">${(p.periods||[]).map(period=>html`<div class="fields">
-    ${input('附加周期（天）','period_days',period.days,html`required type="number" min="1" max="3650"`)}
-    ${input('周期售价（元）','period_price',(period.price/100).toFixed(2),html`required type="number" min="0" step="0.01"`)}
-    ${button('biz-remove-period','移除此周期','close','small plain')}</div>`)}</div>
+   <div id="biz-periods">${(p.periods||[]).map(periodRow)}</div>
    ${input('在线直付等待时间（分钟）','payment_minutes',p.payment_minutes??'',html`type="number" min="0" max="10080" step="1" placeholder="30"`,'留空按 30 分钟，0 表示不自动关闭。未付订单会持续预占库存、端口和优惠，支付渠道的入口仍可能提前失效。')}
    ${input('每单最多购买期数','max_quantity',p.max_quantity||1,html`required type="number" min="1" max="3650"`,
      '默认仅购 1 期。按天销售可设 1 天一期。多期仅延长同一订阅，赠送和自动续费沿用上方默认周期。')}
    <div class="fields">
-   ${select('库存计算方式','stock_mode',[['active','在用订阅'],['sold','累计售出（按期）']],stockMode,edit?html`disabled`:'')}
+   ${select('库存计算方式','stock_mode',[['active','在用订阅'],['sold','累计售出（按期）'],['subscription','累计新订阅（每份一次）']],stockMode,edit?html`disabled`:'')}
    ${input('库存上限','stock',p.stock||0,html`${edit?'readonly':''} type="number" min="0" max="1000000000" step="1" required`)}</div>
-   ${notice(html`<span data-i18n>在用订阅到期或停用后返还名额，上限 5000。累计售出按期数扣减，含续费和赠送，不随到期返还。发布后只可补货。</span>`)}
+   ${notice(html`<span data-i18n>在用订阅到期或停用后返还名额，上限 5000。累计售出按期数扣减，含续费和赠送，不随到期返还。累计新订阅每份只占一席，续费不再占，取消或过期不返还。发布后只可补货。</span>`)}
    <div class="fields">
    ${input('上传 (Mbit/s)','up',p.up||0,integer)}${input('下载 (Mbit/s)','down',p.down||0,integer)}
    ${input('同时使用 IP 数','ip',limits.max_ips||0,integer)}
@@ -193,11 +194,10 @@ const actions={
     const plan={name:d.get('name'),template:d.get('template'),destination:d.get('destination'),price:cents(d.get('price')),days:+d.get('days'),up:+d.get('up'),down:+d.get('down'),stock:+d.get('stock'),public:d.has('public'),limits:readLimits(d,limits),sales:salesPolicy(d),description:readDescription(d)}
     const self=readSelfProduct(d)
     if(self){plan.selfservice=self;delete plan.template;delete plan.destination}
-    if((edit?stockMode:d.get('stock_mode'))==='sold')plan.stock_mode='sold'
+    if((edit?stockMode:d.get('stock_mode'))!=='active')plan.stock_mode=edit?stockMode:d.get('stock_mode')
     else if(plan.stock>5000)throw new Error(tr('最大在用订阅数为 5000。'))
     if(d.get('payment_minutes')!=='')plan.payment_minutes=Number(d.get('payment_minutes'))
-    const prices=d.getAll('period_price')
-    const periods=d.getAll('period_days').map((days,i)=>({days:+days,price:cents(prices[i])}))
+    const periods=readPeriods(d)
     if(new Set([plan.days,...periods.map(p=>p.days)]).size!==periods.length+1)throw new Error(tr('各周期天数不能重复，包括默认周期。'))
     if(periods.length)plan.periods=periods
     if(+d.get('max_quantity')>1)plan.max_quantity=+d.get('max_quantity')
@@ -205,13 +205,15 @@ const actions={
     const tree=await previewDescription(plan.description)
     const t=templates.find(t=>t.id===plan.template), dest=destinations.find(x=>x.id===plan.destination)
     ask('确认发布',html`<h3>${plan.name}</h3><p>${planDetails(plan)}</p>
-     ${details([['配置版本',revision],['库存计算方式',plan.stock_mode==='sold'?'累计售出（按期）':'在用订阅'],['库存上限',plan.stock||'不限'],['购买范围',plan.public?'所有登录用户':'仅指定用户'],...(self?[]:[['模板',t.name],['允许来源',accessName(t)],['落地',dest.target]])])}
+     ${details([['配置版本',revision],['库存计算方式',plan.stock_mode==='subscription'?'累计新订阅':plan.stock_mode==='sold'?'累计售出（按期）':'在用订阅'],['库存上限',plan.stock||'不限'],['购买范围',plan.public?'所有登录用户':'仅指定用户'],...(self?[]:[['模板',t.name],['允许来源',accessName(t)],['落地',dest.target]])])}
      ${selfProductSummary(plan)}<p>${planPermissions(plan)}</p>${descriptionTree(tree)}${notice(self?'购买后立即取得自助权益，创建规则后才开放监听。':'用户购买后自动分配入口端口并提交配置。核实来源范围后再发布。','warn')}`,
      '发布套餐',()=>send({action:'offer',revision,plan},'套餐已发布'),false)
    }})
   const form=$('#sheet form')
   if(!destinations.length&&!edit)form.elements.self_product_type.value='selfservice'
   if(edit)for(const option of form.elements.self_product_type.options)option.disabled=option.value!==form.elements.self_product_type.value
+  form.addEventListener('input',()=>updatePeriods(form))
+  updatePeriods(form)
   bindSales(form)
   bindMeter(form)
   bindDescription(form)
@@ -223,7 +225,7 @@ const actions={
  },
  'biz-restock':id=>{
   const {body:p,inventory}=data.plans.find(item=>item.id===id),op=key()
-  const max=(inventory.mode==='sold'?1e9:5000)-p.stock
+  const max=(inventory.mode==='active'?5000:1e9)-p.stock
   open({title:'套餐补货',apply:'核对补货',body:html`<h3 translate="no">${p.name}</h3><p>${planDetails(p,inventory)}</p>
     ${input(inventory.mode==='sold'?'新增可购期数':'新增订阅名额','amount',1,html`type="number" min="1" max="${max}" step="1" required`)}`,
     confirm:d=>{
@@ -247,7 +249,7 @@ const actions={
   open({title:'赠送给 '+person(data,account),apply:'确认赠送',body:html`${select('套餐','plan',choices)}${notice(html`<span data-i18n>确认后开通或续期所选套餐，不扣余额。累计售出模式下赠送也扣减 1 期。</span>`,'warn')}`,
    confirm:d=>{
     const id=d.get('plan')
-    return send({action:'gift',id,account,plan_version:plans.get(id),subscription_version:versions.has(id)?versions.get(id):'0',key:op},'已提交赠送，等待节点确认')
+    return send({action:'gift',id,account,plan_version:plans.get(id),subscription_version:versions.has(id)?versions.get(id):data.archive_versions?.[account+'/'+id]||'0',key:op},'已提交赠送，等待节点确认')
    }})
  },
  'biz-stop':ref=>{

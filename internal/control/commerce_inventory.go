@@ -13,7 +13,7 @@ import (
 // orders, including those created before inventory support. If a subscription
 // expires during renewal, the pending order continues to hold the same seat.
 const activeSeats = "SELECT plan,count(*) FROM commerce_subscriptions WHERE expires>? GROUP BY plan"
-const heldSeats = `SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','awaiting') AND o.kind IN ('purchase','gift','renew','online','redeem')
+const heldSeats = `SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','awaiting') AND o.kind IN ('purchase','gift','renew','online','redeem','contract')
  AND NOT EXISTS (SELECT 1 FROM commerce_subscriptions s WHERE s.account=o.account AND s.plan=o.plan AND s.expires>?) GROUP BY o.plan`
 
 type seatCount struct {
@@ -67,20 +67,32 @@ func (s soldInventory) reserved() int64 {
 	return n
 }
 
+func (p commercePlan) cumulative() bool {
+	return p.StockMode == "sold" || p.StockMode == "subscription"
+}
+
 func (p commercePlan) maxStock() int {
-	if p.StockMode == "sold" {
+	if p.cumulative() {
 		return 1_000_000_000
 	}
 	return 5000
 }
 
 func (p commercePlan) reserve(tx *sql.Tx, order commerceOrder, oldUntil, now int64) error {
-	if p.StockMode == "sold" {
+	if p.cumulative() {
 		var s soldInventory
 		if err := persist.Load(tx, soldKey(p.ID), &s); err != nil {
 			return err
 		}
 		qty := order.Term.Quantity
+		// A renewal (even after expiry) consumes no new inventory. Keep
+		// a zero hold to distinguish it from a lost reservation at settlement.
+		if p.StockMode == "subscription" {
+			qty = 1
+			if oldUntil > 0 {
+				qty = 0
+			}
+		}
 		if p.Stock > 0 && s.Sold+s.reserved()+int64(qty) > int64(p.Stock) {
 			return problem(409, "套餐剩余库存不足，请刷新并核对购买期数")
 		}
@@ -107,15 +119,15 @@ func settleInventory(tx *sql.Tx, o commerceOrder) error {
 		return nil
 	}
 	p, err := read[commercePlan](tx, "SELECT body FROM commerce_plans WHERE id=?", o.Plan)
-	if err != nil || p.StockMode != "sold" {
+	if err != nil || !p.cumulative() {
 		return err
 	}
 	var s soldInventory
 	if err = persist.Load(tx, soldKey(o.Plan), &s); err != nil {
 		return err
 	}
-	qty := s.Holds[o.ID]
-	if qty < 1 {
+	qty, found := s.Holds[o.ID]
+	if !found || qty < 0 || p.StockMode == "sold" && qty == 0 || p.StockMode == "subscription" && qty > 1 {
 		return errors.New("套餐订单缺少库存预占记录")
 	}
 	delete(s.Holds, o.ID)
@@ -135,12 +147,12 @@ func stockRemaining(stock int, used, reserved int64) int64 {
 func (p commercePlan) inventory(tx *sql.Tx, n seatCount, admin bool) (map[string]any, error) {
 	mode := "active"
 	used, reserved := int64(n.Used), int64(n.Reserved)
-	if p.StockMode == "sold" {
+	if p.cumulative() {
 		var s soldInventory
 		if err := persist.Load(tx, soldKey(p.ID), &s); err != nil {
 			return nil, err
 		}
-		mode, used, reserved = "sold", s.Sold, s.reserved()
+		mode, used, reserved = p.StockMode, s.Sold, s.reserved()
 	}
 	view := map[string]any{"mode": mode, "remaining": stockRemaining(p.Stock, used, reserved)}
 	if admin {

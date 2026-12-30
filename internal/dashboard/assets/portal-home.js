@@ -2,7 +2,7 @@ import {listingCopy} from './commerce-description.js'
 // The portal has a single customer snapshot. Only an explicit history request
 // may read outside its recent window. No filters or endpoints go into storage.
 import {html, $, button, icon, notice, status, size} from './ui.js'
-import {money, when, row, empty, orderRows, ledger, captions, words, stateLabel, planDetails} from './commerce-view.js'
+import {contractSummary,money, when, row, empty, orderRows, ledger, captions, words, stateLabel, planDetails} from './commerce-view.js'
 import {t} from './i18n.js'
 import {selfProductSummary} from './self-product.js'
 import {orderPortal} from './theme-runtime.js'
@@ -16,7 +16,7 @@ export const pending=(data,plan)=>data.orders.some(o=>(o.state==='pending'||plan
 export const ticketsEnabled=data=>data.settings.tickets&&data.apps?.tickets!==false
 const listed=(data,p)=>p?.enabled&&p.valid&&(p.purchase?p.purchase.show&&p.purchase.allowed:p.body.public||data.grants.some(g=>g.account===data.accounts[0].id&&g.plan===p.id))
 export const canBuy=(data,p)=>listed(data,p)&&(p.inventory?.remaining!==0||
- p.inventory.mode==='active'&&data.subscriptions.some(s=>s.account===data.accounts[0].id&&s.plan===p.id&&s.expires>currentTime()))
+ data.subscriptions.some(s=>s.account===data.accounts[0].id&&s.plan===p.id&&(p.inventory.mode==='subscription'?s.expires>0:p.inventory.mode==='active'&&s.expires>currentTime())))
 
 // Reject mixed snapshots, including grants and history, before mounting a view.
 export function sameCustomer(data,previous){
@@ -120,6 +120,7 @@ function overview(items){
  </div>`
 }
 function remaining(s){
+ if(s.expires===253402300799)return label('永久有效')
  return s.seconds<day?label('不足 1 天'):html`${Math.floor(s.seconds/day)} ${label('天')}`
 }
 const planName=s=>s.name?html`<span translate="no">${s.name}</span>`:label('历史套餐')
@@ -132,7 +133,8 @@ function entry(s,index){
     ${s.waiting?jump('billing','订单与余额','card'):s.offer?
      button('buy',s.expires?'续费':'购买','add','small',s.plan):html`<small data-i18n>暂不可购买</small>`}
    </div>
-   <p>${s.expires?html`${when(s.expires)} ${label('到期')}${s.active&&html` · <span class="${s.soon?'warn':''}">${label('剩余')} ${remaining(s)}</span>`}`:label('已停止提供此入口')}</p>
+   ${contractSummary(s)}
+   <p>${s.expires===253402300799?label('永久有效'):s.expires?html`${when(s.expires)} ${label('到期')}${s.active&&html` · <span class="${s.soon?'warn':''}">${label('剩余')} ${remaining(s)}</span>`}`:label('已停止提供此入口')}</p>
    ${s.entries.length>0&&html`<div class="biz-entries" role="group" aria-labelledby="portal-name-${index}">${s.entries.map((ep,n)=>html`<code>
     <bdi translate="no" id="endpoint-${index}-${n}">${ep}</bdi>
     <button type="button" class="btn small plain" data-do="biz-copy" data-id="${ep}" aria-describedby="endpoint-${index}-${n}">${icon('copy')}复制</button></code>`)}
@@ -171,7 +173,7 @@ function plans(data,box){
  const renewable=new Set(data.subscriptions.filter(s=>s.expires>0).map(s=>s.plan))
  const items=data.plans.filter(p=>listed(data,p)).map(p=>({...p,renew:renewable.has(p.id),waiting:pending(data,p.id),available:canBuy(data,p)}))
  collection($('.portal-list',box),{name:'搜索套餐',field:'购买方式',options:{'':'全部',new:'新购',renew:'续费',private:'专属授权'},items,
-  emptyText:'没有可购买的套餐，请联系管理员。',
+  emptyText:data.store_closed?'商店暂时关闭，已购权益仍可在我的入口查看。':'没有可购买的套餐，请联系管理员。',
   match:(p,q,k)=>contains(q,p.body.name)&&(!k||({new:!p.renew,renew:p.renew,private:!p.body.public})[k]),
   render:list=>html`${list.map(({body:p,id,renew,waiting,available,inventory,selfservice,description})=>html`<div class="plan-listing">${row(html`<span translate="no">${p.name}</span>`,
     html`${planDetails({...p,selfservice},inventory)}${selfProductSummary({selfservice})}${!p.public&&html`<br>${label('专属授权')}`}`,

@@ -50,7 +50,7 @@ func pausedMeteredSite(t *testing.T) (*settlementSite, *meteredGrant, int64) {
 	f.ack(t, "a")
 	f.adjust(t, f.sponsor, 100)
 	settlementCheck(t, f.db.Update(func(tx *sql.Tx) error {
-		_, err := meteredChange(tx, meteredCommand{Action: "grant", Key: identity.Random(), Account: f.sponsor, Service: "first", Revision: j.Revision, Rate: meteredRate{100, 1000}})
+		_, err := meteredChange(tx, meteredCommand{Action: "grant", Key: identity.Random(), Account: f.sponsor, Service: "first", Revision: j.Revision, Rate: meteredRate{Price: 100, Multiplier: 1000}})
 		return err
 	}))
 	finishMeteredChange(t, f)

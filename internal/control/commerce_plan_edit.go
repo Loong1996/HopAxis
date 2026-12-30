@@ -203,6 +203,15 @@ func preparePlanChange(tx *sql.Tx, cur snapshot, before, next commercePlan, memb
 		effect.Detail = "已过期，保留原权益快照，未延长期限"
 		return p, nil
 	}
+	terms, e := loadIndividual(tx, sid)
+	if e != nil {
+		return p, e
+	}
+	if terms.Pinned {
+		effect.State = "retained"
+		effect.Detail = "本订阅已单独修改资源，保留独立合同。允许同步后可重新预览。"
+		return p, nil
+	}
 	if old.contractHash() == next.contractHash() {
 		effect.State = "unchanged"
 		return p, nil
@@ -324,10 +333,11 @@ func planEditPreview(tx *sql.Tx, id string, in planEdit, now time.Time) (editPre
 		return out, problem(409, "套餐或资源目录已更新，请刷新预览")
 	}
 	next := in.Plan
+	next.Periods = slices.Clone(in.Plan.Periods) // Keep the original request digest stable on replay.
 	if (old.Self == nil) != (next.Self == nil) {
 		return out, problem(422, "已发布套餐不能切换固定或自助类型")
 	}
-	if old.Stock != next.Stock || (old.StockMode == "sold") != (next.StockMode == "sold") {
+	if old.Stock != next.Stock || (old.cumulative() || next.cumulative()) && old.StockMode != next.StockMode {
 		return out, problem(409, "库存已更新或计数方式不一致，请单独补货")
 	}
 	if in.Plan.Binding != "" && in.Plan.Binding != old.Binding {

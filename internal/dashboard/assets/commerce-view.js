@@ -6,7 +6,7 @@ import { open,close,notify,ask } from './sheet.js'
 import {request} from './commerce-request.js'
 
 export const money = cents => '¥'+(cents/100).toFixed(2)
-export const when = seconds => seconds ? stamp(seconds*1000) : '已撤销'
+export const when = seconds => seconds===253402300799?'永久有效':seconds ? stamp(seconds*1000) : '已撤销'
 export const person = (d,id) => d.accounts.find(a=>a.id===id)?.email || '已移除'
 export const product = (d,id) => d.plans.find(a=>a.id===id)?.body.name || '历史套餐'
 export const empty = text => html`<div class="biz-empty">${text}</div>`
@@ -15,7 +15,7 @@ export const amount = (label,key='amount',min='0.01')=>input(label,key,'',html`t
 export const cents = raw=>Math.round(Number(raw)*100)
 export const key = ()=>makeID('o')
 export const words={commission_transfer:'推广佣金转余额',metered:'按流量计费',order:'订单预扣',refund:'回退返还',payment:'在线充值',commission:'邀请奖励',withdraw:'提现申请',release:'提现退回',adjust:'人工调账',redeem:'余额兑换'}
-export const captions={online:'在线直付',redeem:'套餐兑换',sync:'同步套餐',bonus_expire:'赠量到期',checkin:'签到赠流量',renew:'自动续费',admin_pack:'管理员补流量',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
+export const captions={contract:'修改合同',online:'在线直付',redeem:'套餐兑换',sync:'同步套餐',bonus_expire:'赠量到期',checkin:'签到赠流量',renew:'自动续费',admin_pack:'管理员补流量',pack:'一次性加量',gift:'赠送',stop:'停用',purchase:'购买'}
 const balanceNote='金额按人民币结算。仅下发成功的订单发放权益，失败后回退并返还余额。'
 export const stateLabel={historical:'导入待复核',awaiting:'待付款',cancelled:'已取消',pending:'处理中',completed:'已完成',failed:'已回退',open:'待回复',answered:'已回复',closed:'已关闭',paid:'已结算',rejected:'已退回'}
 function badge(k){return status(stateLabel[k]||k,['failed','rejected'].includes(k)?'bad':['pending','open'].includes(k)?'warn':'ok')}
@@ -23,7 +23,7 @@ function stockDetails(inv){
   if(!inv)return ''
   const sold=inv.mode==='sold'
   return html`<br><span data-i18n>${sold?'剩余可购期数':'剩余新购名额'}</span> ${inv.remaining<0?html`<span data-i18n>不限</span>`:inv.remaining}
-    ${inv.used!=null&&html` · <span data-i18n>${sold?'累计售出':'在用订阅'}</span> ${inv.used} · <span data-i18n>预占</span> ${inv.reserved}`}`
+    ${inv.used!=null&&html` · <span data-i18n>${sold?'累计售出':inv.mode==='subscription'?'累计新订阅':'在用订阅'}</span> ${inv.used} · <span data-i18n>预占</span> ${inv.reserved}`}`
 }
 export function planDetails(p,inventory) {
   return html`${money(p.price)} / ${p.days} 天 · 上传 ${p.up?p.up+' Mbit/s':'不限'} · 下载 ${p.down?p.down+' Mbit/s':'不限'}
@@ -31,9 +31,17 @@ export function planDetails(p,inventory) {
     ${p.limits?.max_connections>0 && ' · '+p.limits.max_connections+' 个连接'}
     ${p.limits?.quota_bytes>0&&html`<br><span data-i18n>计量公式</span> · <span data-i18n>${({max:'取较大值',upload:'上传',download:'下载'})[p.limits.direction]||'合计'}</span> × ${(p.limits.multiplier_milli||1000)/1000}
      · <span data-i18n>${({daily:'每日重置',weekly:'每周一重置',monthly:'每月重置'})[p.limits.reset]||'不重置'}</span> ${p.limits.reset==='monthly'?p.limits.reset_day||1:''} UTC`}
-    ${!!p.periods?.length&&html`<br>可选周期 · ${p.periods.map(v=>money(v.price)+' / '+v.days+' 天').join(' · ')}`}
+    ${!!p.periods?.length&&html`<br>可选周期 · ${p.periods.map(v=>money(v.price)+' / '+v.days+' 天'+(v.discount_bps?'（按天折算 × '+v.discount_bps/100+'%）':'')).join(' · ')}`}
     ${p.max_quantity>1&&html`<br>每单最多 ${p.max_quantity} 期，仅延长有效期`}
-    ${p.stock_mode==='sold'&&html`<br><span data-i18n>新购和续费均按期数扣减库存。</span>`}${stockDetails(inventory)}`
+    ${p.stock_mode==='sold'&&html`<br><span data-i18n>新购和续费均按期数扣减库存。</span>`}${p.stock_mode==='subscription'&&html`<br>新订阅占一席，续费不再占，停用或到期不返还。`}${stockDetails(inventory)}`
+}
+export function contractSummary(s){
+ const c=s.contract
+ if(!c)return ''
+ const t=c.terms
+ return html`<p>${s.selfservice&&html`规则 ${c.limit||'不限'} · 预留端口 ${c.reserve||'实时分配'} · `}基础流量 ${c.quota_bytes?size(c.quota_bytes):'不限'}
+  ${s.expires!==253402300799&&html` · ${t.no_renew?'禁止自行续费':'默认续费 '+money(t.price??c.plan_price)+' / '+c.days+' 天'}${t.no_auto&&' · 禁止自动续费'}`}
+  ${t.pinned&&' · 独立权益'} </p>`
 }
 export function subscriptions(data,admin){
   return html`<h3>${admin?'订阅管理':'我的入口'}</h3>
@@ -42,10 +50,12 @@ export function subscriptions(data,admin){
       return html`<div class="biz-row"><div><strong>${product(data,s.plan)}</strong> ${!s.expires?status('已停用','muted'):active?status('有效','ok'):status('已到期','warn')}
         <p>${admin && person(data,s.account)+' · '}${s.expires?when(s.expires)+' 到期':'已停止提供此入口'}</p>
         ${s.endpoints?.length>0 && html`<div class="biz-entries">${s.endpoints.map(endpoint=>html`<code>${endpoint}${button('biz-copy','复制','copy','small plain',endpoint)}</code>`)}</div>`}
-        ${s.selfservice&&html`<p data-i18n>自助转发权益</p>`}
+        ${contractSummary(s)}${s.selfservice&&html`<p data-i18n>自助转发权益</p>`}
         ${active&&!s.selfservice&&!s.endpoints?.length&&html`<p data-i18n>入口当前不可用，请联系管理员。</p>`}
         ${s.upload!=null&&html`<small data-i18n>当月已报入口用量　上传 ${size(s.upload)}　下载 ${size(s.download)}</small>`}
-        </div>${admin&&data.traffic_grants&&active&&button('biz-traffic','补流量','add','small',s.account+'/'+s.plan)}${admin&&s.expires>0&&button('biz-stop','停用','pause','small red',s.account+'/'+s.plan)}
+        </div>${admin&&s.contract&&button('biz-contract','修改合同','edit','small',s.account+'/'+s.plan)}
+       ${admin&&!active&&button('biz-archive','归档清理','trash','small red',s.account+'/'+s.plan)}
+       ${admin&&data.traffic_grants&&active&&button('biz-traffic','补流量','add','small',s.account+'/'+s.plan)}${admin&&s.expires>0&&button('biz-stop','停用','pause','small red',s.account+'/'+s.plan)}
       </div>`
     })}${!data.subscriptions.length&&empty(tr('暂无订阅。'))}`
 }

@@ -41,8 +41,29 @@ type commercePlan struct {
 // Days and Price remain the default period, including for existing clients,
 // gifts and automatic renewal mandates. Extra periods are manual purchases.
 type commercePeriod struct {
-	Days  int    `json:"days"`
-	Price *int64 `json:"price"` // An omitted price must not create a free period.
+	Days        int    `json:"days"`
+	Price       *int64 `json:"price,omitempty"`
+	DiscountBPS int64  `json:"discount_bps,omitempty"` // 8500 charges 85% of pro-rated base.
+}
+
+// Compute a single rounded unit price. At the validated maxima the
+// numerator is at most 100000000000 * 3650 * 10000 < MaxInt64.
+func (p commercePlan) periodPrice(v commercePeriod) (int64, error) {
+	if v.DiscountBPS == 0 {
+		if v.Price == nil || *v.Price < 0 || *v.Price > commerceMaxCents {
+			return 0, problem(422, "请填写有效的固定周期价")
+		}
+		return *v.Price, nil
+	}
+	if v.DiscountBPS < 1 || v.DiscountBPS > 10000 || p.Days < 1 || p.Days > 3650 || p.Price < 0 || p.Price > commerceMaxCents || v.Days < 1 || v.Days > 3650 {
+		return 0, problem(422, "折扣须为 0.01% 至 100%，请核对基础周期和价格")
+	}
+	divisor := int64(p.Days) * 10000
+	price := (p.Price*int64(v.Days)*v.DiscountBPS + divisor/2) / divisor
+	if price < 1 || price > commerceMaxCents {
+		return 0, problem(422, "折后周期价不足一分或超过上限，请改用固定价")
+	}
+	return price, nil
 }
 
 func (plan commercePlan) validatePeriods() error {
@@ -50,10 +71,15 @@ func (plan commercePlan) validatePeriods() error {
 		return problem(422, "最多设置 12 个附加周期，每单最多购买 3650 期")
 	}
 	seen := map[int]bool{plan.Days: true}
-	for _, period := range plan.Periods {
-		if seen[period.Days] || period.Days < 1 || period.Days > 3650 || period.Price == nil || *period.Price < 0 || *period.Price > commerceMaxCents {
+	for i, period := range plan.Periods {
+		if seen[period.Days] || period.Days < 1 || period.Days > 3650 {
 			return problem(422, "周期天数须为 1–3650 且不重复，请核对各期售价")
 		}
+		price, e := plan.periodPrice(period)
+		if e != nil {
+			return e
+		}
+		plan.Periods[i].Price = &price
 		seen[period.Days] = true
 	}
 	return nil
@@ -83,10 +109,14 @@ func (plan commercePlan) term(s commerceSelection) (*commerceTerm, error) {
 		days, quantity = *s.PeriodDays, *s.Quantity
 		if days != plan.Days {
 			i := slices.IndexFunc(plan.Periods, func(v commercePeriod) bool { return v.Days == days })
-			if i < 0 || plan.Periods[i].Price == nil {
+			if i < 0 {
 				return nil, problem(422, "该套餐不提供此周期")
 			}
-			price = *plan.Periods[i].Price
+			var err error
+			price, err = plan.periodPrice(plan.Periods[i])
+			if err != nil {
+				return nil, err
+			}
 		}
 		if price != *s.UnitPrice {
 			return nil, problem(409, "套餐单价已变更，请刷新后重新确认")
@@ -169,8 +199,8 @@ func (p *commercePlan) prepare(catalog spec.Catalog) error {
 	if err := p.validatePeriods(); err != nil {
 		return err
 	}
-	if p.StockMode != "" && p.StockMode != "active" && p.StockMode != "sold" {
-		return problem(422, "请选择按在用订阅或累计售出限制库存")
+	if p.StockMode != "" && p.StockMode != "active" && !p.cumulative() {
+		return problem(422, "请选择按在用订阅、累计期数或累计新订阅限制库存")
 	}
 	if !commerceText(p.Name, 56) || p.Price < 0 || p.Price > commerceMaxCents || p.Days < 1 || p.Days > 3650 || p.Stock < 0 || p.Stock > p.maxStock() || min(p.Up, p.Down) < 0 || max(p.Up, p.Down) > 1000000 || p.Limits.ExpiresAt != "" {
 		return problem(422, "请检查套餐名称、价格、天数、库存和限速")
@@ -204,7 +234,7 @@ func commerceOffer(tx *sql.Tx, p commercePlan) (any, error) {
 	p.ResourceVersion = 0
 	p.Revision = 1
 	p.Enabled = true
-	if p.StockMode == "sold" {
+	if p.cumulative() {
 		if e = persist.Save(tx, soldKey(p.ID), soldInventory{}); e != nil {
 			return nil, e
 		}
@@ -521,7 +551,7 @@ func commerceFinalize(tx *sql.Tx, o commerceOrder) error {
 	}
 	switch job.Status {
 	case "failed":
-		if o.Kind != "admin_pack" && o.Kind != "checkin" && o.Kind != "online" && o.Kind != "redeem" && o.Kind != "sync" && o.Kind != "bonus_expire" {
+		if o.Kind != "contract" && o.Kind != "admin_pack" && o.Kind != "checkin" && o.Kind != "online" && o.Kind != "redeem" && o.Kind != "sync" && o.Kind != "bonus_expire" {
 			if e = commerceMove(tx, o.Account, "refund/"+o.ID, "refund", "下发回退", o.Charged); e != nil {
 				return e
 			}
@@ -543,6 +573,9 @@ func commerceFinalize(tx *sql.Tx, o commerceOrder) error {
 			return e
 		}
 		if e = persist.Save(tx, "commerce-stamp/"+o.Service, o.ID); e != nil {
+			return e
+		}
+		if e = settleContract(tx, o); e != nil {
 			return e
 		}
 		if o.Commission > 0 {

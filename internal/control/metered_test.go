@@ -18,7 +18,7 @@ func TestMeteredLateReportsAndUTC(t *testing.T) {
 	now := time.Now().UTC()
 	day := func(offset int) string { return now.AddDate(0, 0, offset).Format(time.DateOnly) }
 	g := meteredGrant{ID: identity.Random(), Name: "late", Service: "retired", State: "closed",
-		Start: day(-60), End: day(-1), Rate: meteredRate{101, 1000},
+		Start: day(-60), End: day(-1), Rate: meteredRate{Price: 101, Multiplier: 1000},
 		Entries: map[string]string{"a": "one", "ix": "two"}}
 	run := func(fn func(*sql.Tx) error) {
 		t.Helper()
@@ -107,7 +107,7 @@ func TestMeteredLifecycle(t *testing.T) {
 	admin := client.login(t)
 	client.call(t, "GET /metered", "", 401)
 	admin.call(t, "GET /portal/metered", "", 401)
-	cmd := meteredCommand{Action: "grant", Key: identity.Random(), Service: "line", Account: account, Revision: 2, Rate: meteredRate{100, 1500}}
+	cmd := meteredCommand{Action: "grant", Key: identity.Random(), Service: "line", Account: account, Revision: 2, Rate: meteredRate{Price: 100, Multiplier: 1500}}
 	data, _ := json.Marshal(cmd)
 	for range 2 {
 		admin.call(t, "POST /metered", string(data), 200)
@@ -207,7 +207,7 @@ func TestMeteredLifecycle(t *testing.T) {
 }
 
 func TestMeteredRateAndIsolation(t *testing.T) {
-	rate := meteredRate{101, 1500}
+	rate := meteredRate{Price: 101, Multiplier: 1500}
 	if v, ok := rate.price(1<<29, 1<<29); !ok || v != 151 {
 		t.Fatal(v, ok)
 	}

@@ -194,6 +194,26 @@ func chooseRenewal(tx *sql.Tx, user string, cmd renewalCommand) error {
 		if e != nil {
 			return e
 		}
+		terms, e := loadIndividual(tx, sid)
+		if e != nil {
+			return e
+		}
+		p, e = renewalProduct(tx, sid, p)
+		if e != nil {
+			return e
+		}
+		if terms.NoAuto || p.Price <= 0 {
+			return problem(409, "此订阅不允许余额自动续费")
+		}
+		if cmd.SubscriptionVersion != "" || terms.Price != nil {
+			_, _, version, e := readSubscription(tx, user, p.ID)
+			if e != nil {
+				return e
+			}
+			if cmd.SubscriptionVersion != version {
+				return problem(409, "订阅合同已变化，请重新核对续费价")
+			}
+		}
 		ok, e := renewalAvailable(tx, user, p)
 		if e != nil {
 			return e
@@ -259,7 +279,15 @@ func renewalPortalState(tx *sql.Tx, user string) (any, error) {
 		if !rule.Auto && rule.PackBytes == 0 && !rule.checkinActive() && added == 0 && svc.Limits.Bonus == nil {
 			continue
 		}
-		available, e := renewalAvailable(tx, user, p)
+		terms, e := loadIndividual(tx, svc.ID)
+		if e != nil {
+			return nil, e
+		}
+		if terms.NoAuto || terms.NoRenew || until == perpetualTerm || p.Price <= 0 {
+			rule.Auto = false
+		}
+		access, e := p.saleAccess(tx, user, svc.ID, until, now.Unix(), false)
+		available := access.Allowed
 		if e != nil {
 			return nil, e
 		}

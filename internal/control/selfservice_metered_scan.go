@@ -129,6 +129,10 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 				services[v.Self.Source] = append(services[v.Self.Source], i)
 			}
 		}
+		store, e := loadStorefront(tx)
+		if e != nil {
+			return e
+		}
 		busy := false
 		for _, id := range ids {
 			seat := book.Seats[id]
@@ -176,7 +180,7 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 					persist.Notify(tx, "priority", entry.Node)
 				}
 			}
-			stop := seat.Due > 0 || wallet == nil || wallet.balance == 0 || !wallet.enabled || seat.Gap
+			stop := store.MeteredClosed || seat.Due > 0 || wallet == nil || wallet.balance == 0 || !wallet.enabled || seat.Gap
 			next := cur.Catalog
 			next.Services = slices.Clone(cur.Catalog.Services)
 			rec, e := selfLoad(tx, seat.Account)

@@ -211,6 +211,15 @@ func (b *targetBusiness) permit(tx *sql.Tx, c spec.Catalog, v spec.Service, rest
 		return p, targetProtection(v), nil
 	}
 	if restore {
+		if g != nil || v.Self != nil && strings.HasPrefix(v.Self.Source, "sm-") {
+			store, err := loadStorefront(tx)
+			if err != nil {
+				return p, "", err
+			}
+			if store.MeteredClosed {
+				return p, "按量计费已关闭", nil
+			}
+		}
 		wallet, err := meteredBalance(tx, account)
 		if err != nil {
 			return p, "", err
@@ -260,6 +269,15 @@ func (b *targetBusiness) settled(tx *sql.Tx, g *meteredGrant) (bool, error) {
 		}
 	}
 	for day, sample := range b.samples[g.ID] {
+		if g.Rate.PriceMilli > 0 {
+			// Cross-day fractions can make a sub-fen late report billable.
+			// Require a scanner pass before releasing this hold.
+			o := orders[day]
+			if sample.RX != o.RX || sample.TX != o.TX || sample.Reported != o.Reported || sample.Gap {
+				return false, nil
+			}
+			continue
+		}
 		cost, ok := g.Rate.price(sample.RX, sample.TX)
 		if !ok || sample.Gap || cost > orders[day].Paid {
 			return false, nil

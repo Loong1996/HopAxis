@@ -390,7 +390,7 @@ const actions={
   const p={...plan.body,selfservice:plan.selfservice}
   // Focus and order polling can update data while the confirmation stays open.
   const sub=data.subscriptions.find(s=>s.account===data.accounts[0].id&&s.plan===id)
-  const subscriptionVersion=sub?sub.version:'0'
+  const subscriptionVersion=sub?sub.version:data.archive_versions?.[id]||'0'
   const op=key()
   const periods=[p,...(p.periods||[])]
   const choose=periods.length>1||p.max_quantity>1

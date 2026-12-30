@@ -1,12 +1,13 @@
 import {html,$,status,notice,size,button} from './ui.js'
 import {request} from './state.js'
+import {tariff,carryText} from './metered-rate.js'
 import {money} from './commerce-view.js'
 
 const labels={opening:'等待开通确认',active:'已启用',failed:'开通已回退',paused:'已暂停',starting:'恢复中',stopping:'停服中',wait_start:'等待恢复',wait_stop:'等待停服',review:'待管理员核对',closed:'已终止'}
 
 export function meteredRows(data,admin=false){
  if(!data.items.length)return notice(admin?'还没有按流量计费的授权。':'暂无按流量计费的线路。')
- return html`${data.items.map(item=>{
+ return html`${data.metered_closed&&notice('按量计费已关闭，停服前流量继续结算。','warn')}${data.items.map(item=>{
   const name=admin?data.accounts.find(a=>a.id===item.account)?.email:''
   const state=item.stop&&!item.end&&!['failed','review'].includes(item.state)?'终止中':labels[item.state]
   const latest=item.orders[0]
@@ -14,7 +15,8 @@ export function meteredRows(data,admin=false){
    <div class="between"><strong>${item.name||'按量线路'} ${admin&&' · '+item.service}</strong>
     ${status(state,item.state==='active'&&!item.stop?'ok':item.end?'muted':'warn')}</div>
    ${admin&&html`<p>${name} · 授权号 ${item.id}</p>`}
-   <p>${money(item.rate.price)} / GiB × ${item.rate.multiplier_milli/1000} 倍 · ${item.start} 起 ${item.end&&'至 '+item.end} · ${item.entries} 个入口</p>
+   <p>${tariff(item.rate)} 倍 · ${item.rate.price_milli?'不足一分跨日结转':'每日取整'} · ${item.start} 起 ${item.end&&'至 '+item.end} · ${item.entries} 个入口</p>
+   ${carryText(item)}
    ${item.inventory&&html`<p><span data-i18n>本账户持有规则</span> ${item.inventory.rules} / ${item.inventory.rule_limit||'不限'} ·
     <span data-i18n>剩余账户名额</span> ${item.inventory.remaining<0?'不限':item.inventory.remaining}</p>
     ${item.end&&notice('已停服，删除对应线路后释放规则占用。')}`}

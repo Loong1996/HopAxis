@@ -1,6 +1,7 @@
 import {html,$,notice,details,endpoint,stamp,size} from './ui.js'
 import {open,guarded} from './sheet.js'
 import {t} from './i18n.js'
+import {tariff} from './metered-rate.js'
 import {familyName} from './self-family.js'
 import {request} from './localized-request.js'
 
@@ -64,7 +65,7 @@ export async function reviewRule(data,payload,save,admin,sourceName) {
           ['授权来源',alias(sourceName(source))],['线路模板',alias(template?.label)],['最终目标',alias(target)],
           ...(template?.family_supported?[['入口监听',familyName(preview.listen_family)],['目标连接',familyName(preview.target_family)]]:[]),
           ...(payload.protocol==='tcp'?[['PROXY',proxy==='off'?t('关闭'):proxy]]:[]),
-          ...(rate?[['每 GiB 费率','¥'+(rate.price/100).toFixed(2)+' × '+rate.multiplier_milli/1000+' · '+t(direction[source.billing.direction])]]:[]),
+          ...(rate?[['按量费率',tariff(rate)+' · '+t(direction[source.billing.direction])]]:[]),
           ['每入口限速','↑ '+(preview.up||'∞')+' · ↓ '+(preview.down||'∞')+' Mbit/s'],
           ['到期时间',source.grant.expires_at?stamp(source.grant.expires_at):t('长期有效')],
           ...(source.quota?[['授权剩余流量',size(source.quota.remaining)]]:[]),

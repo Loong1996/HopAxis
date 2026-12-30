@@ -369,12 +369,20 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	if e != nil {
 		return nil, e
 	}
+	store, e := loadStorefront(tx)
+	if e != nil {
+		return nil, e
+	}
+	result["store_closed"], result["metered_closed"] = store.Closed, store.MeteredClosed
+	arrangeStore(plans, store.Plans, func(row map[string]any) string { return row["id"].(string) })
+	listed := make(map[string]commercePlan, len(plans))
 	visible := plans[:0]
 	for _, row := range plans {
 		var pl commercePlan
 		if e = json.Unmarshal(row["body"].([]byte), &pl); e != nil {
 			return nil, e
 		}
+		listed[row["id"].(string)] = pl
 		if !admin {
 			// Older ledgers may retain only a plan label. Keep the row ID
 			// for historical lookups without manufacturing a sale contract.
@@ -392,7 +400,7 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 			if err != nil {
 				return nil, err
 			}
-			if pl.Sales != nil && !perm.Show && sid == "" {
+			if (store.Closed || pl.Sales != nil) && !perm.Show && sid == "" {
 				continue
 			}
 			row["purchase"] = perm
@@ -517,10 +525,29 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	for _, r := range publishedRoutesForPortal {
 		endpoints[r.ServiceID] = append(endpoints[r.ServiceID], r.Endpoint)
 	}
+	activeSubs := subs[:0]
+	archives := map[string]string{}
 	for _, sub := range subs {
 		sid := sub["service"].(string)
 		stamp, _ := sub["v"].([]byte)
 		sub["version"] = subscriptionVersion(sid, sub["expires"].(int64), stamp)
+		if sub["expires"].(int64) == 0 && isArchived(stamp) {
+			k := sub["plan"].(string)
+			if admin {
+				k = sub["account"].(string) + "/" + k
+			}
+			archives[k] = sub["version"].(string)
+			continue
+		}
+		if sub["expires"].(int64) > 0 {
+			if p := listed[sub["plan"].(string)]; p.ID != "" && p.ID == sub["plan"] {
+				sub["contract"], e = contractView(tx, sid, p)
+				if e != nil {
+					return nil, e
+				}
+			}
+		}
+		activeSubs = append(activeSubs, sub)
 		if strings.HasPrefix(sid, "sg-") {
 			sub["selfservice"] = true
 		}
@@ -539,7 +566,8 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 			sub["download"] = down
 		}
 	}
-	result["subscriptions"] = subs
+	result["subscriptions"] = activeSubs
+	result["archive_versions"] = archives
 	if !admin {
 		if e = customerNoticePortal(tx, actor, cur, result); e != nil {
 			return nil, e

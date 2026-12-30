@@ -19,17 +19,20 @@ import (
 const selfMeterKey = "self-metered/v1"
 
 type selfMeterProduct struct {
-	ID        string      `json:"id,omitempty"`
-	Version   int64       `json:"version,omitempty"`
-	Name      string      `json:"name"`
-	Enabled   bool        `json:"enabled"`
-	Public    bool        `json:"public"`
-	Accounts  []string    `json:"accounts,omitempty"`
-	Stock     int         `json:"stock"`
-	Reserve   int         `json:"reserve,omitempty"`
-	Rate      meteredRate `json:"rate"`
-	Direction string      `json:"direction"`
-	Grant     selfGrant   `json:"grant"`
+	StockMode   string           `json:"stock_mode,omitempty"`
+	Description *planDescription `json:"description,omitempty"`
+	Cover       []byte           `json:"cover,omitempty"`
+	ID          string           `json:"id,omitempty"`
+	Version     int64            `json:"version,omitempty"`
+	Name        string           `json:"name"`
+	Enabled     bool             `json:"enabled"`
+	Public      bool             `json:"public"`
+	Accounts    []string         `json:"accounts,omitempty"`
+	Stock       int              `json:"stock"`
+	Reserve     int              `json:"reserve,omitempty"`
+	Rate        meteredRate      `json:"rate"`
+	Direction   string           `json:"direction"`
+	Grant       selfGrant        `json:"grant"`
 }
 
 type selfMeterRequest struct {
@@ -99,14 +102,32 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 	if e != nil {
 		return nil, nil, e
 	}
+	store, e := loadStorefront(db)
+	if e != nil {
+		return nil, nil, e
+	}
+	occupants := book.occupants(c)
+	pending, e := active(db)
+	if e != nil {
+		return nil, nil, e
+	}
+	incoming := book.occupants(pending.Next.Catalog)
 	out := []map[string]any{}
 	stats := map[string]any{}
 	for id, item := range book.Offers {
 		product := item.Product
-		if !admin && !product.eligible(uid) {
+		if !admin && (store.Closed || store.MeteredClosed || !product.eligible(uid)) {
 			continue
 		}
 		used, held := book.stock(id)
+		if product.StockMode == "rules" {
+			used, held = len(occupants[id]), 0
+			for user := range incoming[id] {
+				if !occupants[id][user] {
+					held++
+				}
+			}
+		}
 		product.Grant = selfGrantView(uid, product.Grant, admin)
 		if !admin {
 			product.Accounts = nil
@@ -114,6 +135,17 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 		row := map[string]any{"product": product, "used": used, "held": held,
 			"available": stockRemaining(product.Stock, int64(used), int64(held)),
 			"valid":     item.Binding == selfBinding(c, item.Product.Grant)}
+		if product.Description != nil {
+			tree, err := product.Description.render()
+			if err != nil {
+				return nil, nil, err
+			}
+			row["description"] = tree
+			if !admin {
+				product.Description = nil
+				row["product"] = product
+			}
+		}
 		for _, seat := range book.Seats {
 			if seat.Account == uid && seat.Product == id && seat.ClosedAt == 0 {
 				row["claimed"] = true
@@ -125,6 +157,7 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 	slices.SortFunc(out, func(a, b map[string]any) int {
 		return strings.Compare(a["product"].(selfMeterProduct).ID, b["product"].(selfMeterProduct).ID)
 	})
+	arrangeStore(out, store.Metered, func(row map[string]any) string { return row["product"].(selfMeterProduct).ID })
 	for id, seat := range book.Seats {
 		if seat.Account != uid {
 			continue
@@ -149,16 +182,21 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 		if len(days) > 90 {
 			days = days[:90]
 		}
-		stats[selfHandle(uid, "source", id)] = map[string]any{"name": seat.Name, "state": seat.State, "rate": seat.Rate,
+		bill := map[string]any{"name": seat.Name, "state": seat.State, "rate": seat.Rate,
+			"stock_mode": book.Offers[seat.Product].Product.StockMode, "metered_closed": store.MeteredClosed,
 			"direction": seat.Direction, "rx": rx, "tx": tx, "cost": total, "paid": paid, "due": seat.Due, "incomplete": seat.Gap,
 			"reset_at": seat.Stats.At, "since": seat.Start, "orders": days, "held_until": seat.HeldUntil, "closed": seat.ClosedAt}
+		if e = showMeteredCarry(db, id, seat.Rate, bill); e != nil {
+			return nil, nil, e
+		}
+		stats[selfHandle(uid, "source", id)] = bill
 	}
 	return out, stats, nil
 }
 
 func validateSelfOffer(tx *sql.Tx, cur snapshot, p selfMeterProduct) error {
 	if !selfName(p.Name) || p.Stock < 0 || p.Stock > 5000 || p.Reserve < 0 || p.Reserve > min(4096, p.Grant.Last-p.Grant.First+1) ||
-		p.Rate.Price < 1 || p.Rate.Price > 1000000 || p.Rate.Multiplier < 1 || p.Rate.Multiplier > 100000 ||
+		!p.Rate.valid() ||
 		!slices.Contains([]string{"upload", "download", "total", "max"}, p.Direction) {
 		return problem(422, "请核对按量产品名称、库存、保留端口、计量方向、单价和倍率")
 	}
@@ -212,6 +250,12 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 		} else if old, ok := book.Offers[p.ID]; !ok || old.Product.Version != p.Version {
 			return nil, problem(409, "产品已更新，请刷新")
 		}
+		if e := book.checkStockEdit(p, cur.Catalog); e != nil {
+			return nil, e
+		}
+		if e := prepareMeterCopy(&p); e != nil {
+			return nil, e
+		}
 		if e := validateSelfOffer(tx, cur, p); e != nil {
 			return nil, e
 		}
@@ -222,6 +266,13 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 	case "meter_claim":
 		if admin || m.Product != nil || m.Rate == nil {
 			return nil, problem(403, "须由客户本人核对按量价格后申请")
+		}
+		store, e := loadStorefront(tx)
+		if e != nil {
+			return nil, e
+		}
+		if store.Closed || store.MeteredClosed {
+			return nil, problem(409, "商店或按量计费已关闭")
 		}
 		offer, ok := book.Offers[m.ID]
 		p := offer.Product
@@ -250,7 +301,7 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 			return nil, problem(409, "账户未启用或余额不足")
 		}
 		used, held := book.stock(m.ID)
-		if p.Stock != 0 && used+held >= p.Stock {
+		if p.StockMode != "rules" && p.Stock != 0 && used+held >= p.Stock {
 			return nil, problem(409, "按量名额已满")
 		}
 		if len(rec.Sources) >= 512 || len(book.Seats) >= 10000 {
@@ -384,6 +435,13 @@ func selfMeterChanged(tx *sql.Tx, rec selfRecord, cmd selfCommand, cur snapshot,
 	if e != nil {
 		return e
 	}
+	store, e := loadStorefront(tx)
+	if e != nil {
+		return e
+	}
+	if e = book.checkFirstRules(tx, cur.Catalog, next, cmd.Account, rec, store.Closed); e != nil {
+		return e
+	}
 	changed := false
 	prior := map[string]spec.Service{}
 	links := map[string]*selfSeat{}
@@ -405,7 +463,12 @@ func selfMeterChanged(tx *sql.Tx, rec selfRecord, cmd selfCommand, cur snapshot,
 		if seat == nil || seat.Account != cmd.Account || seat.ClosedAt != 0 {
 			return problem(409, "按量授权及账户归属无效")
 		}
-		if !v.Disabled && cmd.Action != "billing" && !reflect.DeepEqual(prior[v.ID], v) {
+		old := prior[v.ID]
+		first := old.ID == "" || selfSourceID(old) != seat.ID
+		if first || !v.Disabled && cmd.Action != "billing" && !reflect.DeepEqual(old, v) {
+			if store.MeteredClosed {
+				return problem(409, "按量计费已关闭")
+			}
 			wallet, e := meteredBalance(tx, seat.Account)
 			if e != nil {
 				return e

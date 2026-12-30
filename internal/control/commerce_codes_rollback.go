@@ -22,6 +22,9 @@ func init() {
 // Older versions interpret fixed fen as percentage points and do not check
 // product restrictions. Refuse a downgrade while such codes are usable.
 func commercePre24Rollback(db persist.DB) error {
+	if err := inventoryPre24Rollback(db); err != nil {
+		return err
+	}
 	cfg, e := commerceConfig(db)
 	if e != nil {
 		return e

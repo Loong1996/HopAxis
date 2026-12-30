@@ -1,6 +1,20 @@
 import {english} from './i18n-en.js'
 
 const messages={
+ '累计新订阅（每份一次）':'Lifetime sales by subscription','累计新订阅':'Subscriptions sold',
+ '在用订阅到期或停用后返还名额，上限 5000。累计售出按期数扣减，含续费和赠送，不随到期返还。累计新订阅每份只占一席，续费不再占，取消或过期不返还。发布后只可补货。':'Active slots (up to 5,000) return on expiry or termination. Period sales include renewals and gifts. Subscription sales count a new subscription once and exclude renewals. Neither sales mode returns stock. Published limits can only increase.',
+ '新订阅占一席，续费不再占，停用或到期不返还。':'Each subscription uses one slot. Renewal uses none. Cancellation or expiry never returns it.',
+ '周期定价':'Period pricing','固定售价':'Fixed price','按天数折算后打折':'Discount prorated price','实付比例（%）':'Percentage to pay (%)','如 85 表示八五折。':'Enter 85 for 15% off.',
+ '商店开关与排序':'Store settings and display order','保存商店设置':'Save store settings','开放商店':'Open store','启用按量计费':'Enable metered service',
+ '上移':'Move up','下移':'Move down','自助按量商品':'Metered products','暂无商品':'No products','商店设置已保存':'Store settings saved',
+ '修改合同':'Edit terms','修改单份合同':'Edit subscription terms','归档清理':'Archive','归档订阅':'Archive subscription','确认归档':'Archive','确认改约':'Apply terms',
+ '基础流量（字节）':'Base allowance (bytes)','默认周期续费价（元）':'Renewal price (CNY)','订阅期限':'Term','保持原期':'Keep expiry','延期':'Extend','指定到期日':'Set expiry','永久有效':'Perpetual',
+ '延期天数':'Days to add','到期时间（本地时区）':'Expiry (local time)','允许自行续费':'Allow self-renewal','允许余额自动续费':'Allow automatic renewal from balance',
+ '允许后续套餐同步覆盖本份资源':'Allow future plan sync to override these resources','变更原因':'Reason','已核对账户、订阅和变更影响':'I reviewed the account, subscription and impact',
+ '计费单位与结算方式':'Unit and rounding','GiB · 跨日结转尾数':'GiB · carry fractions forward','GB · 跨日结转尾数':'GB · carry fractions forward','GiB · 每日取整（仅整数分）':'GiB · round down daily (whole fen only)',
+ '单价（分）':'Unit price (fen)','最低 0.001 分。':'Minimum 0.001 fen.','名额占用方式':'Slot allocation','申请时预占 10 分钟':'Reserve on claim for 10 minutes','创建首条规则时占用':'Allocate on first rule',
+ '首条规则占用，删除末条释放':'First rule takes a slot, last removal releases it','申请时预占':'Reserved on claim','按量费率':'Metered rate','移除原封面':'Remove cover',
+ '产品封面（PNG，32 KiB 内，最大 640 × 320）':'Cover (PNG, up to 32 KiB and 640 × 320)','首条规则确认期限':'First rule deadline',
  '库存计算方式':'Stock mode','在用订阅':'Active subscriptions','累计售出（按期）':'Total periods sold',
  '库存上限':'Stock limit','累计售出':'Sold','剩余可购期数':'Periods available','剩余新购名额':'Open slots',
  '预占':'Reserved','已售罄':'Sold out','新购和续费均按期数扣减库存。':'Purchases and renewals use one unit per period.',

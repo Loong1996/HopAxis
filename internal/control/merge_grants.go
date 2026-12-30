@@ -127,7 +127,7 @@ func (p *mergePlan) products() error {
 			_, e := p.tx.Exec("INSERT INTO commerce_plans(id,enabled,body) VALUES(?,0,?)", plan.ID, raw)
 			return e
 		})
-		if plan.StockMode == "sold" {
+		if plan.cumulative() {
 			var sold soldInventory
 			if e = persist.Load(p.src.db, soldKey(v.ID), &sold); e != nil || sold.Sold < 0 {
 				return problem(422, "累计售出快照缺失或异常")
@@ -411,7 +411,28 @@ func (p *mergePlan) entitlements() error {
 		if v.Expires != 0 {
 			p.save("commerce-effective/"+service, target)
 		}
-		p.save("commerce-stamp/"+service, p.stable("subscription", v.User+"/"+v.Plan))
+		stamp := p.stable("subscription", v.User+"/"+v.Plan)
+		if v.Expires > 0 {
+			t, e := loadIndividual(p.src.db, v.Service)
+			if e != nil {
+				return e
+			}
+			if t.Price != nil && (*t.Price < 0 || *t.Price > commerceMaxCents) {
+				return problem(422, "来源合同续费价格无效")
+			}
+			if t != (individualTerms{}) {
+				p.save(individualKey(service), t)
+			}
+		} else {
+			var prior string
+			if e := tgLoad(p.src.db, "commerce-stamp/"+v.Service, &prior); e != nil {
+				return e
+			}
+			if strings.HasPrefix(prior, "archive/") {
+				stamp = "archive/" + stamp
+			}
+		}
+		p.save("commerce-stamp/"+service, stamp)
 	}
 	if touched {
 		p.save(selfInventoryKey, inventory)

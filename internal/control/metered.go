@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
-	"math/big"
 	"slices"
 	"time"
 
@@ -19,8 +19,10 @@ const meteredKey = "metered-v1"
 const meteredUsage = "SELECT day,node,service,listener,rx,tx,incomplete FROM usage WHERE role='entry' AND day BETWEEN ? AND ? ORDER BY day"
 
 type meteredRate struct {
-	Price      int64 `json:"price"` // fen per GiB
-	Multiplier int64 `json:"multiplier_milli"`
+	Price      int64  `json:"price,omitempty"` // legacy fen per GiB
+	PriceMilli int64  `json:"price_milli,omitempty"`
+	Unit       string `json:"unit,omitempty"`
+	Multiplier int64  `json:"multiplier_milli"`
 }
 
 type meteredGrant struct {
@@ -76,12 +78,8 @@ func meteredOrders(db persist.DB, id string) (map[string]meteredOrder, error) {
 // Recompute the entire day's price before subtracting the settled amount.
 // Integer arithmetic keeps sampling frequency and machine word size irrelevant.
 func (r meteredRate) price(rx, tx uint64) (int64, bool) {
-	n := new(big.Int).SetUint64(rx)
-	n.Add(n, new(big.Int).SetUint64(tx))
-	n.Mul(n, big.NewInt(r.Price))
-	n.Mul(n, big.NewInt(r.Multiplier))
-	n.Quo(n, big.NewInt(1000<<30))
-	return n.Int64(), n.IsInt64() && n.Sign() >= 0 && n.Int64() <= commerceMaxCents
+	n, _, ok := r.amount(rx, tx, 0)
+	return n, ok
 }
 
 func meteredSamples(tx *sql.Tx, grants []*meteredGrant, since, today string) (map[string]map[string]meteredOrder, error) {
@@ -154,30 +152,37 @@ func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrd
 	if err != nil {
 		return err
 	}
-	changed := false
-	for day, s := range samples {
-		prev := orders[day]
-		rx, txBytes := s.RX, s.TX
-		switch direction {
-		case "upload":
-			txBytes = 0
-		case "download":
-			rx = 0
-		case "max":
-			rx, txBytes = max(s.RX, s.TX), 0
-		case "total":
-		default:
-			return problem(409, "计量方向无效")
+	if !slices.Contains([]string{"upload", "download", "max", "total"}, direction) {
+		return problem(409, "计量方向无效")
+	}
+	var carry int64
+	if g.Rate.PriceMilli > 0 {
+		carry, err = meteredCarry(tx, g.ID)
+		if err != nil {
+			return err
 		}
-		cost, ok := g.Rate.price(rx, txBytes)
-		if !ok || s.Gap || prev.Gap || s.RX < prev.RX || s.TX < prev.TX || s.Reported < prev.Reported {
+	}
+	before := carry
+	changed := false
+	for _, day := range slices.Sorted(maps.Keys(samples)) {
+		prev, s := orders[day], samples[day]
+		cost, next, ok := g.Rate.nextCost(prev, s, direction, carry)
+		if !ok {
+			s.Gap = true
+			samples[day] = s
 			prev.Day, prev.Gap, prev.Reported = day, true, max(prev.Reported, s.Reported)
 		} else {
+			carry = next
 			prev.Day, prev.RX, prev.TX, prev.Cost, prev.Reported = day, s.RX, s.TX, cost, s.Reported
 		}
 		if prev != orders[day] {
 			orders[day] = prev
 			changed = true
+		}
+	}
+	if before != carry {
+		if err = persist.Save(tx, "metered-carry/"+g.ID, carry); err != nil {
+			return err
 		}
 	}
 	g.Due = 0
@@ -242,6 +247,10 @@ func (s *Server) meteredScan(since string) error {
 			return err
 		}
 		cur, err := current(tx)
+		if err != nil {
+			return err
+		}
+		store, err := loadStorefront(tx)
 		if err != nil {
 			return err
 		}
@@ -331,7 +340,7 @@ func (s *Server) meteredScan(since string) error {
 					persist.Notify(tx, "priority", id)
 				}
 			}
-			stop := g.Stop || g.Due > 0 || !w.enabled || w.balance == 0 || holds[g.Service]
+			stop := store.MeteredClosed || g.Stop || g.Due > 0 || !w.enabled || w.balance == 0 || holds[g.Service]
 			switch {
 			case g.Stop && svc.Disabled:
 				g.End, g.State = today, "closed"

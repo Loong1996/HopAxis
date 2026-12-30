@@ -237,7 +237,7 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 		}
 		return "", problem(404, "未找到授权")
 	}
-	if cmd.Action != "grant" || !commerceKey.MatchString(cmd.Key) || cmd.Rate.Price < 1 || cmd.Rate.Price > 1000000 || cmd.Rate.Multiplier < 1 || cmd.Rate.Multiplier > 100000 {
+	if cmd.Action != "grant" || !commerceKey.MatchString(cmd.Key) || !cmd.Rate.valid() {
 		return "", problem(422, "请求标识、单价或倍率无效")
 	}
 	for _, g := range grants {
@@ -250,6 +250,13 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 		if g.Service == cmd.Service && g.End == "" && g.State != "failed" {
 			return "", problem(409, "线路已有计费授权")
 		}
+	}
+	store, err := loadStorefront(tx)
+	if err != nil {
+		return "", err
+	}
+	if store.MeteredClosed {
+		return "", problem(409, "按量计费已关闭")
 	}
 	cur, err := current(tx)
 	if err != nil {

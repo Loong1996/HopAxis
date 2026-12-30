@@ -120,7 +120,7 @@ func TestAccountAcceptanceMeteredPause(t *testing.T) {
 		cur, e := current(f.db)
 		settlementCheck(t, e)
 		settlementCheck(t, f.db.Update(func(tx *sql.Tx) error {
-			_, e := meteredChange(tx, meteredCommand{Action: "grant", Key: identity.Random(), Account: account, Service: service, Revision: cur.Revision, Rate: meteredRate{100, 1000}})
+			_, e := meteredChange(tx, meteredCommand{Action: "grant", Key: identity.Random(), Account: account, Service: service, Revision: cur.Revision, Rate: meteredRate{Price: 100, Multiplier: 1000}})
 			return e
 		}))
 		f.ack(t, "a")

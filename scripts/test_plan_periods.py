@@ -14,9 +14,9 @@ def exercise(engine):
     state["catalog"]["destinations"] = [{"id": "d", "name": "测试", "target": "example.test:443"}]
     commerce = {**deepcopy(PORTAL), "accounts": [{"id": "a", "email": "a@example.test", "cents": 5000}],
                 "ledger": [], "plans": []}
-    replies = {"commerce/state": commerce, "state": state, "portal/options": {},
+    replies = {"commerce/state": commerce, "state": state, "plugins/sidebar": [], "portal/options": {},
                "portal/federation/status": {"providers": [], "bound": []}, "portal/state": commerce}
-    posts, errors = [], []
+    posts, errors, quotes = [], [], []
 
     def serve(route):
         if route.request.url == ORIGIN + "/api/v2/public/theme" and route.request.method == "GET":
@@ -31,6 +31,9 @@ def exercise(engine):
         if path.startswith("/assets/") and (DASHBOARD / path[1:]).is_file():
             return route.fulfill(path=DASHBOARD / path[1:])
         key = path.removeprefix("/api/v2/")
+        if req.method == "POST" and key == "portal/codes/discount":
+            quotes.append(req.post_data_json)
+            return route.fulfill(json={"subtotal": 303, "discount": 30, "due": 273})
         if req.method == "POST" and key in ("commerce/action", "portal/action"):
             posts.append(req.post_data_json)
             if key == "commerce/action":
@@ -85,6 +88,11 @@ def exercise(engine):
         expect(sheet.locator('#buy-subtotal')).to_contain_text("共 3 天 · 抵扣前合计 ¥3.03")
         assert sheet.evaluate("el => el.scrollWidth <= el.clientWidth+1")
         sheet.locator('[name=coupon]').fill(" test ")
+        submit.click()
+        expect(sheet).to_contain_text("¥2.73")
+        assert len(posts) == 1
+        assert quotes == [{"plan": "p", "account": "a", "subscription_version": "0",
+                           "period_days": 1, "quantity": 3, "unit_price": 101, "coupon": "test"}]
         submit.click()
         expect(sheet).not_to_be_visible()
         assert len(posts) == 2

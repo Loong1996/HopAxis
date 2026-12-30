@@ -18,7 +18,11 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"account": account}
+	store, err := loadStorefront(tx)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"account": account, "metered_closed": store.MeteredClosed}
 	published, err := publishedRoutes(tx, cur)
 	if err != nil {
 		return nil, err
@@ -43,6 +47,9 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		}
 		slices.SortFunc(rows, func(a, b meteredOrder) int { return strings.Compare(b.Day, a.Day) })
 		item := map[string]any{"id": g.ID, "name": g.Name, "rate": g.Rate, "orders": rows, "entries": len(g.Entries), "state": g.State, "start": g.Start, "end": g.End, "due": g.Due, "stop": g.Stop}
+		if err = showMeteredCarry(tx, g.ID, g.Rate, item); err != nil {
+			return nil, err
+		}
 		if r := stock.byGrant[g.ID]; r != nil {
 			item["inventory"] = map[string]any{"rules": r.byAccount[g.Account], "rule_limit": r.RuleLimit, "remaining": r.Remaining}
 			if account == "" {

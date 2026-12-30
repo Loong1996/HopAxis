@@ -111,7 +111,7 @@ func TestCommerceWaveSharedQuotaAndRefund(t *testing.T) {
 
 	cur, err = current(f.db)
 	settlementCheck(t, err)
-	cmd := meteredCommand{Action: "grant", Key: key, Account: f.user, Service: "meter", Revision: cur.Revision, Rate: meteredRate{250, 1000}}
+	cmd := meteredCommand{Action: "grant", Key: key, Account: f.user, Service: "meter", Revision: cur.Revision, Rate: meteredRate{Price: 250, Multiplier: 1000}}
 	settlementCheck(t, f.db.Update(func(tx *sql.Tx) error {
 		_, e := meteredChange(tx, cmd)
 		return e

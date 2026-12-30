@@ -97,6 +97,7 @@ function confirmOrder({account,refresh},p,pack,qty=1,push=false){
  const plan=p.plan
  const action=pack?'pack':p.active?'disable':'enable'
  const payload={account:account.id,plan,action,expires:p.expires,version:p.rule.version}
+ if(action==='enable')payload.subscription_version=p.subscription_version
  if(pack){
   payload.key=key()
   if(p.pack_options)Object.assign(payload,{pack_bytes:pack.bytes,quantity:qty,subscription_version:p.subscription_version,cycle_expires:p.cycle_expires})
