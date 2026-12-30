@@ -95,6 +95,9 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 // Caller owns Server.mu. All authorized channels use the same maintenance
 // queue, expected versions, local opt-in and conflict checks.
 func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
+	return planMaintenance(tx, req, actor, nil)
+}
+func planMaintenance(tx *sql.Tx, req maintRequest, actor string, wave map[string]string) error {
 	now := time.Now().UTC()
 	d, e := active(tx)
 	if e != nil {
@@ -128,11 +131,14 @@ func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
 		if !n.Online || !slices.Contains(n.Drivers, "maint-v1") {
 			return problem(409, "节点 "+id+" 未在线或未启用维护能力")
 		}
-		if req.Action != "proxy" && !slices.Contains(n.Drivers, "updates-v1") {
+		if req.Action != "proxy" && req.Action != "cleanup" && !slices.Contains(n.Drivers, "updates-v1") {
 			return problem(409, "节点 "+id+" 未在本机授权升级")
 		}
 		if req.Action == "upgrade" && !updatecenter.Newer(req.Version, n.Version) {
 			return problem(409, "节点 "+id+" 仅可升级至更高的正式版本")
+		}
+		if req.Action == "downgrade" && (!slices.Contains(n.Drivers, spec.LifecycleFeature) || !updatecenter.HistoryTarget(req.Version) || !updatecenter.Newer(n.Version, req.Version)) {
+			return problem(409, "节点 "+id+" 需要支持指定版本回退，目标应为 v2.2.0 起较早正式版")
 		}
 		target := req.Version
 		if req.Action == "rollback" && n.Update != nil {
@@ -141,8 +147,8 @@ func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
 				return problem(409, "节点 "+id+" 还没有上一版本")
 			}
 		}
-		if req.Action != "proxy" {
-			if err = checkMaintenanceVersion(tx, id, target, &blocks); err != nil {
+		if req.Action != "proxy" && req.Action != "cleanup" {
+			if err = guardNodeTarget(tx, id, target, &blocks); err != nil {
 				return err
 			}
 		}
@@ -153,6 +159,26 @@ func queueMaintenanceTx(tx *sql.Tx, req maintRequest, actor string) error {
 			}
 		}
 		task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
+		if req.Action == "cleanup" {
+			if !slices.Contains(n.Drivers, spec.LifecycleFeature) {
+				return problem(409, "请先升级节点以支持在线清理")
+			}
+			key, e := managementNodeKey(tx, id)
+			if e != nil {
+				return e
+			}
+			if key == "" {
+				return problem(409, "未登记节点")
+			}
+			task.Recipient = key
+			task.Expires = now.Add(5 * time.Minute)
+		}
+		if wave != nil {
+			if _, dispatch := wave[id]; !dispatch {
+				continue
+			}
+			wave[id] = task.ID
+		}
 		raw, e := json.Marshal(task)
 		if e != nil {
 			return e
@@ -225,6 +251,13 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 		}
 		if ack.Error != "" {
 			state, detail = "failed", ack.Error
+		} else if pending.Action == "cleanup" {
+			state, detail = "failed", "在线清理未获确认"
+			if ok, e := cleanRecipient(tx, id, pending, r); e != nil {
+				return e
+			} else if ok && ack.Cleaned && reply.Target == nil && r.Status.Error == "" {
+				state, detail = "succeeded", "节点已确认转发监听和策略缓存清理"
+			}
 		} else if pending.Action != "proxy" && (ack.ProxyMode != "" || ack.Version == "" || ack.Version != r.Status.Version || pending.Version != "" && ack.Version != pending.Version) {
 			state, detail = "failed", "实际版本与已确认的维护目标不一致"
 		}
@@ -243,9 +276,16 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 		return e
 	}
 	// A policy can be activated between selection and a later Node exchange.
-	if t.Action != "proxy" {
+	if t.Action == "cleanup" {
+		if ok, e := cleanRecipient(tx, id, t, r); e != nil {
+			return e
+		} else if !ok {
+			_, e = tx.Exec("UPDATE maintenance SET request=NULL,status=?,result=? WHERE id=? AND node=? AND status='pending'", "failed", "身份或目录已变化，清理取消", t.ID, id)
+			return e
+		}
+	} else if t.Action != "proxy" {
 		var blocks maintenanceChecks
-		if err := checkMaintenanceVersion(tx, id, t.Version, &blocks); err != nil {
+		if err := guardNodeTarget(tx, id, t.Version, &blocks); err != nil {
 			var refusal *fail
 			if !errors.As(err, &refusal) {
 				return err
@@ -255,6 +295,11 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 			}
 			return audit(tx, id, "maintenance_incompatible", t.ID)
 		}
+	}
+	// A historical build understands the idempotent upgrade receipt
+	// handshake, but cannot decode a new maintenance verb.
+	if t.Action == "downgrade" && r.Status.Version == t.Version && !slices.Contains(r.Status.Drivers, spec.LifecycleFeature) {
+		t.Action = "upgrade"
 	}
 	reply.Maintenance = &t
 	return nil

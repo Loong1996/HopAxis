@@ -97,6 +97,10 @@ func (r Request) validate(s Status, now time.Time) error {
 		if semver.Compare(r.Target, r.From) <= 0 {
 			return errors.New("只能升级到更高的 v2.x.y 正式版")
 		}
+	case "downgrade":
+		if !Newer(r.From, r.Target) || !HistoryTarget(r.Target) {
+			return errors.New("仅可选择支持更新回执的较早正式版本")
+		}
 	case "rollback":
 		if r.Target == r.From || r.Target != s.Previous {
 			return errors.New("没有匹配的上一版程序")

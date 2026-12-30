@@ -285,6 +285,9 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 
 // The same checks are repeated before the backup after the download finishes.
 func (s *Server) readyToUpdate(db persist.DB, revision int64) error {
+	if e := ensureNoWaves(db); e != nil {
+		return e
+	}
 	d, err := active(db)
 	if err != nil {
 		return err
@@ -353,6 +356,10 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 		if !updatecenter.Newer(req.Version, h.Version) {
 			return nil, problem(422, "请选择高于当前版本的 v2.x.y 正式版")
 		}
+	case "downgrade":
+		if !updatecenter.Newer(h.Version, req.Version) || !updatecenter.HistoryTarget(req.Version) {
+			return nil, problem(422, "请选择 v2.2.0 起低于当前版本的正式版")
+		}
 	case "rollback":
 		if !updatecenter.ValidVersion(h.Previous) || req.Version != h.Previous || h.Previous == h.Version {
 			return nil, problem(409, "上一版本不可用，请刷新")
@@ -360,8 +367,8 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 	default:
 		return nil, problem(422, "无效的更新操作")
 	}
-	if req.Action == "rollback" {
-		if e := guardRollback(s.db, req.Version); e != nil {
+	if req.Action == "rollback" || req.Action == "downgrade" {
+		if e := guardControllerTarget(s.db, req.Version); e != nil {
 			return nil, e
 		}
 	}
@@ -428,8 +435,8 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 		return nil, problem(409, updatecenter.ErrStale.Error())
 	}
 	if err := s.db.Update(func(tx *sql.Tx) error {
-		if preview.Action == "rollback" {
-			if e := guardRollback(tx, preview.Target); e != nil {
+		if preview.Action == "rollback" || preview.Action == "downgrade" {
+			if e := guardControllerTarget(tx, preview.Target); e != nil {
 				return e
 			}
 		}
@@ -534,8 +541,8 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 			s.updates.draining = false
 		}
 	}()
-	if ticket.Action == "rollback" {
-		if e := guardRollback(s.db, ticket.Target); e != nil {
+	if ticket.Action == "rollback" || ticket.Action == "downgrade" {
+		if e := guardControllerTarget(s.db, ticket.Target); e != nil {
 			return "", e
 		}
 	}

@@ -1,4 +1,4 @@
-import {html, $, input, check, details, stamp, status, notice, button} from './ui.js'
+import {html, $, input, select, check, details, stamp, status, notice, button} from './ui.js'
 import {request, ui, find, name} from './state.js'
 import {open, close, notify, copyField} from './sheet.js'
 import {showInstall} from './install-wizard.js'
@@ -80,6 +80,7 @@ function review(data, revokeOnly) {
       ${key && notice('撤销会立即拒绝旧证书并取消待处理的维护和插件任务。原机转发仍会继续，请先停机或隔离原机。','warn')}
       ${reuse && notice('新机将继承同一节点 ID、端口和线路配置。请核对新机业务地址、监听、NAT 和驱动。使用全新数据目录，切勿复制原机密钥。','warn')}
       ${!key && !reuse && notice('未使用的令牌只显示一次。若已在终端输入，请等待首次上报。作废后原令牌将无法登记。','warn')}
+      ${!revokeOnly&&select('专属一次性恢复凭据有效期','minutes',[['1','1 分钟'],['3','3 分钟'],['5','5 分钟'],['10','10 分钟']],'10')}
       ${input('输入节点 ID 确认 · '+id,'confirmID','',html`required autocomplete="off" spellcheck="false"`)}
       ${action!=='restore' && check(key?'我确认撤销原机身份':'我确认作废旧令牌','revoke',false)}
       ${reuse && check('我确认在新机复用此节点 ID 和现有配置','reuse',false)}`,
@@ -88,7 +89,7 @@ function review(data, revokeOnly) {
       if (d.get('confirmID')!==id || (action!=='restore' && !d.has('revoke')) || (reuse && !d.has('reuse'))) {
         throw new Error('请逐项确认，并准确输入节点 ID。')
       }
-      const result=await request(endpoint(id),{action,review:data.review,confirm_id:d.get('confirmID'),revoke:d.has('revoke'),reuse:d.has('reuse')})
+      const result=await request(endpoint(id),{action,...(!revokeOnly&&d.get('minutes')!=='10'?{minutes:+d.get('minutes')}:{}),review:data.review,confirm_id:d.get('confirmID'),revoke:d.has('revoke'),reuse:d.has('reuse')})
       if (!revokeOnly) return install(result)
       close()
       await ui.refresh()

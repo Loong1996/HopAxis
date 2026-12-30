@@ -1,3 +1,5 @@
+import {browse,historyWave} from './updates-history.js'
+import {rollout} from './maintenance-actions.js'
 import {versionNodes,versionHint,chooseVersion} from './node-versions.js'
 import {html, $, icon, symbol, title, button, input, check, notice, status, stamp, details} from './ui.js'
 import {ui, request, name} from './state.js'
@@ -67,13 +69,14 @@ function render(box,d){
    ${manual&&notice('禁止回源时，可使用本机离线目录或配置 HTTPS 版本索引。')}
    ${(!manual||s.automatic)&&row('自动检查',html`每 12 小时检查一次，有新版本时显示提醒。安装前需要你确认。`,button('updates-auto',s.automatic?'关闭自动检查':'开启自动检查','bell','small plain'))}
    ${authorized&&row('指定版本','可输入更高的正式版本号。只接受本机配置的可信发布源。',button('updates-target','选择版本','package','small plain'))}
-    ${row('回退兼容性','核对 v2.2.0 无法安全接管的授权、监听和交易。',button('updates-compat','检查兼容性','history','small'))}
+    ${row('版本历史','浏览正式版说明，分别选择控制器和节点版本并核对回退影响。',button('history-page','浏览与回退','history','small','1'))}
+   ${row('回退兼容性','核对 v2.2.0 无法安全接管的授权、监听和交易。',button('updates-compat','检查兼容性','history','small'))}
    ${row('回滚控制器',previous?html`可返回 ${previous}，保留现有数据。`:'首次成功升级后，此处会保留上一版程序。',authorized&&previous&&button('updates-rollback','回滚到上一版','history','small',previous))}
  </section>
  <section class="surface block">
    <div class="between"><h2>转发节点</h2>${button('page','维护记录','next','plain small','maintenance')}</div>
    <p>${ready.length} / ${ui.state.nodes.length} 个节点在线且已授权升级。更新会短暂中断所选节点的转发。</p>
-   ${ready.length>0&&html`<div class="actions">${button('updates-nodes','升级节点','up','small primary','upgrade')}${versionNodes(true).length>0&&button('updates-nodes','回滚节点','history','small','rollback')}</div>`}
+   ${ready.length>0&&html`<div class="actions">${button('updates-waves','分波升级','up','small')}${button('updates-nodes','升级节点','up','small primary','upgrade')}${versionNodes(true).length>0&&button('updates-nodes','回滚节点','history','small','rollback')}</div>`}
    ${ready.slice(0,8).map(n=>row(name('nodes',n.id),n.drivers.includes('docker-updates-v1')?'Docker Compose':'Linux 原生',html`<small data-i18n-skip>${n.version}${n.update?' · '+versionHint(n):''}</small>`))}
    ${ready.length>8&&html`<small>另有 ${ready.length-8} 个节点可在节点维护中查看。</small>`}
  </section>
@@ -122,11 +125,11 @@ async function preview(action,version){
  if(!d)return
  const p=await request('/updates/preview',{action,version,current:d.current,revision:ui.state.revision})
  if(!box.isConnected)return
- const back=action==='rollback'
+ const back=action==='rollback'||action==='downgrade'
  open({title:back?'确认回滚控制器':'确认升级控制器',apply:back?'备份并回滚':'备份并升级',danger:back,body:html`
-    ${details([['当前版本',p.current],['目标版本',p.version],['配置版本',p.revision],['执行方式',d.host.mode==='docker'?'Docker Compose':'Linux 原生'],['发布制品',back?'本机上一版':sources[d.host.source]]])}
+    ${details([['当前版本',p.current],['目标版本',p.version],['配置版本',p.revision],['执行方式',d.host.mode==='docker'?'Docker Compose':'Linux 原生'],['发布制品',action==='rollback'?'本机上一版':sources[d.host.source]]])}
     ${notice('切换前自动备份。面板会短暂断开，独立 Node 按已确认的配置继续转发。未通过启动检查时将尝试自动恢复。','warn')}
-    ${back&&notice('仅回滚程序，数据库不会还原。请确认上一版本能读取现有数据。','warn')}
+    ${back&&notice('仅回滚程序，数据库不会还原。请确认目标版本能读取现有数据。','warn')}
     ${input('管理员密码','password','',html`type="password" required autocomplete="current-password"`)}
     ${p.mfa&&input('动态码或恢复码','otp','',html`required autocomplete="one-time-code"`)}
     ${check('已核对目标版本和切换影响','confirm',false)}`,
@@ -151,7 +154,10 @@ function updateNodes(kind){
  if(d)chooseVersion(kind,d.available&&d.index!=='manual'?d.settings.release.tag_name:(d.supported?d.current:''),true)
 }
 export default {id:'updates',label:'更新中心',group:'系统运维',icon:'up',view,mount,
- actions:{'updates-check':checkNow,'updates-auto':automatic,'updates-target':target,'updates-nodes':updateNodes,
+ actions:{'history-page':page=>browse(+page,records.get(section())?.index==='manual'),
+ 'history-panel':v=>{$('#sheet [name=panel]').value=v},'history-node':v=>{$('#sheet [name=node]').value=v},
+ 'history-back':v=>preview('downgrade',v),'history-wave':historyWave,'updates-waves':()=>rollout(),
+ 'updates-check':checkNow,'updates-auto':automatic,'updates-target':target,'updates-nodes':updateNodes,
  'updates-compat':async()=>{const d=await request('/updates/compatibility');open({title:'回退兼容性',body:html`<p>${d.target}</p>${d.blocking.length?d.blocking.map(x=>notice(x,'warn')):notice('当前未发现阻断项。切换前仍需备份并核对节点版本。')}`})},
  'updates-preview':v=>preview('upgrade',v),'updates-rollback':v=>preview('rollback',v),
  'updates-help':()=>{const d=records.get(section());if(d)open({title:'启用一键升级与回滚',body:instructions(d)})}}}

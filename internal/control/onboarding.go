@@ -14,6 +14,7 @@ import (
 // review binds an administrator's decision to the catalog and the credential
 // actually inspected. A heartbeat must not invalidate an otherwise valid review.
 type onboardingReview struct {
+	Minutes   int    `json:"minutes,omitempty"`
 	Action    string `json:"action"`
 	Review    string `json:"review"`
 	ConfirmID string `json:"confirm_id"`
@@ -200,8 +201,15 @@ func (s *Server) onboarding(id string, req *onboardingReview) (onboardingState, 
 		default:
 			return problem(422, "未知接入操作")
 		}
+		minutes := req.Minutes
+		if minutes == 0 {
+			minutes = 10
+		}
+		if minutes < 1 || minutes > 10 || (req.Minutes != 0 && req.Action != "replace" && req.Action != "restore" && req.Action != "rotate") {
+			return problem(422, "恢复或重签凭据有效期须为 1 至 10 分钟")
+		}
 		token := identity.Random()
-		if _, err = tx.Exec("INSERT INTO nodes(id,token,expires) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires", id, identity.Hash(token), time.Now().Add(10*time.Minute).Unix()); err != nil {
+		if _, err = tx.Exec("INSERT INTO nodes(id,token,expires) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires", id, identity.Hash(token), time.Now().Add(time.Duration(minutes)*time.Minute).Unix()); err != nil {
 			return err
 		}
 		if err = audit(tx, "admin", "enroll_token", id); err != nil {

@@ -9,8 +9,11 @@ import (
 	"time"
 )
 
-// Only nodes that have negotiated this capability expose local version
-// metadata. Locations, package URLs and verification material remain local.
+// LifecycleFeature permits scoped direct-origin proofs, cleanup, and target rollback.
+const LifecycleFeature = "lifecycle-v1"
+
+// UpdateStateFeature exposes local version metadata only. Locations, package
+// URLs and verification material remain local.
 const UpdateStateFeature = "update-state-v1"
 
 type UpdateState struct {
@@ -19,15 +22,17 @@ type UpdateState struct {
 }
 
 type Maintenance struct {
-	ID      string    `json:"id"`
-	Node    string    `json:"node"`
-	Action  string    `json:"action"`
-	Version string    `json:"version,omitempty"`
-	Proxy   string    `json:"proxy,omitempty"`
-	Created time.Time `json:"created"`
-	Expires time.Time `json:"expires"`
+	Recipient string    `json:"recipient,omitempty"`
+	ID        string    `json:"id"`
+	Node      string    `json:"node"`
+	Action    string    `json:"action"`
+	Version   string    `json:"version,omitempty"`
+	Proxy     string    `json:"proxy,omitempty"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
 }
 type MaintenanceReceipt struct {
+	Cleaned   bool   `json:"cleaned,omitempty"`
 	ID        string `json:"id"`
 	Error     string `json:"error,omitempty"`
 	Version   string `json:"version,omitempty"`

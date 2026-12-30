@@ -42,7 +42,7 @@ func lockHandoffDir(dir string) (func(), error) {
 	}, nil
 }
 
-type handoffTLS struct{ cert, key string }
+type handoffTLS struct{ cert, key, version string }
 
 func handoffTLSFlags(fs *flag.FlagSet) *handoffTLS {
 	var files handoffTLS
@@ -65,13 +65,20 @@ func (files *handoffTLS) preflight(ctx context.Context, client *http.Client, ori
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&info) != nil {
 		return errors.New("无法预检源主库，请检查源控制器版本和更新状态")
 	}
-	if info.Driver != req.Driver || info.Schema != req.Schema {
+	driver := req.Driver
+	if driver == "" {
+		driver = "sqlite"
+	}
+	if info.Version != "" && info.Version != files.version {
+		return errors.New("请使用与源控制器相同的 HopAxis 程序版本")
+	}
+	if info.Driver != driver || info.Schema != req.Schema {
 		return errors.New("源与目标必须是同一数据库引擎及相同结构的 HopAxis 版本")
 	}
 	if info.Fingerprint != req.Fingerprint || info.Revision != *req.Revision || info.Busy {
 		return errors.New("源控制器身份、目录版本或作业状态已变化，请重新核对")
 	}
-	if info.CustomTLS || files.cert != "" || files.key != "" {
+	if info.CustomTLS && driver != "sqlite" || files.cert != "" || files.key != "" {
 		return control.VerifyHandoffTLS(info.Fingerprint, files.cert, files.key)
 	}
 	return nil

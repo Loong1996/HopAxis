@@ -24,6 +24,7 @@ import (
 type handoffState struct {
 	gate    sync.RWMutex
 	stopped bool
+	offer   migrationOffer // guarded by Server.mu while accepting requests
 }
 
 const retiredDir = "handed-off"
@@ -36,12 +37,13 @@ type HandoffRecord struct {
 	At          time.Time `json:"at"`
 }
 type HandoffRequest struct {
-	Driver      string `json:"driver,omitempty"`
-	Schema      string `json:"schema,omitempty"`
-	Revision    *int64 `json:"revision"`
-	Fingerprint string `json:"fingerprint"`
-	Passphrase  string `json:"passphrase"`
-	Retire      bool   `json:"retire"`
+	Claim       *MigrationClaim `json:"claim,omitempty"`
+	Driver      string          `json:"driver,omitempty"`
+	Schema      string          `json:"schema,omitempty"`
+	Revision    *int64          `json:"revision"`
+	Fingerprint string          `json:"fingerprint"`
+	Passphrase  string          `json:"passphrase"`
+	Retire      bool            `json:"retire"`
 }
 
 type HandoffInfo struct {
@@ -113,7 +115,7 @@ func (s *Server) withHandoff(next http.Handler) http.Handler {
 		if s.databaseProgress(w, r) {
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v2/handoff" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/v2/handoff" || r.URL.Path == "/api/v2/handoff/takeover") {
 			if e := s.exportHandoff(w, r); e != nil {
 				write(w, nil, e)
 			}
@@ -166,8 +168,8 @@ func syncDirectory(dir string) error {
 }
 
 func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
-	who, ok := s.authenticate(r)
-	if !ok || who.scope != "admin" {
+	paired := r.URL.Path == "/api/v2/handoff/takeover"
+	if !paired && !s.primaryAdmin(r) {
 		return problem(403, "交接需要管理员登录")
 	}
 	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -178,6 +180,9 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	var req HandoffRequest
 	if e := decode(r, &req); e != nil {
 		return e
+	}
+	if paired && !s.validReceiver(req) {
+		return problem(403, "迁移审批未完成或已失效")
 	}
 	if !req.Retire || req.Revision == nil || req.Fingerprint != s.fingerprint || len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 {
 		return problem(400, "请确认源控制器指纹、目录版本、独立加密口令和停写操作")
@@ -190,8 +195,11 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	if s.handoff.stopped {
 		return problem(409, "控制器已经交接或正在等待本机恢复")
 	}
-	if _, ok := s.authenticate(r); !ok {
+	if paired && !s.validReceiver(req) || !paired && !s.primaryAdmin(r) {
 		return problem(403, "管理员会话已过期")
+	}
+	if e := ensureNoWaves(s.db); e != nil {
+		return e
 	}
 	if e := checkHandoff(s.options.DataDir); e != nil {
 		return e
@@ -231,6 +239,14 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	if e = r.Context().Err(); e != nil {
 		return e
 	}
+	if paired {
+		if e = s.readyToUpdate(s.db, *req.Revision); e != nil {
+			return e
+		}
+		if e = s.validateClaimScope(s.db, s.handoff.offer); e != nil {
+			return e
+		}
+	}
 	dir, e := os.MkdirTemp(s.options.DataDir, ".transfer-*")
 	if e != nil {
 		return e
@@ -246,6 +262,9 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	// without writing the fence the original process must be restarted. Never
 	// automatically resume a writer after an ambiguous network failure.
 	s.handoff.stopped = true
+	// Event streams do not hold the write fence. Drain their long-lived
+	// management sessions as well so the old socket can be handed to relay.
+	s.CloseManagementEvents()
 	s.stop()
 	s.workers.Wait()
 	cur, e = current(s.db)
@@ -258,6 +277,17 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	}
 	if cur.Revision != *req.Revision || d.Job.ID != "" {
 		return problem(409, "作业状态已改变，未交接。请重新启动原控制器")
+	}
+	if paired {
+		if e = s.readyToUpdate(s.db, *req.Revision); e != nil {
+			return e
+		}
+		if e = s.validateClaimScope(s.db, s.handoff.offer); e != nil {
+			return e
+		}
+		if e = persist.Save(s.db, takeoverKey, s.handoff.offer.Record); e != nil {
+			return e
+		}
 	}
 	if err := audit(s.db, "admin", "handoff", fmt.Sprint(cur.Revision)); err != nil {
 		return err

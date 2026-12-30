@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -83,10 +84,21 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 		}
 		return Release{Version: latest, Notes: notes}, nil
 	}
+	data, err := fetchIndex(ctx, tr, false, 0)
+	if err != nil {
+		return Release{}, err
+	}
+	source := os.Getenv("HOPAXIS_UPDATE_INDEX")
+	if source == "" {
+		source = latestURL
+	}
+	return decodeLatest(data, source)
+}
+func fetchIndex(ctx context.Context, tr http.RoundTripper, history bool, page int) ([]byte, error) {
 	source := os.Getenv("HOPAXIS_UPDATE_INDEX")
 	mode := os.Getenv("HOPAXIS_MIRROR_ONLY")
 	if mode != "" && mode != "0" && mode != "1" {
-		return Release{}, errors.New("HOPAXIS_MIRROR_ONLY 只接受 0 或 1")
+		return nil, errors.New("HOPAXIS_MIRROR_ONLY 只接受 0 或 1")
 	}
 	if source == "" {
 		source = latestURL
@@ -94,33 +106,46 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 	u, err := url.Parse(source)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		strings.IndexFunc(u.Hostname(), func(r rune) bool { return r > 127 }) >= 0 {
-		return Release{}, errors.New("版本索引必须是无凭据的 HTTPS 地址")
+		return nil, errors.New("版本索引必须是无凭据的 HTTPS 地址")
 	}
 	host := "." + strings.ToLower(strings.TrimRight(u.Hostname(), "."))
 	if mode == "1" && (strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".githubusercontent.com") || strings.HasSuffix(host, ".ghcr.io")) {
-		return Release{}, errors.New("当前禁止 GitHub 回源，请配置 HOPAXIS_UPDATE_INDEX 或离线目录")
+		return nil, errors.New("当前禁止 GitHub 回源，请配置 HOPAXIS_UPDATE_INDEX 或离线目录")
 	}
 	client := http.Client{Transport: tr, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if history && source == latestURL {
+		source = strings.TrimSuffix(latestURL, "/latest") + "?per_page=20&page=" + strconv.Itoa(page)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		return Release{}, errors.New("版本索引无效")
+		return nil, errors.New("版本索引无效")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "HopAxis-Update-Center")
 	resp, err := client.Do(req)
 	if err != nil {
-		return Release{}, errors.New("版本索引连接失败，请检查网络或镜像")
+		return nil, errors.New("版本索引连接失败，请检查网络或镜像")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return Release{}, errors.New("版本索引暂不可用，请检查镜像和请求频率")
+		return nil, errors.New("版本索引暂不可用，请检查镜像和请求频率")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	limit := int64(1 << 20)
+	if history {
+		limit = 8 << 20
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, errors.New("索引超过大小限制或读取失败")
+	}
+	return data, nil
+}
+func decodeLatest(data []byte, source string) (Release, error) {
 	var index struct {
 		Release
 		Assets []ReleaseAsset `json:"assets"`
 	}
-	if err != nil || len(data) > 1<<20 || json.Unmarshal(data, &index) != nil || !ValidVersion(index.Version) || index.Draft || index.Pre {
+	if len(data) > 1<<20 || json.Unmarshal(data, &index) != nil || !ValidVersion(index.Version) || index.Draft || index.Pre {
 		return Release{}, errors.New("索引未返回有效的 v2 正式版")
 	}
 	release := index.Release
@@ -142,7 +167,7 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 			}
 		}
 	}
-	if _, err = time.Parse(time.RFC3339, release.Published); err != nil {
+	if _, err := time.Parse(time.RFC3339, release.Published); err != nil {
 		release.Published = ""
 	}
 	release.Notes = limitNotes(release.Notes)

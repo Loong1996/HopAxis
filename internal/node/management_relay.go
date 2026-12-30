@@ -203,6 +203,10 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 			proxy = "direct"
 		}
 		candidate := n.probeManagementOrigin(ctx, target.Endpoint, proxy)
+		if candidate != nil && target.ID == "" && slices.Contains(reply.Features, spec.LifecycleFeature) && !n.verifyDirect(ctx, candidate, target.Endpoint, cfg.Revision) {
+			candidate.CloseIdleConnections()
+			candidate = nil
+		}
 		if candidate == nil {
 			continue
 		}

@@ -217,7 +217,7 @@ func (h *Host) runTask(ctx context.Context, req Request) (result error) {
 	}
 	// Re-applying the exact previous version must not overwrite its only
 	// rollback copy. It is pinned by the journal and reverified below.
-	if req.Action == "upgrade" && next.Version != req.Target {
+	if (req.Action == "upgrade" || req.Action == "downgrade") && next.Version != req.Target {
 		if h.Packages != "" {
 			if err := directory(h.Packages); err != nil {
 				return h.finish("failed", "离线源不可用，当前版本未变。请检查发布目录")

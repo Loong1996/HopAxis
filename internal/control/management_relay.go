@@ -35,8 +35,10 @@ type managementPolicy struct {
 }
 
 type managementAssignment struct {
-	FrontKey string                     `json:"front_key,omitempty"`
-	Config   spec.ManagementRelayConfig `json:"config"`
+	DirectKey string                     `json:"direct_key,omitempty"`
+	Previous  string                     `json:"previous,omitempty"`
+	FrontKey  string                     `json:"front_key,omitempty"`
+	Config    spec.ManagementRelayConfig `json:"config"`
 }
 
 type managementReceipt struct {
@@ -239,6 +241,13 @@ func (s *Server) managementRelayExchange(tx *sql.Tx, peer *x509.Certificate, cat
 		return nil, nil
 	}
 	cfg := entry.assignment.Config
+	if key := entry.assignment.DirectKey; key != "" {
+		if key != identity.Fingerprint(peer) || !slices.Contains(r.Status.Drivers, spec.LifecycleFeature) || reply.Target != nil ||
+			cfg.Direct != "" && !slices.Contains(s.trustedOrigins(), cfg.Direct) {
+			return update, nil
+		}
+		reply.Features = append(reply.Features, spec.LifecycleFeature)
+	}
 	if len(cfg.Routes) > 0 {
 		if !slices.Contains(r.Status.Drivers, spec.ManagementRelayFrontFeature) || identity.Fingerprint(peer) != entry.assignment.FrontKey {
 			// Revoke the listener lease. Preserve the previous public key

@@ -121,7 +121,7 @@ func (n *Node) changeProxy(ctx context.Context, addr string) error {
 	return nil
 }
 func (n *Node) maintenanceReport(r *spec.Report) {
-	r.Status.Drivers = append(r.Status.Drivers, "maint-v1")
+	r.Status.Drivers = append(r.Status.Drivers, "maint-v1", spec.LifecycleFeature)
 	showVersions := slices.Contains(n.features, spec.UpdateStateFeature)
 	if h, ok := n.updateService(); ok {
 		r.Status.Drivers = append(r.Status.Drivers, "updates-v1", "docker-updates-v1")
@@ -164,6 +164,12 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 	}
 	result := spec.MaintenanceReceipt{ID: task.ID, Version: n.o.Version}
 	switch task.Action {
+	case "cleanup":
+		if e := n.cleanInactive(ctx, *task, reply); e != nil {
+			result.Error = e.Error()
+		} else {
+			result.Cleaned = true
+		}
 	case "proxy":
 		if err := n.changeProxy(ctx, task.Proxy); err != nil {
 			result.Error = err.Error()
@@ -173,7 +179,7 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 				result.ProxyMode = addr.Scheme
 			}
 		}
-	case "upgrade", "rollback":
+	case "upgrade", "rollback", "downgrade":
 		if n.o.UpdateBridge != "" {
 			if !n.dockerUpdate(task, &result) {
 				return nil
@@ -186,7 +192,7 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 		}
 		if outcome, ok := updater.Outcome(n.o.Driver.DataDir, task.ID); ok {
 			result.Error = outcome
-		} else if task.Action == "upgrade" && task.Version == n.o.Version {
+		} else if (task.Action == "upgrade" || task.Action == "downgrade") && task.Version == n.o.Version {
 			// A restart can race the controller's first acknowledgement.
 		} else if err := n.allowUpdate(task.Version, reply); err != nil {
 			result.Error = err.Error()

@@ -186,7 +186,7 @@ func Run(ctx context.Context, version string, args []string) error {
 		}
 		return migration.Run(args, os.Stdout, os.Stderr)
 	case "handoff":
-		return handoff(ctx, fs, args)
+		return handoff(ctx, fs, args, version)
 	case "database":
 		return backends.Run(ctx, args, os.Stdout, os.Stderr, control.RestoreProtected)
 	case "admin":

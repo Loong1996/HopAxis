@@ -1,6 +1,7 @@
 import {html, $, title, status, details, button, notice, check, input} from './ui.js'
 import {request, ui} from './state.js'
 import {open, copyField} from './sheet.js'
+import {pairActions} from './handoff-pair.js'
 import {quote} from './onboarding.js'
 
 const names = {sqlite:'SQLite', mysql:'MySQL 8.4', postgres:'PostgreSQL 17+'}
@@ -13,7 +14,8 @@ function view() {
       <div id="handoff-source" aria-live="polite">正在读取主库和作业状态…</div>
     </section>
     <section class="surface block module-group">
-      <h2>2 · 准备新主机</h2>
+      <div class="between"><h2>2 · 准备新主机</h2>${button('pair-status','迁移码与接管验收','key','primary')}</div>
+      <p>可通过短期迁移码在目标机发起申请，回到源端审批并选择自动改派的节点。新机使用同一入口查看回连及规则恢复。也可沿用原管理员凭据的手动领取方式。</p>
       <p>使用相同版本的 HopAxis 和新的空数据目录。准备原管理员密码文件和单独的随机交接口令文件，口令为 16 至 1024 字节。文件只允许运行用户读取。</p>
       ${notice('请先备份，暂停外部写入，等待付款、变更和节点维护完成。执行领取命令后，原控制器将停写。已下发的转发仍由各节点执行。','warn')}
     </section>
@@ -123,4 +125,4 @@ async function start() {
 }
 
 export default {id:'handoff',label:'控制器交接',group:'系统运维',icon:'forward',view,mount,
-  actions:{'handoff-refresh':mount,'handoff-start':start}}
+  actions:{...pairActions,'handoff-refresh':mount,'handoff-start':start}}

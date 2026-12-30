@@ -424,6 +424,10 @@ func Stage(ctx context.Context, dir, local, current string, task spec.Maintenanc
 		if task.Version != "" && s.version(s.Previous) != task.Version {
 			return errors.New("节点上一个版本已变化，请重新确认回滚")
 		}
+	case "downgrade":
+		if !release(task.Version) || semver.Compare(current, task.Version) <= 0 || semver.Compare(task.Version, "v2.2.0") < 0 {
+			return errors.New("请选择支持更新回执的较早正式版本")
+		}
 	case "upgrade":
 		if !release(task.Version) || semver.Compare(current, task.Version) >= 0 {
 			return errors.New("需要更高的 v2.x.y 版本")

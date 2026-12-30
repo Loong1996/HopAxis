@@ -24,7 +24,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
-func handoff(ctx context.Context, fs *flag.FlagSet, args []string) error {
+func handoff(ctx context.Context, fs *flag.FlagSet, args []string, build string) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
 		fmt.Println("hopaxis handoff receive  从在线 SQLite、MySQL 或 PostgreSQL 控制器领取同引擎最终快照并停用旧写入端\nhopaxis handoff restore  将外部主库交接或更新快照恢复到新空库\nhopaxis handoff relay    在已退役的原地址向固定的新控制器透传 TLS 连接")
 		fmt.Println("外部主库接收和恢复请指定 HOPAXIS_DB_DRIVER=mysql 或 postgres，并让 HOPAXIS_DB_DSN_FILE 指向同引擎新空库。")
@@ -36,8 +36,11 @@ func handoff(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return restoreHandoff(ctx, fs, args[1:], dir)
 	case "receive":
 		tlsFiles := handoffTLSFlags(fs)
+		tlsFiles.version = build
 		origin := fs.String("controller", env("CONTROLLER", ""), "原控制器 HTTPS 地址")
 		pin := fs.String("fingerprint", env("FINGERPRINT", ""), "经可信渠道核对的原控制器公钥指纹")
+		codeFile := fs.String("migration-code-file", "", "双端审批迁移码私有文件，替代旧机管理员密码")
+		targetOrigin := fs.String("target-origin", "", "已在源端核准的新管理 HTTPS 根地址")
 		otpFile := fs.String("otp-file", "", "原管理员本次登录的动态码或一次性恢复码文件")
 		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "原控制器管理员密码文件")
 		pass := fs.String("passphrase-file", "", "独立交接加密口令文件")
@@ -45,6 +48,23 @@ func handoff(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		retire := fs.Bool("retire-source", false, "确认旧控制器停止服务，接管成功前后均不得重新启用旧写入端")
 		if e := parse(fs, args[1:]); e != nil {
 			return e
+		}
+		if *codeFile != "" {
+			if build == "" || *dir == "" || !*retire || *rev < 0 || *pass == "" || *otpFile != "" {
+				return errors.New("请核对程序版本、目标空目录、凭据、目录版本及 --retire-source")
+			}
+			code, e := mergeSecret(*codeFile)
+			if e != nil {
+				return e
+			}
+			secret, e := mergeSecret(*pass)
+			if e != nil {
+				return e
+			}
+			return receivePair(ctx, *dir, strings.TrimSuffix(*origin, "/"), *pin, secret, *rev, tlsFiles, code, *targetOrigin, build)
+		}
+		if *targetOrigin != "" {
+			return errors.New("请配合 --migration-code-file 使用 --target-origin")
 		}
 		if *dir == "" || !*retire || *rev < 0 || *pwd == "" || *pass == "" {
 			return errors.New("请指定 --data、--controller、--fingerprint、--revision、--password-file、--passphrase-file，并明确 --retire-source")
@@ -66,7 +86,7 @@ func handoff(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		if e != nil {
 			return e
 		}
-		return receiveHandoff(ctx, *dir, strings.TrimSuffix(*origin, "/"), *pin, credentials, secret, *rev, tlsFiles)
+		return receiveHandoff(ctx, *dir, strings.TrimSuffix(*origin, "/"), *pin, credentials, secret, *rev, tlsFiles, nil)
 	case "relay":
 		listen := fs.String("listen", "127.0.0.1:9810", "原监听地址，须为 IP:端口")
 		target := fs.String("target", "", "固定接管主机 IP:端口")
@@ -91,7 +111,7 @@ func handoffClient(pin string) (*http.Client, error) {
 	return &http.Client{Jar: jar, Timeout: 10 * time.Minute, Transport: &http.Transport{TLSClientConfig: cfg, TLSHandshakeTimeout: 10 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
-func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials map[string]string, secret string, rev int64, tlsFiles *handoffTLS) error {
+func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials map[string]string, secret string, rev int64, tlsFiles *handoffTLS, claim *control.MigrationClaim) error {
 	u, e := url.Parse(origin)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" {
 		return errors.New("无效的源控制器 HTTPS 地址")
@@ -143,28 +163,48 @@ func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials ma
 		}
 		return resp, nil
 	}
-	login, e := post("login", credentials)
-	if e != nil {
-		return e
-	}
-	login.Body.Close()
-	defer func() {
-		if resp, err := post("logout", struct{}{}); err == nil {
-			resp.Body.Close()
+	if claim == nil {
+		login, e := post("login", credentials)
+		if e != nil {
+			return e
 		}
-	}()
+		login.Body.Close()
+		defer func() {
+			if resp, err := post("logout", struct{}{}); err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
 	out, e := os.OpenFile(filepath.Join(temp, "controller.db.age"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
 	}
 	defer out.Close()
-	req := control.HandoffRequest{Revision: &rev, Fingerprint: pin, Passphrase: secret, Retire: true}
+	req := control.HandoffRequest{Claim: claim, Revision: &rev, Fingerprint: pin, Passphrase: secret, Retire: true}
 	var target *persist.ExternalTarget
+	if claim != nil {
+		claim.Driver = "sqlite"
+		claim.Fingerprint = pin
+		if driver != "" {
+			claim.Driver = driver
+			claim.Schema = persist.ExternalArchiveSchema()
+		}
+		if e = waitForSource(ctx, post, *claim, tlsFiles); e != nil {
+			return e
+		}
+	}
+	if driver == "" && claim == nil {
+		if e = tlsFiles.preflight(ctx, client, origin, req); e != nil {
+			return e
+		}
+	}
 	if driver != "" {
 		req.Driver = driver
 		req.Schema = persist.ExternalArchiveSchema()
-		if e = tlsFiles.preflight(ctx, client, origin, req); e != nil {
-			return e
+		if claim == nil {
+			if e = tlsFiles.preflight(ctx, client, origin, req); e != nil {
+				return e
+			}
 		}
 		target, e = control.PrepareExternalTarget(ctx)
 		if e != nil {
@@ -172,7 +212,11 @@ func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials ma
 		}
 		defer target.Close()
 	}
-	resp, e := post("handoff", req)
+	path := "handoff"
+	if claim != nil {
+		path = "handoff/takeover"
+	}
+	resp, e := post(path, req)
 	recovery := "请先检查源目录 handed-off 的最终回执和加密备份。交接已经封存时禁止重启旧控制器"
 	if target != nil {
 		recovery += "。目标库已预建表，请用另一空库重试。若尚未恢复且源已隔离，可用 handoff restore 领取封存快照"
@@ -203,12 +247,20 @@ func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials ma
 		if _, e = control.RestoreExternalBackup(ctx, target, f, secret, dir, pin, tlsFiles.cert, tlsFiles.key, rev); e != nil {
 			return fmt.Errorf("%w。%s", e, recovery)
 		}
+		if e = storeReceiverProof(dir, claim); e != nil {
+			return fmt.Errorf("已恢复，接管凭据写入失败，请隔离原机并手动核对地址: %w", e)
+		}
 		fmt.Printf("已核验 %s 主库，目录版本 %d，SHA-256 %s。请保持目标主库配置启动控制器，核对指纹 %s。\n", driver, rev, expected, pin)
 		return nil
 	}
 	restored := filepath.Join(temp, "restored")
 	if e = control.RestoreProtected(out.Name(), restored, secret); e != nil {
 		return fmt.Errorf("%w。%s", e, recovery)
+	}
+	if claim != nil {
+		if e = control.VerifyReceivedSQLite(restored, pin, rev, tlsFiles.cert, tlsFiles.key); e != nil {
+			return fmt.Errorf("%w。%s", e, recovery)
+		}
 	}
 	if e = os.Link(filepath.Join(restored, "controller.db"), filepath.Join(dir, "controller.db")); e != nil {
 		return fmt.Errorf("%w。%s", e, recovery)
@@ -220,6 +272,9 @@ func receiveHandoff(ctx context.Context, dir, origin, pin string, credentials ma
 	defer f.Close()
 	if e = f.Sync(); e != nil {
 		return e
+	}
+	if e = storeReceiverProof(dir, claim); e != nil {
+		return fmt.Errorf("已恢复，接管凭据写入失败，请隔离原机并手动核对地址: %w", e)
 	}
 	fmt.Printf("已领取最终快照 SHA-256 %s。请在新主机启动控制器，核对指纹 %s。\n", expected, pin)
 	return nil
