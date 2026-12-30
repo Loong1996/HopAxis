@@ -68,8 +68,8 @@ func metricsLoad(db persist.DB) (metricsConfig, error) {
 	return c, err
 }
 func (c metricsConfig) validate(db persist.DB, cur snapshot) error {
-	if !metricsPath.MatchString(c.Path) || len(c.Members) == 0 || len(c.Members) > 20 {
-		return problem(422, "请填写 3–48 位路径，选择 1–20 台主机")
+	if !metricsPath.MatchString(c.Path) && !customMetricsPath(c.Path) || len(c.Members) == 0 || len(c.Members) > 20 {
+		return problem(422, "请填写 3–48 位标识或自定义绝对路径，选择 1–20 台主机")
 	}
 	seen := map[string]bool{}
 	names := map[string]bool{}
@@ -93,7 +93,7 @@ func (c metricsConfig) validate(db persist.DB, cur snapshot) error {
 			return problem(422, "请先登记待发布的主机")
 		}
 		names[strings.ToLower(m.Alias)], seen[m.Node] = true, true
-		if !slices.Contains([]int{1, 6, 24, 72, 168}, m.Hours) || len(m.Fields) == 0 || len(m.Fields) > len(publicFields) {
+		if !slices.Contains([]int{1, 6, 24, 72, 168, 720}, m.Hours) || len(m.Fields) == 0 || len(m.Fields) > len(publicFields) {
 			return problem(422, "请逐台选择公开字段和时间范围")
 		}
 		for i, k := range m.Fields {
@@ -288,11 +288,40 @@ func (s *Server) configureMetrics(cmd metricsInput) error {
 		return audit(tx, "admin", "metrics_publication", fmt.Sprintf("enabled=%v count=%d", v.Enabled, len(v.Members)))
 	})
 }
+
+// The fallback runs only after the core and module muxes. It can never
+// replace an existing handler, select a file or bypass the application gate.
+var customMetricsPattern = regexp.MustCompile("^/[a-z0-9][a-z0-9_-]{2,47}(/[a-z0-9][a-z0-9_-]{0,47}){0,3}$")
+
+func customMetricsPath(path string) bool {
+	if len(path) > 128 || !customMetricsPattern.MatchString(path) {
+		return false
+	}
+	first, _, _ := strings.Cut(path[1:], "/")
+	return !slices.Contains([]string{"monitor", "portal", "pay", "status", "api", "assets", "admin", "healthz", "login", "logout", "visit", "download", "install", "node", "public", "oauth", "pages", "components", "node-packages", "releases"}, first)
+}
+func (s *Server) withMetrics(fallback http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && customMetricsPath(r.URL.Path) {
+			s.apps.gate.RLock()
+			defer s.apps.gate.RUnlock()
+			if !s.appEnabled("statusboard") {
+				http.NotFound(w, r)
+				return
+			}
+			r.SetPathValue("path", r.URL.Path)
+			s.metricsRead(w, r, true)
+			return
+		}
+		fallback.ServeHTTP(w, r)
+	})
+}
 func (s *Server) metricsRead(w http.ResponseWriter, r *http.Request, shell bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var pub publishedMetrics
 	key := r.PathValue("path")
-	if !metricsPath.MatchString(key) || r.URL.RawQuery != "" || persist.Load(s.db, metricsOutput, &pub) != nil || !identity.Matches(identity.Hash(key), pub.PathDigest) || len(pub.Data.Hosts) == 0 {
+	custom := strings.HasPrefix(key, "/")
+	if (!custom && !metricsPath.MatchString(key)) || (custom && !customMetricsPath(key)) || r.URL.RawPath != "" || r.URL.ForceQuery || r.URL.RawQuery != "" || persist.Load(s.db, metricsOutput, &pub) != nil || !identity.Matches(identity.Hash(key), pub.PathDigest) || len(pub.Data.Hosts) == 0 {
 		if shell {
 			http.NotFound(w, r)
 		} else {
@@ -322,6 +351,10 @@ func init() {
 				return nil, e
 			}
 			return map[string]bool{"enabled": req.Enabled}, s.configureMetrics(req)
+		})
+		m.HandleFunc("GET /api/v2/public/metrics/{path...}", func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("path", "/"+r.PathValue("path"))
+			s.metricsRead(w, r, false)
 		})
 		m.HandleFunc("GET /monitor/{path}", func(w http.ResponseWriter, r *http.Request) { s.metricsRead(w, r, true) })
 		m.HandleFunc("GET /api/v2/public/monitor/{path}", func(w http.ResponseWriter, r *http.Request) { s.metricsRead(w, r, false) })

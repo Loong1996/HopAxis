@@ -54,6 +54,7 @@ func (s *Server) healthTick(now int64) {
 		if err == nil {
 			s.health.memo(id, at, running)
 		} else {
+			s.journal.failure("health")
 			s.health.set(id, now+2)
 		}
 	}
@@ -95,7 +96,7 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 			for i := range b.Checks {
 				c := &b.Checks[i]
 				was := b.permits(c.healthCheckSpec)
-				if was != (incoming.State == "ready" && slices.Contains(incoming.Policy.Checks, c.Endpoint)) {
+				if was != (incoming.State == "ready" && incoming.Policy.PermitsService(c.Managed, c.Endpoint)) {
 					if e := clearHealthAlert(tx, node, *c); e != nil {
 						return e
 					}
@@ -180,7 +181,7 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 				var c *healthCheck
 				for i := range b.Checks {
 					current := &b.Checks[i]
-					if current.Enabled && current.Next <= now && (c == nil || current.Next < c.Next) {
+					if current.Enabled && (current.Managed == "" || b.ManagedAfter <= now) && current.Next <= now && (c == nil || current.Next < c.Next) {
 						c = current
 					}
 				}
@@ -190,6 +191,15 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 				cause := unavailable
 				if !b.permits(c.healthCheckSpec) {
 					cause = "authorization"
+				}
+				if cause == "" && c.Managed != "" {
+					allowed, e := managedHealthAllowed(tx, node, c.healthCheckSpec)
+					if e != nil {
+						return e
+					}
+					if !allowed {
+						cause = "authorization"
+					}
 				}
 				var protected []string
 				if cause == "" {
@@ -203,7 +213,7 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 					}
 				}
 				task := spec.HealthTask{ID: identity.Random(), Scope: "service", Policy: b.Manifest.Fingerprint(), TimeoutMS: c.TimeoutMS,
-					Endpoint: c.Endpoint, Expected: c.Expected, Expires: now + 35 + int64(c.TimeoutMS/1000), Protected: protected}
+					Managed: c.Managed, Endpoint: c.Endpoint, Expected: c.Expected, Expires: now + 35 + int64(c.TimeoutMS/1000), Protected: protected}
 				j := healthJob{Task: task, Check: c.ID, Binding: c.Config, Manual: c.Requested}
 				c.Requested = false
 				dirty = true
@@ -213,6 +223,9 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 						return e
 					}
 					continue
+				}
+				if c.Managed != "" {
+					b.ManagedAfter = now + 10
 				}
 				b.Active = &j
 				break
@@ -230,6 +243,16 @@ func (s *Server) healthAdvance(tx *sql.Tx, node string, st spec.NodeStatus, b *h
 				}
 			}
 			b.Active.Issued = now
+			if b.Active.Task.Managed != "" {
+				b.ManagedAfter = now + 10
+			}
+			if b.Active.Task.Scope == "public" {
+				protected, e := s.healthProtected(tx)
+				if e != nil {
+					return e
+				}
+				b.Active.Task.Protected = protected
+			}
 			if b.Active.Task.Scope == "rule" {
 				if e := diagnosisProgress(tx, *b.Active, spec.HealthResult{State: "issued"}); e != nil {
 					return e
@@ -255,8 +278,13 @@ func (s *Server) healthAdmit(tx *sql.Tx, node string, j healthJob, b *healthBook
 	}
 	if j.Task.Scope == "service" {
 		c := b.find(j.Check)
-		if c == nil || !c.Enabled || c.Config != j.Binding || c.Endpoint != j.Task.Endpoint || !b.permits(c.healthCheckSpec) {
+		if c == nil || !c.Enabled || c.Config != j.Binding || c.Managed != j.Task.Managed || c.Endpoint != j.Task.Endpoint || !b.permits(c.healthCheckSpec) {
 			return false, nil
+		}
+		if c.Managed != "" {
+			if ok, e := managedHealthAllowed(tx, node, c.healthCheckSpec); e != nil || !ok {
+				return false, e
+			}
 		}
 		hosts, e := s.healthProtected(tx)
 		return !healthEndpointProtected(c.Endpoint, hosts), e
@@ -267,6 +295,9 @@ func (s *Server) healthAdmit(tx *sql.Tx, node string, j healthJob, b *healthBook
 	return false, nil
 }
 func (s *Server) healthComplete(tx *sql.Tx, node string, b *healthBook, j healthJob, r spec.HealthResult, now int64) error {
+	if j.Task.Scope != "public" {
+		r.DNS = ""
+	}
 	if j.Task.Scope != "service" {
 		if h := healthHandlers[j.Task.Scope]; h.result != nil {
 			return h.result(s, tx, node, j, r, b)

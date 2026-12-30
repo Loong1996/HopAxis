@@ -74,7 +74,9 @@ func init() {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				_, _ = s.recordBoard(now.UTC())
+				if _, e := s.recordBoard(now.UTC()); e != nil && ctx.Err() == nil {
+					s.journal.failure("publication")
+				}
 			}
 		}
 	}})

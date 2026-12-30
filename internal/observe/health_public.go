@@ -34,7 +34,27 @@ func runPublicHealth(ctx context.Context, r healthRun) spec.HealthResult {
 		return healthUnavailable("authorization")
 	}
 	resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
-	return publicHealthRequest(ctx, t, resolver.LookupNetIP, (&net.Dialer{}).DialContext, nil)
+	dial := (&net.Dialer{}).DialContext
+	if !t.CompareDNS {
+		return publicHealthRequest(ctx, t, resolver.LookupNetIP, dial, nil)
+	}
+	reference := r.local.Policy.ReferenceDNS
+	if healthDenied(t, reference) {
+		return healthUnavailable("authorization")
+	}
+	var primary []netip.Addr
+	result := publicHealthRequest(ctx, t, func(ctx context.Context, family, host string) ([]netip.Addr, error) {
+		ips, err := resolver.LookupNetIP(ctx, family, host)
+		if err == nil {
+			primary = ips
+		}
+		return ips, err
+	}, dial, nil)
+	result.DNS = "unknown"
+	if result.Code != "authorization" && ctx.Err() == nil {
+		result.DNS = comparePublicDNS(ctx, t, reference, primary, dial, nil)
+	}
+	return result
 }
 
 type healthLookup func(context.Context, string, string) ([]netip.Addr, error)
@@ -43,7 +63,7 @@ func publicHealthRequest(ctx context.Context, t spec.HealthTask, lookup healthLo
 	begin := time.Now()
 	defer func() { out.LatencyMS = time.Since(begin).Milliseconds() }()
 	host := publicHosts[t.Endpoint.Target]
-	if host == "" || slices.Contains(t.Protected, host) {
+	if host == "" || spec.SelfHostProtected(t.Protected, host) {
 		return healthUnavailable("authorization")
 	}
 	family, network := "ip4", "tcp4"

@@ -167,7 +167,7 @@ func (s *Server) authenticate(r *http.Request) (principal, bool) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	apps := s.mountApps(mux)
-	shell := dashboard.Handler()
+	shell := s.withMetrics(dashboard.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.withHome(w, r, shell) })
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { write(w, nil, s.db.PingContext(r.Context())) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(404, "未知接口")) })
@@ -253,7 +253,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	policy := http.NewCrossOriginProtection()
 	policy.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(403, "跨站请求已拒绝")) }))
-	handler := policy.Handler(s.withHandoff(s.commerceSupportGuard(apps)))
+	handler := s.withPanelJournal(policy.Handler(s.withHandoff(s.commerceSupportGuard(apps))), &s.journal)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

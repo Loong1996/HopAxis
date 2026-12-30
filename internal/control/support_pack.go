@@ -48,6 +48,7 @@ type supportDetail struct {
 	Problems []string            `json:"problems,omitempty"`
 }
 type supportPackHeader struct {
+	Panel   []panelEvent        `json:"panel,omitempty"`
 	Runtime spec.SupportReceipt `json:"runtime"`
 	Version string              `json:"version"`
 	At      int64               `json:"at"`
@@ -275,6 +276,7 @@ func (b *supportBatch) zip(now time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 func (s *Server) supportAPI(m *http.ServeMux) {
+	s.adminRoute(m, "POST /panel-logs", s.panelLogs)
 	s.adminRoute(m, "GET /support-packs", func(r *http.Request) (any, error) {
 		session := browserHash(r, cookieName)
 		s.mu.Lock()
@@ -350,6 +352,7 @@ func (s *Server) supportAPI(m *http.ServeMux) {
 			if e != nil {
 				return nil, e
 			}
+			h.Panel = s.journal.read(panelFilter{Since: now.Add(-24 * time.Hour).Unix()}, 100).Rows
 			b.head = h
 			b.data.Started = now.Unix()
 			b.data.Until = now.Unix() + 90

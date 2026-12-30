@@ -12,6 +12,8 @@ import (
 )
 
 type healthRequest struct {
+	Order   []string         `json:"order,omitempty"`
+	Confirm bool             `json:"confirm,omitempty"`
 	Action  string           `json:"action"`
 	Node    string           `json:"node"`
 	Version int64            `json:"version"`
@@ -71,7 +73,7 @@ func (s *Server) healthChange(r *http.Request) (any, error) {
 	if e := decode(r, &req); e != nil {
 		return nil, e
 	}
-	if req.Node == "" || len(req.Node) > 64 || req.Action == "save" && req.ID != "" || req.Action != "save" && req.Check != nil {
+	if req.Action != "reorder" && req.Order != nil || req.Node == "" || len(req.Node) > 64 || req.Action == "save" && req.ID != "" || req.Action != "save" && req.Check != nil {
 		return nil, problem(400, "请核对检测操作与主机")
 	}
 	s.mu.Lock()
@@ -95,6 +97,26 @@ func (s *Server) healthChange(r *http.Request) (any, error) {
 		}
 		if req.Version != b.Version {
 			return problem(409, "检测配置或本机权限已更新，请刷新")
+		}
+		if req.Action == "reorder" {
+			if req.ID != "" || len(req.Order) == 0 || len(req.Order) != len(b.Checks) {
+				return problem(422, "请按当前列表完整排序")
+			}
+			rows := make([]healthCheck, 0, len(b.Checks))
+			for i, id := range req.Order {
+				v := b.find(id)
+				if v == nil || slices.Contains(req.Order[:i], id) {
+					return problem(422, "检查顺序包含重复或未知项目")
+				}
+				rows = append(rows, *v)
+			}
+			b.Checks = rows
+			b.Version++
+			if err := b.save(tx, s, req.Node); err != nil {
+				return err
+			}
+			result = b.view(st)
+			return audit(tx, "admin", "health_reorder", req.Node+"/"+memberHash(req.Order))
 		}
 		if req.Action != "delete" && req.Action != "pause" {
 			if !slices.Contains(st.Drivers, spec.HealthFeature) {
@@ -123,6 +145,19 @@ func (s *Server) healthChange(r *http.Request) (any, error) {
 			}
 			if !b.permits(*check) {
 				return problem(403, "本机未授权该检测目标，请先核对本机许可文件")
+			}
+			if check.Managed != "" {
+				if !req.Confirm {
+					return problem(403, "请确认受管网址授权")
+				}
+				if req.Action == "retest" && now < b.ManagedAfter {
+					return problem(429, "受管网址检查需要间隔至少 10 秒")
+				}
+				if ok, e := managedHealthAllowed(tx, req.Node, *check); e != nil {
+					return e
+				} else if !ok {
+					return problem(403, "未找到当前节点已应用的自管直连 HTTPS 服务，或服务已暂停")
+				}
 			}
 			hosts, e := s.healthProtected(tx)
 			if e != nil {
@@ -204,6 +239,9 @@ func emitHealthSample(tx *sql.Tx, node string, c healthCheck) error {
 	item := c.History[len(c.History)-1]
 	if item.Manual {
 		return nil
+	}
+	if e := checkQuality(tx, c, item); e != nil {
+		return e
 	}
 	return recordProbeAlert(tx, nodeProbeEvent{ID: c.ID, Config: c.Config, Node: node, Kind: c.Endpoint.Kind, Alias: c.Alias, EventID: item.EventID, State: item.State, At: item.At, Message: healthReason[item.Code], LatencyMS: item.LatencyMS, Transition: item.Transition})
 }

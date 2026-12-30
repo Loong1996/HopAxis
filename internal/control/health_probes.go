@@ -22,6 +22,7 @@ type healthRuntime struct {
 }
 
 type healthCheckSpec struct {
+	Managed    string              `json:"managed,omitempty"`
 	ID         string              `json:"id,omitempty"`
 	Alias      string              `json:"alias"`
 	Endpoint   spec.HealthEndpoint `json:"endpoint"`
@@ -61,13 +62,14 @@ type healthJob struct {
 	Issued                         int64
 }
 type healthBook struct {
-	Authority string
-	StationAt int64
-	Version   int64
-	Manifest  spec.HealthManifest
-	Checks    []healthCheck
-	Active    *healthJob
-	Queue     []healthJob
+	ManagedAfter int64
+	Authority    string
+	StationAt    int64
+	Version      int64
+	Manifest     spec.HealthManifest
+	Checks       []healthCheck
+	Active       *healthJob
+	Queue        []healthJob
 }
 
 const healthNever int64 = 1 << 62
@@ -118,14 +120,18 @@ func (b *healthBook) due() int64 {
 	next := healthNever
 	for _, c := range b.Checks {
 		if c.Enabled {
-			next = min(next, c.Next)
+			when := c.Next
+			if c.Managed != "" {
+				when = max(when, b.ManagedAfter)
+			}
+			next = min(next, when)
 		}
 	}
 	return next
 }
 func (c *healthCheckSpec) valid() bool {
 	web := c.Endpoint.Kind == "http" || c.Endpoint.Kind == "https"
-	return c.Endpoint.Validate() == nil && selfName(c.Alias) && c.Interval >= 10 && c.Interval <= 86400 && c.TimeoutMS >= 200 && c.TimeoutMS <= 10000 && c.TimeoutMS < c.Interval*1000 && c.Failures >= 1 && c.Failures <= 20 && c.Recoveries >= 1 && c.Recoveries <= 20 &&
+	return (c.Managed == "" || c.Endpoint.Kind == "https" && c.Interval >= 60) && c.Endpoint.Validate() == nil && selfName(c.Alias) && c.Interval >= 10 && c.Interval <= 86400 && c.TimeoutMS >= 200 && c.TimeoutMS <= 10000 && c.TimeoutMS < c.Interval*1000 && c.Failures >= 1 && c.Failures <= 20 && c.Recoveries >= 1 && c.Recoveries <= 20 &&
 		(web && c.Expected >= 100 && c.Expected <= 599 || !web && c.Expected == 0)
 }
 func healthManifestValid(m spec.HealthManifest) bool {
@@ -135,7 +141,7 @@ func healthManifestValid(m spec.HealthManifest) bool {
 	return (m.State == "invalid" || m.State == "disabled") && m.Fingerprint() == (spec.HealthManifest{State: m.State}).Fingerprint()
 }
 func (b *healthBook) permits(c healthCheckSpec) bool {
-	return b.Manifest.State == "ready" && c.valid() && slices.Contains(b.Manifest.Policy.Checks, c.Endpoint)
+	return b.Manifest.State == "ready" && c.valid() && b.Manifest.Policy.PermitsService(c.Managed, c.Endpoint)
 }
 func (c *healthCheck) invalidate(node string) {
 	c.Config = memberHash([]any{node, c.healthCheckSpec, identity.Random()})

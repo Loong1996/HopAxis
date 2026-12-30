@@ -34,7 +34,7 @@ var healthMethods = map[string]healthMethod{"service": runServiceHealth}
 func RunHealth(ctx context.Context, task spec.HealthTask, local spec.HealthManifest, node string, applied spec.Assignment, blocked []string, progress func(spec.HealthResult), guards ...HealthAuthority) spec.HealthResult {
 	denied := spec.HealthResult{ID: task.ID, State: "unavailable", Code: "authorization"}
 	method := healthMethods[task.Scope]
-	if method == nil || task.ID == "" || len(task.ID) > 128 || task.TimeoutMS < 100 || task.TimeoutMS > 90000 || task.Expires < time.Now().Unix() || task.Expires > time.Now().Unix()+180 || len(task.Protected) > 16384 {
+	if method == nil || task.Managed != "" && task.Scope != "service" || task.CompareDNS && task.Scope != "public" || task.ID == "" || len(task.ID) > 128 || task.TimeoutMS < 100 || task.TimeoutMS > 90000 || task.Expires < time.Now().Unix() || task.Expires > time.Now().Unix()+180 || len(task.Protected) > 16384 {
 		return denied
 	}
 	if task.Scope != "rule" && (local.State != "ready" || local.Policy.Validate() != nil || task.Policy != local.Fingerprint()) {
@@ -102,19 +102,30 @@ func healthNetworkError(ctx context.Context, err error) spec.HealthResult {
 	}
 }
 func runServiceHealth(ctx context.Context, run healthRun) spec.HealthResult {
+	return serviceHealthRequest(ctx, run, (&net.Dialer{}).DialContext, nil)
+}
+func serviceHealthRequest(ctx context.Context, run healthRun, dial healthDial, roots *x509.CertPool) spec.HealthResult {
 	task, e := run.task, run.task.Endpoint
-	if task.Iperf != nil || task.Binding != nil || task.Family != 0 || task.TimeoutMS > 10000 || e.Validate() != nil || !slices.Contains(run.local.Policy.Checks, e) || healthDenied(task, e.Host()) {
+	if task.Iperf != nil || task.Binding != nil || task.Family != 0 || task.TimeoutMS > 10000 || e.Validate() != nil || !run.local.Policy.PermitsService(task.Managed, e) || healthDenied(task, e.Host()) {
 		return healthUnavailable("authorization")
+	}
+	if task.Managed != "" {
+		a := run.assignment
+		if a.Generation <= 0 || a.Operation == "" || !slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool {
+			return !slices.Contains(run.blocked, l.ID) && l.ManagedSite(run.node, task.Managed, e)
+		}) {
+			return healthUnavailable("authorization")
+		}
 	}
 	if e.Kind == "http" || e.Kind == "https" {
 		u, _ := url.Parse(e.Target)
-		if slices.Contains(task.Protected, u.Hostname()) || task.Expected < 100 || task.Expected > 599 {
+		if spec.SelfHostProtected(task.Protected, u.Hostname()) || task.Expected < 100 || task.Expected > 599 {
 			return healthUnavailable("authorization")
 		}
 	} else if task.Expected != 0 {
 		return healthUnavailable("authorization")
 	}
-	return healthMeasure(ctx, e, task.Expected, (&net.Dialer{}).DialContext, nil)
+	return healthMeasure(ctx, e, task.Expected, dial, roots)
 }
 
 type healthDial func(context.Context, string, string) (net.Conn, error)

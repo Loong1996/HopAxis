@@ -26,6 +26,7 @@ type publicCheckRow struct {
 	Result  spec.HealthResult `json:"result"`
 }
 type publicJob struct {
+	Stale    bool             `json:"stale,omitempty"`
 	ID       string           `json:"id"`
 	Created  int64            `json:"created"`
 	Expires  int64            `json:"expires"`
@@ -38,20 +39,22 @@ type publicHistory struct {
 	Runs    []publicJob
 }
 type publicRequest struct {
-	Node     string          `json:"node"`
-	Action   string          `json:"action"`
-	Version  int64           `json:"version"`
-	Settings *publicSettings `json:"settings,omitempty"`
-	Services []string        `json:"services,omitempty"`
-	Family   int             `json:"family,omitempty"`
-	ID       string          `json:"id,omitempty"`
-	Confirm  bool            `json:"confirm,omitempty"`
+	CompareDNS bool            `json:"compare_dns,omitempty"`
+	Node       string          `json:"node"`
+	Action     string          `json:"action"`
+	Version    int64           `json:"version"`
+	Settings   *publicSettings `json:"settings,omitempty"`
+	Services   []string        `json:"services,omitempty"`
+	Family     int             `json:"family,omitempty"`
+	ID         string          `json:"id,omitempty"`
+	Confirm    bool            `json:"confirm,omitempty"`
 }
 type publicView struct {
-	Settings  publicSettings `json:"settings"`
-	Node      string         `json:"node"`
-	Permitted []string       `json:"permitted"`
-	Runs      []publicJob    `json:"runs"`
+	CanCompare bool           `json:"can_compare"`
+	Settings   publicSettings `json:"settings"`
+	Node       string         `json:"node"`
+	Permitted  []string       `json:"permitted"`
+	Runs       []publicJob    `json:"runs"`
 }
 
 func init() {
@@ -79,7 +82,7 @@ func publicAdmission(_ *Server, tx *sql.Tx, _ string, j healthJob, b *healthBook
 	if e != nil {
 		return false, e
 	}
-	return cfg.Enabled && b.Authority != "" && j.Binding == memberHash([]any{cfg.Version, b.Authority}) && b.Manifest.State == "ready" && slices.Contains(b.Manifest.Policy.Public, j.Task.Endpoint.Target), nil
+	return (!j.Task.CompareDNS || b.Manifest.Policy.ReferenceDNS != "") && cfg.Enabled && b.Authority != "" && j.Binding == memberHash([]any{cfg.Version, b.Authority}) && b.Manifest.State == "ready" && slices.Contains(b.Manifest.Policy.Public, j.Task.Endpoint.Target), nil
 }
 func publicOutcome(r spec.HealthResult) bool {
 	if len(r.Region) != 0 && (len(r.Region) != 2 || r.Region[0] < 'A' || r.Region[0] > 'Z' || r.Region[1] < 'A' || r.Region[1] > 'Z') {
@@ -112,7 +115,7 @@ func publicProgress(_ *Server, tx *sql.Tx, node string, j healthJob, r spec.Heal
 		if x.Result.ID != j.Task.ID || x.Result.State != "queued" || r.ID != j.Task.ID {
 			return nil
 		}
-		if !publicOutcome(r) {
+		if !publicOutcome(r) || r.DNS != "" && (!j.Task.CompareDNS || !slices.Contains([]string{"same", "partial", "different", "unknown", "unsafe"}, r.DNS)) {
 			r = spec.HealthResult{ID: r.ID, State: "unavailable", Code: "invalid"}
 		}
 		x.Result = r
@@ -153,7 +156,7 @@ func (s *Server) publicRead(r *http.Request) (any, error) {
 	if b.Authority == "" || history.Local != b.Authority {
 		history.Runs = []publicJob{}
 	}
-	return publicView{Settings: cfg, Node: node, Permitted: slices.Clone(b.Manifest.Policy.Public), Runs: history.Runs}, nil
+	return publicView{CanCompare: b.Manifest.Policy.ReferenceDNS != "", Settings: cfg, Node: node, Permitted: slices.Clone(b.Manifest.Policy.Public), Runs: history.Runs}, nil
 }
 func (s *Server) stopPublic(tx *sql.Tx, node, group string) error {
 	b, e := readHealth(tx, node)
@@ -195,6 +198,9 @@ func (s *Server) publicUpdate(r *http.Request) (any, error) {
 		cfg, e := publicConfig(tx)
 		if e != nil {
 			return e
+		}
+		if cmd.CompareDNS && cmd.Action != "run" {
+			return problem(422, "请在发起检查时选择 DNS 对照")
 		}
 		if cfg.Version != cmd.Version {
 			return problem(409, "检查配置已更新，请刷新")
@@ -285,6 +291,9 @@ func (s *Server) startPublic(tx *sql.Tx, cfg publicSettings, cmd publicRequest) 
 	if e != nil {
 		return job, e
 	}
+	if cmd.CompareDNS && (b.Manifest.Policy.ReferenceDNS == "" || slices.Contains(protected, b.Manifest.Policy.ReferenceDNS)) {
+		return job, problem(403, "节点未批准独立 DNS 对照来源")
+	}
 	families := []int{cmd.Family}
 	if cmd.Family == 0 {
 		families = []int{4, 6}
@@ -298,8 +307,11 @@ func (s *Server) startPublic(tx *sql.Tx, cfg publicSettings, cmd publicRequest) 
 			row := publicCheckRow{Service: key, Family: family}
 			if history.Version == cfg.Version {
 				for _, old := range history.Runs {
+					if old.Stale {
+						continue
+					}
 					prev := slices.IndexFunc(old.Rows, func(v publicCheckRow) bool {
-						return v.Service == key && v.Family == family && v.At <= now && now-v.At < int64(cfg.Cache) && v.Result.State == "ok"
+						return (v.Result.DNS != "") == cmd.CompareDNS && v.Service == key && v.Family == family && v.At <= now && now-v.At < int64(cfg.Cache) && v.Result.State == "ok"
 					})
 					if prev >= 0 {
 						row = old.Rows[prev]
@@ -309,7 +321,7 @@ func (s *Server) startPublic(tx *sql.Tx, cfg publicSettings, cmd publicRequest) 
 				}
 			}
 			if !row.Cached {
-				task := spec.HealthTask{ID: identity.Random(), Scope: "public", Policy: b.Manifest.Fingerprint(), Family: family, Endpoint: spec.HealthEndpoint{Kind: "public", Target: key}, Protected: protected, TimeoutMS: 4800, Expires: job.Expires}
+				task := spec.HealthTask{ID: identity.Random(), Scope: "public", CompareDNS: cmd.CompareDNS, Policy: b.Manifest.Fingerprint(), Family: family, Endpoint: spec.HealthEndpoint{Kind: "public", Target: key}, Protected: protected, TimeoutMS: 4800, Expires: job.Expires}
 				row.Result = spec.HealthResult{ID: task.ID, State: "queued"}
 				requests = append(requests, healthJob{Task: task, Group: job.ID, Index: len(job.Rows), Binding: memberHash([]any{cfg.Version, b.Authority})})
 			}
@@ -323,6 +335,12 @@ func (s *Server) startPublic(tx *sql.Tx, cfg publicSettings, cmd publicRequest) 
 		}
 	}
 	history.Runs = append([]publicJob{job}, history.Runs...)
+	if history.Version != cfg.Version {
+		for i := 1; i < len(history.Runs); i++ {
+			// Older settings cannot seed the next run's cache.
+			history.Runs[i].Stale = true
+		}
+	}
 	history.Version = cfg.Version
 	if len(history.Runs) > 8 {
 		history.Runs = history.Runs[:8]

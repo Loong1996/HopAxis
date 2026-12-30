@@ -23,6 +23,7 @@ Object.assign(english,{
 })
 const names={netflix:'Netflix',disney:'Disney+',youtube:'YouTube',spotify:'Spotify',bilibili:'Bilibili TV 海外',
   bahamut:'巴哈姆特动画疯',abema:'AbemaTV',tiktok:'TikTok',gemini:'Gemini',grok:'Grok',chatgpt:'ChatGPT',claude:'Claude'}
+const dns={same:'两组解析一致',partial:'解析部分重合',different:'解析结果不同',unknown:'对照来源无有效结果',unsafe:'含受保护或异常地址'}
 const verdict={public_reachable:'入口可达',public_available:'明确可用',public_region:'地区受限',public_login:'需要登录或验证',public_unknown:'无法判断',family:'该地址族不可用'}
 const resource='/health-probes/public'
 let session,timer
@@ -36,7 +37,7 @@ function report(r){
     <small>IPv${r.family}</small>
     <div>${status(t(key),tone)}
       <small>${v.state!=='queued'&&!verdict[v.code]?healthResult(v):v.http?'HTTP '+v.http+' · '+v.latency_ms+' ms':''}</small></div>
-    <small>${v.region||t('未获地区信息')}${r.cached?' · '+t('缓存结果'):''}</small>
+    <small>${v.region||t('未获地区信息')}${r.cached?' · '+t('缓存结果'):''}${v.dns&&html`<br>DNS · ${dns[v.dns]}`}</small>
   </div>`
 }
 function results(data){
@@ -73,6 +74,7 @@ async function load(work,full){
         <label class="check"><input type="checkbox" name="public_service" value="${id}" ${permitted.includes(id)?'':'disabled'}><span>${t(name)}</span></label>`)}
       </div>
       ${select('地址族','public_family',[['0',t('同时检查 IPv4 和 IPv6')],['4','IPv4'],['6','IPv6']],'0')}
+      ${data.can_compare?check('已获准对照本机解析与指定加密 DNS','public_compare',false,'仅比较同族地址集合。CDN 和地域调度也可能导致差异，对照结果不用于连接。'):notice('如需 DNS 对照，请在本机许可中指定已授权的 reference_dns 公网 IP，要求支持 DNS over TLS 和 IP 证书校验。')}
       ${check('我已获得检查所选入口的许可','public_run_ok',false)}
       <div>${button('public-run','开始后台检查','pulse','primary')}</div>
     `}
@@ -108,7 +110,7 @@ export function publicActions(current,send){
     'public-run':()=>{
       const services=$$('#public-checks [name=public_service]:checked').map(v=>v.value)
       if(!services.length||!$('#public-checks [name=public_run_ok]').checked)throw new Error(t('请先勾选已授权的服务并确认许可。'))
-      return operate({action:'run',node:session.node,services,family:+$('#public-checks [name=public_family]').value,confirm:true})
+      return operate({action:'run',node:session.node,services,compare_dns:!!$('#public-checks [name=public_compare]')?.checked,family:+$('#public-checks [name=public_family]').value,confirm:true})
     },
     'public-refresh':()=>load(session,true),'public-stop':id=>operate({action:'stop',node:session.node,id})
   }

@@ -485,3 +485,7 @@ SELECT o.plan,count(*) FROM commerce_orders o WHERE o.state IN ('pending','await
 
 -- host_history.go
 DELETE FROM observe_samples WHERE minute<=?
+
+-- health_calendar.go, support_pack_logs.go
+SELECT k FROM kv WHERE k LIKE 'quality/v1/%' AND k<? ORDER BY k LIMIT 512
+SELECT id,cert,status FROM nodes WHERE cert<>''

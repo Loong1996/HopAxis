@@ -60,6 +60,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	journal          panelJournal
 	database         databaseRuntime
 	access           accessState
 	carrier          carrierRuntime

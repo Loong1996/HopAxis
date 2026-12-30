@@ -1,12 +1,57 @@
-import {html,$,$$,button,notice,status,title,stamp,size} from './ui.js'
+import {html,$,$$,button,notice,status,title,stamp,size,select,input} from './ui.js'
 import {catalog,request,name,node} from './state.js'
 import {ask,notify,close,guarded} from './sheet.js'
 const api='/support-packs'
 const states={ready:'可收集',waiting:'等待响应',requested:'已请求',failed:'回执无效',done:'已收集',revoked:'节点身份已变化',offline:'离线',diverged:'版本分歧',unsupported:'未授权或需升级',unregistered:'未接入',timeout:'超时',unresponsive:'未响应'}
 let poll,turn=0
+const areas={runtime:'进程采样',panel:'面板接口',agent:'节点通信',refresh:'状态刷新',auth:'登录与退出',monitor:'监控与诊断',config:'配置变更',calendar:'质量日历存储',health:'服务检测调度',publication:'状态看板采样'}
+const levels={info:'信息',warn:'警告',error:'错误'}
+async function logs(download=false){
+ const el=$('#panel-events')
+ if(!el)return
+ const value=k=>$('[name=log_'+k+']').value
+ const time=k=>value(k)?Math.floor(new Date(value(k)).getTime()/1000):0
+ const turn=el.serial=(el.serial||0)+1
+ const result=await request('/panel-logs',{action:download?'download':'list',level:value('level'),area:value('area'),status:+value('status'),since:time('since'),until:time('until')?time('until')+59:0})
+ if(!el.isConnected||el.serial!==turn)return
+ if(download){
+   const url=URL.createObjectURL(new Blob([JSON.stringify(result.rows,null,2)],{type:'application/json'}))
+   const a=document.createElement('a')
+   a.href=url;a.download='HopAxis-panel.json';document.body.append(a);a.click();a.remove()
+   setTimeout(()=>URL.revokeObjectURL(url),30000)
+   return
+ }
+ el.through=result.through
+ const list=result.rows.map(x=>html`<div class="record between">
+   <small>#${x.seq} · ${stamp(x.at*1000)}</small>
+   ${status(levels[x.level],x.level==='warn'?'warn':x.level==='error'?'bad':'muted')}
+   <strong>${areas[x.area]}</strong>
+   <span>${x.area==='runtime'?size(x.heap)+' · '+x.routines+' goroutines':x.status?'HTTP '+x.status+' · '+(x.ms||0)+' ms':'后台任务未完成'}</span>
+ </div>`)
+ el.innerHTML=html`<p>匹配 ${list.length} 条 · 最新序号 ${result.through}</p>${list.slice(0,50)}
+ ${list.length>50&&html`<details><summary>显示其余 ${list.length-50} 条</summary>${list.slice(50)}</details>`}`
+}
+function clearLogs(){
+ const through=$('#panel-events').through
+ if(!through)throw new Error('请先查询运行日志')
+ ask('清理运行日志',notice('将清理序号 '+through+' 及之前的全部运行日志，包含筛选范围外的记录。审计记录、已生成的诊断包和后续日志均保留。','warn'),'确认清理',async()=>{
+  await request('/panel-logs',{action:'clear',confirm:true,through});close();await logs()
+ })
+}
 const root=()=>$('#support-area')
 function view(){
  return html`${title('诊断包','收集当前控制器和选定节点的运行摘要，仅供当前管理员会话下载。',button('support-refresh','刷新','refresh'))}
+ <details class="surface block" id="panel-journal"><summary>面板运行日志</summary>
+ <p>仅保留当前进程最近 2048 条分类记录。隐藏请求内容和身份信息，忽略常规成功心跳与状态刷新。仅管理员可读。</p>
+ <div class="fields">
+ ${select('级别','log_level',[['','全部'],...Object.entries(levels)])}
+ ${select('来源','log_area',[['','全部'],...Object.entries(areas)])}
+ ${input('HTTP 状态码','log_status','',html`type="number" min="100" max="599"`)}
+ ${input('开始时间','log_since','',html`type="datetime-local"`)}
+ ${input('结束时间','log_until','',html`type="datetime-local"`)}
+ </div>
+ <div class="actions">${button('logs-filter','查询','search','small')}${button('logs-save','下载筛选结果','down','small')}${button('logs-clear','清理运行日志','trash','small red')}</div>
+ <div id="panel-events" aria-live="polite"></div></details>
  <section class="surface block" id="support-area" aria-live="polite"></section>
  <details class="surface block"><summary>收集范围和保留时间</summary>
  <p>包含系统、架构、版本、进程资源、白名单能力、作业计数、探测统计和分类事件。仅列节点序号，排除原始日志、配置、密钥、网络地址和业务标识。</p>
@@ -35,11 +80,13 @@ function paint(box,v){
  box.innerHTML=html`<div class="between"><h2>${v.started?'收集进度':'收集前预览'}</h2>
  <div class="inline">${v.started?button('support-zip',waiting?'下载当前部分结果':'下载诊断包','down','small primary'):button('support-start','确认收集','play','small primary')}
  ${button('support-clear','清除','trash','small')}</div></div>
- ${notice('压缩包内含运行环境、资源、作业、回执、过滤后的事件和探测统计。不会自动发送给任何人。')}
+ ${notice('压缩包内含运行环境、资源、作业、回执、过滤后的事件、最近一天最多 100 条面板运行日志和探测统计。不会自动发送给任何人。')}
  <small>${size(v.limit)} · 到期时间 ${stamp(v.expires*1000)}</small>${rows(v)}`
  if(waiting)poll=setTimeout(()=>{if(box.isConnected)guarded(mount)},2200)
 }
 async function mount(){
+ const journal=$('#panel-journal')
+ if(journal)journal.ontoggle=()=>{if(journal.open)guarded(()=>logs())}
  const el=root(),tag=++turn
  if(!el)return
  const v=await request(api)
@@ -60,6 +107,7 @@ async function act(action,params={}){
  notify('已生成诊断包，请在分享前核对内容')
 }
 export default {id:'support-pack',group:'运行与维护',label:'诊断包',icon:'backup',view,mount,actions:{
+ 'logs-filter':()=>logs(),'logs-save':()=>logs(true),'logs-clear':clearLogs,
  'support-refresh':mount,
  'support-preview':()=>act('preview',{nodes:$$('[name=support-node]:checked',root()).map(e=>e.value)}),
  'support-start':()=>ask('确认收集',notice('仅请求已获本机授权的节点。摘要在本次管理员会话保留 30 分钟。'),'开始收集',async()=>{await act('collect',{confirm:true});close();notify('已发出收集请求')},false),

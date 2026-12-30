@@ -1,3 +1,4 @@
+import {openCalendar} from './health-probes-calendar.js'
 import {startNodeUsage} from './management-traffic.js'
 import {html, $, title, options, button, tabs, status, size, stamp, notice, empty, details} from './ui.js'
 import {ui, name, node, nodeStatus, request, rate} from './state.js'
@@ -43,6 +44,7 @@ function metrics(){
     ${!data.online&&notice('节点尚未连接。以下读数保留上一次上报结果。','warn')}
     <div data-live-gauges>${m?gauges(m):notice('等待 Node 上报资源样本。旧版节点请先升级。')}</div>
     <small data-live-at></small>
+    ${data.enrolled&&!ui.state.staff&&html`<div>${button('observe-calendar','在线日历与离线时段','history','small')}</div>`}
     ${m && html`<div class="observe-addresses">
       ${details([
        ['网卡公网地址',m.public?.join('、')||'未检测到'],
@@ -164,6 +166,7 @@ export function observePage(){
      <section class="surface block observe-panel">
       <h2>链路测试</h2>
       <div id="observe-inputs">${inputs()}</div>
+      ${!ui.state.staff&&ui.state.plan.routes.length>0&&html`<div>${button('observe-path-calendar','线路与分段质量日历','history','small')}</div>`}
       <div id="observe-latency" hidden></div>
       <h3>最近测试</h3>
       <div id="observe-sync" hidden role="status"></div>
@@ -305,6 +308,8 @@ async function start(){
   ask('确认临时带宽测试',speedConfirm(plan),'开始测速',()=>run({...submission,...plan.request}),false)
 }
 export const observeActions={
+  'observe-calendar':()=>openCalendar({node:selected}),
+  'observe-path-calendar':()=>openCalendar({route:route(),kind:kind==='ping'?'ping':'tcp'}),
   'observe-mode':id=>{mode=id;redraw()},
   'observe-run':start,
   'observe-export':id=>exportSpeed(records.find(r=>r.id===id)),

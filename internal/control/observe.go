@@ -101,6 +101,7 @@ type probeSummary struct {
 	Finished bool          `json:"finished"`
 }
 type probeRun struct {
+	Quality      map[string]string `json:",omitempty"`
 	ExitListener string            `json:",omitempty"`
 	Versions     []speedAssignment `json:",omitempty"`
 	Summary      probeSummary
@@ -146,7 +147,9 @@ func (run *probeRun) persist(tx *sql.Tx) error {
 	}
 	_, e = tx.Exec("INSERT INTO observe_tasks VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body", run.Summary.ID, run.Summary.Created.Unix(), !run.Summary.Finished, b)
 	if e == nil && run.Summary.Finished && run.Fingerprint != "" {
-		e = run.saveLatency(tx)
+		if e = run.saveLatency(tx); e == nil {
+			e = run.saveQuality(tx)
+		}
 	}
 	return e
 }
@@ -488,6 +491,7 @@ func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, o
 		return nil
 	}
 	run.Fingerprint = routeFingerprint(route, ids)
+	run.Quality = qualityRollups(cur, in)
 	for i, id := range route.ListenerIDs {
 		l := ids[id]
 		target := route.Target

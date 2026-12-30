@@ -43,12 +43,14 @@ type HealthIperf struct {
 	MiB     int    `json:"mib"`
 }
 type HealthPermission struct {
-	Carriers []CarrierPath    `json:"carriers,omitempty"`
-	Version  int              `json:"version"`
-	Checks   []HealthEndpoint `json:"checks,omitempty"`
-	Stations []HealthStation  `json:"stations,omitempty"`
-	Iperf    []HealthIperf    `json:"iperf3,omitempty"`
-	Public   []string         `json:"public_services,omitempty"`
+	Managed      []HealthSite     `json:"managed_https,omitempty"`
+	ReferenceDNS string           `json:"reference_dns,omitempty"`
+	Carriers     []CarrierPath    `json:"carriers,omitempty"`
+	Version      int              `json:"version"`
+	Checks       []HealthEndpoint `json:"checks,omitempty"`
+	Stations     []HealthStation  `json:"stations,omitempty"`
+	Iperf        []HealthIperf    `json:"iperf3,omitempty"`
+	Public       []string         `json:"public_services,omitempty"`
 }
 type HealthManifest struct {
 	State  string           `json:"state"`
@@ -152,6 +154,14 @@ func HealthPublicIDs() []string {
 	return []string{"netflix", "disney", "youtube", "spotify", "bilibili", "bahamut", "abema", "tiktok", "gemini", "grok", "chatgpt", "claude"}
 }
 func (p HealthPermission) Validate() error {
+	if len(p.Managed) > 16 || p.ReferenceDNS != "" && (len(p.Public) == 0 || !HealthIP(p.ReferenceDNS)) {
+		return ErrHealthPermit
+	}
+	for i, v := range p.Managed {
+		if !v.Valid() || slices.Contains(p.Managed[:i], v) {
+			return ErrHealthPermit
+		}
+	}
 	if p.Version != 1 || len(p.Carriers) > 32 || len(p.Checks) > 32 || len(p.Stations) > 16 || len(p.Iperf) > 8 || len(p.Public) > len(HealthPublicIDs()) {
 		return ErrHealthPermit
 	}
@@ -196,17 +206,19 @@ type HealthBinding struct {
 	Role       string `json:"role"`
 }
 type HealthTask struct {
-	ID        string         `json:"id"`
-	Scope     string         `json:"scope"`
-	Policy    string         `json:"policy,omitempty"`
-	Expires   int64          `json:"expires"`
-	TimeoutMS int            `json:"timeout_ms"`
-	Expected  int            `json:"expected,omitempty"`
-	Endpoint  HealthEndpoint `json:"endpoint"`
-	Binding   *HealthBinding `json:"binding,omitempty"`
-	Iperf     *HealthIperf   `json:"iperf3,omitempty"`
-	Family    int            `json:"family,omitempty"`
-	Protected []string       `json:"protected,omitempty"`
+	Managed    string         `json:"managed,omitempty"`
+	CompareDNS bool           `json:"compare_dns,omitempty"`
+	ID         string         `json:"id"`
+	Scope      string         `json:"scope"`
+	Policy     string         `json:"policy,omitempty"`
+	Expires    int64          `json:"expires"`
+	TimeoutMS  int            `json:"timeout_ms"`
+	Expected   int            `json:"expected,omitempty"`
+	Endpoint   HealthEndpoint `json:"endpoint"`
+	Binding    *HealthBinding `json:"binding,omitempty"`
+	Iperf      *HealthIperf   `json:"iperf3,omitempty"`
+	Family     int            `json:"family,omitempty"`
+	Protected  []string       `json:"protected,omitempty"`
 }
 type HealthHop struct {
 	Index     int     `json:"index"`
@@ -218,6 +230,7 @@ type HealthHop struct {
 	JitterMS  float64 `json:"jitter_ms"`
 }
 type HealthResult struct {
+	DNS        string      `json:"dns,omitempty"`
 	ID         string      `json:"id"`
 	State      string      `json:"state"`
 	Code       string      `json:"code"`

@@ -46,3 +46,6 @@
 .sb-public .spark .guide{stroke:var(--rule);stroke-width:1}
 .sb-public .spark circle{fill:currentColor}
 .sb-public .spark time{font-size:11px;font-variant-numeric:tabular-nums}
+.sb-public .metric-table{max-height:26rem;overflow:auto;max-width:100%;font-variant-numeric:tabular-nums}
+.sb-public .metric-table table{width:100%;white-space:nowrap;text-align:left}
+.sb-public .metric-table :is(td,th){padding:8px;border-bottom:var(--line)}
