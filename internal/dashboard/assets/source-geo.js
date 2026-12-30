@@ -96,11 +96,16 @@ function filters(d,q){
   ${input(t('结束日期')+' · UTC','geoUntil',q.until||d.last_day,html`type="date" min="${d.first_day}" max="${d.last_day}"`)}
   ${select(t('账户标识'),'geoOwner',[['',t('全部账户')],...keys(d.owners||[],q.owner).map(x=>[x,x])],q.owner||'')}
   ${select(t('线路'),'geoService',[['',t('全部线路')],...keys(d.services||[],q.service).map(id=>[id,names.get(id)||id])],q.service||'')}
+  ${select('入口节点','geoNode',[['','全部节点'],...keys(d.nodes||[],q.node).map(x=>[x,x])],q.node||'')}
+  ${select('国家或地区','geoCountry',[['','全部国家或地区'],...keys(d.countries||[],q.country).map(x=>[x,country(x)])],q.country||'')}
+  ${select('省级区域','geoProvince',[['','全部省份'],...keys(d.provinces||[],q.province).map(x=>[x,provinceName(x)])],q.province||'')}
+  ${select('自定义地区','geoCustom',[['','全部地区'],...keys(d.customs||[],q.custom).map(x=>[x,x])],q.custom||'')}
   ${button('geo-filter',t('应用筛选'),'search','primary')}</div>`
 }
 function params(){
  const form=active()
- return {from:$('[name=geoFrom]',form).value,until:$('[name=geoUntil]',form).value,
+ return {history:!!form.geoStatus.history,node:$('[name=geoNode]',form).value,country:$('[name=geoCountry]',form).value,province:$('[name=geoProvince]',form).value,custom:$('[name=geoCustom]',form).value,
+   from:$('[name=geoFrom]',form).value,until:$('[name=geoUntil]',form).value,
    owner:$('[name=geoOwner]',form).value,service:$('[name=geoService]',form).value}
 }
 
@@ -119,7 +124,9 @@ export async function loadGeography(box,q={}){
   ${d.issue&&notice(t(d.issue),'warn')}
   ${d.gap&&notice(t('发现过期、截断或跨版本的样本，部分流量未纳入观测。'),'warn')}
   ${d.enabled&&html`
+   ${d.days>0&&html`<div class="between"><h3>${d.history?'按日历史 · UTC':'小时记录 · UTC'}</h3>${button('geo-history',d.history?'返回小时记录':'查看按日历史（'+d.days+' 天）','history','small')}</div>`}
    ${filters(d,q)}
+   ${d.daily?.length&&html`<details class="fold" ${d.history?'open':''}><summary>有样本的日期 · UTC · ${d.daily.length} 天</summary>${d.daily.map(v=>html`<div class="between"><time>${v.day}</time><span>${v.clients} IP</span><span>${quantity(v)}</span>${button('geo-day','仅看当天','search','plain small',v.day)}</div>`)}</details>`}
    <div class="geo-summary">${kpi('来源地址数',d.total,'IPv4 '+d.ipv4+' · IPv6 '+d.ipv6)}
     ${kpi('匹配覆盖率',ratio,d.matched+' / '+d.total)}${kpi('多线路共享 IP',d.shared)}
     ${kpi('观测双向流量',size(d.rx+d.tx))}</div>
@@ -216,6 +223,8 @@ function restore(action){
    title,()=>update({action,revision:m.revision,confirm:true}))
 }
 export const geoActions={
+ 'geo-history':()=>{const q=params();return loadGeography(active(),{...q,history:!q.history,from:'',until:''})},
+ 'geo-day':day=>loadGeography(active(),{...params(),from:day,until:day}),
  'geo-filter':()=>loadGeography(active(),params()),'geo-lookup':lookup,'geo-detail':full,'geo-upload':upload,
  'geo-rollback':()=>restore('rollback'),'geo-builtin':()=>restore('builtin')
 }

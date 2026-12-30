@@ -15,13 +15,18 @@ import (
 )
 
 type sourceGeoFilter struct {
-	From    string `json:"from"`
-	Until   string `json:"until"`
-	Owner   string `json:"owner"`
-	Service string `json:"service"`
-	Exact   bool   `json:"exact"`
-	Confirm bool   `json:"confirm"`
-	Lookup  string `json:"lookup"`
+	History  bool   `json:"history"`
+	Node     string `json:"node"`
+	Country  string `json:"country"`
+	Province string `json:"province"`
+	Custom   string `json:"custom"`
+	From     string `json:"from"`
+	Until    string `json:"until"`
+	Owner    string `json:"owner"`
+	Service  string `json:"service"`
+	Exact    bool   `json:"exact"`
+	Confirm  bool   `json:"confirm"`
+	Lookup   string `json:"lookup"`
 }
 type sourceGeoLabel struct {
 	Kind     string `json:"kind"`
@@ -39,27 +44,39 @@ type sourceGeoRank struct {
 	Address  string `json:"address"`
 	Services int    `json:"services"`
 }
+type sourceDay struct {
+	Day     string `json:"day"`
+	Clients int    `json:"clients"`
+	sourceCounters
+}
 type sourceGeoReport struct {
-	Manifest geoManifest      `json:"manifest"`
-	Data     geodata.Metadata `json:"data"`
-	Issue    string           `json:"issue,omitempty"`
-	Enabled  bool             `json:"enabled"`
-	Limited  bool             `json:"limited"`
-	Gap      bool             `json:"gap"`
-	Exact    bool             `json:"exact"`
-	FirstDay string           `json:"first_day"`
-	LastDay  string           `json:"last_day"`
-	Owners   []string         `json:"owners"`
-	Services []string         `json:"services"`
-	Total    int              `json:"total"`
-	Matched  int              `json:"matched"`
-	Shared   int              `json:"shared"`
-	IPv4     int              `json:"ipv4"`
-	IPv6     int              `json:"ipv6"`
-	Rows     int              `json:"rows"`
-	Sources  []sourceGeoRank  `json:"sources"`
-	Areas    []sourceGeoArea  `json:"areas"`
-	Lookup   *sourceGeoLabel  `json:"lookup,omitempty"`
+	History   bool             `json:"history"`
+	Days      int              `json:"days"`
+	Daily     []sourceDay      `json:"daily"`
+	Countries []string         `json:"countries"`
+	Provinces []string         `json:"provinces"`
+	Customs   []string         `json:"customs"`
+	Nodes     []string         `json:"nodes"`
+	Manifest  geoManifest      `json:"manifest"`
+	Data      geodata.Metadata `json:"data"`
+	Issue     string           `json:"issue,omitempty"`
+	Enabled   bool             `json:"enabled"`
+	Limited   bool             `json:"limited"`
+	Gap       bool             `json:"gap"`
+	Exact     bool             `json:"exact"`
+	FirstDay  string           `json:"first_day"`
+	LastDay   string           `json:"last_day"`
+	Owners    []string         `json:"owners"`
+	Services  []string         `json:"services"`
+	Total     int              `json:"total"`
+	Matched   int              `json:"matched"`
+	Shared    int              `json:"shared"`
+	IPv4      int              `json:"ipv4"`
+	IPv6      int              `json:"ipv6"`
+	Rows      int              `json:"rows"`
+	Sources   []sourceGeoRank  `json:"sources"`
+	Areas     []sourceGeoArea  `json:"areas"`
+	Lookup    *sourceGeoLabel  `json:"lookup,omitempty"`
 	sourceCounters
 }
 type sourceGeoResolver struct {
@@ -185,7 +202,7 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 	if q.Exact && !q.Confirm {
 		return nil, problem(422, "请确认确需查看完整来源地址")
 	}
-	if len(q.Owner) > 128 || len(q.Service) > 128 || len(q.Lookup) > 64 {
+	if len(q.Node) > 128 || len(q.Province) > 8 || len(q.Country) > 8 || len(q.Custom) > 96 || len(q.Owner) > 128 || len(q.Service) > 128 || len(q.Lookup) > 64 {
 		return nil, problem(422, "筛选条件过长")
 	}
 	now := time.Now().UTC()
@@ -193,8 +210,20 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 	a := &s.sources
 	var cfg sourceSettings
 	a.mu.Lock()
+	a.prune(hour)
 	out := sourceGeoReport{Enabled: a.session != "", Exact: q.Exact, Sources: []sourceGeoRank{}, Areas: []sourceGeoArea{}, LastDay: now.Format(time.DateOnly)}
 	out.FirstDay = time.Unix((hour-int64(max(1, a.hours))+1)*3600, 0).UTC().Format(time.DateOnly)
+	out.Days = a.days
+	out.History = q.History
+	records := a.records
+	if q.History {
+		if !out.Enabled || a.days == 0 {
+			a.mu.Unlock()
+			return nil, problem(409, "尚未授权保留按日历史")
+		}
+		out.FirstDay = now.AddDate(0, 0, 1-a.days).Format(time.DateOnly)
+		records = a.daily
+	}
 	if q.From == "" {
 		q.From = out.FirstDay
 	}
@@ -203,9 +232,9 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 	}
 	from, e1 := time.Parse(time.DateOnly, q.From)
 	until, e2 := time.Parse(time.DateOnly, q.Until)
-	if e1 != nil || e2 != nil || from.After(until) || until.Sub(from) > 7*24*time.Hour {
+	if e1 != nil || e2 != nil || from.After(until) || (until.Sub(from) > 7*24*time.Hour && !q.History) || until.Sub(from) > 89*24*time.Hour {
 		a.mu.Unlock()
-		return nil, problem(422, "日期须为最多八个连续 UTC 日期")
+		return nil, problem(422, "请核对 UTC 日期范围，小时记录最多覆盖 8 个日期，按日历史最多 90 天")
 	}
 	if !out.Enabled && (q.Lookup != "" || q.Exact) {
 		a.mu.Unlock()
@@ -215,15 +244,19 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 		a.mu.Unlock()
 		return nil, e
 	}
-	a.prune(hour)
 	out.Limited = a.limitedAt != 0
 	out.Gap = a.gapAt != 0
-	session := a.session
-	rows := make(map[sourceRecord]sourceCounters, len(a.records))
+	session, change := a.session, a.change
+	rows := make(map[sourceRecord]sourceCounters, len(records))
+	nodes := map[string]bool{}
 	owners := map[string]bool{}
 	services := map[string]bool{}
-	for k, v := range a.records {
+	for k, v := range records {
 		if k.hour < from.Unix()/3600 || k.hour >= until.Unix()/3600+24 {
+			continue
+		}
+		nodes[k.node] = true
+		if q.Node != "" && q.Node != k.node {
 			continue
 		}
 		if k.owner != "" {
@@ -239,6 +272,7 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 		rows[k] = v
 	}
 	a.mu.Unlock()
+	out.Nodes = slices.Sorted(maps.Keys(nodes))
 	out.Owners = slices.Sorted(maps.Keys(owners))
 	out.Services = slices.Sorted(maps.Keys(services))
 	m, index, e := a.geo.current(s.db)
@@ -256,6 +290,7 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 		label := resolver.lookup(addr.Unmap())
 		out.Lookup = &label
 	}
+	out.filterDaily(rows, resolver, q)
 	out.aggregate(rows, resolver)
 	if q.Exact {
 		if e = audit(s.db, "admin", "sources_detail", ""); e != nil {
@@ -265,7 +300,7 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 	// A concurrent stop or new approval must not return an old unredacted view.
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.session != session || !s.appEnabled("sources") {
+	if a.session != session || a.change != change || !s.appEnabled("sources") {
 		return nil, problem(409, "来源授权已变化，请刷新")
 	}
 	return out, nil

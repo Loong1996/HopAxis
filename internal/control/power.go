@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/hostguard"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
@@ -16,15 +17,16 @@ import (
 const powerBookKey = "operator/power-v1"
 
 type powerRule struct {
-	Version   uint64 `json:"version"`
-	Enabled   bool   `json:"enabled"`
-	Threshold uint64 `json:"threshold"`
-	Delay     int    `json:"delay_seconds"`
-	Since     int64  `json:"since,omitempty"`
-	Period    string `json:"period,omitempty"`
-	Reset     string `json:"reset,omitempty"`
-	Stage     string `json:"stage"`
-	Reason    string `json:"reason,omitempty"`
+	History   []powerEvent `json:"history,omitempty"`
+	Version   uint64       `json:"version"`
+	Enabled   bool         `json:"enabled"`
+	Threshold uint64       `json:"threshold"`
+	Delay     int          `json:"delay_seconds"`
+	Since     int64        `json:"since,omitempty"`
+	Period    string       `json:"period,omitempty"`
+	Reset     string       `json:"reset,omitempty"`
+	Stage     string       `json:"stage"`
+	Reason    string       `json:"reason,omitempty"`
 }
 type powerPolicy struct {
 	powerRule
@@ -36,6 +38,11 @@ type powerPolicy struct {
 }
 type powerBook map[string]*powerPolicy
 type powerView struct {
+	Recovery string `json:"recovery,omitempty"`
+	Until    string `json:"claimed_until,omitempty"`
+	Pending  bool   `json:"pending,omitempty"`
+	Request  string `json:"request,omitempty"`
+	Expiry   int64  `json:"expires,omitempty"`
 	powerRule
 	Warned    int64  `json:"warned_at,omitempty"`
 	Node      string `json:"node"`
@@ -76,11 +83,23 @@ func powerCancel(tx *sql.Tx, ids []string, reason string) error {
 	}
 	changed := false
 	for _, id := range ids {
-		if p := b[id]; p != nil && p.Enabled {
+		p := b[id]
+		if p.awaitingRecovery() && reason == "节点已删除" {
+			p.Stage = "removed"
+			p.Reason = "原主机已删除，保留原账期锁定记录，请外部核对最后一次指令"
+			p.Version++
+			p.record(time.Now())
+			if e := audit(tx, "system", "power_removed", id+" "+p.Challenge.ID); e != nil {
+				return e
+			}
+			changed = true
+		}
+		if p != nil && p.Enabled {
 			p.Enabled = false
-			p.Challenge = nil
 			p.Stage = "canceled"
 			p.Reason = reason
+			p.record(time.Now())
+			p.Challenge = nil
 			p.Version++
 			if e := audit(tx, "system", "power_canceled", id); e != nil {
 				return e
@@ -99,7 +118,7 @@ func powerScope(cur snapshot, id string) string {
 }
 func powerLatest(id string) string { return "operator/power-sample/" + id }
 func powerSampleValid(r spec.PowerReport, at time.Time) bool {
-	return r.State == "eligible" && len(r.Permit) == 64 && len(r.Boot) == 64 && r.Boot != spec.BootProof() && r.Minimum > 0 &&
+	return r.State == "eligible" && hostguard.Digest(r.Permit) && hostguard.Digest(r.Boot) && r.Boot != spec.BootProof() && r.Minimum > 0 &&
 		r.Sample > 0 && r.Sample <= at.Unix()+1 && at.Unix()-r.Sample <= 15 && r.Interface != "" && len(r.Interface) <= 64
 }
 func powerBilling(tx *sql.Tx, id string, now time.Time) (*dispatchReport, error) {
@@ -130,6 +149,15 @@ func powerInspection(tx *sql.Tx, id string, now time.Time) (powerView, spec.Powe
 	}
 	if p := cfg[id]; p != nil {
 		v.powerRule = p.powerRule
+		v.Until = p.ClaimedUntil
+		v.Pending = p.awaitingRecovery()
+		if p.Challenge != nil {
+			v.Request = p.Challenge.ID
+			v.Expiry = p.Challenge.Expires
+			if v.Pending && now.Unix() > v.Expiry {
+				v.Recovery = p.recoveryReview(id)
+			}
+		}
 		if p.Since > 0 && p.Enabled {
 			cfg, err := loadNotices(tx)
 			if err != nil {
@@ -177,7 +205,15 @@ func powerInspection(tx *sql.Tx, id string, now time.Time) (powerView, spec.Powe
 			v.Threshold = d.QuotaBytes
 		}
 	}
+	conflict, err := powerAddressConflict(tx, id)
+	if err != nil {
+		return v, sample, err
+	}
 	switch {
+	case v.Pending:
+		v.Blocked = "上次电源操作尚未核实，请先通过外部控制台确认并结案"
+	case conflict:
+		v.Blocked = "主机参与自动换址，须先停止并核清申请"
 	case d == nil:
 		v.Blocked = "请先在调度额度为此主机指定一张网卡并开启计量策略"
 	case !st.Enrolled || !st.Online || st.Diverged || st.Error != "":
@@ -193,12 +229,39 @@ func powerInspection(tx *sql.Tx, id string, now time.Time) (powerView, spec.Powe
 	case cfg[id] != nil && cfg[id].ClaimedUntil > d.Start:
 		v.Blocked = "该节点本期已提交过关机指令"
 	default:
-		v.Review = memberHash([]any{id, v.Version, d.Version, d.Start, d.Interface, sample.Permit, sample.Boot, powerScope(cur, id)})
+		fp, err := streamPeerID(tx, id)
+		if err != nil {
+			return v, sample, err
+		}
+		v.Review = memberHash([]any{id, fp, v.Version, d.Version, d.Start, d.Interface, sample.Permit, sample.Boot, powerScope(cur, id)})
 	}
 	return v, sample, nil
 }
+func verifyPowerFactor(tx *sql.Tx, otp string) error {
+	f, e := readAdminFactor(tx)
+	if e != nil || f.Mode != "enabled" {
+		return e
+	}
+	if e = f.consume(tx, otp); e != nil {
+		return e
+	}
+	return persist.Save(tx, adminFactorKey, f)
+}
 func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error {
+	if c.Action == "resolve" {
+		if e := verifyPowerFactor(tx, c.OTP); e != nil {
+			return e
+		}
+		return acknowledgePower(tx, c, now)
+	}
 	if c.Action == "stop" {
+		b, e := powerLoad(tx)
+		if e != nil {
+			return e
+		}
+		if b[c.Node].awaitingRecovery() {
+			return problem(409, "指令已经发出，无法撤销，请核实执行结果")
+		}
 		return powerCancel(tx, []string{c.Node}, "管理员已紧急取消")
 	}
 	view, grant, e := powerInspection(tx, c.Node, now)
@@ -221,17 +284,8 @@ func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error
 	if !hasPowerChannel(notices) {
 		return problem(409, "至少需要一个已开启的预警渠道")
 	}
-	factor, e := readAdminFactor(tx)
-	if e != nil {
+	if e = verifyPowerFactor(tx, c.OTP); e != nil {
 		return e
-	}
-	if factor.Mode == "enabled" {
-		if e = factor.consume(tx, c.OTP); e != nil {
-			return e
-		}
-		if e = persist.Save(tx, adminFactorKey, factor); e != nil {
-			return e
-		}
 	}
 	cur, e := current(tx)
 	if e != nil {
@@ -252,7 +306,9 @@ func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error
 	p := powerPolicy{powerRule: powerRule{Version: view.Version + 1, Enabled: true, Threshold: c.Threshold, Delay: c.Delay, Stage: "watching", Period: d.Start, Reset: d.Reset}, LastRaw: d.Raw, QuotaVersion: d.Version, Identity: fp, Scope: powerScope(cur, c.Node), Boot: grant.Boot, Permit: grant.Permit}
 	if prior := book[c.Node]; prior != nil {
 		p.ClaimedUntil = prior.ClaimedUntil
+		p.History = prior.History
 	}
+	p.record(now)
 	book[c.Node] = &p
 	if e = persist.Save(tx, powerBookKey, book); e != nil {
 		return e
@@ -297,18 +353,24 @@ func (s *Server) powerExchange(tx *sql.Tx, r spec.Report, out *spec.Reply, fp st
 		return nil
 	}
 	save := func(action string) error {
+		if action != "" {
+			p.record(now)
+		}
 		if e := persist.Save(tx, powerBookKey, book); e != nil {
 			return e
 		}
 		if action != "" {
-			return audit(tx, "system", action, node+" "+p.Period)
+			detail := node + " " + p.Period
+			if p.Challenge != nil {
+				detail += " " + p.Challenge.ID
+			}
+			return audit(tx, "system", action, detail)
 		}
 		return nil
 	}
-	if p.Stage == "issued" && p.Challenge != nil && sample.Receipt == p.Challenge.ID && sample.Outcome != "" {
-		p.Stage = sample.Outcome
+	if action := p.reconcilePower(sample, fp, now); action != "" {
 		p.Version++
-		return save("power_" + sample.Outcome)
+		return save(action)
 	}
 	if !p.Enabled {
 		return nil
@@ -354,6 +416,11 @@ func (s *Server) powerExchange(tx *sql.Tx, r spec.Report, out *spec.Reply, fp st
 	if e != nil {
 		return e
 	}
+	if conflict, err := powerAddressConflict(tx, node); err != nil {
+		return err
+	} else if conflict {
+		return cancel("主机换址状态发生变化，请重新核对")
+	}
 	if p.Scope != powerScope(cur, node) {
 		return cancel("共享业务范围变化，需要重新授权")
 	}
@@ -374,7 +441,7 @@ func (s *Server) powerExchange(tx *sql.Tx, r spec.Report, out *spec.Reply, fp st
 		p.Version++
 		return save("power_warning")
 	}
-	if now.Unix() < p.Since+int64(p.Delay) || busy || out.Target != nil || out.Maintenance != nil || out.Kernels != nil {
+	if now.Unix() < p.Since+int64(p.Delay) || busy || out.Target != nil || out.Maintenance != nil || out.Kernels != nil || out.Plugin != nil && out.Plugin.Command != nil {
 		return nil
 	}
 	warned, e := powerWarnedAt(tx, c, node, p)
@@ -411,6 +478,7 @@ func (s *Server) powerExchange(tx *sql.Tx, r spec.Report, out *spec.Reply, fp st
 	out.Power = &command
 	p.ClaimedUntil = d.Reset
 	p.Stage = "issued"
+	p.Reason = "已下发，不能撤销，等待本机回执"
 	p.Enabled = false
 	p.Version++
 	return save("power_issued")
@@ -424,6 +492,9 @@ func powerAlerts(db persist.DB, next map[string]string) error {
 		return e
 	}
 	for id, p := range v {
+		if p.awaitingRecovery() {
+			next["power-receipt/"+id] = "主机 " + id + " 电源操作待核实 · " + p.Reason
+		}
 		if p.Enabled && (p.Stage == "warning" || p.Stage == "confirming") {
 			next["power/"+id] = powerWarningMessage(id, p)
 		}
@@ -431,7 +502,7 @@ func powerAlerts(db persist.DB, next map[string]string) error {
 	return nil
 }
 func init() {
-	register(module{Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Run: runPowerRecovery, Routes: func(s *Server, m *http.ServeMux) {
 		s.adminRoute(m, "GET /host-power", func(r *http.Request) (any, error) {
 			var view powerView
 			e := s.db.Update(func(tx *sql.Tx) error {
@@ -447,7 +518,7 @@ func init() {
 				return nil, e
 			}
 			session := browserHash(r, cookieName)
-			if c.Action == "enable" {
+			if c.Action == "enable" || c.Action == "resolve" {
 				if !s.factorAttempt("power/"+session) || len(c.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(c.Password)) != nil {
 					return nil, problem(403, "管理员身份验证失败")
 				}
@@ -466,8 +537,8 @@ func init() {
 			return nil, e
 		}
 		for _, p := range b {
-			if p.Enabled {
-				return []string{"请先取消所有整机关机授权"}, nil
+			if p.Enabled || p.awaitingRecovery() {
+				return []string{"请先取消所有整机关机授权并核清已发出的指令"}, nil
 			}
 		}
 		return nil, nil

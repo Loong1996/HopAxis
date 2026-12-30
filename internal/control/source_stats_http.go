@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -22,11 +23,20 @@ type sourceRegion struct {
 	Name string `json:"name"`
 }
 type sourceSettings struct {
-	Hours   int            `json:"hours"`
-	Regions []sourceRegion `json:"regions"`
+	Days     int            `json:"days"`
+	Kernel   bool           `json:"kernel"`
+	Duration int            `json:"duration_hours"`
+	Hours    int            `json:"hours"`
+	Regions  []sourceRegion `json:"regions"`
 }
 
 func (cfg *sourceSettings) validate() error {
+	if cfg.Duration == 0 {
+		cfg.Duration = max(cfg.Hours, cfg.Days*24)
+	}
+	if cfg.Days < 0 || cfg.Days > 90 || cfg.Duration < 1 || cfg.Duration > 90*24 {
+		return problem(422, "历史最多 90 天，授权期限 1–2160 小时")
+	}
 	if cfg.Hours < 1 || cfg.Hours > 168 || len(cfg.Regions) > 512 {
 		return problem(422, "保留时间须为 1–168 小时，最多 512 个网段")
 	}
@@ -96,21 +106,45 @@ func (s *Server) sourceChange(r *http.Request) (any, error) {
 	}()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	hour := time.Now().Unix() / 3600
+	a.prune(hour)
 	if cmd.Action == "enable" && a.session != "" {
 		return nil, problem(409, "采集已开启，请刷新")
+	}
+	if a.session != "" && !cmd.Confirm && (cmd.Kernel && !a.kernel || cmd.Days > a.days || cmd.Hours > a.hours) {
+		return nil, problem(422, "扩大采集范围或延长保留时间前须重新确认授权")
 	}
 	if err := s.db.Update(func(tx *sql.Tx) error {
 		if err := persist.Save(tx, sourceSettingsKey, cmd.sourceSettings); err != nil {
 			return err
 		}
-		return audit(tx, "admin", "sources_"+cmd.Action, "")
+		return audit(tx, "admin", "sources_"+cmd.Action, fmt.Sprintf("hours=%d days=%d kernel=%t duration=%d", cmd.Hours, cmd.Days, cmd.Kernel, cmd.Duration))
 	}); err != nil {
 		return nil, err
 	}
+	a.change++
+	if a.session != "" && (a.kernel != cmd.Kernel || cmd.Days > a.days || cmd.Hours > a.hours) {
+		// A ticket cannot cross a kernel collection boundary.
+		wake = true
+		a.session = identity.Random()
+		a.kernelTickets = nil
+		a.tickets = map[string]string{}
+		if a.kernel && !cmd.Kernel {
+			clear(a.daily)
+			clear(a.records)
+			a.gapAt = 0
+			a.limitedAt = 0
+		}
+	}
 	a.hours = cmd.Hours
-	a.prune(time.Now().Unix() / 3600)
+	a.days, a.kernel = cmd.Days, cmd.Kernel
+	if a.session != "" {
+		a.expires = min(a.expires, hour+int64(cmd.Duration))
+	}
+	a.prune(hour)
 	if cmd.Action == "enable" {
 		wake = true
+		a.expires = hour + int64(cmd.Duration)
 		a.session = identity.Random()
 		a.tickets = make(map[string]string)
 		a.records = make(map[sourceRecord]sourceCounters)
@@ -131,6 +165,8 @@ type sourceRoute struct {
 	sourceCounters
 }
 type sourceOverview struct {
+	Expires     int64 `json:"expires,omitempty"`
+	KernelNodes int   `json:"kernel_nodes"`
 	sourceSettings
 	Enabled bool         `json:"enabled"`
 	Limited bool         `json:"limited"`
@@ -148,11 +184,19 @@ func (s *Server) sourceView(r *http.Request) (any, error) {
 		return nil, err
 	}
 	a.prune(time.Now().Unix() / 3600)
+	out.Enabled = a.session != ""
+	out.Expires = a.expires * 3600
+	for _, expires := range a.kernelTickets {
+		if time.Now().Before(expires) {
+			out.KernelNodes++
+		}
+	}
 	out.Limited = a.limitedAt != 0
 	if r != nil && r.URL.Query().Get("summary") == "1" {
 		a.mu.Unlock()
 		return out, nil
 	}
+	session, change := a.session, a.change
 	rows := make(map[sourceKey]sourceCounters, len(a.records))
 	for k, v := range a.records {
 		c := rows[k.sourceKey]
@@ -162,6 +206,16 @@ func (s *Server) sourceView(r *http.Request) (any, error) {
 	}
 	a.mu.Unlock()
 	out.rank(rows)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if session != a.session || change != a.change || !s.appEnabled("sources") {
+		return nil, problem(409, "来源授权已变化，请刷新")
+	}
+	if out.Total > 0 {
+		if err := audit(s.db, "admin", "sources_detail", ""); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 

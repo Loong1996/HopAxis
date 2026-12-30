@@ -16,6 +16,7 @@ import (
 const addressGuardKey = "operator/recovery-v1"
 
 type addressRule struct {
+	Executor     string `json:"executor,omitempty"`
 	Node         string `json:"node"`
 	Check        string `json:"check"`
 	Mode         string `json:"mode"`
@@ -58,6 +59,9 @@ type addressWatch struct {
 }
 type addressPolicy struct {
 	addressWatch
+	ExecutorKey string
+	ClaimedAt   int64
+	Received    bool
 	Token       string
 	Adapter     string
 	Fingerprint string
@@ -89,7 +93,7 @@ func (p *addressPolicy) mark(phase, reason string, now int64) {
 	}
 }
 func (p *addressPolicy) pending() bool {
-	return slices.Contains([]string{"sending", "unknown", "accepted", "unchanged", "observed", "syncing", "sync_failed"}, p.Phase)
+	return slices.Contains([]string{"queued", "claimed", "sending", "unknown", "accepted", "unchanged", "observed", "syncing", "sync_failed"}, p.Phase)
 }
 func (p *addressPolicy) ingest(events []nodeProbeEvent, now int64, interval int) bool {
 	if p.pending() || p.Rule.Mode == "off" {
@@ -201,8 +205,13 @@ func (p *addressPolicy) approved(tx *sql.Tx, now time.Time) (spec.Node, spec.Nod
 	// the check in the meantime. Recheck both before touching the catalog
 	// and during deployment, including after a controller restart.
 	adapters, e := addressProviders()
-	if e != nil || p.Rule.Mode != "auto" || p.Token == "" || p.Adapter == "" || memberHash(adapters[p.Rule.Node]) != p.Adapter {
+	if e != nil || p.Rule.Mode != "auto" || !p.bound(adapters[p.Rule.Node]) || p.Adapter == "" || memberHash(adapters[p.Rule.Node]) != p.Adapter {
 		return spec.Node{}, spec.NodeStatus{}, problem(409, "供应商授权已撤销或发生变化，请重新核对")
+	}
+	if p.Rule.Executor != "" {
+		if key, err := streamPeerID(tx, p.Rule.Executor); err != nil || key != p.ExecutorKey {
+			return spec.Node{}, spec.NodeStatus{}, problem(409, "执行节点身份已变化")
+		}
 	}
 	check, e := checkRecoveryEndpoint(tx, p.Rule)
 	if e != nil || check.Config != p.Config {
@@ -235,7 +244,7 @@ func checkRecoveryEndpoint(db persist.DB, r addressRule) (*healthCheck, error) {
 	return c, nil
 }
 func validateRecovery(db persist.DB, cur snapshot, r addressRule, providers map[string]addressAdapter, now time.Time) (*addressPolicy, error) {
-	if !slices.Contains([]string{"alert", "auto"}, r.Mode) || r.Failures < 2 || r.Failures > 60 || r.Seconds < 30 || r.Seconds > 86400 ||
+	if r.Mode == "alert" && r.Executor != "" || !slices.Contains([]string{"alert", "auto"}, r.Mode) || r.Failures < 2 || r.Failures > 60 || r.Seconds < 30 || r.Seconds > 86400 ||
 		r.Recoveries < 2 || r.Recoveries > 60 || r.Cooldown < 300 || r.Cooldown > 7*86400 || r.Daily < 1 || r.Daily > 10 {
 		return nil, problem(422, "请核对失败次数、持续秒数、恢复次数、冷却和日上限")
 	}
@@ -257,7 +266,7 @@ func validateRecovery(db persist.DB, cur snapshot, r addressRule, providers map[
 		if a.Node != n.ID || !spec.HealthIP(n.Address) || n.Bind == n.Address {
 			return nil, problem(422, "自动换址需要已授权的供应商、公网主地址和独立的监听绑定")
 		}
-		if _, e = providerOrigin(a); e != nil {
+		if !a.valid() || r.Executor != a.Executor {
 			return nil, problem(422, "供应商授权无效")
 		}
 		st, e := status(db, r.Node)
@@ -270,6 +279,13 @@ func validateRecovery(db persist.DB, cur snapshot, r addressRule, providers map[
 		pub, _ := interfaceIPs(st.Resources)
 		if !slices.Contains(pub, netip.MustParseAddr(n.Address)) {
 			return nil, problem(409, "当前公网地址未匹配节点自报网卡")
+		}
+		if a.Executor != "" {
+			key, err := executorReady(db, a.Executor)
+			if err != nil {
+				return nil, err
+			}
+			p.ExecutorKey = key
 		}
 		p.Adapter = memberHash(a)
 	}
@@ -297,11 +313,19 @@ func (s *Server) recoveryTick(ctx context.Context, now time.Time, adapters map[s
 		changed := false
 		for _, id := range slices.Sorted(maps.Keys(book)) {
 			p := book[id]
-			if p.Rule.Mode == "off" && p.Phase != "sending" && p.Phase != "syncing" {
+			if p.Rule.Mode == "off" && p.Phase != "sending" && p.Phase != "syncing" && p.Phase != "claimed" {
 				continue
 			}
 			prior := memberHash(p)
 			switch p.Phase {
+			case "queued":
+				if now.Unix() >= p.Trigger+120 {
+					p.mark("unknown", "执行节点未在时限内领取，未派发，请核对本机授权", now.Unix())
+				}
+			case "claimed":
+				if now.Unix() >= p.ClaimedAt+60 {
+					p.mark("unknown", "执行节点回执超时，禁止重发，请在商家处核实", now.Unix())
+				}
 			case "sending":
 				// A new worker seeing a claimed but unacknowledged request must
 				// never replay it after controller or transport failure.
@@ -324,6 +348,10 @@ func (s *Server) recoveryTick(ctx context.Context, now time.Time, adapters map[s
 						p.Fail = 0
 						p.First = 0
 						p.mark("synced", "已确认地址、目录与相邻授权", now.Unix())
+						if p.Rule.Executor != "" {
+							p.Rule.Mode = "off"
+							p.Reason += "，一次性授权已结束"
+						}
 					} else {
 						p.mark("sync_failed", "目录已变动，请核对", now.Unix())
 					}
@@ -362,7 +390,7 @@ func (s *Server) recoveryTick(ctx context.Context, now time.Time, adapters map[s
 				}
 				adapter := adapters[id]
 				n, st, e := p.approved(tx, now)
-				if e != nil || p.Adapter != memberHash(adapter) || p.Token == "" || !spec.HealthIP(n.Address) {
+				if e != nil || p.Adapter != memberHash(adapter) || !p.bound(adapter) || !spec.HealthIP(n.Address) {
 					p.mark("alert", "授权、网卡或主机信息已变化，未调用供应商", now.Unix())
 					break
 				}
@@ -375,7 +403,13 @@ func (s *Server) recoveryTick(ctx context.Context, now time.Time, adapters map[s
 				for _, v := range pub {
 					p.Before = append(p.Before, v.String())
 				}
+				if err := guardHostOperation(tx, id, p.Rule.Executor); err != nil {
+					p.mark("alert", "主机或执行节点存在关机授权，未申请换址", now.Unix())
+					break
+				}
 				p.Request = identity.Random()
+				p.ClaimedAt = 0
+				p.Received = false
 				p.Replacement = ""
 				p.Observed = ""
 				p.Trigger = now.Unix()
@@ -383,9 +417,14 @@ func (s *Server) recoveryTick(ctx context.Context, now time.Time, adapters map[s
 				p.Charged = false
 				p.Count++
 				p.NotBefore = p.Trigger + int64(p.Rule.Cooldown)
-				p.mark("sending", "已登记本次申请，等待供应商回执", now.Unix())
-				order := addressOrder{Operation: "replace_public_ip", RequestID: p.Request, Instance: adapter.Instance, Previous: n.Address}
-				req = &providerDispatch{id, p.Token, adapter, order}
+				if adapter.Executor != "" {
+					p.mark("queued", "等待指定执行节点领取一次性申请", now.Unix())
+					persist.Notify(tx, "task", adapter.Executor)
+				} else {
+					p.mark("sending", "已登记本次申请，等待供应商回执", now.Unix())
+					order := addressOrder{Operation: "replace_public_ip", RequestID: p.Request, Instance: adapter.Instance, Previous: n.Address}
+					req = &providerDispatch{id, p.Token, adapter, order}
+				}
 				if e = audit(tx, "admin", "address_requested", id+"/"+p.Request); e != nil {
 					return e
 				}

@@ -22,6 +22,7 @@ type sourceKey struct {
 
 type sourceCounts struct{ rx, tx uint64 }
 type sourceMeter struct {
+	kernel   kernelSnapshot
 	lastWake time.Time
 	active   atomic.Bool
 	mu       sync.Mutex
@@ -35,6 +36,7 @@ type sourceMeter struct {
 func (m *sourceMeter) clear() {
 	m.active.Store(false)
 	m.rows = nil
+	m.kernel = kernelSnapshot{}
 	m.policy = spec.SourcePolicy{}
 	m.limited = false
 	if m.timer != nil {
@@ -88,7 +90,7 @@ func (d *Manager) SourceReport() *spec.SourceReport {
 		m.clear()
 		return nil
 	}
-	if len(m.rows) == 0 || m.policy.Ticket == "" {
+	if len(m.rows) == 0 && !m.limited || m.policy.Ticket == "" {
 		return nil
 	}
 	r := &spec.SourceReport{Ticket: m.policy.Ticket, Limited: m.limited, Rows: make([]spec.SourceRow, 0, len(m.rows))}

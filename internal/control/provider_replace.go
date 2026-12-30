@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/hostguard"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -26,6 +27,8 @@ import (
 // operator binds its scope, TLS name and address outside the web console.
 // No redirect, proxy, discovery, caller-supplied endpoint or automatic retry.
 type addressAdapter struct {
+	Executor  string `json:"executor,omitempty"`
+	Permit    string `json:"permit,omitempty"`
 	Name      string `json:"name"`
 	Node      string `json:"node"`
 	Instance  string `json:"instance"`
@@ -67,6 +70,14 @@ func providerOrigin(p addressAdapter) (*url.URL, error) {
 	}
 	return u, nil
 }
+func (p addressAdapter) valid() bool {
+	if p.Executor != "" || p.Permit != "" {
+		return spec.WireGuardName(p.Executor) && hostguard.Digest(p.Permit) && p.URL == "" && p.Address == "" && spec.WireGuardName(p.Node) && spec.WireGuardName(p.Instance) && textOps(p.Name, 60) && p.Name != "" && textOps(p.MaxCost, 50) && p.MaxCost != ""
+	}
+	_, e := providerOrigin(p)
+	return e == nil
+}
+
 func addressProviders() (map[string]addressAdapter, error) {
 	out := map[string]addressAdapter{}
 	path := os.Getenv("HOPAXIS_RECOVERY_PROVIDERS")
@@ -87,10 +98,12 @@ func addressProviders() (map[string]addressAdapter, error) {
 	if d.Decode(&rows) != nil || d.Decode(&struct{}{}) != io.EOF || len(rows) > 1000 {
 		return nil, errors.New("主机供应商授权格式错误")
 	}
+	seen := map[string]bool{}
 	for _, p := range rows {
-		if _, err := providerOrigin(p); err != nil || out[p.Node].Node != "" {
+		if !p.valid() || out[p.Node].Node != "" || p.Permit != "" && seen[p.Permit] {
 			return nil, errors.New("授权地址无效或同一主机重复授权")
 		}
+		seen[p.Permit] = true
 		out[p.Node] = p
 	}
 	return out, nil

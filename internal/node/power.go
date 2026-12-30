@@ -16,12 +16,17 @@ type powerAdapter interface {
 }
 type powerRecord struct{ ID, Period, Reset, Outcome string }
 type nodePower struct {
-	adapter powerAdapter
-	offer   *spec.PowerChallenge
-	last    powerRecord
+	nextRecovery    time.Time
+	recoveryPending bool
+	adapter         powerAdapter
+	offer           *spec.PowerChallenge
+	last            powerRecord
 }
 
 func (n *Node) loadPower() error {
+	if l, err := n.recoveryLedger(); err == nil {
+		n.power.recoveryPending = l.Pending != nil
+	}
 	n.power.adapter = localPower(n)
 	if n.power.adapter == nil {
 		return nil
@@ -33,6 +38,7 @@ func (n *Node) loadPower() error {
 	return e
 }
 func (n *Node) powerReport(r *spec.Report, now time.Time) {
+	n.advertiseRecovery(r, now)
 	x := &n.power
 	if x.adapter == nil || len(r.Status.Drivers) >= spec.MaxNodeCapabilities {
 		return
@@ -46,13 +52,16 @@ func (n *Node) powerReport(r *spec.Report, now time.Time) {
 		p.Sample = n.meter.when.Unix()
 	}
 	if x.offer != nil && x.offer.Expires > now.Unix() && x.offer.Boot == p.Boot && x.offer.Permit == p.Permit {
-		p.Ready = x.offer.ID
+		if p.Sample > 0 && p.State == "eligible" && p.Interface == x.offer.Interface {
+			p.Ready = x.offer.ID
+		}
 	}
 	p.Receipt = x.last.ID
 	p.Outcome = x.last.Outcome
 	r.Power = &p
 }
 func (n *Node) powerReply(ctx context.Context, reply spec.Reply, now time.Time) error {
+	n.pollRecovery(ctx, reply, now)
 	x := &n.power
 	if x.adapter == nil || !n.negotiated(spec.PowerFeature) {
 		return nil
@@ -60,7 +69,7 @@ func (n *Node) powerReply(ctx context.Context, reply spec.Reply, now time.Time) 
 	p := reply.Power
 	ready := x.offer
 	x.offer = nil
-	if p == nil || reply.Diverged || reply.Target != nil || ctx.Err() != nil {
+	if p == nil || reply.Diverged || reply.Target != nil || reply.Maintenance != nil || reply.Kernels != nil || reply.Plugin != nil && reply.Plugin.Command != nil || n.backlog || n.lastError != "" || n.batchError != "" || ctx.Err() != nil {
 		return nil
 	}
 	grant := x.adapter.inspect(now)

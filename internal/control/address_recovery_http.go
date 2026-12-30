@@ -19,6 +19,8 @@ type recoveryCheck struct {
 	Seconds int    `json:"seconds"`
 }
 type recoveryOverview struct {
+	Executor   string          `json:"executor,omitempty"`
+	Ready      bool            `json:"executor_ready"`
 	Node       string          `json:"node"`
 	IP         string          `json:"ip"`
 	Review     string          `json:"review"`
@@ -42,10 +44,15 @@ func recoveryView(tx *sql.Tx, id string, a addressAdapter, watch *addressPolicy)
 		return v, problem(404, "未找到主机")
 	}
 	v.Node, v.IP = n.ID, n.Address
+	v.Executor = a.Executor
+	if a.Executor != "" {
+		_, err := executorReady(tx, a.Executor)
+		v.Ready = err == nil
+	}
 	v.Status.Rule = addressRule{Node: id, Failures: 3, Seconds: 120, Recoveries: 2, Daily: 1, Cooldown: 6 * 3600, Mode: "off"}
 	if watch != nil {
 		v.Status = watch.addressWatch
-		v.Configured = watch.Token != "" && watch.Adapter == memberHash(a)
+		v.Configured = watch.bound(a) && watch.Adapter == memberHash(a)
 	}
 	v.Provider, v.MaxCost, v.Restart = a.Name, a.MaxCost, a.MayReboot
 	b, e := readHealth(tx, id)
@@ -62,7 +69,12 @@ func recoveryView(tx *sql.Tx, id string, a addressAdapter, watch *addressPolicy)
 			v.Affected++
 		}
 	}
-	v.Review = memberHash([]any{cur.Revision, n, a, v.Status.Version, b.Version, v.Checks})
+	var executorKey string
+	if a.Executor != "" {
+		executorKey, _ = streamPeerID(tx, a.Executor)
+	}
+	targetKey, _ := streamPeerID(tx, id)
+	v.Review = memberHash([]any{cur.Revision, n, a, v.Status.Version, b.Version, v.Checks, executorKey, targetKey})
 	return v, nil
 }
 func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string]addressAdapter, now time.Time) (recoveryOverview, error) {
@@ -89,7 +101,7 @@ func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string
 		p.Rule.Mode = "off"
 		p.Rule.AutoSync = false
 		p.Token = ""
-		if !p.pending() {
+		if !p.pending() || p.Phase == "queued" {
 			p.mark("stopped", "紧急停止，绑定凭据已清除", now.Unix())
 		} else {
 			p.Reason = "后续操作和自动同步已停止，仍需核实已受理的申请"
@@ -113,7 +125,15 @@ func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string
 			cfg.NotBefore = p.NotBefore
 			cfg.History = p.History
 		}
+		if c.Rule.Mode == "auto" && a.Executor != "" && c.Token != "" {
+			return empty, problem(422, "指定节点执行时禁止上传凭据")
+		}
 		if c.Rule.Mode == "auto" {
+			if e = guardHostOperation(tx, id, a.Executor); e != nil {
+				return empty, e
+			}
+		}
+		if c.Rule.Mode == "auto" && a.Executor == "" {
 			if c.Token != "" {
 				if !validProviderToken(c.Token) {
 					return empty, problem(422, "供应商密钥格式无效")
@@ -142,7 +162,7 @@ func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string
 		p.Observed = c.NewIP
 		p.mark("observed", "已人工核实网卡地址", now.Unix())
 	case "close":
-		if p == nil || !p.pending() || p.Phase == "sending" || p.Phase == "syncing" {
+		if p == nil || !p.pending() || p.Phase == "queued" || p.Phase == "claimed" || p.Phase == "sending" || p.Phase == "syncing" {
 			return empty, problem(409, "本申请不能人工结案")
 		}
 		p.Rule.Mode = "off"
@@ -211,13 +231,17 @@ func disableAddressWatch(tx *sql.Tx, ids []string) error {
 		return e
 	}
 	change := false
-	for _, id := range ids {
-		if p := v[id]; p != nil {
+	for id, p := range v {
+		if p != nil && (slices.Contains(ids, id) || slices.Contains(ids, p.Rule.Executor)) {
 			p.Token = ""
 			p.Rule.Mode = "off"
 			p.Rule.AutoSync = false
 			p.Version++
-			p.mark("revoked", "原身份已撤销，新节点需单独授权", time.Now().Unix())
+			if !slices.Contains(ids, id) && p.pending() && p.Phase != "queued" {
+				p.mark("unknown", "身份已撤销，无法继续处理。请核实此前申请和费用后结案", time.Now().Unix())
+			} else {
+				p.mark("revoked", "原身份已撤销，新节点需单独授权", time.Now().Unix())
+			}
 			change = true
 		}
 	}
@@ -239,6 +263,9 @@ func addressAlerts(db persist.DB, next map[string]string) error {
 	return nil
 }
 func init() {
+	register(module{Routes: func(s *Server, m *http.ServeMux) {
+		m.HandleFunc("POST /api/v2/node/address-recovery", s.recoveryReceipt)
+	}})
 	register(module{App: "observe", Routes: (*Server).addressRoutes, Run: func(ctx context.Context, s *Server) {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()
