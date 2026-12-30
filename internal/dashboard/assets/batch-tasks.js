@@ -2,6 +2,7 @@ import { $, html, icon, notice, select, options, stamp, status, empty } from './
 import { ui, request, find, name, protocolName, limitText } from './state.js'
 import { close, open, guarded, report } from './sheet.js'
 import { changes } from './changes.js'
+import { kernelDraft, bindKernelDraft } from './kernel-draft.js'
 import { routeList, pathChain } from './routes.js'
 import { jobMessage } from './feedback.js'
 
@@ -42,8 +43,8 @@ export async function previewTask(operation, selected, result, ny, onApplied) {
   if (!items.length || items.length>5000) throw new Error('后台任务每次可处理 1 至 5000 条线路，请分批选择或使用整批下发。')
   const payload={revision:ui.state.revision,operation,items}
   if (new Blob([JSON.stringify(payload)]).size>8*1024*1024) throw new Error('后台任务展开后超过 8 MiB，请分批操作。')
-  const review=await request(base+'/preview',payload)
-  reviewTask(review,{onApplied,ny,ignored})
+  const rerun=()=>request(base+'/preview',payload)
+  reviewTask(await rerun(),{onApplied,ny,ignored,rerun})
 }
 
 function describe(items) {
@@ -77,15 +78,16 @@ function reviewItem(r,op,readable) {
   </article>`
 }
 
-function reviewTask(data,{retry=false,ny=false,ignored=0,onApplied}={}) {
+function reviewTask(data,{retry=false,ny=false,ignored=0,onApplied,rerun,replace=false}={}) {
   const {items,operation:op}=data
   const readable=describe(items)
   const ready=items.filter(r=>r.state==='queued').length
   const failed=items.filter(r=>r.state==='failed').length
   const warnings={delete:'成功删除的线路不会随其他失败项恢复。',pause:'停用后对应线路将断开。',restart:'重建入口监听可能中断已有连接。'}
   open({
-    wide:true,push:true,danger:danger(op),title:retry?'重试预览':'后台任务预览',
+    wide:true,push:!replace,replace,danger:danger(op),title:retry?'重试预览':'后台任务预览',
     body:html`<div class="batch-stack">
+      ${kernelDraft(data.kernel_requirements)}
       <div class="preview-title"><small>${retry?'仅重试勾选项':'按下列顺序执行'} · 版本 ${data.revision}</small>
         <h3>${operations[op]} · ${ready} 条可下发，${failed} 条失败，${items.length-ready-failed} 条跳过</h3>
       </div>
@@ -108,6 +110,11 @@ function reviewTask(data,{retry=false,ny=false,ignored=0,onApplied}={}) {
       ui.mobileDetail=false
       await openTasks(task)
     },
+  })
+  bindKernelDraft(data.kernel_requirements,async()=>{
+    if(ui.state.revision!==data.revision)throw new Error('目录在维护期间已变化。草稿仍保留，请返回核对后重新预览。')
+    const next=await rerun()
+    reviewTask(next,{onApplied,ny,ignored,rerun,retry,replace:true})
   })
   // Rendering only one page keeps the DOM bounded for 5000-row imports.
   const pageSize=12, nav=$('#batch-preview-nav'), box=$('#batch-preview-items')
@@ -291,8 +298,9 @@ export async function openTasks(initial) {
       case 'stop': return guarded(()=>reload(true))
       case 'refresh': return guarded(()=>reload())
       case 'retry': return guarded(async()=>{
-        const preview=await request(taskPath(task.id)+'/retry',{run:task.run,items:[...selected]})
-        reviewTask(preview,{retry:true})
+        const payload={run:task.run,items:[...selected]}
+        const rerun=()=>request(taskPath(task.id)+'/retry',payload)
+        reviewTask(await rerun(),{retry:true,rerun})
       })
       default:return
     }

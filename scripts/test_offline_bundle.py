@@ -151,6 +151,7 @@ def verify(root, pin=None, complete=False):
     check(pin is None or pin.lower() == actual, "外层清单与独立摘要不一致")
     outer = manifest(raw)
     required = COMMON | {LINUX, "compose.yaml", "load-image.sh", "TRY.md", "hopaxis-sdk.zip",
+                         "hopaxis-drivers.json", *(f"hopaxis-drivers-linux-{a}.tar.gz" for a in ARCH),
                          *(f"hopaxis-docker-linux-{a}.tar.gz" for a in ARCH)}
     if complete:
         required.update({SOURCE, "VALIDATION.md"})
@@ -165,6 +166,17 @@ def verify(root, pin=None, complete=False):
                  "HOPAXIS_PROFILE: ${HOPAXIS_PROFILE:-light}", "controller:/data", "node:/data"):
         check(item in compose, f"开发版 compose.yaml 缺少 {item}")
     files = linux_bundle(paths[LINUX], outer)
+    versions = json.loads(paths["hopaxis-drivers.json"].read_bytes())
+    source = (Path(__file__).resolve().parents[1] / "internal/driver/process.go").read_text()
+    supported = {key: re.search(r"\b"+value+r'\s*=\s*"([0-9.]+)"', source).group(1)
+                 for key, value in (("realm", "RealmVersion"), ("gost", "GOSTVersion"))}
+    check(versions == supported, "驱动元数据与运行时版本不一致")
+    for arch in ARCH:
+        with tarfile.open(paths[f"hopaxis-drivers-linux-{arch}.tar.gz"], "r|gz") as package:
+            small = {name: digest(file) for name, file in entries(package)}
+        check(small == {name: files[f"drivers/{arch}/{name}"] for name in DRIVERS},
+              f"{arch} 外置内核及许可证与完整离线包不匹配")
+    print("PASS 独立内核包、许可和受支持版本", versions)
     with zipfile.ZipFile(paths["hopaxis-sdk.zip"]) as sdk:
         require(sdk.namelist(), SDK, "SDK")
         for name in sdk.namelist():
@@ -217,6 +229,8 @@ def simulate(root, pin, files):
         case = sandbox.Downloads()
         try:
             case.setUp()
+            # Real release ELFs must be read by od, not the shell-fixture stub.
+            (case.commands / 'od').unlink()
             case.stub("uname", f'case "$1" in -s) echo Linux;; -m) echo {machine};; esac')
             env = dict(HOPAXIS_VERSION="dev", HOPAXIS_SUMS_SHA256=pin)
             case.run_script(case.local_install, "both", "--drivers", "--offline", root, **env)

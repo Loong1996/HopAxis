@@ -214,6 +214,13 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	if d.Job.ID != "" {
 		return problem(409, "作业未结束，暂不能交接")
 	}
+	ssh, err := pendingSSH(s.db)
+	if err != nil {
+		return err
+	}
+	if len(ssh) > 0 {
+		return problem(409, "SSH 安装未结束，暂不能交接")
+	}
 	if e = r.Context().Err(); e != nil {
 		return e
 	}

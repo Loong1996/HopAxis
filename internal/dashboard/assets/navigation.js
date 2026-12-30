@@ -23,7 +23,7 @@ const sections = [
 ]
 for (const m of modules) {
   const group = m.group==='运行与维护'
-    ? (['maintenance','assistant','plugins'].includes(m.id) ? '系统运维' : '运行监控')
+    ? (['maintenance','kernels','assistant','plugins'].includes(m.id) ? '系统运维' : '运行监控')
     : m.group
   let section=sections.find(([label])=>label===group)
   if (!section) {section=[group,[]];sections.push(section)}
@@ -46,6 +46,10 @@ function visibleSections(side=false) {
 }
 const settings = ['page','settings','系统设置','settings']
 const keywords = {
+  'ssh-installs':'SSH 自动接入 安装 远程 凭据 跳板 批量部署 CSV',
+  kernels:'转发内核管理 升级 检测 修复 卸载 版本 Realm GOST Native NAT kernel',
+  'management-relays':'管理中继 前置 IX 专线 内网 SSH 主备回连 relay',
+  'node-packages':'准备节点安装包 安装器 镜像 国内 下载 缓存 离线 分发 mirror cache',
   'external-services':'外置服务 固定回环 传输检查 external', handoff:'控制器交接 迁移 数据库 备份 handoff',
   updates:'更新中心 版本 升级 回滚 回退 备份 Docker update release upgrade rollback',
   routes:'批量 新建 复制 地址 导入 导出 限速 分组 入口 拓扑 list batch import export',

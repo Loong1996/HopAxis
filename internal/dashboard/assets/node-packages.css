@@ -1,0 +1,36 @@
+#node-packages,.pkg-stack {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+#node-packages .surface {min-width:0;margin:0}
+#pkg-job-slot:empty {display:none}
+#node-packages h2 {font-size:19px}
+#node-packages .between,.pkg-stack .between {gap:12px;flex-wrap:wrap}
+#node-packages .actions,.pkg-stack .actions {display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+#node-packages .btn,.pkg-stack .btn {white-space:normal;max-width:100%}
+.pkg-stack :is(code,p,small),#node-packages code {overflow-wrap:anywhere;white-space:normal;min-width:0}
+.pkg-digest {display:flex;align-items:baseline;gap:9px;color:var(--hint);font-size:13px}
+.pkg-digest strong {flex:none}
+.pkg-entry {padding:18px 0;display:grid;gap:12px;border-top:var(--line);grid-template-columns:minmax(0,1fr)}
+.pkg-entry:last-child {padding-bottom:0}
+.pkg-source-row {display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:var(--line)}
+.pkg-source-row>.check {flex:auto;min-width:0}
+.pkg-source-row .tool {flex-shrink:0}
+.pkg-sources {list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.pkg-sources li {min-width:0;display:flex;gap:12px;align-items:baseline}
+.pkg-sources li>small {flex-shrink:0}
+.pkg-platform {display:grid;grid-template-columns:minmax(95px,1.6fr) repeat(3,minmax(54px,1fr));background:var(--recess);border-radius:14px;padding:7px 14px;line-height:1.45;align-items:center}
+.pkg-platform>div {display:grid;grid-template-columns:subgrid;grid-column:1/-1;gap:5px;align-items:center;padding:7px 0;font-size:13px}
+.pkg-platform>div+div {border-top:var(--line)}
+.pkg-platform>div>:not(:first-child) {text-align:center}
+.pkg-platform .pkg-ready {color:var(--good);font-weight:650}
+.pkg-platform .pkg-missing {color:var(--hint)}
+.pkg-progress {width:100%;height:8px;accent-color:var(--accent);border:0;display:block}
+.pkg-file input {min-width:0;max-width:100%;width:100%;text-overflow:ellipsis}
+.pkg-hash {display:grid;gap:3px;padding:9px 0;border-top:var(--line)}
+.pkg-hash code {color:var(--hint)}
+@media(max-width:640px) {
+ #node-packages {gap:12px}
+ .pkg-digest {display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
+ .pkg-platform {padding:5px 8px;grid-template-columns:minmax(78px,1.5fr) repeat(3,minmax(0,1fr))}
+ .pkg-platform>div {font-size:12px}
+ .pkg-source-row {gap:3px}
+ #node-packages .actions {gap:7px}
+}

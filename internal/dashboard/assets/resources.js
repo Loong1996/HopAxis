@@ -28,7 +28,7 @@ function templatePath(path) {
   return pathChain(list.length === 1 ? [...list,'直达落地'] : list)
 }
 function drivers(n) {
-  return n.drivers?.filter(d=>!['limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','bbr-write-v1','bbr-tuning-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
+  return n.drivers?.filter(d=>!['kernels-v1','management-relay-v1','management-relay-front-v1','update-state-v1','update-mirrors-v1','nic-limit-v1','limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','bbr-write-v1','bbr-tuning-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
 }
 function nodeRow(item) {
   const info = node(item.id)
@@ -123,6 +123,8 @@ function nodeDetails(item) {
     </details>`}
     <div class="actions">
       ${button('enroll',info.enrolled?'换机恢复':'安装与接入','link','primary',item.id)}
+      ${!ui.state.staff && button('node-relays','管理中继','route','',item.id)}
+      ${!ui.state.staff && button('kernel-node','转发内核管理','stack','',item.id)}
       ${info.enrolled && button('revoke','撤销节点身份','lock','red',item.id)}
     </div>`
 }

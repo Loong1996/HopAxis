@@ -1,0 +1,40 @@
+#kernel-list,.kernel-card { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; min-width:0 }
+#kernel-list .surface { margin:0; min-width:0 }
+#kernel-list :is(.between,.inline),.kernel-ops { flex-wrap:wrap; gap:8px }
+#kernel-list :is(code,strong,small,.btn),.kernel-ops .btn { white-space:normal; overflow-wrap:anywhere; min-width:0; max-width:100% }
+.kernel-selectors { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(135px,1fr) auto; gap:14px; align-items:end }
+.kernel-selectors,.kernel-selectors .field,.kernel-actions { min-width:0; max-width:100% }
+.kernel-selectors .field { grid-template-columns:minmax(0,1fr); margin:0; overflow:clip; overflow-clip-margin:6px }
+.kernel-selectors select { width:100%; min-width:0; max-width:100%; text-overflow:ellipsis }
+.kernel-actions .btn { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.kernel-table { display:grid; grid-template-columns:minmax(115px,1.2fr) minmax(80px,1fr) minmax(110px,1.4fr) minmax(45px,.65fr) minmax(110px,1.5fr) }
+.kernel-row { display:grid; grid-column:1/-1; grid-template-columns:subgrid; align-items:center; gap:10px; padding:12px 0; border-bottom:var(--line) }
+.kernel-row:last-child { border-bottom:0; padding-bottom:0 }
+.kernel-row>div { min-width:0 }
+.kernel-row>div:first-child { display:grid; gap:4px }
+.kernel-row>div:last-child { justify-content:flex-end }
+.kernel-head { font-size:13px; color:var(--hint); background:var(--recess); border-radius:10px; padding:10px; border:0 }
+.kernel-head strong:last-child { text-align:end }
+.kernel-row code { font-size:13px }
+.kernel-mobile { display:none }
+.kernel-summary { flex:1 1 270px; display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; min-width:0 }
+.kernel-code { max-width:100%; overflow-wrap:anywhere; white-space:normal }
+#kernel-list .record { display:flex; align-items:center; justify-content:space-between }
+.kernel-summary .kernel-error { flex-basis:100%; color:var(--bad) }
+.kernel-ops { display:flex; padding-top:14px }
+#kernel-batch-list { margin-block:16px }
+@media(max-width:850px) {
+ .kernel-table { display:block }
+ .kernel-head { display:none }
+ .kernel-row:not(.kernel-head) { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:12px }
+ .kernel-row>div:nth-child(even) { text-align:end }
+ .kernel-row .status { max-width:100%; white-space:normal; overflow-wrap:anywhere }
+ .kernel-row>div:last-child { grid-column:1/-1 }
+ .kernel-mobile { display:block; margin-bottom:3px }
+}
+@media(max-width:560px) {
+ #kernel-list,.kernel-card { gap:12px }
+ .kernel-selectors { grid-template-columns:minmax(0,1fr) auto; gap:10px }
+ .kernel-selectors .field:first-child { grid-column:1/-1 }
+ #kernel-list .btn { max-width:100%; min-height:36px }
+}

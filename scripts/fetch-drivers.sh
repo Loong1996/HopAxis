@@ -22,32 +22,36 @@ esac
 [ -n "$2" ] || usage
 # Shared download policy. Keep these standalone release scripts in sync.
 version=${HOPAXIS_VERSION:-v2.1.0}
+# Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
+if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
 if [ "$version" = dev ]; then
     [ -n "$offline" ] || [ "$mirror_only" = 1 ] || fail 'Use --offline or a pinned mirror in mirror-only mode for a dev build.'
 else
     case "$version" in *[!v0-9.]*) fail 'Invalid HOPAXIS_VERSION.' ;; esac
-    printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]+\.[0-9]+$' || fail 'Expected HOPAXIS_VERSION=v2.x.y.'
+    printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]{1,4}\.[0-9]{1,4}$' || fail 'Expected HOPAXIS_VERSION=v2.x.y.'
 fi
 mirrors=
-redirects=10
 if [ -z "$offline" ]; then
-    case "$mirror_only" in
-        0) ;;
-        1) redirects=0 ;;
-        *) fail 'Expected HOPAXIS_MIRROR_ONLY=0 or 1.' ;;
-    esac
+    case "$mirror_only" in 0|1) ;; *) fail 'Expected HOPAXIS_MIRROR_ONLY=0 or 1.' ;; esac
     if [ -n "${HOPAXIS_MIRRORS:-}" ]; then
         mirrors=$(printf '%s\n' "$HOPAXIS_MIRRORS" | awk -F, -v strict="$mirror_only" '
-            NR != 1 {exit 1}
+            NR != 1 || NF > 16 {exit 1}
             {
                 for (i=1; i<=NF; i++) {
                     gsub(/^[ \t]+|[ \t]+$/, "", $i)
-                    if ($i !~ /^https:\/\/([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(\/[a-zA-Z0-9_.~\/-]*)?$/) exit 1
+                    if ($i !~ /^https:\/\/([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(\/[a-zA-Z0-9_.~\/-]*)?$/ ||
+                        $i ~ /\/\.\.?($|\/)/ || length($i)>2048) exit 1
                     host=tolower(substr($i, 9))
-                    sub(/[:\/].*$/, "", host)
+                    sub(/\/.*/, "", host)
+                    if (match(host, /:[0-9]+$/)) {
+                        port=substr(host, RSTART+1)
+                        if(length(port)>5 || port+0<1 || port+0>65535) exit 1
+                        host=substr(host,1,RSTART-1)
+                    }
                     sub(/[.]+$/, "", host)
-                    if (strict && host ~ /(^|[.])(github[.]com|githubusercontent[.]com|ghcr[.]io)$/) exit 1
+                    if (host=="" || host ~ /[.][.]/) exit 1
+                    if (strict && host ~ /(^|[.])(github[.]com|githubusercontent[.]com|githubassets[.]com|ghcr[.]io|docker[.]io|docker[.]com)$/) exit 1
                     sub(/\/+$/, "", $i)
                     print $i
                 }
@@ -64,11 +68,76 @@ hash() (
     fi
     printf '%s\n' "${line%% *}"
 )
-# $1 mirror path, $2 official URL, $3 expected digest, $4 output, $5 byte limit,
-# $6 optional alternate mirror path for cached upstream driver archives.
-# Only the official endpoint can supply a manifest without a pinned digest.
+missing_tool() {
+    if command -v apt-get >/dev/null; then hint='apt-get install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v dnf >/dev/null; then hint='dnf install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v yum >/dev/null; then hint='yum install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v zypper >/dev/null; then hint='zypper install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v apk >/dev/null; then hint='apk add ca-certificates curl coreutils util-linux tar gzip gawk'
+    else hint='ca-certificates, curl / GNU wget, coreutils, util-linux, tar, gzip, awk'; fi
+    fail "缺少 $1，请在核准的软件源补齐依赖后重试。$hint"
+}
+check_downloader() {
+    if command -v curl >/dev/null 2>&1; then client=curl
+    elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then client=wget
+    else missing_tool 'curl 或 GNU wget + timeout'; fi
+    ca=${HOPAXIS_CA_FILE:-}
+    if [ -n "$ca" ]; then
+        case "$ca" in /*) [ -s "$ca" ] && [ -f "$ca" ] && [ -r "$ca" ] || fail '无法读取分发站 CA 文件。' ;;
+            *) fail 'HOPAXIS_CA_FILE 需要可信 CA 文件的绝对路径。' ;; esac
+    elif [ -z "${HOPAXIS_PANEL_CA:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] &&
+         [ ! -s /etc/ssl/cert.pem ] && [ ! -s /etc/ssl/ca-bundle.pem ] && [ ! -s /etc/ca-certificates/extracted/tls-ca-bundle.pem ]; then
+        missing_tool 'CA 证书（私有 CA 可设置 HOPAXIS_CA_FILE）'
+    fi
+}
+# A wget redirect is followed manually only for an explicitly allowed official
+# URL. --https-only alone does not constrain all versions of wget on redirect.
+get_file() (
+    url=$1 partial=$2 limit=$3 max_time=$4 official=$5 resume=$6
+    # A private panel trust anchor is scoped to this exact HTTPS origin.
+    # Other sources retain their independent CA policy.
+    if [ -n "${HOPAXIS_PANEL_CA:-}" ] && [ -n "${HOPAXIS_PANEL_ORIGIN:-}" ] && [ "$official" = 0 ]; then
+        case "$url" in "$HOPAXIS_PANEL_ORIGIN"/*) ca=$HOPAXIS_PANEL_CA ;; esac
+    fi
+    # Bound writes even with chunked responses or an older curl. Also check the
+    # final byte count because different shells use 512 or 1024 byte blocks.
+    ulimit -f $(((limit + 511) / 512)) || exit 1
+    if [ "$client" = curl ]; then
+        redirects=0
+        if [ "$official" = 1 ]; then redirects=8; fi
+        set -- -q -fsSL --globoff --proto '=https' --proto-redir '=https' --max-redirs "$redirects" \
+            --connect-timeout 15 --max-time "$max_time" --max-filesize "$limit"
+        if [ -n "$ca" ]; then set -- "$@" --cacert "$ca"; fi
+        if [ "$resume" = 1 ]; then set -- "$@" --continue-at -; fi
+        if [ -t 2 ] && [ "$official" = 0 ] && [ "$limit" -gt 4194304 ]; then
+            exec curl "$@" --no-silent --progress-bar -o "$partial" "$url" </dev/null
+        fi
+        exec curl "$@" -o "$partial" "$url" </dev/null 2>/dev/null
+    fi
+    set -- --no-config --no-netrc --no-hsts --https-only --max-redirect=0 --timeout=15 --tries=1
+    if [ -n "$ca" ]; then set -- "$@" "--ca-certificate=$ca"; fi
+    if [ "$resume" = 1 ]; then set -- "$@" --continue; fi
+    if [ "$official" = 0 ]; then
+        if [ -t 2 ] && [ "$limit" -gt 4194304 ]; then
+            exec timeout "$max_time" wget "$@" -q --show-progress -O "$partial" "$url" </dev/null
+        fi
+        exec timeout "$max_time" wget "$@" -q -O "$partial" "$url" </dev/null 2>/dev/null
+    fi
+    remaining=8
+    while :; do
+        if printf '%s\n' "$url" | timeout "$max_time" wget "$@" -nv -S -O "$partial" -i - 2>"$partial.headers"; then exit 0
+        else rc=$?; fi
+        [ "$remaining" -gt 0 ] || exit "$rc"
+        url=$(awk 'tolower($1)=="location:" && $2 ~ /^https:\/\/([a-zA-Z0-9.-]+\.)?(github[.]com|githubusercontent[.]com)\// {print $2;exit}' "$partial.headers")
+        [ -n "$url" ] || exit "$rc"
+        remaining=$((remaining - 1))
+    done
+)
+# $1 path, $2 official URL, $3 trusted digest, $4 private destination, $5 byte
+# limit, $6 optional alternate mirror path for cached upstream driver archives.
 download() (
     set -f
+    check_downloader
     urls=
     if [ -n "$3" ]; then
         for root in $mirrors; do
@@ -77,17 +146,52 @@ download() (
         done
     fi
     if [ "$mirror_only" = 0 ]; then urls="$urls $2"; fi
+    partial=$4.part
+    max_time=300
+    if [ "$5" -le 4194304 ]; then max_time=90; fi
     for url in $urls; do
-        rm -f "$4" || exit 1
-        if curl -q -fsSL --globoff --proto '=https' --proto-redir '=https' \
-            --max-redirs "$redirects" --retry 3 --retry-connrefused --connect-timeout 15 \
-            --max-time 300 --max-filesize "$5" -o "$4" "$url" && [ -s "$4" ]; then
-            if [ -z "$3" ] || [ "$(hash "$4")" = "$3" ]; then exit 0; fi
-            printf 'SHA-256 mismatch: %s\n' "$url" >&2
-        fi
+        rm -f "$partial" || exit 1
+        official=0
+        if [ "$mirror_only" = 0 ] && [ "$url" = "$2" ]; then official=1; fi
+        resume=0
+        for attempt in 1 2 3; do
+            printf '下载 %s (尝试 %s/3)\n' "$url" "$attempt" >&2
+            if get_file "$url" "$partial" "$5" "$max_time" "$official" "$resume"; then
+                bytes=$(wc -c <"$partial") || exit 1
+                if [ "$bytes" -gt 0 ] && [ "$bytes" -le "$5" ] &&
+                   { [ -z "$3" ] || [ "$(hash "$partial")" = "$3" ]; }; then
+                    mv "$partial" "$4" || exit 1
+                    printf '完成 %s (%s bytes)\n' "$1" "$bytes" >&2
+                    exit 0
+                fi
+                printf '文件大小或 SHA-256 不匹配，丢弃 %s\n' "$1" >&2
+                break
+            else rc=$?; fi
+            case "$client/$rc" in
+                curl/60|curl/77|wget/5) reason='TLS 验证失败，请核对证书、CA 和系统时间' ;;
+                curl/22|wget/8) reason='HTTP 错误，请核对版本、文件和分发权限' ;;
+                curl/47) reason='拒绝重定向，请提供直达 HTTPS 地址' ;;
+                curl/5|curl/6|curl/7|curl/16|curl/18|curl/28|curl/33|curl/35|curl/52|curl/55|curl/56|curl/92|wget/4|wget/124)
+                    printf '网络中断或超时 (%s %s)，将重试或切换来源。\n' "$client" "$rc" >&2
+                    # Resume only pinned content from this very same URL, and
+                    # discard any partial file before moving to another source.
+                    if [ -n "$3" ] && [ -s "$partial" ] && [ "$client/$rc" != curl/33 ]; then
+                        resume=1
+                        printf '续传 %s (%s bytes)\n' "$1" "$(wc -c <"$partial")" >&2
+                    else
+                        resume=0
+                        rm -f "$partial" || exit 1
+                    fi
+                    continue ;;
+                wget/2) reason='需要支持 TLS、--no-config 的 GNU wget 或 curl' ;;
+                *) reason='下载失败，请核对来源、下载器和可用空间' ;;
+            esac
+            printf '%s (%s %s)\n' "$reason" "$client" "$rc" >&2
+            break
+        done
     done
-    rm -f "$4"
-    printf 'No verified download for %s\n' "$1" >&2
+    rm -f "$partial"
+    printf '无可用的已核验下载 %s，请检查上述来源或导入同版离线包。\n' "$1" >&2
     exit 1
 )
 # End shared download policy.

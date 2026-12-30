@@ -51,6 +51,9 @@ export function back() {
   submit = previous.submit
   $('.sheet-body', sheet).scrollTop = previous.top
   restoreFocus(previous.focus)
+  // A nested review temporarily detaches the editor. Resume its scoped
+  // subscriptions only when that exact form has returned to the document.
+  $('.sheet-form',sheet)?.dispatchEvent(new Event('sheet-restored'))
 }
 sheet.addEventListener('cancel', event => {
   event.preventDefault()
@@ -78,14 +81,14 @@ export async function guarded(job) {
 
 // A preview is pushed over the editor. Keeping its DOM preserves the user's
 // input, dynamic path order and scroll position when navigating back.
-export function open({ title, body, apply, confirm, secondary, danger = false, wide = false, push = false }) {
+export function open({ title, body, apply, confirm, secondary, danger = false, wide = false, push = false, replace = false }) {
   if (!sheet.open) priorFocus = document.activeElement
   if (push && sheet.open) {
     stack.push({
       children: [...sheet.childNodes], focus: document.activeElement,
       top: $('.sheet-body', sheet).scrollTop, submit, css: sheet.className,
     })
-  } else stack.length = 0
+  } else if (!replace || !sheet.open) stack.length = 0
   ui.editing = true
   $('#toast').classList.remove('visible')
   submit = confirm
@@ -120,6 +123,8 @@ export async function copy(text, field = null) {
     return true
   } catch {
     if (!field) return false
+    const fold=field.closest('details')
+    if (fold) fold.open=true
     field.focus()
     field.select()
     return document.execCommand('copy')

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "install.sh"
 IMAGE = ROOT / "deploy/docker/load-image.sh"
 DRIVERS = ROOT / "scripts/fetch-drivers.sh"
+JOIN = ROOT / "scripts/join-node.sh"
 GH = "github.com/Loong1996/HopAxis/releases/download"
 MIRROR = "https://mirror.test:443/cache"
 VERSION = "v2.1.0"
@@ -62,15 +63,26 @@ class Downloads(unittest.TestCase):
         self.local_install = self.root / "install.sh"
         # Exercise the installation and upgrade checks under a temporary test root.
         script = INSTALL.read_text()
-        path = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"
+        path = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         self.assertIn(path, script)
         script = script.replace(path, 'PATH="$ROOT/commands":/usr/bin:/bin')
-        for prefix in ("/etc/", "/usr/local/", "/run/", "/tmp/", "/proc/"):
-            script = script.replace(prefix, '"$ROOT"' + prefix)
+        roots = ("/etc/hopaxis", "/etc/systemd/", "/usr/local/", "/run/", "/tmp/", "/proc/",
+                 "/var/lib/", "/usr/lib/systemd/", "/lib/systemd/")
+        script = re.sub("|".join(map(re.escape, roots)), lambda m: '"$ROOT"' + m[0], script)
         (self.root / "tmp").mkdir()
         self.local_install.write_text(script)
         self.stub("uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
         self.stub("id", "echo 0")
+        # The fixtures intentionally use synthetic byte strings instead of
+        # executables. The ELF header validation has a separate real-od test.
+        self.stub("od", """
+case "${MACHINE:-amd64}" in
+    aarch64|arm64) class=2 machine=183 ;;
+    armv7l|armv7) class=1 machine=40 ;;
+    *) class=2 machine=62 ;;
+esac
+echo "127 69 76 70 $class 1 1 0 0 0 0 0 0 0 0 0 2 0 $machine 0"
+""")
         self.stub("stat", "echo 0:700")
         self.stub("systemctl", 'test "$1" = --version && echo "systemd 252"')
         self.stub("docker", '''
@@ -85,14 +97,14 @@ esac
 # Only local fixture files are accessible. Assert TLS, retry and redirect policy.
 [ "$1" = -q ] && [ "$2" = -fsSL ] || exit 90
 shift 2
-protocol= redir= retries= redirects=
+protocol= redir= redirects= total=
 while [ "$#" -gt 1 ]; do
     case "$1" in
         --proto) protocol=$2; shift ;;
         --proto-redir) redir=$2; shift ;;
         --max-redirs) redirects=$2; shift ;;
-        --retry) retries=$2; shift ;;
-        --max-filesize|--connect-timeout|--max-time) shift ;;
+        --max-time) total=$2; shift ;;
+        --max-filesize|--connect-timeout) shift ;;
         --globoff|--retry-connrefused) ;;
         -o) target=$2; shift ;;
         *) exit 91 ;;
@@ -100,7 +112,7 @@ while [ "$#" -gt 1 ]; do
     shift
 done
 printf '%s\n' "$1" >>"$ROOT/requests"
-[ "$protocol" = '=https' ] && [ "$redir" = '=https' ] && [ "$retries" -ge 1 ] || exit 92
+[ "$protocol" = '=https' ] && [ "$redir" = '=https' ] && [ "$total" -gt 0 ] || exit 92
 [ "${HOPAXIS_MIRROR_ONLY:-0}" != 1 ] || [ "$redirects" = 0 ] || exit 93
 file=$ROOT/server/${1#https://}
 [ -f "$file" ] || exit 22
@@ -140,9 +152,11 @@ cp "$file" "$target"
         def block(script, name):
             return script.read_text().split("# Shared " + name, 1)[1].split("# End shared " + name)[0]
 
-        for script in IMAGE, DRIVERS:
+        self.assertEqual(block(INSTALL, "systemd ownership check"), block(JOIN, "systemd ownership check"))
+        for script in IMAGE, DRIVERS, JOIN:
             self.assertEqual(block(INSTALL, "download policy"), block(script, "download policy"))
-        self.assertEqual(block(INSTALL, "release verification"), block(IMAGE, "release verification"))
+        for script in IMAGE, JOIN:
+            self.assertEqual(block(INSTALL, "release verification"), block(script, "release verification"))
 
     def test_docker_mirrors_reject_stale_and_tampered_files(self):
         version = "v2.4.1"
@@ -161,7 +175,7 @@ cp "$file" "$target"
         origin = f"https://{GH}/{VERSION}"
         self.serve(origin, {"SHA256SUMS": manifest(self.files), DOCKER: self.files[DOCKER]})
         self.serve(f"{MIRROR}/{VERSION}", {"SHA256SUMS": manifest({DOCKER: b"bad"}), DOCKER: b"bad"})
-        urls = self.run_script(IMAGE, HOPAXIS_MIRRORS=MIRROR)
+        urls = self.run_script(IMAGE, HOPAXIS_MIRRORS=MIRROR, HOPAXIS_MIRROR_ONLY="0")
         self.assertEqual(urls, [origin + "/SHA256SUMS", f"{MIRROR}/{VERSION}/{DOCKER}", origin + "/" + DOCKER])
         self.assertEqual(self.loaded.read_bytes(), self.files[DOCKER])
         self.assertEqual(self.run_script(IMAGE), [origin + "/SHA256SUMS", origin + "/" + DOCKER])
@@ -175,13 +189,46 @@ cp "$file" "$target"
                              [f"{MIRROR}/{VERSION}/SHA256SUMS"])
             self.assertEqual(self.run_script(script, ok=False, **strict, HOPAXIS_SUMS_FILE="missing"), [])
         for bad in ("", "http://bad.test", "https://name@host", MIRROR + ",", MIRROR + "\n",
-                    "https://GitHub.COM.:443", "https://x.githubusercontent.com", MIRROR + "?q=1"):
+                    "https://GitHub.COM.:443", "https://x.githubusercontent.com", MIRROR + "?q=1",
+                    "https://ghcr.io", "https://registry-1.docker.io", "https://hub.docker.com",
+                    MIRROR + "/../run", "https://bad.test:0", "https://bad.test:65536",
+                    ",".join([MIRROR] * 17)):
             self.assertEqual(self.run_script(IMAGE, ok=False, HOPAXIS_MIRRORS=bad,
                                              HOPAXIS_MIRROR_ONLY="1", HOPAXIS_SUMS_SHA256="0" * 64), [])
         for key, value in (("HOPAXIS_VERSION", "v2.1.2/.."), ("HOPAXIS_MIRROR_ONLY", "true"),
                            ("HOPAXIS_SUMS_SHA256", "xyz")):
             self.assertEqual(self.run_script(IMAGE, ok=False, **{key: value}), [])
         self.assertFalse(self.program.exists())
+
+    def test_mirror_selection_never_enables_an_implicit_fallback(self):
+        sums = manifest(self.files)
+        self.serve(f"https://{GH}/{VERSION}", {**self.files, "SHA256SUMS": sums})
+        self.assertEqual(self.run_script(IMAGE, ok=False, HOPAXIS_MIRRORS=MIRROR), [])
+        urls = self.run_script(IMAGE, ok=False, HOPAXIS_MIRRORS=MIRROR,
+                               HOPAXIS_SUMS_SHA256=digest(sums))
+        self.assertEqual(urls, [f"{MIRROR}/{VERSION}/SHA256SUMS"])
+
+    def test_actual_elf_headers_before_installing(self):
+        (self.commands / "od").unlink()
+
+        def elf(machine, elf_class=2):
+            return bytes([127, 69, 76, 70, elf_class, 1, 1] + [0] * 9 + [2, 0, machine, 0])
+
+        for binary in (b"not an executable", elf(183), elf(40, 1), elf(62, 1)):
+            (self.release / BINARY).write_bytes(binary)
+            (self.release / "SHA256SUMS").write_bytes(manifest({BINARY: binary}))
+            self.run_script(self.local_install, "--offline", self.release, ok=False)
+            self.assertFalse(self.program.exists())
+        name = "hopaxis-drivers-linux-amd64.tar.gz"
+        for machine in (183, 62):
+            drivers = archive({"realm": elf(62), "gost": elf(machine),
+                               "LICENSE.gost": b"MIT", "LICENSE.realm": b"MIT"})
+            files = {BINARY: elf(62), name: drivers}
+            for item, content in files.items():
+                (self.release / item).write_bytes(content)
+            (self.release / "SHA256SUMS").write_bytes(manifest(files))
+            self.run_script(self.local_install, "--offline", self.release, "--drivers", ok=machine == 62)
+            self.assertEqual(self.program.exists(), machine == 62)
 
     def test_docker_offline_and_manifest_errors(self):
         image = self.release / DOCKER
@@ -295,7 +342,8 @@ for name in realm gost LICENSE.realm LICENSE.gost; do echo "$name" >"$2/$name"; 
         self.run_script(driver_script, "amd64", self.root / "fail", "--offline", self.release, ok=False)
         self.assertFalse((self.root / "fail/realm").exists())
         self.serve("", archives)
-        urls = self.run_script(driver_script, "amd64", self.root / "fallback", HOPAXIS_MIRRORS="https://bad.test")
+        urls = self.run_script(driver_script, "amd64", self.root / "fallback", HOPAXIS_MIRRORS="https://bad.test",
+                               HOPAXIS_MIRROR_ONLY="0")
         self.assertEqual(urls, [url for name in archives for url in
                                 (f"https://bad.test/{VERSION}/{Path(name).name}",
                                  "https://bad.test/" + name, "https://" + name)])

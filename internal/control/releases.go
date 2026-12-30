@@ -1,15 +1,16 @@
 package control
 
 import (
-	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"net/http"
 	"os"
+
+	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 )
 
 func init() { register(module{Routes: (*Server).releaseRoutes}) }
 
-// Public serving is local operator opt-in only. Neither HTTP clients nor
-// database restores can change the filesystem path or publish files.
+// Both directories are opt-in at process start. A restored database cannot
+// grant filesystem access or change either root.
 func (s *Server) releaseRoutes(mux *http.ServeMux) {
 	path := s.options.ReleaseDir
 	s.adminRoute(mux, "GET /releases", func(r *http.Request) (any, error) {
@@ -23,25 +24,11 @@ func (s *Server) releaseRoutes(mux *http.ServeMux) {
 		defer root.Close()
 		return distribution.ReadCatalog(root)
 	})
-	if path == "" {
-		return
+	publisher := distribution.NewPublisher()
+	if path != "" {
+		mux.Handle("GET /releases/{version}/{file}", http.StripPrefix("/releases", publisher.ReadOnly(path)))
 	}
-	capacity := make(chan struct{}, 8)
-	mux.Handle("GET /releases/{version}/{file}", http.StripPrefix("/releases", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case capacity <- struct{}{}:
-			defer func() { <-capacity }()
-		default:
-			w.Header().Set("Retry-After", "10")
-			http.Error(w, "下载繁忙，请重试", 503)
-			return
-		}
-		root, err := os.OpenRoot(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer root.Close()
-		distribution.Handler(root).ServeHTTP(w, r)
-	})))
+	if cache := s.nodePackages.cache; cache != nil {
+		mux.Handle("GET /node-packages/{digest}/{version}/{file}", publisher.Cached(cache))
+	}
 }

@@ -94,7 +94,9 @@ const slots = `
   #external-services .block > .notice > div, #external-services .record > small, #external-services .between > .inline:has(.status),
   #primary-settings > .notice:not(.warn) > div, [data-primary-state], #dns-scope .notice > div, #dns-priority .notice > div,
   #join-progress > p, #join-progress .between small, #join-progress .notice > div,
-  #join-install > h3, #join-secret > h3, #join-command .notice > div,
+  #join-install > h3, #join-secret h3, #join-command .notice > div, #join-progress > small,
+  #join-command > section > small, .join-src > span:first-child, .join-fingerprint > small, #join-secret > small,
+  .ssh-form .notice > div, .ssh-check .notice > div, .draft-kernels .notice > div,
   #join-updates > :is(h3,p,small), #join-updates .notice > div, #join-updates label,
   #batch-source, #batch-event, .batch-execution > small, #batch [data-part=ny] .notice > div,
   #batch-progress h3, #batch-progress > small, #batch-running > small, #batch-stop > :is(p,summary),
@@ -124,7 +126,8 @@ const choices = `
   [name=filterGroup] > option[value=none], #plugin-source > option[value=hopaxis],
   select:is([name=execution],[name=taskFilter],[name=taskID],[name=addFormat],[name=family],[name=metric],
     [name=stock_mode],[name=target_mode],[data-observe=load],[data-observe=seconds]) > option[value],
-  #primary-settings select > option[value], #join-install :is([name=source],[name=deploy]) > option[value],
+  #primary-settings select > option[value], #join-install :is([name=source],[name=deploy],[name=joinArch]) > option[value],
+  [name=nodeConnection] > option[value], .ssh-form :is([name=sshAuth],[name=sshMode]) > option[value],
   .theme-editor select > option[value], [name=external-node] > option[value],
   select:is([data-observe=relay],[data-observe=exit]) > option[value],
   #ticket-desk [name=limit] > option[value], [name=assignee] > option[value="-"]
@@ -201,6 +204,7 @@ export function bindLabels(t,prefs,themeControl) {
       return key=>key.startsWith('UTF-8 文件，最多 4 MiB。') ? t(key) : key
     }
     if (el.id==='sheet-title' && el.closest('dialog')?.querySelector('#join-progress')) {
+      if(el.textContent==='批量接入新节点')return t
       return key=>key.replace(/(安装与接入|撤销凭据|换机恢复|接入进度)$/,t)
     }
     if (el.matches('[name=external-node] > option')) {

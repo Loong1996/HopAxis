@@ -68,14 +68,18 @@ func (n *Node) loadProxy() error {
 // Stage a management-only transport. Prove a complete mTLS round trip to
 // this controller using the existing key pin before changing persistence.
 func (n *Node) changeProxy(ctx context.Context, addr string) error {
+	if len(n.managementRelay.client.Paths) != 0 {
+		return errors.New("请先在管理中继中切回直连并确认 IX 心跳，已保留当前中继")
+	}
+	origin := n.managementOrigin()
 	old := n.client.Transport.(*http.Transport)
 	candidate := old.Clone()
-	if err := proxyTransport(candidate, n.o.Controller, addr, nil); err != nil {
+	if err := proxyTransport(candidate, origin, addr, nil); err != nil {
 		return err
 	}
 	client := *n.client
 	client.Transport = candidate
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, n.o.Controller+"/healthz", nil)
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/healthz", nil)
 	if e != nil {
 		return e
 	}

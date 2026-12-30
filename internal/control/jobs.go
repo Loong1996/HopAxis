@@ -76,6 +76,9 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 	if e != nil {
 		return out, problem(422, e.Error())
 	}
+	if err := guardManagementListeners(s.db, plan); err != nil {
+		return out, err
+	}
 	if !reflect.DeepEqual(c, cur.Catalog) && len(plan.Changes) == 0 {
 		plan.Changes = []string{"更新资源目录，不改变当前监听"}
 	}
@@ -88,13 +91,27 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 		return out, problem(429, "待确认预览过多，请稍后重试")
 	}
 	out = spec.Preview{ID: identity.Random(), Plan: plan}
-	s.plans[out.ID] = preview{actor, time.Now().Add(5 * time.Minute), base, snapshot{Catalog: c, Plan: plan}}
+	s.plans[out.ID] = preview{actor: actor, expires: time.Now().Add(5 * time.Minute), base: base, next: snapshot{Catalog: c, Plan: plan}}
 	return out, nil
 }
 
 // Removing a registered Node implicitly revokes its certificate. Check twice
 // since a pending enrollment may complete between preview and application.
 func authorizeRemoval(db persist.DB, actor string, old, next spec.Catalog) error {
+	pending, err := pendingSSH(db)
+	if err != nil {
+		return err
+	}
+	for id := range pending {
+		before, _ := getNode(old, id)
+		after, ok := getNode(next, id)
+		if !ok || !reflect.DeepEqual(before, after) {
+			return problem(409, "节点 "+id+" 正在通过 SSH 接入，请等待结束或取消安装")
+		}
+	}
+	if err := guardManagementRelays(db, next); err != nil {
+		return err
+	}
 	if err := guardSelfService(db, actor, old, next); err != nil {
 		return err
 	}
@@ -140,6 +157,9 @@ func listeners(p spec.Plan, id string) []spec.Listener {
 }
 
 func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
+	if err := guardManagementListeners(tx, after); err != nil {
+		return nil, err
+	}
 	fxpExits := fxpV3PeerChecks(before, after)
 	order := slices.Clone(after.Order)
 	for _, p := range []spec.Plan{after, before} {
@@ -259,7 +279,8 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 func active(db persist.DB) (deployment, error) {
 	return loadDeployment(db, nil)
 }
-func (s *Server) apply(actor, id string) (spec.Job, error) {
+func (s *Server) apply(actor, id string) (spec.Job, error) { return s.applyInSession(actor, id, "") }
+func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result spec.Job
@@ -289,6 +310,12 @@ func (s *Server) apply(actor, id string) (spec.Job, error) {
 		}
 		if cur.Revision != p.base {
 			return problem(409, "原版本已改变，请重新预览")
+		}
+		if p.session != "" && !time.Now().Before(s.sessions[session]) {
+			return problem(401, "登录已过期")
+		}
+		if err := verifyConsolePlan(tx, cur, p, session); err != nil {
+			return err
 		}
 		if err := authorizeRemoval(tx, actor, cur.Catalog, p.next.Catalog); err != nil {
 			return err

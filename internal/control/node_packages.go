@@ -1,0 +1,456 @@
+package control
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/distribution"
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
+)
+
+const nodePackagesKey = "node-packages/v1"
+
+type nodePackageRuntime struct {
+	mu        sync.Mutex
+	allowed   []string
+	official  bool
+	cache     *distribution.Cache
+	inventory distribution.Inventory
+	state     packageState
+	wake      chan struct{}
+	cancel    context.CancelFunc
+	previews  map[string]packagePreview
+}
+
+type packageSettings struct {
+	Version       string   `json:"version"`
+	Digest        string   `json:"digest"`
+	Mirrors       []string `json:"mirrors"`
+	PublicURL     string   `json:"public_url"`
+	MirrorOnly    bool     `json:"mirror_only"`
+	AllowOfficial bool     `json:"allow_official"`
+	PreferMirrors bool     `json:"prefer_mirrors"`
+}
+
+type packageSource struct {
+	URL     string                    `json:"url"`
+	Allowed bool                      `json:"allowed"`
+	Checked time.Time                 `json:"checked,omitempty"`
+	Error   string                    `json:"error,omitempty"`
+	Release *distribution.NodeRelease `json:"release,omitempty"`
+}
+
+type packageState struct {
+	Revision int64           `json:"revision"`
+	Settings packageSettings `json:"settings"`
+	Checks   []packageSource `json:"checks"`
+	Job      *packageJob     `json:"job,omitempty"`
+}
+
+type packageRelease struct {
+	distribution.NodeRelease
+	Kind          string   `json:"kind"`
+	Mirrors       []string `json:"mirrors"`
+	AllowOfficial bool     `json:"allow_official"`
+}
+
+type packageView struct {
+	Settings     packageSettings          `json:"settings"`
+	Review       string                   `json:"review"`
+	Sources      []packageSource          `json:"sources"`
+	Releases     []packageRelease         `json:"releases"`
+	Capabilities map[string]bool          `json:"capabilities"`
+	Cache        []distribution.CacheItem `json:"cache"`
+	Job          *packageJob              `json:"job,omitempty"`
+	Warnings     []string                 `json:"warnings"`
+}
+
+func init() {
+	register(module{Routes: (*Server).nodePackageRoutes, Run: func(ctx context.Context, s *Server) { s.packageWorker(ctx) }})
+}
+
+func packageHash(v any) string {
+	data, _ := json.Marshal(v)
+	return identity.Hash(string(data))
+}
+
+func (p *nodePackageRuntime) review() string {
+	return packageHash([]any{p.state.Revision, p.state.Settings, p.allowed, p.official, p.cache != nil})
+}
+
+func (s *Server) savePackageState(state packageState, action, object string) error {
+	err := s.db.Update(func(tx *sql.Tx) error {
+		if err := persist.Save(tx, nodePackagesKey, state); err != nil {
+			return err
+		}
+		if action != "" {
+			return audit(tx, "admin", "node_package_"+action, object)
+		}
+		return nil
+	})
+	if err == nil {
+		s.nodePackages.state = state
+	}
+	return err
+}
+
+func packageOrigin(address string) string {
+	base, err := distribution.MirrorURL(address)
+	if err != nil {
+		return ""
+	}
+	u, _ := url.Parse(base)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host).IsLoopback() || net.ParseIP(host).IsUnspecified() {
+		return ""
+	}
+	return base
+}
+
+func (s *Server) initNodePackages() error {
+	p := &s.nodePackages
+	p.wake = make(chan struct{}, 1)
+	var err error
+	p.allowed, err = distribution.AllowedMirrors(s.options.NodePackageSources)
+	if err != nil {
+		return err
+	}
+	p.official = s.options.AllowOfficialPackages && os.Getenv("HOPAXIS_MIRROR_ONLY") != "1"
+	if dir := s.options.NodePackageDir; dir != "" {
+		p.cache, err = distribution.NewCache(dir, s.options.DataDir, s.options.ReleaseDir, s.options.UpdateDir, s.options.UpdateBridge)
+		if err != nil {
+			return err
+		}
+	}
+	err = persist.Load(s.db, nodePackagesKey, &p.state)
+	if errors.Is(err, sql.ErrNoRows) {
+		version := s.options.Version
+		if strings.HasPrefix(version, "2.") {
+			version = "v" + version
+		}
+		if !distribution.ValidVersion(version) {
+			version = "dev"
+		}
+		pin := strings.ToLower(os.Getenv("HOPAXIS_SUMS_SHA256"))
+		if !distribution.ValidDigest(pin) {
+			pin = ""
+		}
+		p.state.Settings = packageSettings{Version: version, Digest: pin, Mirrors: slices.Clone(p.allowed), MirrorOnly: true}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Restores and setting changes must never grant network access or
+	// automatically resume a transfer with a previous host's permissions.
+	cfg := p.state.Settings
+	cfg.Mirrors = slices.DeleteFunc(slices.Clone(cfg.Mirrors), func(v string) bool { return !slices.Contains(p.allowed, v) })
+	if !p.official || cfg.Version == "dev" || cfg.MirrorOnly {
+		cfg.AllowOfficial = false
+	}
+	cfg.MirrorOnly = !cfg.AllowOfficial
+	if err := p.validate(&cfg); err != nil {
+		return err
+	}
+	p.state.Settings = cfg
+	if j := p.state.Job; j != nil && j.busy() {
+		j.Status = "interrupted"
+		j.Error = "控制器已重启，未自动继续。请核对源配置后重试，已核验文件可以复用。"
+		j.Updated = time.Now().UTC()
+		if p.cache != nil && (j.Action == "prepare" || j.Action == "import") && s.completedNodePackage(j) {
+			j.Status = "succeeded"
+			j.Error = ""
+		}
+		return s.savePackageState(p.state, j.Status, j.ID)
+	}
+	return nil
+}
+
+func (s *Server) completedNodePackage(j *packageJob) bool {
+	p := &s.nodePackages
+	releases, _, err := p.cache.List(&p.inventory)
+	if err != nil {
+		return false
+	}
+	for _, release := range releases {
+		if release.Version == j.Version && release.Digest == j.Digest {
+			if _, err := release.Required(j.Selection); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *nodePackageRuntime) validate(cfg *packageSettings) error {
+	cfg.Digest = strings.ToLower(strings.TrimSpace(cfg.Digest))
+	if !distribution.ValidVersion(cfg.Version) || (cfg.Digest != "" && !distribution.ValidDigest(cfg.Digest)) {
+		return problem(422, "请填写 dev 或 v2.x.y 版本及独立核对的 64 位 SHA256SUMS 摘要")
+	}
+	if cfg.AllowOfficial == cfg.MirrorOnly || (cfg.AllowOfficial && (!p.official || cfg.Version == "dev")) {
+		return problem(422, "默认只使用指定镜像。官方直连须本机和管理员同时授权，开发版禁止回源")
+	}
+	if cfg.PublicURL != "" {
+		base, err := distribution.MirrorURL(cfg.PublicURL)
+		if err != nil {
+			return problem(422, err.Error())
+		}
+		cfg.PublicURL = base
+	}
+	if cfg.Mirrors == nil {
+		cfg.Mirrors = []string{}
+	}
+	for i, base := range cfg.Mirrors {
+		if !slices.Contains(p.allowed, base) || slices.Contains(cfg.Mirrors[:i], base) {
+			return problem(422, "镜像地址未获控制器本机授权或重复，请核对 --node-package-sources")
+		}
+	}
+	return nil
+}
+
+func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
+	var req struct {
+		Review   string          `json:"review"`
+		Settings packageSettings `json:"settings"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	p := &s.nodePackages
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.validate(&req.Settings); err != nil {
+		return nil, err
+	}
+	if req.Review != p.review() {
+		return nil, problem(409, "分发设置已更新，请重新核对")
+	}
+	if p.state.Job != nil && p.state.Job.busy() {
+		return nil, problem(409, "请先等待或取消进行中的安装包任务")
+	}
+	next := p.state
+	next.Revision++
+	next.Settings = req.Settings
+	if req.Settings.Version != p.state.Settings.Version || req.Settings.Digest != p.state.Settings.Digest {
+		next.Checks = nil
+	}
+	if err := s.savePackageState(next, "settings", req.Settings.Version+" "+req.Settings.Digest); err != nil {
+		return nil, err
+	}
+	return map[string]string{"review": p.review()}, nil
+}
+
+func (s *Server) nodePackageRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "GET /node-packages", func(r *http.Request) (any, error) { return s.packageView(), nil })
+	s.adminRoute(mux, "POST /node-packages/settings", s.packageSettingsRoute)
+	s.adminRoute(mux, "POST /node-packages/preview", func(r *http.Request) (any, error) { return s.submitPackage(r, true) })
+	s.adminRoute(mux, "POST /node-packages/jobs", func(r *http.Request) (any, error) { return s.submitPackage(r, false) })
+	s.adminRoute(mux, "GET /node-packages/jobs/{id}", s.packageJobRoute)
+	s.adminRoute(mux, "POST /node-packages/jobs/{id}/cancel", s.cancelPackage)
+	s.adminRoute(mux, "POST /node-packages/jobs/{id}/retry", s.retryPackage)
+	s.adminRoute(mux, "POST /node-packages/jobs/{id}/chunk", s.uploadPackage)
+}
+
+func (p *nodePackageRuntime) packageSources() []packageSource {
+	cfg := p.state.Settings
+	bases := slices.Clone(cfg.Mirrors)
+	for _, base := range p.allowed {
+		if !slices.Contains(bases, base) {
+			bases = append(bases, base)
+		}
+	}
+	if p.official && cfg.Version != "dev" {
+		bases = append(bases, distribution.Official)
+	}
+	sources := []packageSource{}
+	for _, base := range bases {
+		source := packageSource{URL: base, Allowed: true}
+		for _, check := range p.state.Checks {
+			if check.URL == base {
+				source = check
+				break
+			}
+		}
+		sources = append(sources, source)
+	}
+	return sources
+}
+
+func (s *Server) packageView() packageView {
+	p := &s.nodePackages
+	p.mu.Lock()
+	cfg := p.state.Settings
+	view := packageView{Settings: cfg, Review: p.review(), Sources: p.packageSources(),
+		Releases: []packageRelease{}, Cache: []distribution.CacheItem{}, Warnings: []string{}, Job: p.state.Job.copy(),
+		Capabilities: map[string]bool{"cache": p.cache != nil, "official": p.official, "local": s.options.ReleaseDir != ""}}
+	p.mu.Unlock()
+	base := cfg.PublicURL
+	if base == "" {
+		base = packageOrigin(s.options.Advertise)
+	}
+	add := func(kind, path string, r distribution.NodeRelease) {
+		item := packageRelease{NodeRelease: r, Kind: kind, Mirrors: []string{}}
+		if base != "" {
+			item.Mirrors = append(item.Mirrors, base+path)
+		}
+		view.Releases = append(view.Releases, item)
+	}
+	if p.cache != nil {
+		releases, items, err := p.cache.List(&p.inventory)
+		if err != nil {
+			view.Warnings = append(view.Warnings, "缓存不可用，请在控制器检查 --node-package-dir 和权限")
+		} else {
+			view.Cache = items
+			for _, r := range releases {
+				add("cache", "/node-packages/"+r.Digest, r)
+			}
+		}
+	}
+	if path := s.options.ReleaseDir; path != "" {
+		root, err := os.OpenRoot(path)
+		if err == nil {
+			var entries []distribution.Snapshot
+			entries, err = distribution.ReadCatalog(root)
+			for _, meta := range entries {
+				add("local", "/releases", p.inventory.Inspect(root, meta))
+			}
+			root.Close()
+		}
+		if err != nil {
+			view.Warnings = append(view.Warnings, "只读分发目录不可用，请检查 --release-dir")
+		}
+	}
+	// Keep each verified scope as its own record. A subset can fail over
+	// to a complete mirror later, never the converse.
+	for _, source := range view.Sources {
+		r := source.Release
+		if r == nil || r.Digest != cfg.Digest || r.Version != cfg.Version || source.Error != "" {
+			continue
+		}
+		official := source.URL == distribution.Official
+		if (official && !cfg.AllowOfficial) || (!official && !slices.Contains(cfg.Mirrors, source.URL)) {
+			continue
+		}
+		var found bool
+		for i := range view.Releases {
+			target := &view.Releases[i]
+			if target.Kind != "remote" || target.Version != r.Version || target.Digest != r.Digest || len(target.Files) != len(r.Files) || !hasPackageFiles(target.Files, r.Files) {
+				continue
+			}
+			if official {
+				target.AllowOfficial = true
+			} else {
+				target.Mirrors = append(target.Mirrors, source.URL)
+			}
+			found = true
+			break
+		}
+		if !found {
+			item := packageRelease{NodeRelease: *r, Kind: "remote", Mirrors: []string{}, AllowOfficial: official}
+			if !official {
+				item.Mirrors = append(item.Mirrors, source.URL)
+			}
+			view.Releases = append(view.Releases, item)
+		}
+	}
+	orderPackageSources(view.Releases, cfg)
+	score := func(r packageRelease) int {
+		n := 0
+		if r.Version == cfg.Version {
+			n += 10
+		}
+		if r.Digest == cfg.Digest {
+			n += 10
+		}
+		if len(r.Native)+len(r.Docker) > 0 {
+			n += 40
+		}
+		if (r.Kind == "remote") == cfg.PreferMirrors {
+			n += 5
+		}
+		return n
+	}
+	slices.SortStableFunc(view.Releases, func(a, b packageRelease) int {
+		if n := score(b) - score(a); n != 0 {
+			return n
+		}
+		return strings.Compare(b.Version, a.Version)
+	})
+	return view
+}
+
+func hasPackageFiles(available, requested map[string]string) bool {
+	for name, sum := range requested {
+		if available[name] != sum {
+			return false
+		}
+	}
+	return len(requested) > 0
+}
+
+func orderPackageSources(releases []packageRelease, cfg packageSettings) {
+	original := slices.Clone(releases)
+	for i := range releases {
+		target := &releases[i]
+		var local, remote []string
+		for _, source := range original {
+			if source.Version != target.Version || source.Digest != target.Digest || !hasPackageFiles(source.Files, target.Files) {
+				continue
+			}
+			if source.Kind == "remote" {
+				remote = append(remote, source.Mirrors...)
+				target.AllowOfficial = target.AllowOfficial || source.AllowOfficial
+			} else {
+				local = append(local, source.Mirrors...)
+			}
+		}
+		// Interleaved probe scopes must still obey the selected root order.
+		priority := []string{}
+		for _, root := range cfg.Mirrors {
+			if slices.Contains(remote, root) {
+				priority = append(priority, root)
+			}
+		}
+		if !cfg.PreferMirrors {
+			priority, local = local, priority
+		}
+		target.Mirrors = []string{}
+		for _, roots := range [][]string{priority, local} {
+			for _, root := range roots {
+				if !slices.Contains(target.Mirrors, root) {
+					target.Mirrors = append(target.Mirrors, root)
+				}
+			}
+		}
+	}
+}
+
+// openNodePackage is the only controller-local reader for transfers to SSH
+// bootstrap targets and authorized driver maintenance. No path or URL input.
+func (s *Server) openNodePackage(version, digest, name string) (*os.File, error) {
+	if cache := s.nodePackages.cache; cache != nil {
+		if f, err := cache.OpenFile(version, digest, name); err == nil {
+			return f, nil
+		}
+	}
+	if s.options.ReleaseDir != "" {
+		root, err := os.OpenRoot(s.options.ReleaseDir)
+		if err != nil {
+			return nil, os.ErrNotExist
+		}
+		defer root.Close()
+		return distribution.OpenNodeFile(root, version, digest, name)
+	}
+	return nil, os.ErrNotExist
+}

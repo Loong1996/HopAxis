@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
@@ -28,8 +29,14 @@ func (s *Server) registration(id string, revoke bool) (map[string]any, error) {
 		if _, ok := getNode(cur.Catalog, id); !ok {
 			return problem(404, "未找到节点")
 		}
+		if err := requireNoSSH(tx, id); err != nil {
+			return err
+		}
 		if revoke {
 			if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'", id); err != nil {
+				return err
+			}
+			if err = s.revokeManagementRelays(tx, id); err != nil {
 				return err
 			}
 			if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
@@ -95,6 +102,9 @@ func (s *Server) enroll(req spec.Enrollment) (string, error) {
 		if _, err = tx.Exec("UPDATE nodes SET cert=? WHERE id=?", issued, req.ID); err != nil {
 			return err
 		}
+		if err := bindSSHKey(tx, req.ID, digest, issued); err != nil {
+			return err
+		}
 		return audit(tx, req.ID, "enrolled", req.ID)
 	})
 	return issued, err
@@ -106,7 +116,7 @@ func parse(cert string) (*x509.Certificate, error) {
 	}
 	return x509.ParseCertificate(b.Bytes)
 }
-func authorized(tx *sql.Tx, peer *x509.Certificate) error {
+func authorized(tx persist.DB, peer *x509.Certificate) error {
 	var cert string
 	e := tx.QueryRow("SELECT cert FROM nodes WHERE id=?", peer.Subject.CommonName).Scan(&cert)
 	if e == nil && cert != "" {
@@ -201,6 +211,7 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		return reply, problem(400, "GOST WireGuard 授权摘要无效")
 	}
 	var accountCacheTouched, diverged, fresh bool
+	var relayUpdate *managementCacheEntry
 	e := s.db.Update(func(tx *sql.Tx) error {
 		if e := authorized(tx, peer); e != nil {
 			return e
@@ -322,12 +333,19 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		if err := maintenanceExchange(tx, id, r, &reply); err != nil {
 			return err
 		}
+		if err := s.kernelExchange(tx, id, r, &reply); err != nil {
+			return err
+		}
+		relayUpdate, err = s.managementRelayExchange(tx, peer, catalog, r, &reply)
+		if err != nil {
+			return err
+		}
 		if s.appEnabled("observe") {
 			if err := s.observeExchange(tx, id, r, &reply); err != nil {
 				return err
 			}
 		}
-		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil
+		eligible := slices.Contains(st.Drivers, spec.PluginFeature) && reply.Kernels == nil && reply.Maintenance == nil && reply.Target == nil && reply.Probe == nil
 		reply.Plugin, err = pluginExchange(tx, id, r.Plugin, eligible)
 		if err != nil {
 			return err
@@ -335,6 +353,9 @@ func (s *Server) exchange(peer *x509.Certificate, r spec.Report) (spec.Reply, er
 		accountCacheTouched = true
 		return s.accountLimitExchange(tx, r, &reply, st.Diverged, now, d, fresh)
 	})
+	if e == nil && relayUpdate != nil {
+		s.commitManagementCache(id, relayUpdate)
+	}
 	if e == nil && fresh && r.Batch != nil {
 		s.dashboard.changed(r.Batch.Usage)
 	}

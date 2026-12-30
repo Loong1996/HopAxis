@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -47,64 +46,6 @@ func sandbox(cmd *exec.Cmd) {
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "TOKIO_WORKER_THREADS=1", "GOMAXPROCS=2"}
 	cmd.WaitDelay = time.Second
-}
-
-func detectBinaries(opt Options) map[string]string {
-	found := map[string]string{}
-	if runtime.GOOS != "linux" {
-		return found
-	}
-	if path := os.Getenv("HOPAXIS_FXP"); path != "" {
-		if file, err := openFXP(path); err == nil {
-			file.Close()
-			for _, driver := range []string{"fxp-v1", "fxp-v2udp", "fxp-v3"} {
-				found[driver] = path
-			}
-		}
-	}
-	for _, d := range []struct{ name, path, versionFlag, version string }{
-		{"realm", opt.RealmPath, "--version", RealmVersion},
-		{"gost", opt.GOSTPath, "-V", GOSTVersion},
-	} {
-		path := d.path
-		if path == "" {
-			path, _ = exec.LookPath(d.name)
-		}
-		if !filepath.IsAbs(path) {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		cmd := exec.CommandContext(ctx, path, d.versionFlag)
-		sandbox(cmd)
-		output, err := cmd.CombinedOutput()
-		cancel()
-		fields := strings.Fields(string(output))
-		if err == nil && len(fields) >= 2 && strings.EqualFold(fields[0], d.name) && fields[1] == d.version {
-			found[d.name] = path
-		}
-	}
-	for _, name := range []string{"nginx", "socat"} {
-		path := os.Getenv("HOPAXIS_" + strings.ToUpper(name))
-		if path == "" {
-			path, _ = exec.LookPath(name)
-		}
-		if !filepath.IsAbs(path) {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		cmd := exec.CommandContext(ctx, path, "-V")
-		sandbox(cmd)
-		output, err := cmd.CombinedOutput()
-		cancel()
-		data := string(output)
-		if err != nil {
-			continue
-		}
-		if (name == "socat" && strings.Contains(data, "socat version 1.") && strings.Contains(data, "WITH_TCP")) || (name == "nginx" && strings.Contains(data, "nginx version:") && strings.Contains(data, "--with-stream") && (!strings.Contains(data, "--with-stream=dynamic") || streamModule() != "")) {
-			found[name] = path
-		}
-	}
-	return found
 }
 
 func privateAddr(c *config) (string, int, error) {

@@ -1,5 +1,6 @@
 import {html, $, $$, button, tool, title, select, options, status, stamp, notice, empty} from './ui.js'
 import {ui, request, catalog, node, nodeStatus, find} from './state.js'
+import {kernelDraft,bindKernelDraft} from './kernel-draft.js'
 import {open, ask, close, notify} from './sheet.js'
 import {
   groupByID, nodeLabel, pathText, memberFields, updateMember, updateRow, changePath, readMember, validatePath,
@@ -109,8 +110,9 @@ function configure(id) {
         })
         return {node:id,paths}
       })
-      const preview=await request(base+'/preview',{revision,group:id,members})
-      review(g,templates,preview)
+      const query={revision,group:id,members}
+      const preview=await request(base+'/preview',query)
+      review(g,templates,preview,query)
     }})
   const picker=$('#sheet [name=member_node]')
   const container=$('#member-candidates')
@@ -158,9 +160,10 @@ function configure(id) {
   choices()
 }
 
-function review(g,templates,preview) {
+function review(g,templates,preview,query,replace=false) {
   const ready=preview.members.filter(m=>m.state==='queued').length
-  ask('确认扩容 · '+g.name,html`
+  open({title:'确认扩容 · '+g.name,push:!replace,replace,wide:true,body:html`
+    ${kernelDraft(preview.kernel_requirements)}
     <h3>${ready} 个可下发 · ${preview.members.length-ready} 个需重试</h3>
     ${notice('确认后按成功顺序追加成员，关联模板和动态 DNS 将随之更新。离线和冲突成员会自动重试，可随时取消。','warn')}
     ${preview.members.map(m=>html`<div class="record">
@@ -172,7 +175,11 @@ function review(g,templates,preview) {
       </details>`}
     </div>`)}
     <small>预览有效至 ${stamp(preview.expires_at)}</small>`,
-    '确认下发',()=>submit('/apply',{ticket:preview.ticket},'已确认扩容，请查看各成员进度'),false)
+    apply:'确认下发',confirm:()=>submit('/apply',{ticket:preview.ticket},'已确认扩容，请查看各成员进度')})
+  bindKernelDraft(preview.kernel_requirements,async()=>{
+    const next=await request(base+'/preview',query)
+    review(g,templates,next,query,true)
+  })
 }
 
 function action(id,el) {

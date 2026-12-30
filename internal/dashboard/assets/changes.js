@@ -1,4 +1,4 @@
-import { html, $, button, details, notice, makeID } from './ui.js'
+import { html, $, button, details, notice, makeID, select } from './ui.js'
 import { ui, node, labels, name, find, catalog, request, normalizePlan, activeJob, limitText } from './state.js'
 import { open, close } from './sheet.js'
 import { trackJob } from './feedback.js'
@@ -8,6 +8,10 @@ import { routeList, pathChain } from './routes.js'
 import { templatePreview, privateGOST } from './group-paths.js'
 import { fxpV3Preview } from './fxp-v3.js'
 import { enroll } from './resources.js'
+import { kernelDraft,bindKernelDraft } from './kernel-draft.js'
+import { openManagementRelay } from './management-relays.js'
+import { openSSH } from './ssh-installs.js'
+import { manageConnection } from './maintenance.js'
 
 const plural = { nodes:'n', destinations:'d', mappings:'m', templates:'t', services:'s' }
 const token = /\b[nmdtsgx][0-9a-f]{18}\b/g
@@ -25,7 +29,7 @@ export function changes(messages, c = catalog()) {
 function idle() {
   if (activeJob()) throw new Error('已有变更正在执行，请在「诊断」中核对进度。')
 }
-function compactPreview(plan, ctx) {
+function compactPreview(plan, ctx, requirements=[]) {
   const { draft = catalog(), item, kind, remove, rollback } = ctx
   const byId = index(draft)
   const nodeName = id => byId.get(id) || name('nodes',id)
@@ -57,6 +61,7 @@ function compactPreview(plan, ctx) {
       l.node_limits?.dynamic?.interface && (!node(l.node_id).drivers?.includes('nic-limit-v1') || !node(l.node_id).interfaces?.includes(l.node_limits.dynamic.interface)) ||
       l.transport && (!node(l.node_id).drivers?.includes('transport-v1') || l.transport.fast_open && !node(l.node_id).drivers?.includes('fastopen')) ||
       prior.has(l.id) && prior.get(l.id).restart_token!==l.restart_token && !node(l.node_id).drivers?.includes('restart-v1'))).map(l => nodeName(l.node_id)))
+  for(const item of requirements||[])unavailable.delete(nodeName(item.node))
   const allowed = plan.listeners.filter(l=>involved.has(l.id) && l.role === 'entry')
   const broad = allowed.some(l=>l.allow?.some(a=>a.endsWith('/0')))
   const oldCount = ui.state.plan.listeners.filter(l=>!byListener.has(l.id)).length
@@ -111,8 +116,10 @@ function compactPreview(plan, ctx) {
     <small>预览保留 5 分钟，不占用端口。确认时会再次检查版本和节点状态。</small>`
 }
 
-export async function preview(ctx) {
+export async function preview(ctx,replace=false) {
   idle()
+  const expected=ctx.expected??ui.state.revision
+  if(ui.state.revision!==expected)throw new Error('目录在维护期间已变化。草稿仍保留，请返回核对后重新预览。')
   const { draft, revision, rollback } = ctx
   let data
   try {
@@ -124,11 +131,14 @@ export async function preview(ctx) {
     throw err
   }
   const plan = normalizePlan(data.plan)
-  if (!plan.changes.length) throw new Error('与当前配置相同，无需应用。')
+  if (!plan.changes.length) {
+    if(ctx.kind==='nodes'&&!ctx.remove&&ctx.connect&&ctx.connect!=='keep')return connectNode(ctx.item.id,ctx.connect)
+    throw new Error('与当前配置相同，无需应用。')
+  }
   const destructive = !!ctx.danger || ctx.remove || rollback || ctx.label === '停用线路'
   open({
     title:rollback ? '回退预览' : '变更预览',
-    body:compactPreview(plan,ctx), push:true, wide:true,
+    body:html`${kernelDraft(data.kernel_requirements)}${compactPreview(plan,ctx,data.kernel_requirements)}`, push:!replace,replace,wide:true,
     danger:destructive, apply:ctx.remove ? '确认删除' : rollback ? '确认回退' : '确认应用',
     confirm:async()=>{
       const {job} = await request('/plans/'+encodeURIComponent(data.id)+'/apply',{})
@@ -153,11 +163,28 @@ export async function preview(ctx) {
       }
       await ui.refresh()
       window.scrollTo(0,0)
-      if (ctx.kind === 'nodes' && ctx.fresh && find('nodes',ctx.item.id)) {
-        await enroll(ctx.item.id)
+      if (ctx.kind === 'nodes' && !ctx.remove && find('nodes',ctx.item.id) && (ctx.fresh||ctx.connect&&ctx.connect!=='keep')) {
+        await connectNode(ctx.item.id,ctx.connect)
       }
     },
   })
+  const needsInstall=data.kernel_requirements?.some(i=>(i.can_install||i.can_upgrade)&&plan.order.includes(i.node))
+  bindKernelDraft(data.kernel_requirements,()=>preview({...ctx,expected},true),needsInstall)
+}
+
+async function connectNode(id,method) {
+  if(method==='relay')return openManagementRelay(id)
+  if(method==='ssh')return openSSH(id)
+  if(node(id).enrolled)return manageConnection(id,method)
+  return enroll(id,{proxy:method==='proxy'})
+}
+
+function connectionField(item,join) {
+  const entries=[['direct','直连控制器'],['relay','通过已有节点中继'],['proxy','HTTP / SOCKS 管理代理']]
+  if(join||!node(item.id).enrolled)entries.push(['ssh','SSH 自动接入'])
+  if(!join)entries.unshift(['keep','保持现有管理连接'])
+  return html`${select('保存后设置管理连接','nodeConnection',entries,entries[0][0])}
+    <small data-i18n>管理连接与业务路径相互独立。保存节点后再核对安装命令或授权中继。</small>`
 }
 
 export function edit(kind,id,duplicate = false,templateID = '',preset = {}) {
@@ -177,21 +204,25 @@ export function edit(kind,id,duplicate = false,templateID = '',preset = {}) {
     item.disabled = false
   }
   const label = duplicate ? '复制线路' : (fresh ? '新建' : '编辑') + labels[kind]
+  // Returning from a kernel check keeps the same logical draft and port allocation.
+  const draftID=item.id || makeID(plural[kind])
   const join = kind === 'nodes' && fresh
   open({
     title:join ? '接入节点' : label,
     body:html`${editorFields[kind](item)}
-      ${join && notice('保存节点后将生成接入凭据，请在目标机器上启动独立的 Node。')}`,
+      ${kind==='nodes' && connectionField(item,join)}`,
     apply:'预览变更',
     confirm:async(data,form)=>{
       const draft = structuredClone(catalog())
-      const result = { ...item, id:item.id || makeID(plural[kind]), ...readFields(kind,form,data,draft) }
+      const result = { ...item, id:draftID, ...readFields(kind,form,data,draft) }
       if (kind==='destinations') {
         for (const service of draft.services) if (service.destination_id===result.id) service.target = result.target
       }
       if (fresh) draft[kind].push(result)
       else draft[kind][draft[kind].findIndex(item=>item.id===id)] = result
-      await preview({kind, draft, item:result, label, fresh})
+      const connect=data.get('nodeConnection')
+      if(kind==='nodes'&&!fresh&&connect!=='keep'&&JSON.stringify(item)===JSON.stringify(result))return connectNode(id,connect)
+      await preview({kind, draft, item:result, label, fresh,connect})
     },
   })
   updateEditor($('.sheet-form'))

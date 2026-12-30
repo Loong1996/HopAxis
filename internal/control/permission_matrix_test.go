@@ -73,12 +73,17 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 	// management writes. It cannot schedule work, download or change state.
 	const invalid = `{"unexpected":true}`
 	adminReads := []string{
+		"GET /installation-config", "GET /installation-stage/sample", "GET /ssh-installs", "GET /kernels", "GET /management-relays", "GET /node-packages",
 		"GET /apps", "GET /onboarding/a", "GET /external-services", "GET /target-policy",
 		"GET /member-rollouts", "GET /batch-tasks", "GET /updates", "GET /market",
 		"GET /plugins", "GET /plugins/remote", "GET /staff", "GET /staff/services",
 		"GET /releases", "GET /maintenance", "GET /dispatch-quota", "GET /discovery", "GET /handoff", "GET /admin/factor",
 	}
 	adminWrites := []string{
+		"POST /ssh-installs/preview", "POST /ssh-installs/apply", "POST /ssh-installs/missing/cancel",
+		"POST /management-relays/preview", "POST /management-relays/apply",
+		"POST /kernels/preview", "POST /kernels/apply", "POST /kernels/missing/cancel",
+		"POST /node-packages/settings", "POST /node-packages/preview", "POST /node-packages/jobs",
 		"POST /apps", "POST /onboarding/a", "POST /external-services/preview", "POST /external-services/apply",
 		"POST /target-policy/preview", "POST /target-policy/apply",
 		"POST /member-rollouts/preview", "POST /member-rollouts/apply", "POST /member-rollouts/missing/cancel", "POST /member-rollouts/missing/retry",

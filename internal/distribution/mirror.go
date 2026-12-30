@@ -3,8 +3,6 @@
 package distribution
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -24,8 +22,8 @@ import (
 	"time"
 )
 
-var versionName = regexp.MustCompile(`^(dev|v2\.[0-9]+\.[0-9]+)$`)
-var assetName = regexp.MustCompile(`^(hopaxis-linux-(amd64|arm64|armv7)|hopaxis-docker-linux-(amd64|arm64|armv7)\.tar\.gz|hopaxis-(offline|dev)-linux\.tar\.gz|hopaxis-dev-source\.tar\.gz|hopaxis-(controller|node)\.service|hopaxis-sdk\.zip|hopaxis-manage\.sh|join-node\.sh|setup-updates\.sh|install\.sh|fetch-drivers\.sh|load-image\.sh|compose\.yaml|HopAxis-(unsigned|debug)\.(apk|ipa)|HopAxis-android\.apk|(?:luci-app-hopaxis|hopaxis-node)_[A-Za-z0-9_+.~-]+\.ipk|TRY\.md|VALIDATION\.md)$`)
+var versionName = regexp.MustCompile(`^(dev|v2\.[0-9]{1,4}\.[0-9]{1,4})$`)
+var assetName = regexp.MustCompile(`^(hopaxis-linux-(amd64|arm64|armv7)|hopaxis-drivers\.json|hopaxis-(docker|drivers)-linux-(amd64|arm64|armv7)\.tar\.gz|hopaxis-(offline|dev)-linux\.tar\.gz|hopaxis-dev-source\.tar\.gz|hopaxis-(controller|node)\.service|hopaxis-sdk\.zip|hopaxis-manage\.sh|join-node\.sh|setup-updates\.sh|install\.sh|fetch-drivers\.sh|load-image\.sh|compose\.yaml|HopAxis-(unsigned|debug)\.(apk|ipa)|HopAxis-android\.apk|(?:luci-app-hopaxis|hopaxis-node)_[A-Za-z0-9_+.~-]+\.ipk|TRY\.md|VALIDATION\.md)$`)
 
 func Run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
@@ -127,15 +125,13 @@ func prepare(from, to, version, pin, key string, out io.Writer) error {
 		return err
 	}
 	defer dir.Close()
-	f, err := dir.Open("SHA256SUMS")
+	raw, err := readSmall(dir, ManifestName, MaxManifest)
+	if err != nil {
+		return errors.New("无法读取普通清单文件或超过 1 MiB")
+	}
+	release, err := ParseManifest(version, pin, raw)
 	if err != nil {
 		return err
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-	f.Close()
-	sum := fmt.Sprintf("%x", sha256.Sum256(raw))
-	if err != nil || len(raw) > 1<<20 || !strings.EqualFold(sum, pin) {
-		return errors.New("清单摘要不匹配或超过 1 MiB")
 	}
 	if err = os.MkdirAll(to, 0755); err != nil {
 		return err
@@ -149,30 +145,10 @@ func prepare(from, to, version, pin, key string, out io.Writer) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	seen := map[string]bool{}
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 0 {
-			continue
-		}
-		if len(fields) != 2 {
-			return errors.New("不支持的清单行")
-		}
-		name := strings.TrimPrefix(fields[1], "*")
-		if !assetName.MatchString(name) || seen[name] || len(fields[0]) != 64 {
-			return fmt.Errorf("非法或重复的制品名 %q", name)
-		}
-		seen[name] = true
-		if err = copyVerified(dir, stage, name, fields[0]); err != nil {
+	for name, expected := range release.Files {
+		if err = copyVerified(dir, stage, name, expected); err != nil {
 			return err
 		}
-	}
-	if err = scanner.Err(); err != nil {
-		return err
-	}
-	if len(seen) == 0 {
-		return errors.New("空清单")
 	}
 	if err = os.WriteFile(filepath.Join(stage, "SHA256SUMS"), raw, 0644); err != nil {
 		return err
@@ -194,7 +170,7 @@ func prepare(from, to, version, pin, key string, out io.Writer) error {
 	if err = os.Rename(stage, dest); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "已核验 %d 个文件并生成 %s\nHOPAXIS_SUMS_SHA256=%s\n", len(seen), dest, sum)
+	fmt.Fprintf(out, "已核验 %d 个文件并生成 %s\nHOPAXIS_SUMS_SHA256=%s\n", len(release.Files), dest, release.Digest)
 	return nil
 }
 func copyVerified(root *os.Root, stage, name, expected string) error {
@@ -218,45 +194,6 @@ func copyVerified(root *os.Root, stage, name, expected string) error {
 		return fmt.Errorf("校验失败 %s", name)
 	}
 	return nil
-}
-
-// Only serve known release names. No directory indexes, upload handlers,
-// proxying or access to unrelated files in the distribution root.
-func Handler(root *os.Root) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "只读镜像", 405)
-			return
-		}
-		v, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		if !ok || !versionName.MatchString(v) || !(assetName.MatchString(name) || name == "SHA256SUMS" || name == "SHA256SUMS.sig") {
-			http.NotFound(w, r)
-			return
-		}
-		path := v + "/" + name
-		dir, err := root.Lstat(v)
-		if err != nil || !dir.IsDir() {
-			http.NotFound(w, r)
-			return
-		}
-		fi, err := root.Lstat(path)
-		if err != nil || !fi.Mode().IsRegular() {
-			http.NotFound(w, r)
-			return
-		}
-		f, err := root.Open(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		http.ServeContent(w, r, name, fi.ModTime(), f)
-	})
 }
 
 func serve(ctx context.Context, path, addr, cert, key string) error {

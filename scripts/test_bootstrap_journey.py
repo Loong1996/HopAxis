@@ -22,7 +22,7 @@ import test_join_node as host
 
 REPO = host.REPO
 ASSETS = REPO / "internal/dashboard/assets"
-WORK = REPO / "bin/next/test-36"
+WORK = REPO / "bin/bootstrap-scripts"
 ORIGIN = "https://127.0.0.1:19443"
 MANAGER = host.PUBLIC[1]  # IPv6, independent of the IPv4 download origin.
 PROXY = "socks5h://127.0.0.1:18080"
@@ -173,12 +173,14 @@ while [ "$#" -gt 0 ]; do
         "$ORIGIN/releases/$HOPAXIS_VERSION/"*) asset=${1##*/} ;;
         -o) dest=$2; shift ;;
         --proto|--proto-redir|--max-redirs|--max-filesize|--max-time|--retry|--connect-timeout) shift ;;
-        -q|-fsSL|-fsS|--globoff|--retry-connrefused) ;;
+        -q|-fsSL|-fsS|--globoff|--retry-connrefused|--no-silent|--progress-bar) ;;
         *) exit 93 ;;
     esac
     shift
 done
-case "$dest" in "$ROOT"/*|"$asset") ;; *) exit 94;; esac
+case "$dest" in
+    partial) case "$PWD" in "$ROOT"/tmp/hopaxis-first.*) ;; *) exit 94;; esac ;;
+    "$ROOT"/*|"$asset") ;; *) exit 94;; esac
 cp "$ROOT/public/$HOPAXIS_VERSION/$asset" "$dest"
 '''
 
@@ -198,7 +200,7 @@ class BootstrapJourney(unittest.TestCase):
         probe.write_text(PROBE)
         cls.probe = base / "probe"
         env = dict(HOME=str(Path.home()), PATH=os.environ["PATH"], TMPDIR=str(base),
-                   GOPROXY="off", GONOPROXY="none", GOVCS="*:off", GOWORK="off")
+                   GOTOOLCHAIN=os.environ.get("GOTOOLCHAIN", "auto"), GOPROXY="off", GONOPROXY="none", GOVCS="*:off", GOWORK="off")
         subprocess.run(["go", "build", "-p", "2", "-mod=readonly", "-buildvcs=false",
                         "-o", cls.probe, probe], cwd=REPO, env=env, check=True, timeout=180)
         pw = sync_playwright().start()
@@ -218,8 +220,7 @@ class BootstrapJourney(unittest.TestCase):
         h.release = h.release.rename(self.root / "dist")
         (self.root / "downloads").mkdir()
         (self.root / "public").mkdir()
-        installer = h.release / "install.sh"
-        installer.write_text(installer.read_text().replace("/usr/local/lib/", str(h.root) + "/usr/local/lib/"))
+        (self.root / "blank host").mkdir()
         # BSD mktemp -d may pick a system temp directory. Always supply
         # a template and reject paths outside this host, even in a new recipe.
         mktemp = h.tools / "mktemp"
@@ -236,18 +237,22 @@ exec """ + real_mktemp + ' "$@"')
         for role in ("node", "controller"):
             name = f"hopaxis-{role}.service"
             src = (REPO / "deploy/systemd" / name).read_text()
-            (h.release / name).write_text(src.replace("/usr/local/bin/", str(h.root) + "/usr/local/bin/"))
+            (h.release / name).write_text(src.replace("/usr/local/bin/", str(h.root) + "/usr/local/bin/")
+                                          .replace("/etc/hopaxis/", str(h.root) + "/etc/hopaxis/"))
         shutil.copyfile(REPO / "compose.yaml", h.release / "compose.yaml")
         self.binary = h.root / "usr/local/bin/hopaxis"
-        host.write(h.release / "hopaxis-linux-amd64", f"""
-case "$*" in
-    version) echo {VERSION} ;;
-    'update-host --help') echo '-bridge' ;;
-    *) exit 9 ;;
-esac""")
+        host.write(h.release / "hopaxis-linux-amd64",
+                   host.NODE.replace('case "$*" in', """case "$*" in
+    'update-host --help') echo '-bridge' ;;""", 1))
         self.extend_stub("systemctl", f"""
 case "$*" in
+    '--system show --property=Version --value') echo 253; exit ;;
     'show {unit} --property=FragmentPath --value') echo "$ROOT/etc/systemd/system/{unit}"; exit ;;
+    'show {unit} --property=NeedDaemonReload --value') echo no; exit ;;
+    'show {unit} --property=InvocationID --value') echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; exit ;;
+    'show {unit} --property=MainPID --value') echo 271; exit ;;
+    'show {unit} --property=ExecStart --value')
+        echo '{{ path={self.binary} ; argv[]={self.binary} controller --data /var/lib/hopaxis/controller ; }}'; exit ;;
 esac""")
         self.extend_stub("docker", """
 case "$*" in
@@ -302,6 +307,13 @@ esac""", before='role=node\n')
             return route.fulfill(path=str(ASSETS / url.path[1:]), content_type=mime)
         self.assertNotIn(host.TOKEN, req.url + (req.post_data or ""))
         self.requests.append((req.method, url.path, req.post_data_json if req.post_data else None))
+        if url.path == "/api/v2/installation-config":
+            return route.fulfill(json=dict(program=(REPO / "internal/bootstrap/launch.sh").read_text(),
+                                           issued=1705000000, trace=""))
+        if url.path == "/api/v2/node-packages":
+            releases = [dict(item, kind="local", mirrors=[ORIGIN + "/releases"], native=["amd64"],
+                             drivers=["amd64"], docker=["amd64"]) for item in self.catalog]
+            return route.fulfill(json=dict(settings={}, releases=releases))
         if url.path == "/api/v2/releases":
             return route.fulfill(json=self.catalog)
         if url.path == "/api/v2/onboarding/edge":
@@ -311,7 +323,8 @@ esac""", before='role=node\n')
                 self.phase = "pending"
                 secret["token"] = host.TOKEN
             return route.fulfill(json=dict(id="edge", phase=self.phase, review=self.phase, catalog=1,
-                                           fingerprint="a"*64, online=self.phase == "online", version=VERSION, **secret))
+                                           fingerprint="a"*64, online=self.phase == "online", version=VERSION,
+                                           node_key="b"*64 if self.phase == "online" else "", **secret))
         if url.path == "/api/v2/nodes/edge/ports":
             return route.fulfill(json=self.pools[url.query])
         if url.path == "/api/v2/maintenance":
@@ -323,7 +336,8 @@ esac""", before='role=node\n')
 
     def command(self, field):
         text = self.loc("#" + field).input_value()
-        for forbidden in (host.TOKEN, PROXY, "docker.sock", "--apply", "github.com", " -k ", "--insecure"):
+        for forbidden in (host.TOKEN, PROXY, "docker.sock:", "src=/var/run/docker.sock", "--apply",
+                          "github.com", " -k ", "--insecure"):
             self.assertNotIn(forbidden, text)
         subprocess.run(["/bin/sh", "-n"], input=text, text=True, check=True, timeout=3)
         return text
@@ -331,10 +345,18 @@ esac""", before='role=node\n')
     def execute(self, text, answers=(), *, ok=True, fault="", cwd="dist", **env):
         # Relocate absolute host paths only. Let the actual shell parse all
         # quotes, pipes, checksum checks, downloads and positional arguments.
-        for path in ("/etc/hopaxis", "/var/lib/hopaxis", "/opt/hopaxis"):
+        if "sh ./join-node.sh " in text:
+            cwd = "blank host"
+            self.assertEqual(list((self.root / cwd).iterdir()), [])
+            self.assertIn("PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", text)
+            text = text.replace("PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 'PATH="$ROOT/tools"')
+            text = text.replace("[ -S /var/run/docker.sock ]", "[ -f /var/run/docker.sock ]")
+        for path in ("/etc/hopaxis", "/var/lib/hopaxis", "/opt/hopaxis", "/tmp/hopaxis-first",
+                     "/run/systemd/system", "/var/run/docker.sock"):
             text = text.replace(path, str(self.root) + path)
         script = self.root / "copied.sh"
         script.write_text(f'cd "$ROOT/{cwd}" || exit 1\nunset HOPAXIS_VERSION\n' + text + "\n")
+        answers = [(host.SECRET[0], self.issue) if x == host.SECRET else x for x in answers]
         log = self.h.invoke([], answers, ok=ok, script=script, fault=fault, version=VERSION, ORIGIN=ORIGIN,
                             DOCKER_HOST="unix://" + str(self.root / "var/run/docker.sock"), **env)
         self.assertNotIn(PROXY, log + self.h.out)
@@ -355,25 +377,42 @@ esac""", before='role=node\n')
         self.assertEqual(self.catalog[0]["digest"], self.pin)
         self.page.evaluate("demo.close()")
 
+    def issue(self):
+        # Called by the PTY fixture, only when the installed Node requests a
+        # credential. A slow download cannot consume its validity period.
+        self.assertEqual(self.phase, "new")
+        self.loc("[data-do=join-issue]").click()
+        expect(self.loc("#join-token")).to_have_value(host.TOKEN)
+        return self.loc("#join-token").input_value()
+
     def join(self, mode, source):
         self.page.evaluate("demo.enroll('edge')")
-        self.assertEqual(self.loc("#join-token").input_value(), host.TOKEN)
+        expect(self.loc("#join-token")).to_have_count(0)
+        expect(self.loc("[name=manager]")).to_have_value("")
+        expect(self.loc("[name=deploy]")).to_have_value("native")
+        expect(self.loc("[name=source]")).to_have_value("auto")
         for bad in ("https://127.0.0.1:0", "https://[::1]:65536", "http://127.0.0.1:9810"):
             self.loc("[name=manager]").fill(bad)
             expect(self.loc("#join-recipe")).to_have_count(0)
         self.loc("[name=manager]").fill(MANAGER)
+        expect(self.loc("[data-id=join-recipe]")).to_be_disabled()
+        self.loc("[name=localTunnel]").check()
         self.loc("[name=deploy]").select_option(mode)
         self.loc("[name=source]").select_option(source)
         self.loc("[name=viaProxy]").check()
         if source == "mirror":
             self.loc("[name=manifest]").fill(self.pin)
             self.loc("[name=mirrorRoot]").fill(ORIGIN + "/releases///")
+        if source == "offline":
+            self.loc("[name=joinOffline]").fill(str(self.h.release))
+            self.loc("[name=manifest]").fill(host.sha(self.h.release / "SHA256SUMS"))
+        expect(self.loc("[data-id=join-recipe]")).to_be_enabled()
         command = self.command("join-recipe")
         self.assertIn("--proxy", command)
         self.assertIn(MANAGER, command)
         if source == "offline":
-            self.assertIn("--offline .", command)
-            self.assertNotIn("curl", command)
+            self.assertIn('--offline "$offline"', command)
+            self.assertIn(str(self.h.release), command)
         else:
             self.assertIn(self.pin, command)
             self.assertIn("HOPAXIS_MIRROR_ONLY=1", command)
@@ -391,10 +430,22 @@ esac""", before='role=node\n')
     def test_native_custom_mirror(self):
         self.prepare()
         command = self.join("native", "mirror")
+        self.assertNotIn("--kernel-actions", command)
+        self.assertNotIn("--allow-management-relays", command)
+        self.loc("#join-advanced summary").click()
+        self.loc("[name=joinKernelRemove]").check()
+        self.loc("[name=joinKernelInstall]").check()
+        self.loc("[name=joinRelayFront]").check()
+        command = self.command("join-recipe")
+        self.assertIn("--kernel-actions 'install,remove'", command)
+        self.assertIn("--allow-management-relays", command)
         # A mismatched pin must fail before even the fingerprint prompt.
         self.loc("[name=manifest]").fill("0"*64)
         log = self.execute(self.command("join-recipe"), ok=False)
-        self.assertNotIn("systemctl", log)
+        self.assertEqual([line for line in log.splitlines() if line.startswith("systemctl ")],
+                         ["systemctl --system show --property=Version --value"])
+        self.assertIn("SHA256SUMS", log)
+        self.assertNotIn("/join-node.sh", log)
         self.assertFalse(self.binary.exists())
         log = self.execute(command, [host.CHOOSE, ("请输入管理代理", PROXY), host.SECRET])
         self.assertIn("systemctl --system start hopaxis-node.service", log)
@@ -404,6 +455,9 @@ esac""", before='role=node\n')
         config = (self.h.cfg / "node.env").read_text()
         self.assertIn("HOPAXIS_CONTROLLER=" + MANAGER, config)
         self.assertIn("HOPAXIS_FINGERPRINT=" + "a"*64, config)
+        self.assertIn("HOPAXIS_KERNEL_ACTIONS=install,remove", config)
+        self.assertIn("HOPAXIS_KERNEL_MANIFEST=" + self.pin, config)
+        self.assertIn("HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1", config)
         self.assertNotIn(host.TOKEN, config)
         self.assertNotIn(PROXY, config)
 
@@ -435,6 +489,8 @@ esac""", before='role=node\n')
     def test_manual_node_commands(self):
         self.page.evaluate("demo.enroll('edge')")
         self.loc("[name=manager]").fill(MANAGER)
+        self.loc("[name=localTunnel]").check()
+        self.loc("#join-manual summary").click()
         self.h.cfg.mkdir(mode=0o700)
         token = self.h.cfg / "node.token"
         token.write_text(host.TOKEN)
@@ -464,12 +520,12 @@ esac""")
 
     def test_compose_hosted_and_preflight(self):
         self.prepare()
-        command = self.join("compose", VERSION)
+        command = self.join("compose", "auto")
         answers = [host.CHOOSE, ("请输入管理代理", PROXY)]
-        failed = self.execute(command, answers, ok=False, fault="version")
+        failed = self.execute(command, [host.CHOOSE], ok=False, fault="version")
         self.assertIn("版本不匹配", self.h.out)
         self.assertNotIn("create --no-recreate", failed)
-        log = self.execute(command, [*answers, host.SECRET, host.CONFIRM])
+        log = self.execute(command, [*answers, host.SECRET])
         self.assertIn("create --no-recreate --no-build --pull never node", log)
         self.assertIn("docker container start", log)
         folder = self.h.folder
@@ -500,7 +556,7 @@ esac""")
         rejected = self.execute(command, [host.CHOOSE, ("请输入管理代理", "http://127.0.0.1:65536")], ok=False)
         self.assertNotIn("curl ", rejected)
         self.assertNotIn("docker run --pull never -d", rejected)
-        log = self.execute(command, [*answers, host.SECRET, host.CONFIRM])
+        log = self.execute(command, [*answers, host.SECRET])
         self.assertNotIn("curl ", log)
         self.assertIn("docker run --pull never -d", log)
         self.assertIn("--read-only", log)
@@ -514,6 +570,8 @@ esac""")
     def test_downloads_and_controller_preflights(self):
         self.prepare()
         self.page.evaluate("demo.downloads()")
+        self.loc("[name=releaseHost]").fill(ORIGIN)
+        self.loc("[name=releaseTunnel]").check()
         for role in ("node", "controller", "docker"):
             self.loc("[name=role]").select_option(role)
             cmd = self.command("mirror-command")
@@ -534,6 +592,10 @@ esac""")
         target.parent.mkdir(parents=True)
         shutil.copyfile(compose, target)
         (self.root / "loaded-controller").touch()
+        proc = self.root / "proc/271"
+        proc.mkdir()
+        (proc / "exe").symlink_to(self.binary)
+        (proc / "cmdline").write_bytes(f"{self.binary}\0controller\0--data\0/var/lib/hopaxis/controller\0".encode())
         self.h.state.write_text("active\n")
         self.center("offline")
         self.loc("[data-do=updates-help]").click()

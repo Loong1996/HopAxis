@@ -60,7 +60,9 @@ def fixtures():
                               "profiles": [{"name": "重载监听", "health": "tcp_open", "active": 1, "protocol": "tcp"}],
                               "services": [{"id": "s", "name": "外置服务", "profile": "重载监听",
                                             "matches": True, "protocol": "tcp", "entries": 1}]},
-        "onboarding/n": {"id": "n", "phase": "new", "catalog": 2, "review": "local"},
+        "onboarding/n": {"id": "n", "phase": "new", "catalog": 2, "review": "local", "fingerprint":"a"*64},
+        "node-packages": {"settings": {}, "releases": []},
+        "installation-config": {"issued": 1705000000, "program": (DASHBOARD.parent / "bootstrap/launch.sh").read_text()},
         "dns": {"profiles": {"保存": "cloudflare"}, "rules": [{"rule": {"id": "d", "enabled": True,
                 "zone": "example.test", "name": "@", "family": "A+AAAA", "nodes": ["n"], "same_member": True,
                 "profile": "保存", "interfaces_only": True, "clear_missing": True}, "active_member": "n"}]},
@@ -199,6 +201,11 @@ def exercise(engine):
         expect(loc("#primary-settings .notice.warn")).to_have_text("检查更新")
         close()
         loc('[data-do=enroll][data-id=n]').first.click()
+        loc("#join-install [name=manager]").fill("https://controller.test")
+        loc("#join-install [name=source]").select_option("mirror")
+        loc("#join-install [name=mirrorRoot]").fill("https://mirror.test")
+        loc("#join-install [name=manifest]").fill("b"*64)
+        loc("[data-do=join-issue]").click()
         command = loc("#join-recipe").input_value()
         assert "join-node.sh" in command
         switch("#sheet-title", "更新中心 · 安装与接入", "更新中心 · Install and enroll")

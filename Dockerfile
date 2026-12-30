@@ -26,6 +26,7 @@ LABEL org.opencontainers.image.source="https://github.com/Loong1996/HopAxis" \
 ENV PATH=/usr/local/bin HOPAXIS_DATA=/data TMPDIR=/data
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build --chown=65532:65532 /empty /data
+COPY --from=build --chown=65532:65532 /empty /node-packages
 COPY --from=build /out/hopaxis /usr/local/bin/hopaxis
 COPY --from=workers /out/ /usr/local/bin/
 COPY licenses/ /usr/share/licenses/hopaxis/

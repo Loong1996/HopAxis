@@ -39,6 +39,9 @@ if [ -n "${HOPAXIS_VERIFIED_MOBILE:-}" ]; then
     if [ -f "$HOPAXIS_VERIFIED_MOBILE/$asset" ]; then cp "$HOPAXIS_VERIFIED_MOBILE/$asset" "$out/"; fi
   done
 fi
+# The same release manifest authenticates the small driver bundles. Keep
+# the two upstream notices with the binaries on every distribution path.
+printf '%s\n' '{"realm":"2.9.6","gost":"3.3.3"}' > "$out/hopaxis-drivers.json"
 for arch in amd64 arm64 armv7; do
   mkdir "$work/$arch"
   if [ -n "${HOPAXIS_VERIFIED_DRIVERS:-}" ]; then
@@ -48,6 +51,7 @@ for arch in amd64 arm64 armv7; do
   else
     sh scripts/fetch-drivers.sh "$arch" "$work/$arch"
   fi
+  tar -czf "$out/hopaxis-drivers-linux-$arch.tar.gz" -C "$work/$arch" realm gost LICENSE.realm LICENSE.gost
   cp "bin/hopaxis-linux-$arch" "$out/hopaxis-linux-$arch"
   cp "$out/hopaxis-linux-$arch" "$work/$arch/hopaxis"
   # Docker exports include their repository tag so Compose can run offline.

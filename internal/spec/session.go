@@ -23,6 +23,8 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	Kernels          *KernelReport          `json:"kernels,omitempty"`
+	ManagementRelay  *ManagementRelayReport `json:"management_relay,omitempty"`
 	ExternalServices *ExternalServiceReport `json:"external_services,omitempty"`
 	Sources          *SourceReport          `json:"sources,omitempty"`
 	AccountLimits    *AccountReport         `json:"account_limits,omitempty"`
@@ -36,6 +38,8 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	Kernels         *KernelReply           `json:"kernels,omitempty"`
+	ManagementRelay *ManagementRelayConfig `json:"management_relay,omitempty"`
 	// A stale controller may record liveness, but cannot consume receipts.
 	Diverged      bool           `json:"diverged,omitempty"`
 	Sources       *SourcePolicy  `json:"sources,omitempty"`

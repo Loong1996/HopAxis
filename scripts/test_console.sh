@@ -25,6 +25,8 @@ for engine in chromium webkit; do
     python3 scripts/test_theme_market.py --binary "$binary" --browser "$engine"
     python3 scripts/test_target_pools.py "$binary" --browser "$engine"
 done
+python3 scripts/test_ssh_console.py
+python3 scripts/test_onboarding.py
 python3 scripts/test_handoff_wizard.py
 python3 scripts/test_nic_limits.py
 python3 scripts/test_release_console.py --binary "$binary"
@@ -36,7 +38,7 @@ python3 internal/commerce/testdata/portal.py "$binary"
 python3 internal/commerce/testdata/confirmation.py "$binary"
 python3 internal/commerce/testdata/portal_views.py "$binary"
 python3 internal/commerce/testdata/tickets.py "$binary"
-node --test internal/assistant/dashboard_test.mjs internal/dashboard/refresh_test.mjs
+node --test internal/assistant/dashboard_test.mjs internal/dashboard/refresh_test.mjs scripts/test_install_controller_ca.mjs
 
 # These suites need their own synthetic database and report fixtures.
 HOPAXIS_TEST_TARGET_UI=1 HOPAXIS_TEST_MARKET_UI=1 HOPAXIS_TEST_BULLETIN_UI=1 \

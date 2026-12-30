@@ -51,6 +51,7 @@ func Run(ctx context.Context, version string, args []string) error {
   hopaxis update-host  仅在宿主机监管一个明确授权的 Compose 服务
   hopaxis controller   启动 HTTPS 管理面板和控制器
   hopaxis node         连接控制器并执行本机转发
+  hopaxis node-status  在本机核实认证心跳与驱动，首次登记可从标准输入重试
   hopaxis handoff      在线迁移与受控交接
   hopaxis database     外部数据库加密快照与迁移
   hopaxis admin        读取状态、预览、提交目录或备份
@@ -67,6 +68,10 @@ func Run(ctx context.Context, version string, args []string) error {
 		updates := fs.Bool("allow-updates", env("ALLOW_UPDATES", "") == "1", "允许更新中心监督 Linux 原生控制器升级与回滚")
 		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "与本机 Docker 更新服务通信的专用目录")
 		fs.StringVar(&o.UpdateDir, "package-dir", env("PACKAGE_DIR", ""), "仅从本机受信版本目录检查与升级")
+		fs.StringVar(&o.SSHTargets, "ssh-targets", env("SSH_TARGETS", ""), "授权 SSH 安装的本机主机和主机指纹清单绝对路径，不含登录凭据（默认关闭）")
+		fs.StringVar(&o.NodePackageDir, "node-package-dir", env("NODE_PACKAGE_DIR", ""), "仅用于已核验安装包的独立可写缓存绝对目录")
+		fs.StringVar(&o.NodePackageSources, "node-package-sources", env("NODE_PACKAGE_SOURCES", env("MIRRORS", "")), "允许控制器获取节点安装包的 HTTPS 镜像根目录")
+		fs.BoolVar(&o.AllowOfficialPackages, "allow-official-packages", env("ALLOW_OFFICIAL_PACKAGES", "") == "1", "允许管理员按需从官方站点获取正式安装包")
 		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
 		fs.StringVar(&o.Profile, "profile", env("PROFILE", "light"), "全新控制器的初始模式 light 或 full，已有数据库保持已保存的应用设置")
 		o.Version = version
@@ -136,10 +141,17 @@ func Run(ctx context.Context, version string, args []string) error {
 		case err := <-closed:
 			return err
 		}
+	case "node-status":
+		return localNodeStatus(fs, args)
 	case "node":
 		var o node.Options
+		o.LocalStatus = true
 		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "本机受管容器更新目录")
 		o.Version = version
+		fs.BoolVar(&o.AllowManagementRelays, "allow-management-relays", env("ALLOW_MANAGEMENT_RELAYS", "") == "1", "允许本机作为其他已授权节点的控制器管理中继")
+		fs.BoolVar(&o.AllowKernels, "allow-kernels", env("ALLOW_KERNELS", "") == "1", "允许管理授权清单中的外置内核，默认只检测")
+		fs.StringVar(&o.KernelActions, "kernel-actions", env("KERNEL_ACTIONS", ""), "限定外置内核管理操作，按逗号分隔 install,upgrade,remove")
+		fs.StringVar(&o.KernelManifest, "kernel-manifest", env("KERNEL_MANIFEST", ""), "本机独立核对的外置内核发布清单 SHA-256")
 		fs.BoolVar(&o.Updates, "allow-updates", env("ALLOW_UPDATES", "") == "1", "显式允许控制器请求已发布的 HopAxis 升级")
 		fs.StringVar(&o.PackageDir, "package-dir", env("PACKAGE_DIR", ""), "仅使用本机受信发布目录中的离线程序与校验清单")
 		fs.StringVar(&o.ProxyFile, "proxy-file", env("PROXY_FILE", ""), "初次接入的管理代理地址文件")

@@ -233,7 +233,7 @@ export function readFields(kind, form, data, draft) {
       let template_id = text('template_id')
       if (!template_id) {
         const fields = parseTemplate(form,data)
-        template_id = makeID('t')
+        template_id = form.dataset.templateDraft ||= makeID('t')
         const paths = expandedPaths(fields,draft)
         const first = find('nodes',paths[0].entry)
         const label = (first?.name || '默认') + (paths.length > 1 ? ' 等 ' + paths.length + ' 个入口' : ' 入口')

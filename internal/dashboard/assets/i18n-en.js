@@ -1,9 +1,11 @@
 // Literal UI labels only. Source text is the fallback.
 import {accountLimitsEnglish} from './account-limits-en.js'
+import {installLabels} from './install-en.js'
 import {nextEnglish, formatNext} from './i18n-next.js'
 import {loginEnglish} from './console-login-en.js'
 export const english = {
   ...nextEnglish,
+  ...installLabels,
   ...accountLimitsEnglish,
   ...loginEnglish,
   "一般咨询": "General inquiry",

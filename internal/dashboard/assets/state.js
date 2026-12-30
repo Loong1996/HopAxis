@@ -153,7 +153,11 @@ export async function loadState(background = false) {
 
 export async function request(path, payload, method = payload === undefined ? 'GET' : 'POST', opt = '') {
   const abort = new AbortController()
-  const timeout = setTimeout(() => abort.abort(), 30000)
+  const signal = opt?.signal
+  const cancel = () => abort.abort()
+  if (signal?.aborted) cancel()
+  else signal?.addEventListener('abort', cancel, {once:true})
+  const timeout = setTimeout(() => abort.abort(), path==='/ssh-installs/preview'?95000:30000)
   let result, data
   try {
     result = await fetch('/api/v2' + path, {
@@ -170,7 +174,10 @@ export async function request(path, payload, method = payload === undefined ? 'G
     throw new Error(abort.signal.aborted
       ? '控制器响应超时。请刷新状态核对结果，再决定是否重试。'
       : '无法读取控制器响应。请检查网络、控制器地址和证书。')
-  } finally { clearTimeout(timeout) }
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', cancel)
+  }
   if (!result.ok) {
     const error = new Error(data.error || '操作失败，HTTP ' + result.status)
     error.status = result.status

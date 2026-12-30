@@ -61,6 +61,7 @@ type memberView struct {
 
 type memberRecord struct {
 	memberView
+	Kernels                      kernelApproval
 	Binding, Routes, NextBinding string
 }
 
@@ -236,6 +237,14 @@ func (s *Server) memberStep(id string) error {
 	c, refs, binding, err := m.expand(cur.Catalog, m.Group)
 	if err != nil || binding != m.Binding {
 		pause(m, "新增路径、节点地址或映射已变更")
+		return save()
+	}
+	if err := m.Kernels.check(s.db); err != nil {
+		var issue *fail
+		if !errors.As(err, &issue) {
+			return err
+		}
+		pause(m, "节点身份、内核版本或授权已变化")
 		return save()
 	}
 	p, routes, err := s.memberPlan(cur, c, *m, refs, services)

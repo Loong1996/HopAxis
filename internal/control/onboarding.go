@@ -22,6 +22,7 @@ type onboardingReview struct {
 }
 
 type onboardingState struct {
+	Drivers     []string   `json:"drivers,omitempty"`
 	ID          string     `json:"id"`
 	Review      string     `json:"review"`
 	Catalog     int64      `json:"catalog"`
@@ -40,7 +41,15 @@ type onboardingState struct {
 func init() {
 	register(module{Routes: func(s *Server, mux *http.ServeMux) {
 		s.adminRoute(mux, "GET /onboarding/{id}", func(r *http.Request) (any, error) {
-			return s.onboarding(r.PathValue("id"), nil)
+			id := r.PathValue("id")
+			result, err := s.onboarding(id, nil)
+			// A discovery ID does not exist in the catalog until enrollment.
+			// Ordinary lookups still return 404, and no row is created here.
+			var issue *fail
+			if r.URL.Query().Get("discovery") == "1" && len(id) <= 64 && errors.As(err, &issue) && issue.code == 404 {
+				return map[string]any{"id": id, "phase": "new"}, nil
+			}
+			return result, err
 		})
 		s.adminRoute(mux, "POST /onboarding/{id}", func(r *http.Request) (any, error) {
 			var req onboardingReview
@@ -109,6 +118,7 @@ func (s *Server) onboardingSnapshot(tx *sql.Tx, id string) (onboardingState, err
 	if err != nil {
 		return out, err
 	}
+	out.Drivers = append([]string(nil), n.Drivers...)
 	out.NodeKey = identity.Fingerprint(leaf)
 	out.Online, out.LastSeen, out.Version, out.Revision = n.Online, n.LastSeen, n.Version, n.Revision
 	out.Issue = n.Diverged || n.Error != "" || n.MeterError != ""
@@ -131,6 +141,9 @@ func (s *Server) onboarding(id string, req *onboardingReview) (onboardingState, 
 		var err error
 		out, err = s.onboardingSnapshot(tx, id)
 		if err != nil || req == nil {
+			return err
+		}
+		if err := requireNoSSH(tx, id); err != nil {
 			return err
 		}
 		if !identity.Matches(req.Review, out.Review) {
@@ -166,6 +179,9 @@ func (s *Server) onboarding(id string, req *onboardingReview) (onboardingState, 
 			// Revoke and issue in the same transaction. Deleting the row also
 			// clears the old heartbeat and cancels pending plugin requests.
 			if _, err = tx.Exec("UPDATE maintenance SET request=NULL,status='revoked' WHERE node=? AND status='pending'", id); err != nil {
+				return err
+			}
+			if err = s.revokeManagementRelays(tx, id); err != nil {
 				return err
 			}
 			if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {

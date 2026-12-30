@@ -55,6 +55,10 @@ check() {
         InventoryDatabaseLifecycle NodeVersionSelection UpdateCenterAuthority UpdateCenterBackupFence UpdateCenterFactorAndStaleRevision \
         PrimaryIPCatalogHistoryAndBindings DNSSameMemberSwitchAndRetry NoticeRulesAPI NoticeRulesWindowAndHistory \
         OnboardingIdentity OnboardingRestoresAssignmentOnce BatchTaskOperationsAndCancel BatchTaskSharedRelayAndAllocationOrder \
+        InstallTraceNeverAuthenticates ManagementRelayPolicyAndSSHBinding KernelReviewAuthorizationAndStatus \
+        DiscoveryBindsKeyAndEnrolledIdentity SSHDisabledAndNoCredentialEcho SSHQueueScopeAndCancel SSHRecoveryAndVerifiedEnrollment SSHAuthorityChanges \
+        PlanKernelReviewBoundToSessionAndNode QueuedKernelGrantChanges QueuedBuiltinIgnoresLateInventory \
+        KernelRequirementsCancelAndReplacement KernelActiveGuardAndExpiry \
         MarketHTTPWorkflow ThemeArchiveLifecycle PluginRuntimeLifecycle AssistantPlanLifecycle TargetPolicyAutoOfflineRetryAndKeep
     do
         n=$((n+1))

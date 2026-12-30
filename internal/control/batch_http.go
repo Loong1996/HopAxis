@@ -16,6 +16,7 @@ import (
 )
 
 type batchTicket struct {
+	Kernels                        kernelApproval
 	ID, Operation, Digest, Session string
 	Revision                       int64
 	Run                            int
@@ -30,11 +31,12 @@ type batchImpact struct {
 }
 
 type batchPreview struct {
-	Ticket    string        `json:"ticket"`
-	Expires   time.Time     `json:"expires_at"`
-	Revision  int64         `json:"revision"`
-	Operation string        `json:"operation"`
-	Items     []batchImpact `json:"items"`
+	Requirements []spec.KernelRequirement `json:"kernel_requirements,omitempty"`
+	Ticket       string                   `json:"ticket"`
+	Expires      time.Time                `json:"expires_at"`
+	Revision     int64                    `json:"revision"`
+	Operation    string                   `json:"operation"`
+	Items        []batchImpact            `json:"items"`
 }
 
 // A connected browser already has all receipts. Send just the changed
@@ -183,6 +185,7 @@ func (s *Server) batchRetryInputs(r *http.Request, t *batchTicket) error {
 			if rec.State == "failed" && wanted[rec.Service.ID] {
 				rec.batchItem = batchItem{Service: rec.Service, Source: rec.Source, Attempts: rec.Attempts}
 				rec.Endpoints = ""
+				rec.KernelProof = ""
 				t.Items = append(t.Items, rec)
 			}
 		}
@@ -233,6 +236,10 @@ func (s *Server) previewBatch(r *http.Request) (any, error) {
 			out.Items[i].batchItem = t.Items[i].batchItem
 		}
 		i = end
+	}
+	out.Requirements, err = s.reviewBatchKernels(cur.Catalog, &t)
+	if err != nil {
+		return nil, err
 	}
 	out.Expires = time.Now().UTC().Add(5 * time.Minute)
 	t.Expires, t.Digest = out.Expires, identity.Hash(out.Ticket)
@@ -326,6 +333,9 @@ func (t batchTicket) admit(tx *sql.Tx, list batchIndex) (batchIndex, []batchReco
 	}
 	if cur.Revision != t.Revision {
 		return nil, nil, problem(409, "配置已更新，请重新预览")
+	}
+	if err := t.Kernels.check(tx); err != nil {
+		return nil, nil, err
 	}
 	// A billing reservation may be created without advancing the catalog.
 	reserved, err := batchReserved(tx)

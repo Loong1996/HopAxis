@@ -80,6 +80,9 @@ jobs:
           go vet ./...
           CGO_ENABLED=0 go test -count=1 ./...
           sh -n install.sh
+          sh -n internal/bootstrap/launch.sh
+          sh -n deploy/docker/load-image.sh
+          for script in internal/dashboard/assets/*.js; do node --input-type=module --check < "$script"; done
           sh -n scripts/join-node.sh
           sh -n scripts/setup-updates.sh
           python3 -B scripts/check_defaults.py
@@ -173,4 +176,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
+            hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz \
             hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh join-node.sh setup-updates.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

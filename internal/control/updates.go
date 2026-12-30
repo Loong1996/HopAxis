@@ -297,7 +297,11 @@ func (s *Server) readyToUpdate(db persist.DB, revision int64) error {
 	if err = db.QueryRow("SELECT count(*) FROM maintenance WHERE status='pending' AND expires>?", time.Now().Unix()).Scan(&pending); err != nil {
 		return err
 	}
-	if pending > 0 {
+	ssh, err := pendingSSH(db)
+	if err != nil {
+		return err
+	}
+	if pending > 0 || len(ssh) > 0 {
 		return problem(409, "节点维护尚未完成，请稍后再试")
 	}
 	if s.db.External() && externalSnapshot == nil {

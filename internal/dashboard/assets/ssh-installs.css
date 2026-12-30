@@ -1,0 +1,27 @@
+.ssh-ledger,.ssh-form,.ssh-row,.ssh-auth,.ssh-logins,.ssh-check,.ssh-setup,.ssh-task{display:grid;min-width:0;gap:12px}
+.ssh-ledger{gap:16px}
+.ssh-setup :is(h2,p),.ssh-form p,.ssh-row h3,.ssh-task p{margin:0}
+.ssh-setup code,.ssh-form code,.ssh-check code,.ssh-setup pre{display:block;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap}
+.ssh-setup code,.ssh-setup pre{background:var(--field);border:var(--line);border-radius:12px;padding:10px}
+.ssh-setup>.btn{justify-self:start}
+.ssh-row,.ssh-ledger,.ssh-form,.ssh-check{overflow-wrap:anywhere}
+.ssh-row{padding:16px;border:var(--line);border-radius:20px;background:var(--veil);margin:0 0 12px}
+.ssh-row:last-child{margin-bottom:0}
+.ssh-auth{position:relative;padding:14px;border:var(--line);border-radius:14px;margin:0;background:var(--field)}
+.ssh-auth > legend{max-width:100%;padding:0 5px;font-weight:600;font-size:13px}
+.ssh-form :is(label,select,input,.fields>*,code),.ssh-check>*,.ssh-check code,.ssh-setup>*{max-width:100%;min-width:0}
+.ssh-form [hidden],.ssh-access:empty,.ssh-logins:empty,.ssh-grants:empty{display:none!important}
+.ssh-form .fields{margin:0}
+.ssh-form input[type="file"]{padding:7px;min-height:44px;max-width:100%}
+.ssh-form :is(.field>small,input[type="file"]),.ssh-task time{font-size:12px}
+.ssh-task .inline{min-width:0;flex-wrap:wrap}
+.ssh-task .fold>small{overflow-wrap:anywhere}
+.ssh-steps{padding:0;display:grid;gap:6px;list-style:none;font-size:13px;margin-bottom:0}
+.ssh-steps li{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ssh-steps time{font-variant-numeric:tabular-nums;color:var(--hint)}
+#ssh-checking{color:var(--accent-ink);font-weight:600}
+@media(max-width:650px){
+ .ssh-row,.ssh-auth{padding:11px;gap:10px}
+ .ssh-form .fields{grid-template-columns:minmax(0,1fr)}
+ .ssh-task .actions,.ssh-form .btn,.ssh-check .btn,.ssh-ledger .btn,.ssh-setup .btn{white-space:normal;line-height:1.35}
+}

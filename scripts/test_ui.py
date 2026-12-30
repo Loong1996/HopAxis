@@ -152,6 +152,12 @@ def exercise(args, engine, playwright):
                 field("down_mbps").fill("500")
                 shot("node")
             confirm()
+            expect(loc("#join-token")).to_have_count(0)
+            expect(loc("#join-install [name=deploy]")).to_have_value("native")
+            expect(loc("#join-install [name=manager]")).to_have_value("")
+            loc("#join-install [name=manager]").fill(url)
+            loc("#join-install [name=localTunnel]").check()
+            action("join-issue")
             expect(loc("#join-token")).to_be_visible()
             token = temp / name
             token.write_text(loc("#join-token").input_value())

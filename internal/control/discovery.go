@@ -15,25 +15,41 @@ import (
 // A short-lived bootstrap key may only allocate new identities; it can never
 // reclaim an existing ID, configure a listener or override a registered host.
 type discovery struct {
-	Digest    string    `json:"digest,omitempty"`
-	Remaining int       `json:"remaining"`
-	Expires   time.Time `json:"expires"`
+	Digest    string            `json:"digest,omitempty"`
+	Remaining int               `json:"remaining"`
+	Expires   time.Time         `json:"expires"`
+	Members   map[string]string `json:"members,omitempty"`
+}
+
+// A consumed slot does not rotate the discovery key. An old tab may not
+// replace or revoke a newly issued one. Keep the key digest private.
+func (d discovery) review() string {
+	return identity.Hash("discovery/" + d.Expires.UTC().Format(time.RFC3339Nano) + "/" + d.Digest)
+}
+
+func currentDiscovery(db persist.DB) (discovery, error) {
+	var d discovery
+	e := persist.Load(db, "discovery", &d)
+	if errors.Is(e, sql.ErrNoRows) {
+		e = nil
+	}
+	return d, e
 }
 
 func init() {
 	register(module{Routes: func(s *Server, mux *http.ServeMux) {
 		s.adminRoute(mux, "GET /discovery", func(r *http.Request) (any, error) {
-			var d discovery
-			e := persist.Load(s.db, "discovery", &d)
-			if errors.Is(e, sql.ErrNoRows) {
-				e = nil
+			d, e := currentDiscovery(s.db)
+			out := map[string]any{"review": d.review(), "remaining": d.Remaining, "expires": d.Expires}
+			if id := r.URL.Query().Get("node"); id != "" && d.Members[id] != "" {
+				out["node_key"] = d.Members[id]
 			}
-			d.Digest = ""
-			return d, e
+			return out, e
 		})
 		s.adminRoute(mux, "POST /discovery", func(r *http.Request) (any, error) {
 			var req struct {
-				Count int `json:"count"`
+				Count  int    `json:"count"`
+				Review string `json:"review,omitempty"`
 			}
 			if e := decode(r, &req); e != nil {
 				return nil, e
@@ -47,12 +63,23 @@ func init() {
 			}
 			d := discovery{Digest: identity.Hash(secret), Remaining: req.Count, Expires: time.Now().UTC().Add(10 * time.Minute)}
 			e := s.db.Update(func(tx *sql.Tx) error {
+				// Earlier clients send just count. The new wizard always binds
+				// replacement and revocation to the key the operator reviewed.
+				if req.Review != "" {
+					old, err := currentDiscovery(tx)
+					if err != nil {
+						return err
+					}
+					if !identity.Matches(old.review(), req.Review) {
+						return problem(409, "批量发现密钥已更改，请重新打开向导核对。")
+					}
+				}
 				if err := persist.Save(tx, "discovery", d); err != nil {
 					return err
 				}
 				return audit(tx, "admin", "discovery_key", "nodes")
 			})
-			return map[string]any{"token": secret, "remaining": d.Remaining, "expires": d.Expires, "fingerprint": s.fingerprint}, e
+			return map[string]any{"token": secret, "review": d.review(), "remaining": d.Remaining, "expires": d.Expires, "fingerprint": s.fingerprint}, e
 		})
 	}})
 }
@@ -113,6 +140,14 @@ func (s *Server) discover(tx *sql.Tx, request spec.Enrollment) (string, error) {
 	if _, e = tx.Exec("UPDATE nodes SET cert=? WHERE id=?", cert, request.ID); e != nil {
 		return "", e
 	}
+	leaf, err := parse(cert)
+	if err != nil {
+		return "", err
+	}
+	if d.Members == nil {
+		d.Members = make(map[string]string)
+	}
+	d.Members[request.ID] = identity.Fingerprint(leaf)
 	d.Remaining--
 	if e = persist.Save(tx, "discovery", d); e != nil {
 		return "", e

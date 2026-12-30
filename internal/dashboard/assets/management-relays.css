@@ -1,0 +1,14 @@
+#management-relays,.relay-stack {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+#management-relays .surface {min-width:0;margin:0}
+#management-relays h2 {font-size:19px}
+#management-relays .between,.relay-stack .between {flex-wrap:wrap;gap:12px}
+#management-relays .actions,.relay-stack .actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#management-relays .btn {white-space:normal;max-width:100%}
+#management-relays :is(p,small,code),.relay-stack code {white-space:normal;overflow-wrap:anywhere}
+.relay-leg {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:15px 0;border-top:var(--line)}
+.relay-leg:last-child {padding-bottom:0}
+.relay-topology {display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:15px}
+.relay-topology>.icon {color:var(--accent);width:18px;flex-shrink:0}
+.relay-topology :is(strong,span) {min-width:0;overflow-wrap:anywhere}
+.relay-controls .field {max-width:100%;min-width:0;grid-template-columns:minmax(0,1fr)}
+.relay-controls select {min-width:0;max-width:100%;text-overflow:ellipsis}

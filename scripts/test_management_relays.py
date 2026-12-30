@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Run the management-relay UI against two fresh Node processes and mTLS on loopback."""
+import argparse
+import contextlib
+from pathlib import Path
+import secrets
+import socket
+import tempfile
+import time
+
+from playwright.sync_api import expect, sync_playwright
+from test_ui import launch, running, spare_port
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(options, engine, pw):
+    with contextlib.ExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=options.work)))
+        password = secrets.token_urlsafe(25)
+        port = spare_port(socket.AF_INET)
+        addr = f"127.0.0.1:{port}"
+        origin = f"https://{addr}"
+        server = stack.enter_context(running(
+            options.binary, ["controller", "--profile", "light", "--listen", addr,
+                             "--data", work / "ctl", "--advertise", origin],
+            HOPAXIS_ADMIN_PASSWORD=password))
+        for _ in range(150):
+            if server.poll() is not None:
+                raise RuntimeError("isolated controller stopped")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=.1):
+                    break
+            except OSError:
+                time.sleep(.05)
+        browser = launch(pw, engine)
+        stack.callback(browser.close)
+        page = browser.new_page(ignore_https_errors=True, locale="zh-CN",
+                                viewport={"width": 1420, "height": 1000}, reduced_motion="reduce")
+        page.set_default_timeout(11000)
+        loc = page.locator
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("response", lambda reply: errors.append((reply.url, reply.status))
+                if "/assets/" in reply.url and reply.status >= 400 else None)
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+
+        def snapshot(label):
+            if options.screenshots and engine == "chromium":
+                options.screenshots.mkdir(exist_ok=True, parents=True)
+                page.screenshot(path=options.screenshots / f"management-relays-{label}.png",
+                                full_page=label=="desktop", caret="initial")
+
+        def api(path="management-relays", payload=None):
+            url = origin + "/api/v2/" + path
+            response = page.request.get(url) if payload is None else page.request.post(url, data=payload)
+            assert response.ok, (path, response.status, response.json().get("error"))
+            return response.json()
+
+        def fit():
+            overflow = page.evaluate("""Array.from(document.querySelectorAll(
+              'html,main,#management-relays,.relay-leg,dialog[open],dialog[open] .sheet-body'))
+              .filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>[x.tagName,x.className,x.scrollWidth,x.clientWidth])""")
+            assert not overflow, overflow
+
+        def wait_for(test):
+            for _ in range(125):
+                out = test()
+                if out:
+                    return out
+                page.wait_for_timeout(200)
+            raise AssertionError((api(), errors))
+
+        def click(action, key=""):
+            attr = f'[data-id="{key}"]' if key else ""
+            loc(f'[data-do="{action}"]{attr}:visible').first.click()
+
+        def submit():
+            loc('#sheet [type="submit"]').click()
+            page.wait_for_selector("body:not(.busy)", state="attached")
+            if loc("#sheet-error:visible").count():
+                raise AssertionError(loc("#sheet-error").inner_text())
+
+        def accept(preview=True):
+            if preview:
+                submit()
+            fit()
+            loc("#sheet [name=confirm]").check()
+            submit()
+            expect(loc("#sheet")).not_to_be_visible()
+
+        def node(node_id, endpoint, allow=False):
+            reg = api(f"nodes/{node_id}/enroll", {})
+            token = work / (node_id + ".token")
+            token.write_text(reg["token"])
+            token.chmod(0o600)
+            args = ["node", "--data", work / node_id, "--id", node_id, "--controller", endpoint,
+                    "--fingerprint", reg["fingerprint"], "--token-file", token]
+            if allow:
+                args.append("--allow-management-relays")
+            process = stack.enter_context(running(options.binary, args))
+            wait_for(lambda: api("onboarding/" + node_id)["online"])
+            assert process.poll() is None
+            return api("onboarding/" + node_id)["node_key"]
+
+        def create():
+            port = spare_port(socket.AF_INET)
+            bind = "127.0.0.1:" + str(port)
+            route = "https://" + bind
+            click("relay-create")
+            loc("[name=relayNode]").select_option("ix")
+            loc("[name=relayFront]").select_option("front")
+            loc("[name=relayListen]").fill(bind)
+            loc("[name=relaySource]").fill("127.0.0.1")
+            loc("[name=relayEndpoint]").fill(route)
+            fit()
+            accept()
+            return wait_for(lambda: next((r for r in api()["routes"] if r["endpoint"]==route and r["ready"]), None))
+
+        page.goto(origin + "/#management-relays", wait_until="networkidle")
+        loc("#password").fill(password)
+        loc('#login [type="submit"]').click()
+        page.wait_for_selector("#management-relays, .startup [role=alert]")
+        if loc(".startup [role=alert]").count():
+            cause = page.evaluate("""async()=>{try{await import('/assets/console.js');return 'Check linked stylesheets'}catch(e){return String(e)}}""")
+            raise AssertionError((cause, errors))
+        expect(loc("#management-relays")).to_contain_text("尚未授权")
+        catalog = {"nodes":[{"id":"front","name":"内网前置","address":"127.0.0.1"},
+                            {"id":"ix","name":"独立 IX","address":"127.0.0.1"}]}
+        preview = api("plans", {"revision":0, "catalog":catalog})
+        api("plans/" + preview["id"] + "/apply", {})
+        node("front", origin, allow=True)
+        click("refresh")
+        expect(loc("#management-relays")).to_contain_text("内网前置")
+        main = create()
+        click("page", "resources")
+        click("enroll", "ix")
+        expect(loc("[name=manager]")).to_have_value(main["endpoint"])
+        expect(loc("[name=manager]")).not_to_be_editable()
+        expect(loc("[name=viaProxy]")).to_be_disabled()
+        loc("[name=source]").select_option("offline")
+        loc("[name=manifest]").fill("c" * 64)
+        loc("[name=joinOffline]").fill("/srv/approved package")
+        loc("[name=localTunnel]").check()
+        command = loc("#join-recipe").input_value()
+        assert main["endpoint"] in command and "HOPAXIS_INSTALL_TRACE=''" in command
+        fit()
+        snapshot("wizard")
+        loc("#sheet .sheet-body").evaluate("el=>el.scrollTop=0")
+        expect(loc("#join-relays")).to_contain_text("自动选择已就绪的主备中继")
+        snapshot("wizard-path")
+        click("node-relays", "ix")
+        # Stay in the nested editor for longer than one scheduled poll.
+        # Cancel should resume the same form without changing its command.
+        page.wait_for_timeout(3100)
+        with page.expect_request(lambda r: r.url.endswith("/api/v2/onboarding/ix"),timeout=6500):
+            loc('#sheet [data-do="back"]').click()
+        expect(loc("#join-recipe")).to_have_value(command)
+        click("node-relays", "ix")
+        loc("[name=primary]").select_option("")
+        loc("[name=backup]").select_option("")
+        submit()
+        loc("#sheet [name=confirm]").check()
+        submit()
+        expect(loc("[name=manager]")).to_be_editable()
+        expect(loc("[name=viaProxy]")).to_be_enabled()
+        expect(loc("[name=joinOffline]")).to_have_value("/srv/approved package")
+        loc("[name=viaProxy]").check()
+        click("node-relays", "ix")
+        loc("[name=primary]").select_option(main["id"])
+        submit()
+        loc("#sheet [name=confirm]").check()
+        submit()
+        expect(loc("[name=manager]")).to_have_value(main["endpoint"])
+        expect(loc("[name=viaProxy]")).not_to_be_checked()
+        expect(loc("[name=viaProxy]")).to_be_disabled()
+        expect(loc("[name=joinOffline]")).to_have_value("/srv/approved package")
+        click("close")
+        click("page", "management-relays")
+        ix_key = node("ix", main["endpoint"])
+        wait_for(lambda: api()["paths"][0].get("active")==main["id"])
+        backup = create()
+        wait_for(lambda: api()["paths"][0].get("active")==main["id"])
+        click("refresh")
+        expect(loc("#management-relays .status").filter(has_text="前置已就绪")).to_have_count(2)
+        expect(loc("#management-relays")).to_contain_text("IX 当前使用")
+        expect(loc(".side-base .fleet")).to_contain_text("2 / 2")
+        page.wait_for_selector("body:not(.busy)", state="attached")
+        fit()
+        snapshot("desktop")
+        page.set_viewport_size({"width":360, "height":820})
+        page.emulate_media(color_scheme="dark")
+        fit()
+        snapshot("mobile")
+        click("relay-path", "ix")
+        loc("[name=primary]").select_option(backup["id"])
+        loc("[name=backup]").select_option(main["id"])
+        accept()
+        wait_for(lambda: api()["paths"][0].get("active")==backup["id"])
+        assert api("onboarding/ix")["node_key"]==ix_key
+        click("relay-test", backup["id"])
+        accept(False)
+        wait_for(lambda: api()["paths"][0].get("active")==backup["id"])
+        click("relay-create", "ix")
+        loc("[name=relayMode]").select_option("reverse_ssh")
+        expect(loc("#relay-fields")).to_contain_text("SSH 主机指纹")
+        fit()
+        snapshot("reverse")
+        click("close")
+        page.evaluate("localStorage.setItem('hopaxis-language','en')")
+        page.reload(wait_until="networkidle")
+        expect(loc("#management-relays")).to_contain_text("Available fronts")
+        expect(loc("#management-relays")).to_contain_text("Active on IX")
+        fit()
+        snapshot("mobile-en")
+        assert not errors, errors
+        print("PASS", engine, "live two-Node mTLS, primary/backup switch, identity, desktop/mobile and English")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--work", type=Path, default=ROOT/"bin/node-packages-qa")
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--browser", choices=["webkit","chromium","both"], default="both")
+    opts = parser.parse_args()
+    opts.binary = opts.binary.resolve()
+    opts.work.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        for browser in (["chromium","webkit"] if opts.browser=="both" else [opts.browser]):
+            run(opts, browser, playwright)

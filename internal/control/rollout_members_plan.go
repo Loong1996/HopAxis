@@ -242,6 +242,14 @@ func (s *Server) memberPlan(cur snapshot, c spec.Catalog, m memberRecord, refs m
 	if err != nil {
 		return p, "", err
 	}
+	if m.Kernels.Proof != "" {
+		s.mu.Lock()
+		if proposal, ok := s.plans[p.ID]; ok {
+			proposal.memberKernels = &m.Kernels
+			s.plans[p.ID] = proposal
+		}
+		s.mu.Unlock()
+	}
 	digest, err := memberDelta(cur.Plan, p.Plan, services, m.Node)
 	if err != nil {
 		return p, "", err

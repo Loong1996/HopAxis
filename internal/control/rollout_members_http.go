@@ -85,6 +85,7 @@ func (s *Server) previewMembers(r *http.Request) (any, error) {
 		memberView
 		Changes []string `json:"changes,omitempty"`
 	}
+	var scope spec.Plan
 	var impacts []impact
 	seen := map[string]bool{}
 	for _, candidate := range in.Members {
@@ -103,6 +104,12 @@ func (s *Server) previewMembers(r *http.Request) (any, error) {
 		p, routes, err := s.memberPlan(cur, c, m, refs, services)
 		if p.ID != "" {
 			s.releaseMemberPlan(p.ID)
+			approval, checkErr := approvedKernels(s.db, kernelScope(cur, snapshot{Catalog: c, Plan: p.Plan}))
+			if checkErr != nil {
+				return nil, checkErr
+			}
+			m.Kernels = approval
+			scope.Listeners = append(scope.Listeners, approval.scope().Listeners...)
 		}
 		m.Routes = routes
 		if err != nil {
@@ -118,12 +125,16 @@ func (s *Server) previewMembers(r *http.Request) (any, error) {
 		batch.Members = append(batch.Members, m)
 		impacts = append(impacts, impact{m.memberView, jobSummary(spec.Job{Changes: p.Plan.Changes}).Changes})
 	}
+	requirements, err := s.kernelRequirements(s.db, scope)
+	if err != nil {
+		return nil, err
+	}
 	token := identity.Random()
 	ticket := memberTicket{Batch: batch, Digest: identity.Hash(token), Session: identity.Hash(cookie.Value), Expires: time.Now().UTC().Add(5 * time.Minute)}
 	if err = persist.Save(s.db, memberTicketKey, ticket); err != nil {
 		return nil, err
 	}
-	return map[string]any{"ticket": token, "expires_at": ticket.Expires, "members": impacts}, nil
+	return map[string]any{"ticket": token, "expires_at": ticket.Expires, "members": impacts, "kernel_requirements": requirements}, nil
 }
 
 func (s *Server) applyMembers(r *http.Request) (any, error) {
@@ -177,6 +188,9 @@ func (s *Server) applyMembers(r *http.Request) (any, error) {
 			q = slices.Delete(q, i, i+1)
 		}
 		for _, m := range t.Batch.Members {
+			if err := m.Kernels.check(tx); err != nil {
+				return err
+			}
 			if first == "" && m.State == "queued" {
 				first = m.ID
 			}

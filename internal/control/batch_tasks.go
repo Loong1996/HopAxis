@@ -58,6 +58,7 @@ type batchItem struct {
 type batchRecord struct {
 	batchItem
 	Binding, Endpoints string
+	KernelProof        string `json:"kernel_proof,omitempty"`
 }
 
 type batchSummary struct {
@@ -289,6 +290,15 @@ func dispatchBatch(tx *sql.Tx, b batchEntry, rows []batchRecord) error {
 			return err
 		}
 		n /= 2
+	}
+	if rows[0].KernelProof != "" {
+		approved, e := batchTemplateKernels(tx, next.Catalog, rows[0].Service.TemplateID)
+		if e != nil {
+			return rows[0].reject(e, true)
+		}
+		if rows[0].KernelProof != approved.Proof {
+			return rows[0].reject(problem(409, "节点、内核或授权已变化，请重新预览"), true)
+		}
 	}
 	nodes, err := required(tx, cur.Plan, next.Plan)
 	if err != nil {

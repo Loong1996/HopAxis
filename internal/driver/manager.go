@@ -30,6 +30,7 @@ type Options struct {
 }
 
 type Manager struct {
+	kernels       kernelManager
 	accountLimits accountLimitSet
 	readInterface func(string) (uint64, uint64, error)
 	wire          wgtunnel.Networks
@@ -64,7 +65,6 @@ type counter struct {
 
 func New(opt Options) (*Manager, error) {
 	m := &Manager{
-		binaries:      detectBinaries(opt),
 		readInterface: opt.ReadInterface,
 		limitDB:       opt.LimitDB,
 		ledgers:       map[string]*ledger{},
@@ -74,6 +74,7 @@ func New(opt Options) (*Manager, error) {
 		slots:         newSlots(),
 		done:          make(chan struct{}),
 	}
+	m.initKernels(opt)
 	if opt.EnableNFT {
 		nt, err := openNAT(opt.DataDir)
 		if err != nil {
@@ -105,6 +106,8 @@ func (m *Manager) GOSTWGGrants() map[string]string {
 }
 
 func (m *Manager) Capabilities() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	result := []string{"native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature}
 	if m.readInterface != nil {
 		result = append(result, spec.NICLimitFeature)

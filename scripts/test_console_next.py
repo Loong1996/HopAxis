@@ -34,6 +34,10 @@ BUILTINS = {
 # Each page needs a title AND a content marker, including asynchronous mounts.
 ALL_PAGES = {
     **PAGES,
+    "node-packages": ("节点安装包", "可用安装包"),
+    "ssh-installs": ("SSH 自动接入", "最近安装"),
+    "kernels": ("转发内核管理", "转发内核"),
+    "management-relays": ("管理中继", "可用前置"),
     "routes": ("转发线路", "开通第一条线路"),
     "templates": ("线路模板", "暂无线路模板"),
     "target-policy": ("禁止转发目标", "名单为空"),
@@ -411,25 +415,39 @@ class Console:
         self.mock["GET", "/api/v2/releases"] = []
         trigger = self.loc("main [data-do=enroll][data-id=a]")
         trigger.press("Enter")
+        expect(self.field("manager")).to_be_focused()
+        expect(self.field("manager")).to_have_value("")
+        expect(self.field("source")).to_have_value("auto")
+        expect(self.field("deploy")).to_have_value("native")
+        expect(self.loc("[data-id=join-recipe]")).to_be_disabled()
+        expect(self.loc("#join-token")).to_have_count(0)
+        assert not self.posts
+        self.field("manager").fill(self.origin)
+        self.field("localTunnel").check()
+        self.field("source").select_option("mirror")
+        self.field("mirrorRoot").fill("https://mirror.test/releases")
+        self.field("manifest").fill("c"*64)
+        self.action("join-issue", scope="#sheet")
         expect(self.loc("#join-token")).to_have_value(token)
         assert self.posts == [(path, dict(action="issue", review="1"))]
         info.update(phase="pending", review="2")
         expect(self.loc("#join-progress")).to_contain_text("等待登记")
         expect(self.loc("#sheet-title")).to_have_text(NAME + " · 安装与接入")
-        expect(self.field("manager")).to_be_focused()
-        expect(self.field("source")).to_have_value("offline")
-        expect(self.field("deploy")).to_have_value("compose")
         for selector in ("#join-recipe", "#join-linux", "#join-docker"):
             command = self.loc(selector).input_value()
             assert token not in command and self.origin in command and info["fingerprint"] in command
         recipe = self.loc("#join-recipe")
-        assert "docker --compose" in recipe.input_value() and "--offline ." in recipe.input_value()
+        assert "join-node.sh native" in recipe.input_value()
+        self.field("deploy").select_option("compose")
+        assert "docker --compose" in recipe.input_value()
         self.field("deploy").select_option("native")
         self.field("withDrivers").check()
-        assert "join-node.sh native" in recipe.input_value() and "--drivers" in recipe.input_value()
-        assert "curl" not in recipe.input_value()
+        assert "--drivers" in recipe.input_value() and "github.com" not in recipe.input_value()
         check_layout(self.page)
+        # The enrollment credential stays out of screenshots.
+        self.loc("#join-secret").evaluate("host=>host.hidden=true")
         self.shot("onboarding")
+        self.loc("#join-secret").evaluate("host=>host.hidden=false")
         self.field("manager").fill("http://127.0.0.1")
         expect(recipe).to_have_count(0)
         expect(self.loc("#join-command")).to_contain_text("https://")
@@ -437,8 +455,9 @@ class Console:
         expect(trigger).to_be_focused()
         self.goto("maintenance")
         self.action("enroll", "a")
-        expect(self.loc("#sheet-title")).to_contain_text("接入进度")
+        expect(self.loc("#join-progress")).to_contain_text("等待登记")
         expect(self.loc("#join-token")).to_have_count(0)
+        expect(self.loc("[name=invalidate]")).to_be_visible()
         assert len(self.posts) == 1
         self.escape()
 

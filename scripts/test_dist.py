@@ -195,7 +195,10 @@ while [ "$#" -gt 1 ]; do
     shift
 done
 [ "$redirects" = 0 ] || exit 91
-exec "$CURL" -q -fsS --globoff --proto '=https' --cacert "$CERT" --max-time 4 -o "$out" "$url"
+"$CURL" -q -fsS --globoff --proto '=https' --cacert "$CERT" --max-time 4 -o "$out" "$url"
+# Damage only the downloaded fixture copy, after the real TLS transfer.
+# The mirror itself now withholds files that disagree with the manifest.
+if [ "${url##*/}" = "${CORRUPT_DOWNLOAD:-}" ]; then printf tampered > "$out"; fi
 """)
         env = dict(MACHINE=machine, BASE=self.base, CERT=str(self.cert), CURL=shutil.which("curl"),
                    HOPAXIS_MIRROR_ONLY="1", HOPAXIS_MIRRORS=self.base, HOPAXIS_VERSION=VERSION,
@@ -212,7 +215,7 @@ exec "$CURL" -q -fsS --globoff --proto '=https' --cacert "$CERT" --max-time 4 -o
                     image = f"hopaxis-docker-linux-{arch}.tar.gz"
                     services = ["hopaxis-controller.service", "hopaxis-node.service"]
                     for script, options, files in (
-                        (case.local_install, ["both", "--drivers"], [binary, *services, sandbox.BUNDLE]),
+                        (case.local_install, ["both", "--drivers"], [binary, *services, f"hopaxis-drivers-linux-{arch}.tar.gz"]),
                         (sandbox.IMAGE, [], [image]),
                     ):
                         urls = case.run_script(script, *options, *args, **env)
@@ -244,13 +247,18 @@ exec "$CURL" -q -fsS --globoff --proto '=https' --cacert "$CERT" --max-time 4 -o
             try:
                 path.write_bytes(b"tampered")
                 options = ["--upgrade"] if script == case.local_install else []
-                for args in ([], ["--offline", self.release]):
-                    urls = case.run_script(script, *options, *args, ok=False, **env)
-                    self.assertEqual(urls, [] if args else [f"{self.base}/{VERSION}/{f}" for f in (SUMS, asset)])
-                    self.assertEqual(case.program.read_bytes(), b"previous installation")
-                    self.assertFalse(case.loaded.exists())
+                self.assertEqual(self.request(asset)[0], 404)
+                self.assertEqual(self.request(asset, Range="bytes=0-3")[0], 404)
+                self.assertEqual(case.run_script(script, *options, "--offline", self.release, ok=False, **env), [])
+                self.assertEqual(case.program.read_bytes(), b"previous installation")
+                self.assertFalse(case.loaded.exists())
             finally:
                 shutil.copyfile(self.dist / asset, path)
+            self.assertEqual(self.request(asset), (200, (self.dist / asset).read_bytes()))
+            urls = case.run_script(script, *options, ok=False, CORRUPT_DOWNLOAD=asset, **env)
+            self.assertEqual(urls, [f"{self.base}/{VERSION}/{f}" for f in (SUMS, asset)])
+            self.assertEqual(case.program.read_bytes(), b"previous installation")
+            self.assertFalse(case.loaded.exists())
 
     def test_node_updater(self):
         # Add only a test file through a temporary Go overlay. The real fetch,

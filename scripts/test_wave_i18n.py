@@ -113,6 +113,8 @@ def exercise(engine):
         language("en")
         loc("[data-do=apps-downloads]").click()
         expect(loc("#sheet-title")).to_have_text("China mirrors and offline installation")
+        loc("[name=releaseHost]").fill(ORIGIN)
+        loc("[name=releaseTunnel]").check()
         loc("[name=release]").select_option("v2.0.0")
         expect(loc("#mirror-command")).to_have_count(0)
         expect(loc("#mirror-steps .warn")).to_contain_text("mirror-only support")

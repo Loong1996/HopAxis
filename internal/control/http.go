@@ -330,9 +330,9 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 				c.Destinations = cur.Catalog.Destinations
 			}
 		}
-		return s.preview(p.actor, *req.Revision, c, nil)
+		return s.browserPreview(r, p, *req.Revision, c, nil)
 	case "/plans/{id}/apply":
-		job, e := s.apply(p.actor, id)
+		job, e := s.applyInSession(p.actor, id, sshSession(r))
 		return map[string]any{"job": job}, e
 	case "/jobs/{id}":
 		return read[spec.Job](s.db, "SELECT body FROM jobs WHERE id=?", id)
@@ -343,7 +343,7 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 		if err != nil {
 			return nil, problem(400, "版本号无效")
 		}
-		return s.preview(p.actor, 0, spec.Catalog{}, &rev)
+		return s.browserPreview(r, p, 0, spec.Catalog{}, &rev)
 	case "/services/{id}/endpoints":
 		cur, e := current(s.db)
 		if e != nil {

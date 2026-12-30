@@ -1,0 +1,236 @@
+import {html, $, button, icon, input, select, check, notice, status, stamp, title} from './ui.js'
+import {ui, request, name, catalog} from './state.js'
+import {open,close,back,notify,copyField,report} from './sheet.js'
+import {english} from './i18n-en.js'
+import {t} from './console-preferences.js'
+import {relayLabels} from './management-relays-en.js'
+
+Object.assign(english,relayLabels)
+const endpoint='/management-relays'
+const txt=key=>html`<span data-i18n>${key}</span>`
+const raw=value=>html`<code translate="no">${value}</code>`
+const nodeName=id=>html`<strong data-i18n-skip>${name('nodes',id)}</strong>`
+const modes={listen:'内网直连前置',reverse_ssh:'前置主动 SSH 到 IX'}
+
+export function relayChoices(data,nodeID) {
+  const path=data?.paths?.find(p=>p.node===nodeID)
+  if(!path)return []
+  return [path.primary,path.backup].filter(Boolean).map(id=>data.routes.find(r=>r.id===id&&r.node===nodeID)).filter(Boolean)
+}
+
+export async function openManagementRelay(nodeID=''){
+  const data=await request(endpoint)
+  const options=data.routes.filter(r=>r.node===nodeID)
+  const wizard=$('#join-install')?.closest('form')
+  if(options.length)return editPath(nodeID,data,wizard)
+  return create(nodeID,data,wizard)
+}
+
+export default {id:'management-relays',label:'管理中继',group:'系统运维',icon:'route',
+  view:()=>html`${title('管理中继','控制器与 IX 保持端到端身份验证，前置只透传管理连接。',button('relay-create','添加管理中继','add','primary'))}
+    <div id="management-relays"><p role="status" data-i18n>正在读取管理路径…</p></div>`,
+  mount:()=>refresh(),actions:{
+    'relay-create':id=>create(id),'relay-path':id=>editPath(id),
+    'relay-test':id=>change({action:'check',id}),'relay-delete':id=>change({action:'delete',id}),
+    'relay-auth':id=>authorize(id),'relay-cleaned':id=>change({action:'ack_cleanup',id}),
+  }}
+
+const errors={
+  pending:'等待前置上报监听与控制器探测结果。',offline:'节点离线，请检查管理连接与服务状态。',
+  invalid:'配置无效，请核对地址、端口和节点身份。',disabled:'前置未在本机启用 --allow-management-relays。',
+  identity:'前置身份已变化，请复核身份后重新授权。',bind:'监听失败，请核对前置本机 IP 和端口占用。',
+  controller:'前置无法连接原控制器，请检查管理网络和控制器公钥指纹。',
+  host_changed:'IX 的 SSH 主机指纹不符，连接已停止。请独立复核身份并重新授权。',
+  ssh_connect:'前置无法连接 IX 的 SSH 服务，请检查内网地址和 SSH 端口。',
+  ssh_auth:'SSH 认证失败，请检查 IX 专用账号与持续授权。',ssh_lost:'SSH 管理通道断开，前置正在重连。',
+  ssh_listen:'IX 拒绝回环监听，请检查专用账号的 PermitListen 与端口占用。',
+  listen_lost:'前置监听中断，正在重试。',key:'前置无法读取专用密钥，请检查节点数据目录。',
+  switch:'原管理连接失败，正在切换到备用路径。',storage:'IX 无法保存管理路径，已保留原配置。',
+  unreachable:'IX 尚未通过新路径的端到端探测，已保留原配置。',
+}
+const warn=message=>notice(txt(message),'warn')
+const routeText=r=>name('nodes',r.front)+' · '+t(modes[r.mode])+' · '+r.endpoint
+const statusText=r=>r.ready?status('前置已就绪','ok'):status(r.error==='pending'?'等待上报':'未就绪','warn')
+const topology=r=>html`<div class="relay-topology">${nodeName(r.node)}${icon('forward')}${nodeName(r.front)}${icon('forward')}${txt('控制器')}</div>`
+
+function leg(r,path){
+  const active=path?.active===r.id
+  const selected=path?.primary===r.id?'主用':path?.backup===r.id?'备用':'未选用'
+  return html`<article class="relay-leg">
+    <div class="between">${topology(r)}<div class="actions">${status(selected,'muted')}${statusText(r)}
+      ${active&&status('IX 当前使用','ok')}</div></div>
+    <div class="between"><div class="actions">${txt(modes[r.mode])}${raw(r.endpoint)}</div>
+      <small>${txt('前置到控制器')}　${r.ready?r.latency_ms+' ms':'—'}</small></div>
+    ${r.mode==='listen'?html`<small>${txt('允许的来源')}　${raw(r.source)}　${txt('监听')}　${raw(r.listen)}</small>`:
+      html`<small>${txt('SSH 目标')}　${raw(r.ssh_address)}　${raw(r.ssh_user)}</small>`}
+    ${r.error&&warn(errors[r.error]||errors.invalid)}
+    <div class="between"><small>${r.updated&&!r.updated.startsWith('0001')?stamp(r.updated):'—'}　${txt('当前连接')} ${r.connections}　${txt('连接尝试')} ${r.attempts}</small>
+      <div class="actions">${button('relay-test','测试连接','pulse','small',r.id)}
+        ${r.mode==='reverse_ssh'&&r.authorized_key&&button('relay-auth','查看持续授权','key','small',r.id)}
+        ${button('relay-delete','移除中继','trash','small red',r.id)}</div></div>
+  </article>`
+}
+
+function render(data){
+  const fronts=data.fronts.filter(n=>n.enabled&&n.online)
+  const nodes=[...new Set(data.routes.map(r=>r.node))]
+  return html`<section class="surface block relay-stack">
+    <div class="between"><h2 data-i18n>可用前置</h2>
+      <div class="actions">${fronts.length?fronts.map(n=>nodeName(n.id)):status('尚未授权','warn')}</div></div>
+    ${!fronts.length?warn('请在前置本机启用 --allow-management-relays，等待认证心跳。该选项默认关闭。'):
+      html`<p data-i18n>前置只能把管理连接转到自己已固定指纹的控制器。管理路径切换不改变业务线路。</p>`}
+    <p data-i18n>内网可达时，IX 连接前置的受限监听。仅前置可访问 IX 时，使用反向 SSH 和 IX 本机回环地址。</p>
+  </section>
+  ${nodes.map(node=>{
+    const path=data.paths.find(p=>p.node===node)
+    const routes=data.routes.filter(r=>r.node===node)
+    return html`<section class="surface block relay-stack">
+      <div class="between"><div class="actions"><h2 data-i18n-skip>${name('nodes',node)}</h2>
+        ${path?.active&&html`<small>${txt('IX 心跳往返')}　${path.latency_ms} ms</small>`}</div>
+        <div class="actions">${button('relay-path','主备设置','settings','small',node)}
+          ${button('relay-create','添加路径','add','small',node)}</div></div>
+      ${path?.error&&warn(path.error==='pending'?'等待 IX 确认当前管理路径。':errors[path.error]||errors.invalid)}
+      ${!path?.primary&&notice(txt('已选择直连。请核对 IX 当前连接后再移除原中继。'))}
+      ${routes.map(r=>leg(r,path))}
+    </section>`
+  })}
+  ${data.cleanup?.length>0&&html`<section class="surface block relay-stack">
+    <h2 data-i18n>待清理的 IX 专用账号</h2>
+    <p data-i18n>撤销记录不会远程删除账号。请在原 IX 执行清理脚本，确认账号已移除后再清除记录。</p>
+    ${data.cleanup.map(r=>html`<div class="relay-leg"><div class="between"><div class="actions">${nodeName(r.node)}${raw(r.ssh_user)}</div>
+      <div class="actions">${button('relay-auth','撤销脚本','key','small',r.id)}
+      ${button('relay-cleaned','确认已清理','done','small',r.id)}</div></div>${raw(r.host_fingerprint)}</div>`)}
+  </section>`}`
+}
+
+let receiptTimer,loadSequence=0
+async function refresh(){
+  clearTimeout(receiptTimer)
+  const box=$('#management-relays')
+  if(!box)return
+  const seq=++loadSequence
+  const data=await request(endpoint)
+  if(!box.isConnected||seq!==loadSequence)return
+  box.innerHTML=render(data)
+  // A front listener can become ready one heartbeat before the IX sends its
+  // own route receipt. Keep the pending state until both have been observed.
+  if(data.paths.some(p=>p.error==='pending')||data.routes.some(r=>r.error==='pending')){
+    receiptTimer=setTimeout(()=>{
+      if(!box.isConnected || document.hidden || ui.editing)return
+      refresh().catch(err=>{
+        if(!box.isConnected)return
+        if(err.status===401)window.dispatchEvent(new Event('session-expired'))
+        else report(err)
+      })
+    },1800)
+  }
+}
+
+async function create(nodeID='',data,wizard){
+  data??=await request(endpoint)
+  const fronts=data.fronts.filter(n=>n.enabled&&n.online)
+  if(!fronts.length)return open({title:'添加管理中继',push:!!wizard,body:warn('请在前置本机启用 --allow-management-relays，等待认证心跳。该选项默认关闭。')})
+  const nodes=catalog().nodes.filter(n=>!data.routes.some(r=>r.front===n.id))
+  if(!nodes.length)return open({title:'添加管理中继',push:!!wizard,body:warn('请先在节点管理中保存 IX 节点。')})
+  const ix=nodes.find(n=>n.id===nodeID)||nodes.find(n=>!fronts.some(f=>f.id===n.id))||nodes[0]
+  const choices=fronts.filter(f=>f.id!==ix.id&&!data.routes.some(r=>r.node===f.id))
+  if(!choices.length && nodeID)return open({title:'添加管理中继',push:!!wizard,body:warn('请选择与目标不同、并且未通过其他前置管理的在线节点。')})
+  const front=choices[0]||fronts[0]
+  open({title:'添加管理中继',push:!!wizard,wide:true,apply:'预览中继',body:html`
+    <div class="relay-stack relay-controls">
+      <div class="fields">
+        ${select('目标 IX','relayNode',nodes.map(n=>[n.id,n.name||n.id]),ix.id)}
+        ${select('已授权的前置','relayFront',fronts.map(f=>[f.id,name('nodes',f.id)]),front.id)}
+      </div>
+      ${select('连接方式','relayMode',Object.entries(modes).map(([key,label])=>[key,t(label)]),'listen')}
+      <div class="relay-stack" id="relay-fields"></div>
+      ${notice(txt('第一条路径自动成为主用，第二条成为备用。切换管理路径不会改动业务线路。'))}
+    </div>`,confirm:async d=>{
+      const mode=d.get('relayMode')
+      const route={node:d.get('relayNode'),front:d.get('relayFront'),mode,listen:d.get('relayListen').trim()}
+      if(mode==='listen')Object.assign(route,{source:d.get('relaySource').trim(),endpoint:d.get('relayEndpoint').trim()})
+      else Object.assign(route,{ssh_address:d.get('relaySSH').trim(),host_fingerprint:d.get('relayFingerprint').trim()})
+      await change({action:'create',route},data,true,wizard)
+    }})
+  const fields=$('#sheet form').elements
+  function update(){
+    const host=id=>catalog().nodes.find(n=>n.id===id)?.address||''
+    const ip=id=>/^[\d.]+$/.test(host(id))?host(id):''
+    const address=id=>host(id).includes(':')?'['+host(id)+']':host(id)
+    const target=fields.relayNode.value,entry=fields.relayFront.value
+    const attrs=html`required spellcheck="false" autocomplete="off"`
+    $('#relay-fields').innerHTML=fields.relayMode.value==='listen'?html`
+      ${input('前置监听 IP 与端口','relayListen',ip(entry)?ip(entry)+':19181':'',attrs,'仅绑定前置实际持有的 IP，端口须大于等于 1024。')}
+      ${input('允许的单个 IX 来源 IP','relaySource',ip(target),attrs,'使用前置实际看到的源地址。拒绝其他来源。')}
+      ${input('IX 可达的 HTTPS 中继地址','relayEndpoint',host(entry)?'https://'+address(entry)+':19181':'',attrs,'如有内网映射，可与监听地址不同。请核对实际内网路由。')}
+    `:html`
+      ${input('IX 的 SSH 地址与端口','relaySSH',host(target)?address(target)+':22':'',attrs)}
+      ${input('SSH 主机指纹','relayFingerprint','',html`required placeholder="SHA256:…" spellcheck="false" autocomplete="off"`,
+        '请从可信渠道核对 SSH 主机公钥指纹。指纹不符时会停止连接。')}
+      ${input('IX 回环监听','relayListen','127.0.0.1:19183',attrs,'只允许 127.0.0.1 和单个非特权端口。')}
+      ${warn('前置将持有独立密钥并持续重连。请通过获准的 SSH 安装流程在 IX 设置专用受限账号。')}`
+  }
+  for(const control of [fields.relayNode,fields.relayFront,fields.relayMode])control.onchange=update
+  update()
+}
+
+async function editPath(node,data,wizard){
+  data??=await request(endpoint)
+  const choices=data.routes.filter(r=>r.node===node)
+  const selected=data.paths.find(p=>p.node===node)
+  if(!choices.length)return create(node,data,wizard)
+  const options=choices.map(r=>[r.id,routeText(r)])
+  open({title:'主备设置',push:!!wizard,wide:true,apply:'预览中继',body:html`
+    <div class="relay-stack relay-controls">
+      ${nodeName(node)}
+      ${select('主用管理路径','primary',[['','直连控制器'],...options],selected?.primary||'')}
+      ${select('备用管理路径','backup',[['','不使用备用'],...options],selected?.backup||'')}
+      ${notice(txt('IX 会先验证新路径。失败时保留原来的管理连接。切回直连须控制器配置可达的 --advertise 地址。'))}
+    </div>`,confirm:async d=>change({action:'path',path:{node,primary:d.get('primary'),backup:d.get('backup')}},data,true,wizard)})
+}
+
+async function change(req,data,push=false,wizard){
+  data??=await request(endpoint)
+  const result=await request(endpoint+'/preview',{...req,review:data.review})
+  const r=req.action==='create'?result.change.route:[...data.routes,...(data.cleanup||[])].find(item=>item.id===req.id)
+  const path=req.path,remove=req.action==='delete'
+  const labels={create:'授权并启动中继',path:'切换管理路径',check:'测试连接',delete:'移除中继',ack_cleanup:'确认已清理'}
+  const describe=id=>{const r=data.routes.find(r=>r.id===id);return r?routeText(r):''}
+  open({title:labels[req.action],apply:labels[req.action],danger:remove,push,wide:true,body:html`
+    ${r&&html`${topology(r)}
+      <div class="between">${txt(modes[r.mode])}${raw(r.endpoint)}</div>
+      ${r.mode==='listen'?html`<small>${txt('监听')}　${raw(r.listen)}　${txt('允许的来源')}　${raw(r.source)}</small>`:
+      html`<div class="relay-stack">${raw(r.ssh_address)}${raw(r.host_fingerprint)}</div>`}`}
+    ${path&&html`${nodeName(path.node)}<p>${txt('主用')}　${path.primary?describe(path.primary):txt('直连控制器')}</p>
+      <p>${txt('备用')}　${path.backup?describe(path.backup):txt('不使用备用')}</p>`}
+    ${req.action==='check'&&notice(txt('前置将探测已固定指纹的控制器。已上线的 IX 也会核对主备路径。'))}
+    ${remove&&warn('前置会关闭该监听或隧道。删除反向中继后，请在 IX 清理专用授权。')}
+    ${req.action==='ack_cleanup'&&warn('请确认原 IX 专用账号已清理。该操作只清除面板撤销记录。')}
+    ${req.action==='create'&&r.mode==='reverse_ssh'&&warn('授权前置持续连接此 SSH 主机。专用私钥保留在前置，只允许在 IX 的指定回环端口建立反向监听。')}
+    ${check('已核对前置、目标、来源限制和持续授权范围','confirm',false)}
+  `,confirm:async d=>{
+    if(!d.has('confirm'))throw new Error(t('请核对管理路径并确认。'))
+    await request(endpoint+'/apply',{approval:result.approval})
+    if(wizard){
+      back()
+      back()
+      wizard.dispatchEvent(new Event('relay-updated'))
+    }else close()
+    await refresh()
+    notify(t('已保存管理路径，请等待节点上报实际结果。'))
+  }})
+}
+
+async function authorize(id){
+  const auth=await request(endpoint+'/'+encodeURIComponent(id)+'/authorization')
+  if(!auth.prepare)return open({title:'撤销持续授权',wide:true,body:html`
+    ${warn('请在确认前置已关闭连接后，仅在原 IX 以 root 执行。')}
+    ${copyField('relay-remove','移除专用账号与授权',auth.remove)}`})
+  open({title:'反向 SSH 持续授权',wide:true,body:html`
+    ${notice(txt('自动接入可在预检并获准后执行授权。手动接入时，请仅在目标 IX 的 root 终端核对并执行。'))}
+    ${copyField('relay-prepare','配置专用受限账号',auth.prepare)}
+    <details class="fold"><summary>撤销持续授权</summary>
+      <p data-i18n>先保存此脚本，切换 IX 到其他可用路径并移除中继。等前置关闭 SSH 连接后在原 IX 执行。</p>
+      ${copyField('relay-remove','移除专用账号与授权',auth.remove)}</details>
+  `})
+}

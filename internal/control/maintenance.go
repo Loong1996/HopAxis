@@ -103,7 +103,14 @@ func (s *Server) queueMaintenance(req maintRequest) error {
 		if req.Expected != nil && len(req.Expected) != len(req.Nodes) {
 			return problem(409, "维护范围已变化，请重新选择节点")
 		}
+		busy, err := pendingMaintenance(tx)
+		if err != nil {
+			return err
+		}
 		for _, id := range req.Nodes {
+			if busy[id] {
+				return problem(409, "节点 "+id+" 有未结束的维护任务")
+			}
 			n, e := status(tx, id)
 			if e != nil {
 				return e
@@ -162,7 +169,24 @@ func pendingMaintenance(tx *sql.Tx) (map[string]bool, error) {
 		}
 		pending[id] = true
 	}
-	return pending, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	kernels, err := pendingKernels(tx)
+	if err != nil {
+		return nil, err
+	}
+	for id := range kernels {
+		pending[id] = true
+	}
+	idx, err := pendingSSH(tx)
+	if err != nil {
+		return nil, err
+	}
+	for id := range idx {
+		pending[id] = true
+	}
+	return pending, nil
 }
 
 func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply) error {

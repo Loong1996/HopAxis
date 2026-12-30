@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ VERSION = "v2.2.0"
 JOIN = b"test-only dummy installer\n"
 SUMS = (hashlib.sha256(JOIN).hexdigest() + "  join-node.sh\n").encode()
 DIGEST = hashlib.sha256(SUMS).hexdigest()
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><dialog id="sheet"></dialog><div id="toast"></div>
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/install-wizard.css"></head><body><dialog id="sheet"></dialog><div id="toast"></div>
 <script type=module>
 import {ui} from './state.js'
 import {enroll,revoke} from './onboarding.js'
@@ -38,6 +39,8 @@ document.addEventListener('click',ev=>{
 class TestOnboarding(unittest.TestCase):
     def setUp(self):
         self.phase = "new"
+        self.relays = []
+        self.trace = ""
         self.reported = VERSION
         self.calls = []
         self.serial = 0
@@ -61,6 +64,14 @@ class TestOnboarding(unittest.TestCase):
         self.assertNotIn(TOKEN, req.url + (req.post_data or ""))
         if url.path == "/":
             return route.fulfill(body=PAGE, content_type="text/html")
+        if url.path == "/api/v2/installation-config":
+            return route.fulfill(json={"program":(ASSETS.parents[1]/"bootstrap/launch.sh").read_text(),
+                                       "trace": self.trace, "relays": self.relays, "issued":1705000000})
+        if url.path == "/api/v2/node-packages":
+            return route.fulfill(json=dict(settings=dict(allow_official=True),capabilities=dict(official=True),
+                releases=[dict(version=VERSION,kind="local",mirror_scripts=self.installers,digest=DIGEST,
+                    native=["arm64"],drivers=["arm64"],docker=["arm64"],mirrors=[ORIGIN+"/releases"],
+                    files={"join-node.sh":hashlib.sha256(JOIN).hexdigest()})]))
         if url.path == "/api/v2/releases":
             return route.fulfill(json=[dict(version=VERSION, mirror_scripts=self.installers,
                                             digest=DIGEST, files={"join-node.sh": hashlib.sha256(JOIN).hexdigest()})])
@@ -87,7 +98,7 @@ class TestOnboarding(unittest.TestCase):
 
     def recipe(self):
         command = self.pg.locator("#join-recipe").input_value()
-        for text in (TOKEN, "setup-updates", "--apply", "docker.sock", "ALLOW_UPDATES"):
+        for text in (TOKEN, "setup-updates", "--apply", "docker.sock:", "ALLOW_UPDATES"):
             self.assertNotIn(text, command)
         subprocess.run(["/bin/sh", "-n"], input=command, text=True, check=True)
         return command
@@ -96,8 +107,17 @@ class TestOnboarding(unittest.TestCase):
         # Run only the public download wrapper. curl and the inner sh are stubs.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for name in "mktemp rm sha256sum awk cp".split():
+            for name in "grep tr cut stat stty install sed wc df od date mv tar gzip mkdir mktemp rm rmdir sha256sum awk cp sleep".split():
                 (root / name).symlink_to(shutil.which(name))
+            for name, cmd in {"uname":'case "$1" in -m) echo aarch64;; -s) echo Linux;;esac',
+                              "id":"echo 0","flock":"exit 0","docker":"exit 0"}.items():
+                tool=root/name
+                tool.write_text("#!/bin/sh\n"+cmd+"\n"); tool.chmod(0o700)
+            command=command.replace("PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",'PATH="$TMPDIR"')
+            command=command.replace("[ -S /var/run/docker.sock ]", '[ -f "$TMPDIR/docker" ]')
+            command=command.replace("/tmp/hopaxis-first.",'"$TMPDIR"/hopaxis-first.')
+            (root/"trusted-ca").write_text("test only")
+            command=command.replace("HOPAXIS_CA_FILE=''","HOPAXIS_CA_FILE="+shlex.quote(str(root/"trusted-ca")))
             curl = root / "curl"
             curl.write_text("""#!/bin/sh
 set -eu
@@ -105,8 +125,8 @@ case "$*" in
     *"--max-redirs 0 "*"https://127.0.0.1:19443/releases/v2.2.0/"*) ;;
     *) exit 9 ;;
 esac
-while [ "$1" != -o ]; do shift; done
-cp "$TMPDIR/$2" "$2"
+while [ "$1" != -o ]; do case "$1" in https:*) src=${1##*/};; esac; shift; done
+cp "$TMPDIR/$src" "$2"
 """)
             shell = root / "sh"
             shell.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$TMPDIR/invoked"\n')
@@ -121,10 +141,70 @@ cp "$TMPDIR/$2" "$2"
                 self.assertEqual((root / "invoked").exists(), data == JOIN)
             self.assertIn("join-node.sh docker --compose", (root / "invoked").read_text())
 
-    def test_installer_selection(self):
-        self.installers = ["install.sh"]
+    def enter(self):
+        self.pg.evaluate("demo.enroll('a')")
+        loc=self.pg.locator
+        expect(loc("[name=deploy]")).to_have_value("native")
+        expect(loc("[name=source]")).to_have_value("auto")
+        expect(loc("[name=manager]")).to_have_value("")
+        expect(loc("#join-recipe")).to_have_count(0)
+        expect(loc("button[data-id=join-recipe]")).to_be_disabled()
+        expect(loc("#join-token")).to_have_count(0)
+        loc("[name=manager]").fill(ORIGIN)
+        expect(loc("#join-recipe")).to_have_count(0)
+        loc("[name=localTunnel]").check()
+        self.assertIn("join-node.sh native",self.recipe())
+        self.assertIn("wget",self.recipe())
+        self.assertIn("curl",self.recipe())
+        self.assertEqual(self.calls,[])
+
+    def test_relay_preference_does_not_trust_download_loopback(self):
+        self.trace = "a"*32
+        primary = {"id":"A"*26, "mode":"listen", "front":"front-a",
+                   "endpoint":"https://10.0.0.7:19181", "ready": False}
+        backup = {"id":"B"*26, "mode":"reverse_ssh", "front":"front-b",
+                  "endpoint":"https://127.0.0.1:19183", "ready": True}
+        self.relays = [primary, backup]
         self.pg.evaluate("demo.enroll('a')")
         loc = self.pg.locator
+        expect(loc("[name=manager]")).to_have_value(backup["endpoint"])
+        expect(loc("[name=viaProxy]")).to_be_disabled()
+        expect(loc("#join-recipe")).to_have_count(0)
+        expect(loc("[name=localTunnel]")).not_to_be_checked()
+        loc("[name=source]").select_option("mirror")
+        loc("[name=mirrorRoot]").fill("https://mirror.invalid/distribution")
+        loc("[name=manifest]").fill(DIGEST)
+        cmd = self.recipe()
+        self.assertIn("--controller '" + backup["endpoint"] + "'", cmd)
+        self.assertIn("HOPAXIS_INSTALL_TRACE=''", cmd)
+        self.assertNotIn("--proxy", cmd)
+        loc("[name=joinRelay]").select_option(primary["id"])
+        expect(loc("[data-id=join-recipe]")).to_be_disabled()
+        expect(loc("#join-command")).to_contain_text("中继尚未就绪")
+        primary["ready"] = True
+        expect(loc("[data-id=join-recipe]")).to_be_enabled(timeout=7000)
+        self.assertIn("--controller '" + primary["endpoint"] + "'", self.recipe())
+        loc("[name=joinRelay]").select_option(backup["id"])
+        self.assertIn("--controller '" + backup["endpoint"] + "'", self.recipe())
+        self.assertTrue(loc("#sheet .sheet-body").evaluate("el=>el.scrollWidth<=el.clientWidth+1"))
+        self.assertFalse(self.errors)
+
+    def test_default_management_proxy(self):
+        self.pg.evaluate("demo.enroll('a', {proxy:true})")
+        loc = self.pg.locator
+        expect(loc("[name=viaProxy]")).to_be_checked()
+        loc("[name=manager]").fill(ORIGIN)
+        loc("[name=localTunnel]").check()
+        self.assertIn("--proxy", self.recipe())
+        loc("[name=viaProxy]").uncheck()
+        self.assertNotIn("--proxy", self.recipe())
+        self.assertFalse(self.errors)
+
+    def test_installer_selection(self):
+        self.installers = ["install.sh"]
+        self.enter()
+        loc = self.pg.locator
+        loc("[name=deploy]").select_option("compose")
         expect(loc("#join-command")).to_contain_text("缺少")
         expect(loc("#join-recipe")).to_have_count(0)
         loc("[name=deploy]").select_option("native")
@@ -132,10 +212,12 @@ cp "$TMPDIR/$2" "$2"
         self.assertFalse(self.errors)
 
     def test_dev_no_update_authorization(self):
-        self.pg.evaluate("demo.enroll('a')")
+        self.enter()
         loc = self.pg.locator
         loc("[name=source]").select_option("offline")
         loc("[name=releaseVersion]").fill("dev")
+        loc("[name=joinOffline]").fill("/srv/test packages")
+        loc("[name=deploy]").select_option("compose")
         self.assertIn("join-node.sh docker --compose", self.recipe())
         self.reported = "dev"
         self.phase = "online"
@@ -145,14 +227,30 @@ cp "$TMPDIR/$2" "$2"
         expect(loc("#join-token")).to_have_count(0)
         self.assertFalse(self.errors)
 
+    def test_previous_sheet_close_cannot_cancel_new_enrollment(self):
+        self.enter()
+        self.pg.locator("[data-do=join-issue]").click()
+        expect(self.pg.locator("#join-token")).to_have_value(TOKEN)
+        # A dialog close event is queued by the previous editor. By the
+        # time it fires the same dialog can host the installation form.
+        self.pg.evaluate("document.querySelector('#sheet').dispatchEvent(new Event('close'))")
+        self.phase = "online"
+        self.serial += 1
+        expect(self.pg.locator("#join-progress")).to_contain_text("已收到心跳", timeout=6500)
+        expect(self.pg.locator("#join-token")).to_have_count(0)
+        self.assertFalse(self.errors)
+
     def test_install_replace_revoke(self):
         pg = self.pg
         loc = pg.locator
-        pg.evaluate("demo.enroll('a')")
+        self.enter()
+        expect(loc("button[data-do=revoke]")).to_be_hidden()
+        loc("[data-do=join-issue]").click()
         expect(loc("#join-token")).to_have_value(TOKEN)
+        expect(loc("button[data-do=revoke]")).to_be_visible()
         self.assertTrue(loc("#join-linux").input_value().startswith("hopaxis node"))
         self.assertTrue(loc("#join-docker").input_value().startswith("docker run"))
-        expect(loc("[name=deploy]")).to_have_value("compose")
+        loc("[name=deploy]").select_option("compose")
         expect(loc("[name=withDrivers]")).to_be_disabled()
         command = self.recipe()
         self.assertIn("join-node.sh docker --compose", command)
@@ -195,15 +293,16 @@ cp "$TMPDIR/$2" "$2"
         self.assertIn("github.com", self.recipe())
         self.assertIn("sha256sum -c -", self.recipe())
         loc("[name=source]").select_option("offline")
+        loc("[name=joinOffline]").fill("/srv/test packages")
         command = self.recipe()
-        self.assertIn("--offline .", command)
-        self.assertNotIn("curl", command)
+        self.assertIn('--offline "$offline"',command)
+        self.assertIn("offline='/srv/test packages'",command)
         expect(loc("#join-update-check")).to_have_count(0)
         self.phase = "registered"
         self.serial += 1
         expect(loc("#join-progress")).to_contain_text("等待首次上报", timeout=6500)
         expect(loc("#join-token")).to_have_count(0)
-        expect(loc("#join-install")).to_have_count(0)
+        expect(loc("#join-install")).to_be_hidden()
         self.phase = "online"
         expect(loc("#join-progress")).to_contain_text("已收到心跳", timeout=6500)
         expect(loc("#join-update-check")).to_have_value(

@@ -68,7 +68,8 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
         DispatchQuotaDirection DispatchQuotaWindows DispatchQuotaLifecycle DispatchQuotaFixedPaths \
         DispatchQuotaMeterError QuotaMasksOnlyAuthorizedDynamicExits AppLifecycle
     run_suite planner NICLimitPlanning LimitsAreOnlyAssignedToTheirEntries FixedRelayChain FixedRelayMappingAndPrivateAddresses
-    run_suite node NICSamplerCapability KernelCounters TemporaryNetworkGap MeterRestartUnackedGapReset \
+    run_suite node LocalStatusLongPathAndRecovery LocalStatusMissingDoesNotSendEmptyToken \
+        NICSamplerCapability KernelCounters TemporaryNetworkGap MeterRestartUnackedGapReset \
         AccountLimitsPersistAndNegotiate PluginBBRReadOnly
     run_suite driver NICFeedbackWindows NICDirectionAndBurst NICSharedLoopback NICUnavailable \
         DuplexShapingAcrossListeners UDPShapingIndependentBudgets UDPShapingDropsWholeDatagram \

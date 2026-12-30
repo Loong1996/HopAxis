@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import subprocess
@@ -22,20 +23,62 @@ CONFIRM = ("容器已运行", "")
 COMPOSE = ["docker", "--compose", *PUBLIC]
 VERSION = "v2.2.0"
 
+NODE = r'''
+printf 'hopaxis %s\n' "$*" >> "$ROOT/trace"
+fault=$(cat "$ROOT/fault")
+case "$*" in
+    version) cat "$ROOT/version" ;;
+    'node --help')
+        if [ "$fault" != legacy ]; then echo '-kernel-actions -kernel-manifest -allow-management-relays'; fi ;;
+    'node-status '*)
+        case "$*" in
+            *' --id '*' --fingerprint '*' --version '*' --since '*) ;;
+            *) exit 9 ;;
+        esac
+        case "$*" in
+            *' --retry-token')
+                [ ! -t 0 ]
+                IFS= read -r incoming
+                [ -n "$incoming" ]
+                case "$(env)" in *"$incoming"*) exit 9 ;; esac
+                printf '%s\n' "$incoming" > "$ROOT/captured"
+                echo pending ;;
+            *)
+                if [ "$fault" = incompatible ]; then echo incompatible; exit 1; fi
+                if [ "$fault" = offline ]; then echo offline; exit 1; fi
+                if [ "$fault" = enrolled ]; then echo enrolled; exit 1; fi
+                if [ "$fault" = false-positive ]; then echo offline; exit 0; fi
+                if [ ! -f "$ROOT/captured" ]; then echo pending; exit 1; fi
+                if grep -q '^EXPIRED' "$ROOT/captured"; then echo rejected; exit 1; fi
+                echo online ;;
+        esac ;;
+    *) exit 9 ;;
+esac'''
+
 SYSTEMCTL = r'''
+unit=$ROOT/etc/systemd/system/hopaxis-node.service
+case "$*" in *hopaxis-controller.service*) unit=$ROOT/etc/systemd/system/hopaxis-controller.service ;; esac
+fault=$(cat "$ROOT/fault")
 case "$*" in
  --version) echo 'systemd 253';;
- *LoadState*hopaxis-controller.service*|*hopaxis-controller.service*LoadState*) echo not-found;;
- *LoadState*) echo loaded;;
+ *LoadState*)
+   if [ "$fault" = masked ]; then echo masked
+   elif [ -f "$unit" ] || [ "$fault" = custom-unit ]; then echo loaded
+   else echo not-found; fi ;;
  *ActiveState*) cat "$ROOT/state";;
- *DropInPaths*) echo "";;
- *FragmentPath*) echo "$ROOT/etc/systemd/system/hopaxis-node.service";;
+ *DropInPaths*)
+   if [ "$fault" = drop ]; then echo foreign
+   elif [ -f "$unit.d/30-onboarding.conf" ]; then echo "$unit.d/30-onboarding.conf"; fi ;;
+ *FragmentPath*)
+   if [ "$fault" = custom-unit ]; then echo "$ROOT/vendor/service"
+   elif [ -f "$unit" ]; then echo "$unit"; fi ;;
  *is-active*) grep -q '^active' "$ROOT/state";;
- *disable*|*daemon-reload*|*enable*) : ;;
+ *is-enabled*) [ "$fault" != disabled ] && [ -e "$ROOT/enabled" ] && echo enabled ;;
+ *disable*|*daemon-reload*) : ;;
+ *enable*) : >"$ROOT/enabled" ;;
  *start*)
-   if [ -s "$ROOT/etc/hopaxis/enrollment-token" ]; then
-     cp "$ROOT/etc/hopaxis/enrollment-token" "$ROOT/captured"
-   fi
+   [ ! -s "$ROOT/etc/hopaxis/enrollment-token" ]
+   [ "$fault" != systemd-start ]
    echo active > "$ROOT/state";;
  *) exit 9;;
 esac'''
@@ -59,16 +102,21 @@ case "$*" in
     load*) : ;;
     'image inspect --format '*org.opencontainers*)
         if [ "$fault" = source ]; then echo wrong; exit 0; fi
-        echo "linux 65532:65532 1 $bin https://github.com/Loong1996/HopAxis $version" ;;
+        echo "linux/amd64 65532:65532 1 $bin https://github.com/Loong1996/HopAxis $version" ;;
     'image inspect --format '*.Config.Env*)
         echo HOPAXIS_DATA=/data
         if [ "$fault" = update ]; then echo HOPAXIS_ALLOW_UPDATES=1; fi ;;
     'image inspect '*) echo "$image" ;;
+    'run --pull never --rm --network none '*" $image node --help")
+        if [ "$fault" != legacy ]; then echo '-kernel-actions -kernel-manifest -allow-management-relays'; fi ;;
     'run --pull never --rm --network none '*" $image version")
         if [ "$fault" = version ]; then echo wrong; else echo "$version"; fi ;;
     'run --pull never -d '*)
-        cp "$ROOT"/etc/hopaxis/docker-node.*/token "$ROOT/captured"
+        [ ! -s "$ROOT"/etc/hopaxis/docker-node.*/token ]
+        echo running > "$ROOT/status"
         echo "$cid" ;;
+    "container ls --all --quiet --no-trunc --filter name=^/hopaxis-node$")
+        if [ -f "$ROOT/status" ]; then echo "$cid"; fi ;;
     "container ls --all --quiet --filter name=^/hopaxis-node$")
         if [ "$fault" = container ]; then echo old; fi ;;
     "container ls --all --quiet --filter label=com.docker.compose.project=hopaxis-node")
@@ -113,7 +161,9 @@ case "$*" in
                 if [ "$fault" = replaced ]; then echo unknown; else echo "$cid"; fi ;;
             *) exit 9 ;;
         esac ;;
-    "container inspect $cid --format {{.State.Running}}") echo true ;;
+    "container inspect $cid --format {{.State.Status}}") cat "$ROOT/status" ;;
+    "exec -i $cid $bin node-status "*) shift 4; exec "$ROOT/tools/test-node" "$@" ;;
+    "exec $cid $bin node-status "*) shift 3; exec "$ROOT/tools/test-node" "$@" ;;
     'container inspect --format '*.Config.Env*" $cid")
         echo HOPAXIS_DATA=/data
         if [ "$fault" = bridge ]; then echo HOPAXIS_UPDATE_BRIDGE=/other; fi ;;
@@ -127,14 +177,24 @@ case "$*" in
             file) file="$file,extra.yaml" ;;
             restart) if [ "$status" = running ]; then status=restarting; fi ;;
         esac
-        printf '%s\n' "$cid $status $image 65532:65532" "hopaxis-node node $folder $file" \
+        owner="hopaxis-node node $folder $file"
+        if [ ! -d "$folder" ]; then
+            owner=$(cat "$ROOT/marker")
+            folder=$ROOT/etc/hopaxis/docker-node.$owner
+        fi
+        extra= count=13
+        if [ -f "$ROOT/expected-extra" ]; then
+            extra=" $(cat "$ROOT/expected-extra")"
+            set -- $extra
+            count=$((13+$#))
+        fi
+        printf '%s\n' "$cid $status $image 65532:65532" "$owner" \
             "false true host unless-stopped" \
-            "1 $bin 13 $role --data /data --id edge --controller https://[::1]:9810 --fingerprint aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --token-file /run/secrets/token --proxy-file /run/secrets/proxy" \
+            "1 $bin $count $role --data /data --id edge --controller https://[::1]:9810 --fingerprint aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --token-file /run/secrets/token --proxy-file /run/secrets/proxy$extra" \
             "3 volume $volume true" "bind $folder/token false" "bind $folder/proxy false" ;;
     "container start $cid")
         [ "$(cat "$ROOT/status")" = created ]
-        [ -s "$folder/token" ]
-        cp "$folder/token" "$ROOT/captured"
+        [ ! -s "$folder/token" ]
         [ "$fault" != start ]
         echo running > "$ROOT/status" ;;
     'inspect --format '*com.docker.compose.project.config_files*" $cid") echo "$file" ;;
@@ -175,12 +235,16 @@ class TestJoinNode(unittest.TestCase):
         for name in ("tools", "release", "etc/systemd/system", "usr/local/bin", "tmp",
                      "var/lib", "var/run", "run/systemd/system", "proc/self"):
             (root / name).mkdir(parents=True)
-        for name in "cut grep dirname awk cat chmod cp mktemp mkdir rm sha256sum sh stty tr mv env".split():
+        for name in "cut grep dirname awk cat chmod cp ln mktemp mkdir rm rmdir sha256sum sh stty tr mv env date sed wc tar gzip timeout".split():
             (self.tools / name).symlink_to(shutil.which(name))
         (root / "var/run/docker.sock").touch()  # regular file in place of the socket type test
         for name, src in {
             "id": "echo 0",
             "uname": 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac',
+            "flock": '[ "$*" = "-n 9" ] && [ "$(cat "$ROOT/fault")" != locked ]',
+            "sleep": ':',
+            "df": 'echo "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "fixture 1234567 12 1234555 1% /"',
+            "od": 'echo "127 69 76 70 2 1 1 0 0 0 0 0 0 0 0 0 2 0 62 0"',
             "stat": 'case "$2" in %u) echo 0;; %a) echo 700;; %u:%a) echo 0:700;; *) exit 9;; esac',
             "install": 'case "$*" in *" -o 65532 -g 65532 "*) m=$2; shift 6; set -- -m "$m" "$@";; esac\n'
                        'for arg in "$@"; do case "$arg" in "$ROOT"/*|-d|-m|0[0-7][0-7][0-7]) ;; *) exit 9;; esac; done\n'
@@ -191,7 +255,8 @@ class TestJoinNode(unittest.TestCase):
         for src in ("scripts/join-node.sh", "scripts/hopaxis-manage.sh", "install.sh",
                     "deploy/docker/load-image.sh", "scripts/setup-updates.sh"):
             self.relocate(src)
-        write(release / "hopaxis-linux-amd64", '[ "$1" = version ]; echo "$HOPAXIS_VERSION"')
+        write(release / "hopaxis-linux-amd64", NODE)
+        write(self.tools / "test-node", NODE)
         (release / "hopaxis-node.service").write_text("[Service]\nType=exec\n")
         (release / "hopaxis-docker-linux-amd64.tar.gz").write_bytes(b"test-image")
         manifest = release / "SHA256SUMS"
@@ -214,9 +279,11 @@ class TestJoinNode(unittest.TestCase):
         raw = raw.replace("work=$(mktemp -d)", 'work=$(mktemp -d "$ROOT/tmp/load.XXXXXXXX")')
         raw = raw.replace("[ -S /var/run/docker.sock ]", "[ -f /var/run/docker.sock ]")
         raw = raw.replace('[ "$check" != / ]', '[ "$check" != "$ROOT" ]')
-        for prefix in ("/etc/hopaxis", "/etc/systemd/system", "/var/lib", "/usr/local/bin",
-                       "/tmp/hopaxis", "/run/systemd", "/proc/", "/var/run/docker.sock"):
-            raw = raw.replace(prefix, str(self.root) + prefix)
+        roots = ("/usr/local/lib/hopaxis", "/etc/hopaxis", "/etc/systemd/system", "/var/lib",
+                 "/usr/local/bin", "/tmp/hopaxis", "/run/systemd", "/run/hopaxis-join", "/proc/",
+                 "/var/run/docker.sock", "/usr/lib/systemd/system", "/usr/local/lib/systemd/system",
+                 "/lib/systemd/system")
+        raw = re.sub("|".join(map(re.escape, roots)), lambda m: str(self.root) + m[0], raw)
         (self.release / Path(src).name).write_text(raw)
 
     def invoke(self, args, answers=(), ok=True, script="join-node.sh", fault="", version=VERSION, **extra):
@@ -237,6 +304,7 @@ class TestJoinNode(unittest.TestCase):
         os.close(slave)
         out = b""
         pending = list(answers)
+        cursor = 0
         start = time.monotonic()
         try:
             while time.monotonic() - start < 10:
@@ -248,8 +316,11 @@ class TestJoinNode(unittest.TestCase):
                     if not part:
                         break
                     out += part
-                    if pending and pending[0][0].encode() in out:
-                        value = pending.pop(0)[1]
+                    if pending and pending[0][0].encode() in out[cursor:]:
+                        label, value = pending.pop(0)
+                        cursor = out.index(label.encode(), cursor) + len(label.encode())
+                        if callable(value):
+                            value = value()
                         os.write(master, b"\x04" if value is None else (value + "\n").encode())
                 elif p.poll() is not None:
                     break
@@ -267,12 +338,214 @@ class TestJoinNode(unittest.TestCase):
         self.assertFalse(pending, self.out)
         self.assertFalse(list((self.root / "tmp").iterdir()))
         self.assertNotIn(" up ", log)
-        if not ok:
+        if not ok and fault not in ("disabled", "systemd-start", "incompatible", "offline", "enrolled",
+                                    "false-positive", "cancelled", "invalid"):
             for action in (" start hopaxis-", "run --pull never -d"):
                 self.assertNotIn(action, log)
             if fault not in ("start", "replaced", "restart", "eof"):
                 self.assertNotIn("docker container start", log)
         return log
+
+    def unattended(self, args, inputs, ok=True):
+        (self.root / "trace").write_text("")
+        (self.root / "fault").write_text("")
+        (self.root / "version").write_text(VERSION)
+        env = dict(ROOT=str(self.root), PATH=str(self.tools), TMPDIR=str(self.root / "tmp"),
+                   HOPAXIS_VERSION=VERSION, **self.mirror)
+        result = subprocess.run(["/bin/sh", self.release / "join-node.sh", *args, "--automated"],
+                                cwd=self.root, env=env, input="\n".join(inputs) + "\n",
+                                text=True, capture_output=True, timeout=15)
+        trace = (self.root / "trace").read_text()
+        self.assertEqual(result.returncode == 0, ok, (result.stdout, result.stderr, trace))
+        for secret in inputs[1:]:
+            self.assertNotIn(secret, result.stdout + result.stderr + trace)
+        self.assertFalse(list((self.root / "tmp").iterdir()))
+        return [line for line in result.stdout.splitlines() if line.startswith("HOPAXIS_")]
+
+    def test_default_grants_preserve_original_journal(self):
+        args = ["native", *PUBLIC, *self.offline]
+        self.invoke(args, [CHOOSE, SECRET], HOPAXIS_ALLOW_KERNELS="1", HOPAXIS_KERNEL_ACTIONS="remove",
+                    HOPAXIS_KERNEL_MANIFEST="b"*64, HOPAXIS_ALLOW_MANAGEMENT_RELAYS="1")
+        request = self.cfg / ".node-install/request"
+        fields = ["native", "0", VERSION, "amd64", "edge", PUBLIC[1], PUBLIC[-1], "", "", "0", "0"]
+        self.assertEqual(request.read_text(), "\n".join(fields) + "\n")
+        self.assertNotIn("KERNEL", (self.cfg / "node.env").read_text())
+        self.assertNotIn("RELAY", (self.cfg / "node.env").read_text())
+        for flag in (["--kernel-actions", "install"], ["--allow-management-relays"]):
+            self.invoke([*args, *flag], ok=False, **self.mirror)
+        self.assertNotIn("--retry-token", self.invoke(args, [CHOOSE]))
+
+    def test_grant_validation_before_any_install(self):
+        args = ["native", *PUBLIC, *self.offline]
+        for raw in ("", "all", "install,reboot", "install,remove,", ",upgrade", "remove,remove",
+                    "install,,upgrade", "install;other", "upgrade install", "install, upgrade", "install\n"):
+            self.invoke([*args, "--kernel-actions", raw], ok=False, **self.mirror)
+        for extra in (["--kernel-actions", "upgrade"], ["--allow-management-relays"]):
+            self.invoke([*args, *extra], ok=False)
+            self.invoke([*args, *extra, *extra], ok=False, **self.mirror)
+            self.invoke(["retry", *extra], ok=False, **self.mirror)
+            self.invoke([*args, *extra], [CHOOSE], ok=False, HOPAXIS_SUMS_SHA256="0"*64)
+        self.assertFalse(self.cfg.exists())
+        self.invoke([*args, "--kernel-actions", "install"], [CHOOSE], ok=False,
+                    fault="legacy", **self.mirror)
+        self.assertFalse((self.cfg / ".node-install").exists())
+        self.assertFalse((self.cfg / "node.env").exists())
+
+    def test_grants_signed_offline_and_recovery(self):
+        args = ["native", *PUBLIC, *self.offline, "--allow-management-relays", "--kernel-actions", "remove,install"]
+        trusted = self.root / "trusted list"
+        shutil.copyfile(self.release / "SHA256SUMS", trusted)
+        self.invoke(args, [CHOOSE, (SECRET[0], None)], HOPAXIS_SUMS_FILE=str(trusted), ok=False, fault="cancelled")
+        config = (self.cfg / "node.env").read_text().splitlines()
+        self.assertIn("HOPAXIS_KERNEL_ACTIONS=install,remove", config)
+        self.assertIn("HOPAXIS_KERNEL_MANIFEST=" + sha(trusted), config)
+        self.assertIn("HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1", config)
+        self.assertFalse(any("ALLOW_KERNELS" in line for line in config))
+        self.assertEqual((self.cfg / ".node-install/request").read_text().splitlines()[-2:],
+                         ["kernel-actions=install,remove", "allow-management-relays=1"])
+        for wrong in ("install", "install,upgrade,remove"):
+            self.invoke([*args[:-1], wrong], ok=False, **self.mirror)
+        self.invoke(args, ok=False, HOPAXIS_SUMS_SHA256="f"*64)
+        log = self.invoke([*args[:-1], "install,remove"], [CHOOSE, SECRET], **self.mirror)
+        self.assertNotIn("systemctl --system start", log)
+        self.assertNotIn("install ", log)
+
+    def test_compose_grant_subset(self):
+        digest = self.mirror["HOPAXIS_SUMS_SHA256"]
+        extra = ["--kernel-actions", "upgrade", "--kernel-manifest", digest, "--allow-management-relays"]
+        (self.root / "expected-extra").write_text(" ".join(extra))
+        args = [*COMPOSE, "--kernel-actions", "upgrade", "--allow-management-relays"]
+        self.unattended(args, [PUBLIC[-1], TOKEN])
+        service = json.loads((self.folder / "compose.yaml").read_text())["services"]["node"]
+        self.assertEqual(service["command"][-5:], extra)
+        self.assertTrue(service["read_only"])
+        self.assertEqual(service["cap_drop"], ["ALL"])
+        self.assertNotIn("HOPAXIS_ALLOW_KERNELS", str(service))
+        self.assertNotIn("docker.sock", str(service))
+        self.assertNotIn("HOPAXIS_INPUT token", self.unattended(args, [PUBLIC[-1]]))
+        self.unattended(args[:-1], [], ok=False)
+
+    def test_standalone_grant_subset(self):
+        digest = self.mirror["HOPAXIS_SUMS_SHA256"]
+        extra = "--kernel-actions install,upgrade,remove --kernel-manifest " + digest
+        (self.root / "expected-extra").write_text(extra)
+        args = ["docker", *PUBLIC, "--kernel-actions", "remove,install,upgrade"]
+        log = self.invoke(args, [CHOOSE, SECRET], **self.mirror)
+        self.assertIn(extra, log)
+        self.assertNotIn("--allow-management-relays", log)
+        self.assertNotIn("--privileged", log)
+        self.assertNotIn("docker container start", self.invoke(args, [CHOOSE], **self.mirror))
+
+    def test_unattended_enrollment(self):
+        args = ["native", *PUBLIC, "--proxy"]
+        self.invoke([*args, "--automated"], ok=False, **self.mirror)
+        self.assertEqual(self.unattended(args, ["a"*8], ok=False),
+                         ["HOPAXIS_INPUT fingerprint", "HOPAXIS_STAGE failed"])
+        events = self.unattended(args, ["a"*64, PROXY, TOKEN])
+        self.assertEqual(events, ["HOPAXIS_INPUT fingerprint", "HOPAXIS_STAGE download",
+                                  "HOPAXIS_STAGE verify", "HOPAXIS_STAGE install", "HOPAXIS_INPUT proxy",
+                                  "HOPAXIS_STAGE start", "HOPAXIS_STAGE enroll", "HOPAXIS_INPUT token",
+                                  "HOPAXIS_STAGE online"])
+        self.assertEqual(self.unattended(args, ["a"*64]), ["HOPAXIS_INPUT fingerprint", "HOPAXIS_STAGE start",
+                                                           "HOPAXIS_STAGE enroll", "HOPAXIS_STAGE online"])
+        self.assertEqual((self.cfg / "enrollment-token").read_bytes(), b"")
+        for path in self.cfg.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(TOKEN.encode(), path.read_bytes())
+
+    def test_batch_name_and_credential_boundary(self):
+        label = "华北 O'Brien \"A\" \\ 路径 $(echo nope) ${NODE}"
+        discovery = "join_" + "b"*52
+        args = ["native", *PUBLIC, "--announce-address", "2001:db8::aa", "--name", label, *self.offline]
+        self.invoke(args, [CHOOSE, SECRET], ok=False, fault="invalid")
+        self.assertFalse((self.root / "captured").exists())
+        log = self.invoke(args, [CHOOSE, (SECRET[0], discovery)])
+        self.assertNotIn(discovery, log + self.out)
+        self.assertNotIn("systemctl --system start", log)
+        self.assertEqual((self.root / "captured").read_text().strip(), discovery)
+        config = (self.cfg / "node.env").read_text().splitlines()
+        self.assertIn("HOPAXIS_ANNOUNCE_ADDRESS=2001:db8::aa", config)
+        self.assertIn("HOPAXIS_NODE_NAME=" + json.dumps(label, ensure_ascii=False), config)
+        self.assertEqual(len(config), 5)
+
+    def test_interrupted_registration_and_reissue(self):
+        args = ["native", *PUBLIC, *self.offline]
+        self.invoke(args, [CHOOSE, (SECRET[0], None)], ok=False, fault="cancelled")
+        original = (self.cfg / "node.env").read_bytes()
+        data = self.root / "var/lib/hopaxis/node/node.db"
+        data.parent.mkdir(parents=True)
+        data.write_text("identity before enrollment")
+        for change in (["--id", "other"], ["--controller", "https://other.invalid"], ["--fingerprint", "b"*64]):
+            modified = args.copy()
+            modified[args.index(change[0])+1] = change[1]
+            self.invoke(modified, ok=False)
+        expired = "EXPIRED" + "a"*35
+        log = self.invoke(args, [CHOOSE, (SECRET[0], expired), SECRET])
+        self.assertNotIn(expired, self.out + log)
+        self.assertIn("控制器拒绝登记", self.out)
+        self.assertEqual(log.count("--retry-token"), 2)
+        self.assertNotIn("systemctl --system start", log)
+        self.assertNotIn("curl ", log)
+        self.assertEqual((self.cfg / "node.env").read_bytes(), original)
+        self.assertEqual(data.read_text(), "identity before enrollment")
+        (self.cfg / "node.env").write_bytes(b"edited")
+        self.invoke(args, [CHOOSE], ok=False)
+        self.assertEqual((self.cfg / "node.env").read_bytes(), b"edited")
+
+    def test_service_without_heartbeat_cannot_succeed(self):
+        args = ["native", *PUBLIC, *self.offline]
+        for fault in ("disabled", "incompatible", "false-positive", "enrolled", "offline"):
+            with self.subTest(fault=fault):
+                self.invoke(args, [CHOOSE], ok=False, fault=fault)
+                self.assertFalse((self.cfg / ".node-install/online").exists())
+                self.assertNotIn("已上线", self.out)
+        self.invoke(args, [CHOOSE, SECRET])
+        self.assertTrue((self.cfg / ".node-install/online").exists())
+        (self.root / "captured").unlink()
+        self.invoke(args, [CHOOSE], ok=False)
+        self.assertIn("拒绝重新登记", self.out)
+
+    def test_preflight_before_changes(self):
+        args = ["native", *PUBLIC, *self.offline]
+        for bad in (["--name", "bad"], ["--announce-address", "invalid/host"],
+                    ["--announce-address", "10.0.0.1:22"], ["--announce-address", "2001::abc::def"],
+                    ["--announce-address", "10.0.0.1", "--name", "ok\nHOPAXIS_ALLOW_UPDATES=1"]):
+            self.invoke([*args, *bad], ok=False)
+        self.invoke(args, ok=False, fault="locked")
+        for tool, replacement in (("id", "echo 1000"), ("date", "echo 0"),
+                                  ("uname", 'case "$1" in -s) echo Linux;; -m) echo i386;; esac'),
+                                  ("df", "echo Header; echo 'fixture 12 11 1 99% /'")):
+            path = self.tools / tool
+            backup = path.rename(self.tools / (tool + ".real"))
+            try:
+                write(path, replacement)
+                self.invoke(args, [CHOOSE] if tool == "df" else [], ok=False)
+            finally:
+                path.unlink()
+                backup.rename(path)
+        (self.root / "run/systemd/system").rmdir()
+        self.invoke(args, ok=False)
+        self.assertIn("systemd", self.out)
+        self.assertFalse(self.cfg.exists())
+
+    def test_standalone_recovery_and_volume_protection(self):
+        args = ["docker", *PUBLIC, *self.offline]
+        self.invoke(args, [CHOOSE, (SECRET[0], None)], ok=False, fault="cancelled")
+        log = self.invoke(args, [CHOOSE, SECRET])
+        self.assertNotIn("docker load", log)
+        self.assertNotIn("docker run", log)
+        self.assertIn("docker exec -i", log)
+        self.assertNotIn("docker run", self.invoke(args, [CHOOSE]))
+        self.invoke(args, [CHOOSE], ok=False, fault="shared")
+        self.invoke(args, [CHOOSE], ok=False, fault="race")
+
+    def test_interruption_before_first_start(self):
+        args = ["native", *PUBLIC, *self.offline]
+        self.invoke(args, [CHOOSE], ok=False, fault="systemd-start")
+        log = self.invoke(args, [CHOOSE, SECRET])
+        self.assertEqual(log.count("systemctl --system start"), 1)
+        self.assertNotIn("curl ", log)
+        self.assertNotIn("install ", log)
 
     def test_validation_and_integrity(self):
         args = ["native", *PUBLIC, *self.offline]
@@ -287,8 +560,6 @@ class TestJoinNode(unittest.TestCase):
         self.invoke([*COMPOSE, "--proxy", *self.offline],
                     [CHOOSE, ("请输入管理代理", "http://user:password@proxy.invalid:1080")], ok=False)
         self.assertNotIn("password", self.out)
-        self.invoke(COMPOSE + self.offline, [CHOOSE, ("隐藏输入）", "invalid")], ok=False)
-        self.assertFalse(self.folder.exists())
         self.invoke(COMPOSE, ok=False, **{**self.mirror, "HOPAXIS_MIRRORS": "https://github.com"})
         self.invoke(args, [CHOOSE], ok=False, HOPAXIS_SUMS_SHA256="5"*64)
         for bad in ("install.sh", "hopaxis-node.service", "hopaxis-linux-amd64",
@@ -314,7 +585,9 @@ class TestJoinNode(unittest.TestCase):
         config = (self.cfg / "node.env").read_text()
         self.assertIn("HOPAXIS_FINGERPRINT=" + "a"*64, config)
         self.assertNotIn(TOKEN, config)
-        self.invoke(args, ok=False)
+        repeated = self.invoke(args, [CHOOSE])
+        self.assertNotIn("--retry-token", repeated)
+        self.assertNotIn("systemctl --system start", repeated)
         self.invoke(COMPOSE + self.offline, ok=False)
 
         def manage(action, *answers, ok=True):
@@ -323,7 +596,7 @@ class TestJoinNode(unittest.TestCase):
         manage("uninstall", ok=False)
         self.state.write_text("inactive\n")
         retry = "retry hopaxis-node.service"
-        manage("menu", ("本机维护", "2"), ("管理代理", ""), (retry, retry), SECRET)
+        manage("menu", ("本机维护", "2"), ("管理代理", ""), (retry, retry))
         self.assertEqual((self.cfg / "enrollment-token").read_bytes(), b"")
         data = self.root / "var/lib/hopaxis/node/node.db"
         data.parent.mkdir(parents=True)
@@ -351,7 +624,7 @@ class TestJoinNode(unittest.TestCase):
         self.assertEqual(data.read_text(), "SYNTHETIC")
 
     def test_standalone_container(self):
-        log = self.invoke(["docker", *PUBLIC], [CHOOSE, SECRET, CONFIRM], version="dev", **self.mirror)
+        log = self.invoke(["docker", *PUBLIC], [CHOOSE, SECRET], version="dev", **self.mirror)
         self.assertIn("docker load -i", log)
         self.assertIn("docker run --pull never -d", log)
         self.assertIn("type=volume,dst=/data", log)
@@ -360,6 +633,71 @@ class TestJoinNode(unittest.TestCase):
         token, = self.cfg.glob("docker-node.*/token")
         self.assertEqual(token.read_bytes(), b"")
         self.invoke(COMPOSE + self.offline, ok=False)
+
+    def test_no_shadowing_vendor_units_or_overrides(self):
+        args = ["native", *PUBLIC, *self.offline]
+        for where in ("usr/lib/systemd/system", "lib/systemd/system", "run/systemd/system",
+                      "run/systemd/generator.late", "run/systemd/transient", "etc/systemd/system.control"):
+            with self.subTest(where=where):
+                directory = self.root / where
+                directory.mkdir(exist_ok=True, parents=True)
+                unit = directory / "hopaxis-node.service"
+                unit.write_text("vendor")
+                self.invoke(args, ok=False)
+                self.invoke(["node", *self.offline], script="install.sh", ok=False)
+                self.assertFalse(self.unit.exists())
+                self.assertFalse((self.root / "usr/local/bin/hopaxis").exists())
+                self.assertEqual(unit.read_text(), "vendor")
+                unit.unlink()
+        for fault in ("masked", "custom-unit"):
+            self.invoke(args, fault=fault, ok=False)
+            self.invoke(["node", *self.offline], script="install.sh", fault=fault, ok=False)
+        drop = self.unit.parent / (self.unit.name + ".d")
+        drop.mkdir()
+        (drop / "override.conf").write_text("[Service]\n")
+        self.invoke(["node", *self.offline], script="install.sh", ok=False)
+        self.assertFalse(self.unit.exists())
+
+    def test_foreign_service_prevents_maintenance_before_install(self):
+        self.cfg.mkdir(mode=0o700)
+        (self.cfg / "node.env").write_text("HOPAXIS_NODE_ID=edge\nHOPAXIS_CONTROLLER=" + PUBLIC[1] +
+                                           "\nHOPAXIS_FINGERPRINT=" + PUBLIC[-1] + "\n")
+        (self.cfg / "enrollment-token").touch()
+        alt = self.root / "usr/lib/systemd/system/hopaxis-node.service"
+        alt.parent.mkdir(parents=True)
+        alt.write_text("foreign unit in package directory")
+        for action in ("retry", "upgrade", "repair"):
+            log = self.invoke([action, *self.offline], ok=False)
+            self.assertNotIn("install ", log)
+            self.assertNotIn("daemon-reload", log)
+            self.assertFalse(self.unit.exists())
+            self.assertFalse((self.root / "usr/local/bin/hopaxis").exists())
+            self.assertEqual(alt.read_text(), "foreign unit in package directory")
+
+    def test_active_service_missing_fragment_not_replaced(self):
+        self.state.write_text("active\n")
+        self.invoke(["node", *self.offline], script="install.sh", ok=False)
+        self.assertFalse(self.unit.exists())
+
+    def test_managed_supervisor_digest_preserved(self):
+        self.invoke(["node", *self.offline], script="install.sh")
+        binary = self.root / "usr/local/bin/hopaxis"
+        current = binary.read_bytes()
+        new = self.release / "hopaxis-linux-amd64"
+        new.write_bytes(current + b"\n# candidate\n")
+        manifest = self.release / "SHA256SUMS"
+        manifest.write_text("".join(sha(p) + "  " + p.name + "\n" for p in sorted(self.release.iterdir()) if p != manifest))
+        for path in ("var/lib/hopaxis/node/update.json", "var/lib/private/hopaxis/node/update.json",
+                     "var/lib/hopaxis/controller/controller-updates/private/journal.json"):
+            update = self.root / path
+            update.parent.mkdir(parents=True, exist_ok=True)
+            update.write_text('{"Current":"base","CurrentDigest":"' + sha(binary) + '"}')
+            self.invoke(["node", "--upgrade", *self.offline], script="install.sh", ok=False)
+            self.assertEqual(binary.read_bytes(), current)
+            self.assertTrue(update.exists())
+            update.unlink()
+        self.invoke(["node", "--upgrade", *self.offline], script="install.sh")
+        self.assertEqual(binary.read_bytes(), new.read_bytes())
 
     def test_fresh_only(self):
         for fault in ("plugin", "container", "project", "network", "orphan", "old"):
@@ -381,25 +719,25 @@ class TestJoinNode(unittest.TestCase):
                       "edit", "image", "mount", "shared", "bridge", "start", "restart", "replaced", "eof"):
             with self.subTest(fault=fault):
                 answers = [CHOOSE]
-                if fault not in ("version", "source", "update"):
-                    answers.append(SECRET)
                 if fault == "eof":
-                    answers.append(("容器已运行", None))
+                    answers.append(("隐藏输入）", None))
                 self.invoke(COMPOSE + self.offline, answers, ok=False, fault=fault)
                 self.assertNotIn("setup-updates.sh", self.out)
                 if self.folder.exists():
                     self.assertEqual((self.folder / "token").read_bytes(), b"")
                     shutil.rmtree(self.folder)
+                shutil.rmtree(self.cfg / ".node-install", ignore_errors=True)
                 (self.root / "marker").unlink(missing_ok=True)
+                (self.root / "status").unlink(missing_ok=True)
 
     def test_compose_offline(self):
-        log = self.invoke(COMPOSE + self.offline, [CHOOSE, SECRET, CONFIRM], version="dev")
+        log = self.invoke(COMPOSE + self.offline, [CHOOSE, SECRET], version="dev")
         self.assertNotIn("curl ", log)
         self.assertIn("开发版仅用于测试", self.out)
         self.assertNotIn("--apply", self.out)
 
     def test_compose_and_update_preflight(self):
-        log = self.invoke([*COMPOSE, "--proxy"], [CHOOSE, ("请输入管理代理", PROXY), SECRET, CONFIRM], **self.mirror)
+        log = self.invoke([*COMPOSE, "--proxy"], [CHOOSE, ("请输入管理代理", PROXY), SECRET], **self.mirror)
         for action in ("docker run --pull never -d", "github.com", "systemctl ", "update-host", "--apply"):
             self.assertNotIn(action, log)
         self.assertIn("docker load -i", log)

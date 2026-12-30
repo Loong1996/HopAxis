@@ -1,6 +1,9 @@
 -- Registered SQLite statements. Indented lines override only the preceding statement.
 -- All parameters are positional. PostgreSQL numbering is applied at startup.
 
+-- management_relay_guards.go
+DELETE FROM kv WHERE k IN (?,?) AND k LIKE 'management-relay/%'
+
 -- assistant_query.go
 SELECT COUNT(*), COUNT(*) FILTER(WHERE state='succeeded'), COUNT(*) FILTER(WHERE state='failed'), COUNT(*) FILTER(WHERE state='pending'), COUNT(*) FILTER(WHERE state='rolling_back') FROM (SELECT json_extract(CAST(body AS TEXT),'$.status') AS state FROM jobs ORDER BY revision DESC LIMIT 50)
   mysql SELECT COUNT(*),COUNT(CASE WHEN state='succeeded' THEN 1 END),COUNT(CASE WHEN state='failed' THEN 1 END),COUNT(CASE WHEN state='pending' THEN 1 END),COUNT(CASE WHEN state='rolling_back' THEN 1 END) FROM (SELECT JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4),'$.status')) COLLATE utf8mb4_0900_bin AS state FROM jobs ORDER BY revision DESC LIMIT 50) recent

@@ -27,6 +27,10 @@ import (
 )
 
 type Options struct {
+	AllowManagementRelays                           bool
+	AllowKernels                                    bool
+	KernelActions, KernelManifest                   string
+	LocalStatus                                     bool
 	UpdateBridge                                    string
 	Announce, DisplayName                           string
 	Updates                                         bool
@@ -39,6 +43,9 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	kernels          kernelRuntime
+	managementRelay  managementRelayState
+	local            *localStatus
 	externalServices externalServiceReporter
 	accountLimits    []spec.AccountLimit
 	blockedRelays    []string
@@ -83,6 +90,16 @@ func Run(ctx context.Context, o Options) error {
 	if err := n.start(); err != nil {
 		return err
 	}
+	defer n.stopKernels()
+	defer n.closeManagementRelay()
+	if o.LocalStatus {
+		if local, err := listenLocal(o, n.auth.Pair.Cert != ""); err != nil {
+			log.Print("本机状态接口暂不可用，请检查数据目录的路径长度与权限")
+		} else {
+			n.local = local
+			defer local.close()
+		}
+	}
 	defer func() {
 		n.client.CloseIdleConnections()
 		if e := n.sample(); e != nil {
@@ -117,6 +134,7 @@ func (n *Node) start() error {
 	if e := n.loadProxy(); e != nil {
 		return e
 	}
+	n.loadManagementRelay()
 	if e := n.transport(); e != nil {
 		return e
 	}
@@ -165,7 +183,7 @@ func (n *Node) transport() error {
 		n.client.CloseIdleConnections()
 	}
 	transport := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 60 * time.Second}
-	if err := proxyTransport(transport, n.o.Controller, n.proxy, nil); err != nil {
+	if err := proxyTransport(transport, n.managementOrigin(), n.managementProxy(), nil); err != nil {
 		return err
 	}
 	n.client = &http.Client{Transport: transport, Timeout: 10 * time.Second,
@@ -177,7 +195,7 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 	if e != nil {
 		return e
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, n.o.Controller+"/api/v2/node/"+path, bytes.NewReader(b))
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, n.managementOrigin()+"/api/v2/node/"+path, bytes.NewReader(b))
 	if e != nil {
 		return e
 	}
@@ -185,8 +203,10 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 	if path == "exchange" {
 		req.Header.Set(spec.HoldHeader, "1")
 	}
+	n.managementRelay.request = time.Now()
 	resp, e := n.client.Do(req)
 	if e != nil {
+		n.managementResult(e)
 		return e
 	}
 	defer resp.Body.Close()
@@ -198,9 +218,14 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 		if path == "exchange" && resp.StatusCode == http.StatusBadRequest {
 			n.features = nil
 		}
+		if path == "enroll" && resp.StatusCode == http.StatusForbidden {
+			return errRejected
+		}
 		return fmt.Errorf("%s 返回 HTTP %d", path, resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst)
+	e = json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(dst)
+	n.managementResult(e)
+	return e
 }
 func (n *Node) register(ctx context.Context) error {
 	csr, _, err := identity.CSR(n.o.ID, n.auth.Pair.Key)
@@ -209,17 +234,28 @@ func (n *Node) register(ctx context.Context) error {
 	}
 	req := spec.Enrollment{ID: n.o.ID, CSR: csr}
 	path := "renew"
+	var attempt uint64
 	if n.auth.Pair.Cert == "" {
 		path = "enroll"
 		req.Address, req.Name = n.o.Announce, n.o.DisplayName
-		b, e := os.ReadFile(n.o.TokenFile)
-		if e != nil {
-			return fmt.Errorf("无法读取一次性登记文件: %w", e)
+		req.Token, attempt = n.local.credential()
+		if req.Token == "" {
+			b, e := os.ReadFile(n.o.TokenFile)
+			if e != nil {
+				return fmt.Errorf("无法读取一次性登记文件: %w", e)
+			}
+			req.Token = strings.TrimSpace(string(b))
+			clear(b)
+			if req.Token == "" {
+				return errWaitingToken
+			}
 		}
-		req.Token = strings.TrimSpace(string(b))
 	}
 	var result struct{ Cert string }
 	if e := n.post(ctx, path, req, &result); e != nil {
+		if errors.Is(e, errRejected) {
+			n.local.reject(attempt)
+		}
 		return e
 	}
 	auth := n.auth
@@ -235,6 +271,7 @@ func (n *Node) register(ctx context.Context) error {
 		return e
 	}
 	n.auth = auth
+	n.local.registered()
 	return n.transport()
 }
 
@@ -303,7 +340,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if slices.Contains(n.features, "observe-v1") {
 		n.observeReport(&report)
 	}
+	n.kernelReport(&report)
 	n.maintenanceReport(&report)
+	n.managementRelayReport(&report)
 	report.Plugin = n.pluginReport(&report.Status)
 	n.accountLimitReport(&report)
 	n.sourceReport(&report)
@@ -312,6 +351,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if err := n.post(ctx, "exchange", report, &reply); err != nil {
 		return false, err
 	}
+	n.local.heartbeat(st.Drivers, !reply.Diverged && st.Error == "")
 	if reply.Diverged {
 		if !n.diverged {
 			log.Print("控制器版本与本机分歧，保留当前配置和待确认用量")
@@ -331,6 +371,10 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 	}
 	n.features = reply.Features
+	n.managementRelayReply(ctx, reply)
+	if err := n.kernelReply(ctx, reply); err != nil {
+		return false, err
+	}
 	if err := n.accountLimitReply(reply); err != nil {
 		return false, err
 	}
@@ -399,6 +443,8 @@ func (n *Node) loop(ctx context.Context) error {
 				return e
 			case ctx.Err() != nil:
 				return nil
+			case errors.Is(e, errWaitingToken):
+				nextSync = now.Add(10 * time.Second)
 			case e != nil:
 				log.Printf("管理连接异常，保留已确认版本 %v", e)
 				nextSync = now.Add(delay)
@@ -427,6 +473,9 @@ func (n *Node) loop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+		case <-n.local.wakeup():
+			nextSync = time.Time{}
+			delay = time.Second
 		case <-n.observer.wakeup():
 			// A progress report must not bypass management reconnect backoff.
 			if delay == time.Second {

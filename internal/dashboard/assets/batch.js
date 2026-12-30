@@ -259,7 +259,7 @@ function summary(label,changed,ignored,c,op,ny) {
 }
 
 export function openBatch() {
-  const c = catalog()
+  const c = catalog(),revision=ui.state.revision
   const job = previous && ui.state.jobs.find(j=>j.id===previous.id)
   if (!job || job.status==='succeeded') previous=null
   const retry=job?.status==='failed'
@@ -283,7 +283,7 @@ export function openBatch() {
         return
       }
       if (activeJob()) throw new Error('已有变更正在执行或回退，请等待完成后再预览。')
-      if (ui.state.catalog!==c) throw new Error('目录已更新，请关闭批量管理并重新选择。')
+      if (ui.state.revision!==revision) throw new Error('目录已更新，请关闭批量管理并重新选择。')
       let result
       try { result=buildBatch(c,items,config,assigned,ui.state.plan.listeners) }
       catch (error) {

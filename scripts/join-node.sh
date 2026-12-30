@@ -1,16 +1,17 @@
 #!/bin/sh
-# Verify this script and its release manifest independently before running.
-# The only secret input is through the terminal. Never source an env file.
+# Start only a verified, fixed Node deployment. Never source user files or
+# expose enrollment credentials in arguments, environment or on disk.
 set +x +v +a
 set -eu
 umask 077
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 LC_ALL=C
 export PATH LC_ALL
-unset CDPATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY DOCKER_TLS \
+unset CDPATH ENV BASH_ENV DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY DOCKER_TLS \
     DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM DOCKER_AUTH_CONFIG \
     DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE \
-    HOPAXIS_SUMS_FILE secret
+    SYSTEMD_OFFLINE SYSTEMD_UNIT_PATH SYSTEMD_PAGER SYSTEMD_EDITOR secret \
+    HOPAXIS_ALLOW_KERNELS HOPAXIS_KERNEL_ACTIONS HOPAXIS_KERNEL_MANIFEST HOPAXIS_ALLOW_MANAGEMENT_RELAYS
 DOCKER_HOST=unix:///var/run/docker.sock
 export DOCKER_HOST
 
@@ -19,10 +20,15 @@ usage() {
     printf '%s\n' \
         'sh join-node.sh native|docker --id ID --controller https://主机:端口 --fingerprint SHA256' \
         'sh join-node.sh retry|repair|upgrade' \
-        '选项  --compose（仅 Docker 新机，推荐，更新需另行授权）、--proxy（隐藏输入管理代理）' \
-        '      --drivers（原生安装外置驱动）、--offline 发布目录' \
-        '在线时指定 HOPAXIS_VERSION 和 HOPAXIS_SUMS_SHA256。国内站使用单个 HOPAXIS_MIRRORS 和 HOPAXIS_MIRROR_ONLY=1。' \
-        'retry 仅在原机首次登记失败后使用。repair、upgrade 复用已有配置，须先停机。'
+        '选项  --compose（仅 Docker 新机）、--proxy（隐藏输入管理代理）' \
+        '      --drivers（原生安装 Realm 和 GOST）、--offline 发布目录' \
+        '      --announce-address 业务地址 [--name 名称]（仅批量发现）' \
+        '      --kernel-actions install,upgrade,remove（只授予所列操作，绑定本次可信清单）' \
+        '      --allow-management-relays（授权本机成为管理中继，默认关闭）' \
+        '      --automated（仅经授权的专用 SSH 管道，禁用交互终端）' \
+        '在线指定 HOPAXIS_VERSION、HOPAXIS_SUMS_SHA256、HOPAXIS_MIRRORS（逗号分隔的 HTTPS 根目录）。' \
+        '默认仅用指定来源。正式版经授权设置 HOPAXIS_MIRROR_ONLY=0 可回源。' \
+        '重新粘贴相同命令可继续本机未完成的登记。retry、repair、upgrade 用于已停机的原生服务。'
 }
 mode=${1:-}
 case "$mode" in
@@ -30,129 +36,493 @@ case "$mode" in
     native|docker|retry|repair|upgrade) shift ;;
     *) usage >&2; exit 2 ;;
 esac
-id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0
+id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0 automated=0 announce= name=
+kernel_actions= allow_relays=0
+normalize_actions() {
+    case "$1" in ''|,*|*,|*,,*|*[!a-z,]*) return 1 ;; esac
+    result=
+    for operation in install upgrade remove; do
+        case ",$1," in *",$operation,"*) result=${result:+$result,}$operation ;; esac
+    done
+    # Exactly the known subset must account for the entire input. This also
+    # rejects duplicates and pins one unambiguous order for the retry journal.
+    [ "${#result}" = "${#1}" ] || return 1
+    printf '%s\n' "$result"
+}
+seen=
 while [ "$#" -gt 0 ]; do
+    case " $seen " in *" $1 "*) fail '请勿重复指定选项。' ;; esac
+    seen="$seen $1"
     case "$1" in
-        --id|--controller|--fingerprint|--offline)
+        --id|--controller|--fingerprint|--offline|--announce-address|--name|--kernel-actions)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail '选项缺少值。'
             case "$1" in
                 --id) id=$2 ;;
                 --controller) controller=$2 ;;
                 --fingerprint) fingerprint=$2 ;;
-                --offline) offline=$(cd -P -- "$2" && pwd -P) || fail '无法打开离线目录。' ;;
+                --announce-address) announce=$2 ;;
+                --name) name=$2 ;;
+                --kernel-actions) kernel_actions=$(normalize_actions "$2") || fail '内核授权只允许 install、upgrade、remove，以英文逗号分隔且不能重复。' ;;
+                --offline)
+                    case "$2" in *[[:cntrl:]]*) fail '离线目录不能含控制字符。' ;; esac
+                    offline=$(cd -P -- "$2" && pwd -P) || fail '无法打开离线目录。' ;;
             esac
             shift ;;
         --proxy) proxy=1 ;;
         --drivers) drivers=1 ;;
-        --compose) [ "$mode" = docker ] && [ "$compose" = 0 ] || fail '--compose 仅限 Docker 新机安装。'; compose=1 ;;
+        --automated) automated=1 ;;
+        --allow-management-relays) allow_relays=1 ;;
+        --compose) [ "$mode" = docker ] || fail '--compose 仅限 Docker 新机安装。'; compose=1 ;;
         *) fail '未知选项。令牌和代理只能在提示后输入。' ;;
     esac
     shift
 done
-
 hex() { [ "${#1}" -eq 64 ] || return 1; case "$1" in *[!0-9a-fA-F]*) return 1 ;; esac; }
-hash() { sum=$(sha256sum <"$1") || exit 1; printf '%s\n' "${sum%% *}"; }
-valid_origin() {
-    case "$1" in *[[:space:][:cntrl:]]*) return 1 ;; esac
-    printf '%s\n' "$1" | awk '
-        /^https:\/\/([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?$/ {
-            if (match($0, /:[0-9]+$/)) {
-                port=substr($0,RSTART+1)
-                if(length(port)>5 || port+0<1 || port+0>65535) exit 1
-            }
-            ok=1
-        }
-        END{if(!ok) exit 1}'
+valid_id() {
+    case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+    [ "${#1}" -le 64 ]
 }
-version=${HOPAXIS_VERSION:-}
-pin=${HOPAXIS_SUMS_SHA256:-}
-mirror=${HOPAXIS_MIRRORS:-}
-strict=${HOPAXIS_MIRROR_ONLY:-0}
+# Business addresses have no brackets or ports. Management IPv6 hosts use
+# brackets. Reject malformed literals and shell / config delimiters locally.
+valid_host() {
+    case "$1" in ''|*[!a-zA-Z0-9.:-]*) return 1 ;; esac
+    printf '%s\n' "$1" | awk '
+        /:/ {
+            if ($0 ~ /^[0:]+$/ || $0 ~ /[^a-fA-F0-9:]/ || $0 ~ /:::/ || $0 ~ /^:[^:]/ || $0 ~ /[^:]:$/) exit 1
+            n=split($0,a,":")
+            for(i=1;i<=n;i++) {if(length(a[i])>4) exit 1; if(a[i]!="") groups++}
+            if (gsub(/::/,"!") ? (index(substr($0,index($0,"!")+1),"!") || groups>=8) : groups!=8) exit 1
+            next
+        }
+        /^[0-9.]+$/ {
+            if (split($0,a,".")!=4 || $0=="0.0.0.0" || $0=="255.255.255.255") exit 1
+            for(i=1;i<=4;i++) if(a[i]=="" || a[i] ~ /^0[0-9]/ || a[i]+0>255) exit 1
+            next
+        }
+        {
+            sub(/\.$/,"")
+            if (length($0)>253) exit 1
+            n=split($0,a,".")
+            for(i=1;i<=n;i++) if(!length(a[i]) || length(a[i])>63 || a[i] ~ /^-|-$/) exit 1
+        }'
+}
+valid_origin() (
+    case "$1" in https://*) endpoint=${1#https://} ;; *) exit 1 ;; esac
+    case "$endpoint" in *[[:space:][:cntrl:]]*) exit 1 ;; esac
+    case "$endpoint" in
+        \[*\]) ;;
+        *:*)
+            port=${endpoint##*:}
+            case "$port" in ''|*[!0-9]*) exit 1 ;; esac
+            [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+            endpoint=${endpoint%:*} ;;
+    esac
+    case "$endpoint" in
+        \[*:*\]) endpoint=${endpoint#\[}; endpoint=${endpoint%\]} ;;
+        *:*) exit 1 ;;
+    esac
+    valid_host "$endpoint"
+)
 case "$mode" in
     native|docker)
-        case "$id" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) fail '节点 ID 无效。' ;; esac
-        [ "${#id}" -le 64 ] || fail '节点 ID 太长。'
+        valid_id "$id" || fail '节点 ID 无效。'
         valid_origin "$controller" || fail '请只提供 HTTPS 管理地址和端口，不含路径、账号或查询参数。'
         hex "$fingerprint" || fail '指纹须为 64 位十六进制。'
+        if [ -n "$announce" ]; then valid_host "$announce" || fail '批量发现需要有效的业务 IP 或域名，不含端口。'; fi
+        if [ -n "$name" ]; then
+            [ -n "$announce" ] || fail '--name 仅用于批量发现。'
+            case "$name" in *[[:cntrl:]]*|' '*|*' ') fail '名称不能包含控制字符或首尾空格。' ;; esac
+            [ "${#name}" -le 512 ] && [ "$(printf '%s' "$name" | tr -d '\200-\277' | wc -c)" -le 128 ] ||
+                fail '名称超过 128 字。'
+        fi
         [ "$mode" != docker ] || [ "$drivers" = 0 ] || fail '镜像已内置驱动。' ;;
     *)
-        [ -z "$id$controller$fingerprint" ] || fail '请保留原机配置，换机需要全新数据目录。'
+        [ -z "$id$controller$fingerprint$announce$name$kernel_actions" ] && [ "$automated$allow_relays" = 00 ] ||
+            fail '维护仅允许在原机交互确认并复用原配置，不能增加授权。'
         [ "$mode" != upgrade ] || [ "$proxy" = 0 ] || fail '升级不修改管理连接。' ;;
 esac
-
-if [ "$mode" != retry ]; then
-    if [ "$version" != dev ]; then
-        case "$version" in ''|*[!v0-9.]*) fail '请指定 HOPAXIS_VERSION。' ;; esac
-        printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]{1,4}\.[0-9]{1,4}$' || fail '版本格式为 v2.x.y。'
-    fi
-    [ -z "$pin" ] || hex "$pin" || fail '清单摘要无效。'
-    pin=$(printf '%s' "$pin" | tr A-F a-f)
-    if [ -z "$offline" ]; then
-        [ -n "$pin" ] || fail '在线下载需要可信 SHA256SUMS 摘要。'
-        case "$strict" in
-            0)
-                [ "$version" != dev ] && [ -z "$mirror" ] || fail '使用开发版或国内镜像必须指定 HOPAXIS_MIRROR_ONLY=1。'
-                base=https://github.com/Loong1996/HopAxis/releases/download/$version
-                redirects=10 ;;
-            1)
-                case "$mirror" in *[[:space:][:cntrl:]]*|*/../*|*/..|*/./*|*/.) fail '无效的镜像地址。' ;; esac
-                host=${mirror#https://}
-                host=${host%%/*}
-                valid_origin "https://$host" && printf '%s\n' "$mirror" | grep -Eq '^https://([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(/[a-zA-Z0-9_.~/-]*)?$' ||
-                    fail '只允许单个国内 HTTPS 镜像根目录。'
-                if printf '%s\n' "${host%%:*}" | grep -Eiq '(^|\.)(github\.com|githubusercontent\.com|ghcr\.io)\.*$'; then
-                    fail '严格镜像禁止 GitHub 地址。'
-                fi
-                base=${mirror%/}/$version
-                redirects=0 ;;
-            *) fail 'HOPAXIS_MIRROR_ONLY 无效。' ;;
-        esac
-    fi
+if [ "$automated" = 1 ]; then
+    [ ! -t 0 ] && { [ -p /dev/stdin ] || [ -S /dev/stdin ]; } || fail '自动部署只接受受保护的标准输入管道。'
+else
+    [ -t 0 ] && [ -t 2 ] || fail '需要交互式 SSH 终端。'
 fi
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || fail '请在 Linux 上以 root 运行。'
-[ -t 0 ] && [ -t 2 ] || fail '需要交互式 SSH 终端。'
+case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    armv7|armv7l) arch=armv7 ;;
+    *) fail '支持 Linux amd64、arm64、armv7。' ;;
+esac
+if [ "$mode" = retry ]; then
+    unset HOPAXIS_VERSION HOPAXIS_MIRRORS HOPAXIS_SUMS_FILE
+    HOPAXIS_MIRROR_ONLY=0
+else
+    [ -n "${HOPAXIS_VERSION:-}" ] || fail '请指定 HOPAXIS_VERSION。'
+    if [ -z "$offline" ]; then
+        hex "${HOPAXIS_SUMS_SHA256:-}" || fail '在线下载需要可信 SHA256SUMS 摘要。'
+    elif [ -n "$kernel_actions" ] || [ "$allow_relays" = 1 ]; then
+        if [ -z "${HOPAXIS_SUMS_SHA256:-}" ] && [ "$automated" = 0 ]; then
+            case ${HOPAXIS_SUMS_FILE:-} in
+                /*) [ -f "$HOPAXIS_SUMS_FILE" ] && [ ! -L "$HOPAXIS_SUMS_FILE" ] || fail '请指定独立核对的清单常规文件。' ;;
+                *) fail '离线授权也需要独立核验的 HOPAXIS_SUMS_SHA256 或 HOPAXIS_SUMS_FILE 绝对路径。' ;;
+            esac
+        else
+            hex "${HOPAXIS_SUMS_SHA256:-}" || fail '授予维护权限需要可信的 HOPAXIS_SUMS_SHA256。'
+        fi
+    elif [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then
+        unset HOPAXIS_SUMS_FILE
+    fi
+    HOPAXIS_MIRROR_ONLY=${HOPAXIS_MIRROR_ONLY:-1}
+fi
+export HOPAXIS_MIRROR_ONLY
+# Shared download policy. Keep these standalone release scripts in sync.
+version=${HOPAXIS_VERSION:-v2.1.0}
+# Selecting mirrors must not implicitly authorize an official fallback.
+mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
+if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
+if [ "$version" = dev ]; then
+    [ -n "$offline" ] || [ "$mirror_only" = 1 ] || fail 'Use --offline or a pinned mirror in mirror-only mode for a dev build.'
+else
+    case "$version" in *[!v0-9.]*) fail 'Invalid HOPAXIS_VERSION.' ;; esac
+    printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]{1,4}\.[0-9]{1,4}$' || fail 'Expected HOPAXIS_VERSION=v2.x.y.'
+fi
+mirrors=
+if [ -z "$offline" ]; then
+    case "$mirror_only" in 0|1) ;; *) fail 'Expected HOPAXIS_MIRROR_ONLY=0 or 1.' ;; esac
+    if [ -n "${HOPAXIS_MIRRORS:-}" ]; then
+        mirrors=$(printf '%s\n' "$HOPAXIS_MIRRORS" | awk -F, -v strict="$mirror_only" '
+            NR != 1 || NF > 16 {exit 1}
+            {
+                for (i=1; i<=NF; i++) {
+                    gsub(/^[ \t]+|[ \t]+$/, "", $i)
+                    if ($i !~ /^https:\/\/([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\])(:[0-9]+)?(\/[a-zA-Z0-9_.~\/-]*)?$/ ||
+                        $i ~ /\/\.\.?($|\/)/ || length($i)>2048) exit 1
+                    host=tolower(substr($i, 9))
+                    sub(/\/.*/, "", host)
+                    if (match(host, /:[0-9]+$/)) {
+                        port=substr(host, RSTART+1)
+                        if(length(port)>5 || port+0<1 || port+0>65535) exit 1
+                        host=substr(host,1,RSTART-1)
+                    }
+                    sub(/[.]+$/, "", host)
+                    if (host=="" || host ~ /[.][.]/) exit 1
+                    if (strict && host ~ /(^|[.])(github[.]com|githubusercontent[.]com|githubassets[.]com|ghcr[.]io|docker[.]io|docker[.]com)$/) exit 1
+                    sub(/\/+$/, "", $i)
+                    print $i
+                }
+            }') || fail 'Invalid HOPAXIS_MIRRORS. Use comma-separated HTTPS mirror roots.'
+    fi
+    [ "$mirror_only" = 0 ] || [ -n "$mirrors" ] || fail 'Set HOPAXIS_MIRRORS or use --offline.'
+fi
+
+hash() (
+    if command -v sha256sum >/dev/null 2>&1; then
+        line=$(sha256sum <"$1") || exit 1
+    else
+        line=$(shasum -a 256 <"$1") || exit 1
+    fi
+    printf '%s\n' "${line%% *}"
+)
+missing_tool() {
+    if command -v apt-get >/dev/null; then hint='apt-get install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v dnf >/dev/null; then hint='dnf install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v yum >/dev/null; then hint='yum install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v zypper >/dev/null; then hint='zypper install ca-certificates curl coreutils util-linux tar gzip gawk'
+    elif command -v apk >/dev/null; then hint='apk add ca-certificates curl coreutils util-linux tar gzip gawk'
+    else hint='ca-certificates, curl / GNU wget, coreutils, util-linux, tar, gzip, awk'; fi
+    fail "缺少 $1，请在核准的软件源补齐依赖后重试。$hint"
+}
+check_downloader() {
+    if command -v curl >/dev/null 2>&1; then client=curl
+    elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then client=wget
+    else missing_tool 'curl 或 GNU wget + timeout'; fi
+    ca=${HOPAXIS_CA_FILE:-}
+    if [ -n "$ca" ]; then
+        case "$ca" in /*) [ -s "$ca" ] && [ -f "$ca" ] && [ -r "$ca" ] || fail '无法读取分发站 CA 文件。' ;;
+            *) fail 'HOPAXIS_CA_FILE 需要可信 CA 文件的绝对路径。' ;; esac
+    elif [ -z "${HOPAXIS_PANEL_CA:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] &&
+         [ ! -s /etc/ssl/cert.pem ] && [ ! -s /etc/ssl/ca-bundle.pem ] && [ ! -s /etc/ca-certificates/extracted/tls-ca-bundle.pem ]; then
+        missing_tool 'CA 证书（私有 CA 可设置 HOPAXIS_CA_FILE）'
+    fi
+}
+# A wget redirect is followed manually only for an explicitly allowed official
+# URL. --https-only alone does not constrain all versions of wget on redirect.
+get_file() (
+    url=$1 partial=$2 limit=$3 max_time=$4 official=$5 resume=$6
+    # A private panel trust anchor is scoped to this exact HTTPS origin.
+    # Other sources retain their independent CA policy.
+    if [ -n "${HOPAXIS_PANEL_CA:-}" ] && [ -n "${HOPAXIS_PANEL_ORIGIN:-}" ] && [ "$official" = 0 ]; then
+        case "$url" in "$HOPAXIS_PANEL_ORIGIN"/*) ca=$HOPAXIS_PANEL_CA ;; esac
+    fi
+    # Bound writes even with chunked responses or an older curl. Also check the
+    # final byte count because different shells use 512 or 1024 byte blocks.
+    ulimit -f $(((limit + 511) / 512)) || exit 1
+    if [ "$client" = curl ]; then
+        redirects=0
+        if [ "$official" = 1 ]; then redirects=8; fi
+        set -- -q -fsSL --globoff --proto '=https' --proto-redir '=https' --max-redirs "$redirects" \
+            --connect-timeout 15 --max-time "$max_time" --max-filesize "$limit"
+        if [ -n "$ca" ]; then set -- "$@" --cacert "$ca"; fi
+        if [ "$resume" = 1 ]; then set -- "$@" --continue-at -; fi
+        if [ -t 2 ] && [ "$official" = 0 ] && [ "$limit" -gt 4194304 ]; then
+            exec curl "$@" --no-silent --progress-bar -o "$partial" "$url" </dev/null
+        fi
+        exec curl "$@" -o "$partial" "$url" </dev/null 2>/dev/null
+    fi
+    set -- --no-config --no-netrc --no-hsts --https-only --max-redirect=0 --timeout=15 --tries=1
+    if [ -n "$ca" ]; then set -- "$@" "--ca-certificate=$ca"; fi
+    if [ "$resume" = 1 ]; then set -- "$@" --continue; fi
+    if [ "$official" = 0 ]; then
+        if [ -t 2 ] && [ "$limit" -gt 4194304 ]; then
+            exec timeout "$max_time" wget "$@" -q --show-progress -O "$partial" "$url" </dev/null
+        fi
+        exec timeout "$max_time" wget "$@" -q -O "$partial" "$url" </dev/null 2>/dev/null
+    fi
+    remaining=8
+    while :; do
+        if printf '%s\n' "$url" | timeout "$max_time" wget "$@" -nv -S -O "$partial" -i - 2>"$partial.headers"; then exit 0
+        else rc=$?; fi
+        [ "$remaining" -gt 0 ] || exit "$rc"
+        url=$(awk 'tolower($1)=="location:" && $2 ~ /^https:\/\/([a-zA-Z0-9.-]+\.)?(github[.]com|githubusercontent[.]com)\// {print $2;exit}' "$partial.headers")
+        [ -n "$url" ] || exit "$rc"
+        remaining=$((remaining - 1))
+    done
+)
+# $1 path, $2 official URL, $3 trusted digest, $4 private destination, $5 byte
+# limit, $6 optional alternate mirror path for cached upstream driver archives.
+download() (
+    set -f
+    check_downloader
+    urls=
+    if [ -n "$3" ]; then
+        for root in $mirrors; do
+            urls="$urls $root/$1"
+            if [ -n "${6:-}" ]; then urls="$urls $root/$6"; fi
+        done
+    fi
+    if [ "$mirror_only" = 0 ]; then urls="$urls $2"; fi
+    partial=$4.part
+    max_time=300
+    if [ "$5" -le 4194304 ]; then max_time=90; fi
+    for url in $urls; do
+        rm -f "$partial" || exit 1
+        official=0
+        if [ "$mirror_only" = 0 ] && [ "$url" = "$2" ]; then official=1; fi
+        resume=0
+        for attempt in 1 2 3; do
+            printf '下载 %s (尝试 %s/3)\n' "$url" "$attempt" >&2
+            if get_file "$url" "$partial" "$5" "$max_time" "$official" "$resume"; then
+                bytes=$(wc -c <"$partial") || exit 1
+                if [ "$bytes" -gt 0 ] && [ "$bytes" -le "$5" ] &&
+                   { [ -z "$3" ] || [ "$(hash "$partial")" = "$3" ]; }; then
+                    mv "$partial" "$4" || exit 1
+                    printf '完成 %s (%s bytes)\n' "$1" "$bytes" >&2
+                    exit 0
+                fi
+                printf '文件大小或 SHA-256 不匹配，丢弃 %s\n' "$1" >&2
+                break
+            else rc=$?; fi
+            case "$client/$rc" in
+                curl/60|curl/77|wget/5) reason='TLS 验证失败，请核对证书、CA 和系统时间' ;;
+                curl/22|wget/8) reason='HTTP 错误，请核对版本、文件和分发权限' ;;
+                curl/47) reason='拒绝重定向，请提供直达 HTTPS 地址' ;;
+                curl/5|curl/6|curl/7|curl/16|curl/18|curl/28|curl/33|curl/35|curl/52|curl/55|curl/56|curl/92|wget/4|wget/124)
+                    printf '网络中断或超时 (%s %s)，将重试或切换来源。\n' "$client" "$rc" >&2
+                    # Resume only pinned content from this very same URL, and
+                    # discard any partial file before moving to another source.
+                    if [ -n "$3" ] && [ -s "$partial" ] && [ "$client/$rc" != curl/33 ]; then
+                        resume=1
+                        printf '续传 %s (%s bytes)\n' "$1" "$(wc -c <"$partial")" >&2
+                    else
+                        resume=0
+                        rm -f "$partial" || exit 1
+                    fi
+                    continue ;;
+                wget/2) reason='需要支持 TLS、--no-config 的 GNU wget 或 curl' ;;
+                *) reason='下载失败，请核对来源、下载器和可用空间' ;;
+            esac
+            printf '%s (%s %s)\n' "$reason" "$client" "$rc" >&2
+            break
+        done
+    done
+    rm -f "$partial"
+    printf '无可用的已核验下载 %s，请检查上述来源或导入同版离线包。\n' "$1" >&2
+    exit 1
+)
+# End shared download policy.
+# Shared release verification. Never source a manifest or use its file names as paths.
+verify_release() {
+    base=https://github.com/Loong1996/HopAxis/releases/download/$version
+    sums=$work/SHA256SUMS
+    pin=${HOPAXIS_SUMS_SHA256:-}
+    if [ -n "$pin" ]; then
+        case "$pin" in *[!a-fA-F0-9]*) fail 'Invalid HOPAXIS_SUMS_SHA256.' ;; esac
+        [ "${#pin}" = 64 ] || fail 'Expected a 64-digit HOPAXIS_SUMS_SHA256.'
+        pin=$(printf '%s' "$pin" | tr A-F a-f)
+    fi
+    if [ -n "${HOPAXIS_SUMS_FILE:-}" ] || [ -n "$offline" ]; then
+        list=${HOPAXIS_SUMS_FILE:-$offline/SHA256SUMS}
+        [ -f "$list" ] && [ ! -L "$list" ] || fail 'Missing trusted regular file SHA256SUMS.'
+        cp -- "$list" "$sums" || fail 'Cannot read SHA256SUMS.'
+    else
+        [ "$mirror_only" = 0 ] || [ -n "$pin" ] || fail 'Mirror-only mode requires HOPAXIS_SUMS_SHA256 or HOPAXIS_SUMS_FILE.'
+        download "$version/SHA256SUMS" "$base/SHA256SUMS" "$pin" "$sums" 4194304
+    fi
+    [ -s "$sums" ] && [ "$(wc -c <"$sums")" -le 4194304 ] || fail 'Invalid SHA256SUMS size.'
+    [ -z "$pin" ] || [ "$(hash "$sums")" = "$pin" ] || fail 'SHA256SUMS digest mismatch.'
+}
+checksum() {
+    awk -v n="$1" '
+        {sub(/\r$/, ""); sub(/^\*/, "", $2); sub(/^\.\//, "", $2)}
+        $2 == n {
+            if (++count > 1 || NF != 2 || length($1) != 64 || $1 ~ /[^a-fA-F0-9]/) exit 1
+            print tolower($1)
+        }
+    ' "$sums" || fail "Invalid or duplicate checksum for $1"
+}
+checked() {
+    expected=$(checksum "$1") || exit 1
+    [ -n "$expected" ] || fail "Missing checksum for $1"
+    if [ -n "$offline" ]; then
+        [ -f "$offline/$1" ] && [ ! -L "$offline/$1" ] || fail "Missing offline release file $1"
+        cp "$offline/$1" "$work/$1" || fail "Cannot copy $1"
+        [ -s "$work/$1" ] && [ "$(wc -c <"$work/$1")" -le "${2:-67108864}" ] &&
+            [ "$(hash "$work/$1")" = "$expected" ] || fail "Checksum verification failed for $1"
+    else
+        download "$version/$1" "$base/$1" "$expected" "$work/$1" "${2:-67108864}"
+    fi
+}
+# End shared release verification.
 config=/etc/hopaxis
+journal=$config/.node-install
 project=hopaxis-node
 folder=$config/compose-node
 file=$folder/compose.yaml
 volume=$project-data
 unit=hopaxis-node.service
 drop=/etc/systemd/system/$unit.d
-token=
-restore_tty=
+unit_file=/etc/systemd/system/$unit
+program=/usr/local/bin/hopaxis
+data=/var/lib/hopaxis/node
+restore_tty= pending_dir= trace= phase= resume=0
+for tool in awk cat cp cut date df flock grep install ln mkdir mktemp mv od rm sed sh sleep stat tr wc; do
+    command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"
+done
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing_tool sha256sum
+if [ -n "$kernel_actions" ] || [ "$allow_relays" = 1 ]; then
+    if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then HOPAXIS_SUMS_SHA256=$(hash "$HOPAXIS_SUMS_FILE"); fi
+    hex "$HOPAXIS_SUMS_SHA256" || fail '清单授权摘要无效。'
+    HOPAXIS_SUMS_SHA256=$(printf '%s' "$HOPAXIS_SUMS_SHA256" | tr A-F a-f)
+    export HOPAXIS_SUMS_SHA256
+fi
+if [ "$automated" = 0 ]; then command -v stty >/dev/null 2>&1 || missing_tool stty; fi
+if [ "$drivers" = 1 ]; then
+    for tool in tar gzip; do command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"; done
+fi
+if [ -z "$offline" ] && [ "$mode" != retry ]; then check_downloader; fi
+if [ "$mode" = docker ]; then
+    command -v docker >/dev/null 2>&1 || fail '需要本机 Docker，或改用 Linux 原生安装。'
+    [ -S /var/run/docker.sock ] || fail '请确认本机 Docker 已启动，使用标准本机套接字。'
+else
+    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || fail '原生 Node 需要以 systemd 启动的 Linux，也可选择 Docker。'
+    revision=$(systemctl --version | awk 'NR==1 {print $2}')
+    [ "$revision" -ge 247 ] || fail '需要 systemd 247 或更高版本。'
+fi
+now=$(date +%s)
+[ "$now" -ge 1704067200 ] && [ "$now" -lt 4102444800 ] || fail '系统时间异常，请校准日期和时间后重试。'
+if command -v timedatectl >/dev/null 2>&1 && [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || :)" = no ]; then
+    printf '%s\n' '系统尚未确认时间同步，请核对时钟。时间偏差会使 TLS 或登记失败。' >&2
+fi
+# A kernel-held lock is released on disconnect. Never delete another job's lock.
+[ ! -L /run/hopaxis-join.lock ] || fail '本机接入锁异常。'
+exec 9>>/run/hopaxis-join.lock
+flock -n 9 || fail '本机已有接入或维护操作，请等待完成。'
 work=$(mktemp -d /tmp/hopaxis-join.XXXXXXXX)
+stage() {
+    phase=$1
+    if [ "$automated" = 1 ]; then
+        printf 'HOPAXIS_STAGE %s\n' "$phase"
+    elif [ -n "$trace" ] && [ "$phase" != online ]; then
+        # This optional anonymous hint is not evidence of enrollment. Do not
+        # trust responses, redirect, send credentials or turn off TLS checks.
+        set --
+        if [ -n "${HOPAXIS_PANEL_CA:-}" ] && [ "${HOPAXIS_PANEL_ORIGIN:-}" = "$controller" ]; then
+            if [ "$client" = curl ]; then set -- --cacert "$HOPAXIS_PANEL_CA"
+            else set -- --ca-certificate="$HOPAXIS_PANEL_CA"; fi
+        fi
+        if [ "$client" = curl ]; then
+            printf '%s %s' "$trace" "$phase" | curl -q -fsS "$@" --globoff --proto '=https' --max-redirs 0 \
+                --connect-timeout 2 --max-time 2 -H 'Content-Type: text/plain' --data-binary @- \
+                -o /dev/null "$controller/api/v2/installation-stage" >/dev/null 2>&1 || :
+        else
+            timeout 2 wget --no-config --no-netrc --no-hsts "$@" --https-only --max-redirect=0 --timeout=2 --tries=1 \
+                --header='Content-Type: text/plain' --post-data="$trace $phase" -q -O /dev/null \
+                "$controller/api/v2/installation-stage" </dev/null >/dev/null 2>&1 || :
+        fi
+    fi
+}
 cleanup() {
+    rc=$?
+    trap - EXIT HUP TERM INT
     if [ -n "$restore_tty" ]; then stty "$restore_tty" || :; fi
-    if [ -n "$token" ] && [ -f "$token" ] && [ ! -L "$token" ]; then : >"$token"; fi
+    unset secret
     rm -rf "$work"
+    if [ -n "$pending_dir" ]; then rm -rf "$pending_dir"; fi
+    if [ "$rc" != 0 ] && [ "$phase" != online ]; then stage failed; fi
+    exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-
-if [ "$mode" = docker ]; then
-    # Use only the local daemon and system-installed CLI plugins, also in load-image.sh.
-    [ -S /var/run/docker.sock ] || fail '请确认本机 Docker 已启动，使用标准本机套接字。'
+if [ "$automated" = 0 ] && [ "$proxy" = 0 ] && [ -z "$offline" ] && [ -n "$controller" ]; then
+    case ${HOPAXIS_INSTALL_TRACE:-} in
+        ''|*[!0-9a-f]*) ;;
+        *) if [ "${#HOPAXIS_INSTALL_TRACE}" = 32 ]; then trace=$HOPAXIS_INSTALL_TRACE; fi ;;
+    esac
+fi
+if [ -S /var/run/docker.sock ]; then
     DOCKER_CONFIG=$work/docker
     mkdir "$DOCKER_CONFIG"
     export DOCKER_CONFIG
 fi
-
+check_space() {
+    available=$(df -Pk "$1" | awk 'NR==2 {print $4}')
+    [ "$available" -ge "$2" ] || fail "磁盘空间不足，请为 $1 至少留出 $2 KiB。"
+}
 confirm() {
     printf '请输入 %s 确认，其他输入取消\n' "$1" >&2
     IFS= read -r answer && [ "$answer" = "$1" ] || fail '已取消。'
 }
+confirm_fingerprint() {
+    printf '接入 %s · %s · Linux %s · %s · %s\n控制器公钥指纹 %s\n' "$mode" "$version" "$arch" "$id" "$controller" "$fingerprint" >&2
+    if [ -n "$kernel_actions" ]; then printf '本机内核授权 %s · 清单 %s\n' "$kernel_actions" "$HOPAXIS_SUMS_SHA256" >&2; fi
+    if [ "$allow_relays" = 1 ]; then printf '%s\n' '本次授权本机成为管理中继。' >&2; fi
+    if [ "$automated" = 1 ]; then
+        printf '%s\n' 'HOPAXIS_INPUT fingerprint'
+        IFS= read -r check && [ "$check" = "$fingerprint" ] || fail '完整控制器指纹不匹配。'
+    else
+        printf '%s\n' '请用可信的控制器启动日志核对完整指纹，然后输入指纹末 8 位。' >&2
+        suffix=$(printf '%s' "$fingerprint" | cut -c57-64)
+        IFS= read -r check && [ "$check" = "$suffix" ] || fail '指纹未确认。'
+    fi
+}
 read_private() {
-    restore_tty=$(stty -g)
-    stty -echo
-    printf '%s\n' "$1" >&2
-    IFS= read -r secret || fail '已取消。'
-    stty "$restore_tty"
-    restore_tty=
-    printf '\n' >&2
+    unset secret
+    if [ "$automated" = 1 ]; then
+        printf 'HOPAXIS_INPUT %s\n' "$1"
+        IFS= read -r secret || fail '已取消。'
+    else
+        restore_tty=$(stty -g)
+        stty -echo
+        printf '%s\n' "$2" >&2
+        IFS= read -r secret || fail '已取消。'
+        stty "$restore_tty"
+        restore_tty=
+        printf '\n' >&2
+    fi
     case "$secret" in ''|*[[:space:][:cntrl:]]*) fail '隐藏输入不能为空或带空白字符。' ;; esac
 }
 read_proxy() {
-    read_private '请输入管理代理（HTTP、HTTPS、SOCKS5、SOCKS5H 的无凭据地址和端口，或 direct、system）'
+    read_private proxy '请输入管理代理（HTTP、HTTPS、SOCKS5、SOCKS5H 的无凭据地址和端口，或 direct、system）'
     case "$secret" in
         system|direct) ;;
         http://*|https://*|socks5://*|socks5h://*)
@@ -164,38 +534,27 @@ read_proxy() {
     unset secret
 }
 read_token() {
-    read_private '粘贴本次签发的一次性登记令牌（隐藏输入）'
-    case "$secret" in *[!A-Za-z0-9]*) fail '请使用单机登记令牌。' ;; esac
-    [ "${#secret}" -ge 20 ] && [ "${#secret}" -le 128 ] || fail '登记令牌长度无效。'
-    printf '%s\n' "$secret" >"$work/token"
-    unset secret
-}
-fetch() {
-    if [ -n "$offline" ]; then
-        [ -f "$offline/$1" ] && [ ! -L "$offline/$1" ] || fail '离线目录缺少常规发布文件。'
-        cp "$offline/$1" "$work/$1"
+    if [ -n "$announce" ]; then
+        read_private token '请现在签发并粘贴批量发现密钥（隐藏输入）'
+        case "$secret" in join_*) ;; *) fail '请使用批量发现密钥。' ;; esac
     else
-        curl -q -fsSL --globoff --proto '=https' --proto-redir '=https' --max-redirs "$redirects" \
-            --connect-timeout 15 --max-time 90 --retry 2 --max-filesize 4194304 "$base/$1" -o "$work/$1"
+        read_private token '请现在签发并粘贴一次性登记令牌（隐藏输入）'
+        case "$secret" in join_*) fail '请使用单机登记令牌。' ;; esac
     fi
-}
-checked_script() {
-    digest=$(awk -v name="$1" '
-        {sub(/\r$/,""); sub(/^\*/,"",$2); sub(/^\.\//,"",$2)}
-        $2==name {if(++n>1 || NF!=2 || length($1)!=64 || $1~/[^0-9a-fA-F]/) exit 1; print tolower($1)}
-        END{if(n!=1)exit 1}' "$work/SHA256SUMS") || fail '安装脚本清单缺项或重复。'
-    fetch "$1"
-    [ "$(hash "$work/$1")" = "$digest" ] || fail '安装器 SHA-256 校验失败。'
-    grep -Fq HOPAXIS_MIRROR_ONLY "$work/$1" && grep -Fq HOPAXIS_SUMS_SHA256 "$work/$1" ||
-        fail '需要支持清单校验与镜像隔离的新版安装器。'
+    case ${secret#join_} in *[!A-Za-z0-9]*) fail '登记凭据格式无效。' ;; esac
+    if [ -n "$announce" ]; then
+        [ "${#secret}" -ge 30 ] && [ "${#secret}" -le 133 ] || fail '发现密钥长度无效。'
+    else
+        [ "${#secret}" -ge 20 ] && [ "${#secret}" -le 128 ] || fail '登记令牌长度无效。'
+    fi
 }
 install_release() {
     printf '%s\n' '1/3　校验发行清单与安装器'
-    fetch SHA256SUMS
-    actual=$(hash "$work/SHA256SUMS")
-    hex "$actual" && { [ -z "$pin" ] || [ "$pin" = "$actual" ]; } || fail '清单 SHA-256 校验失败。'
-    HOPAXIS_SUMS_FILE=$work/SHA256SUMS
-    HOPAXIS_SUMS_SHA256=$actual
+    stage download
+    verify_release
+    stage verify
+    HOPAXIS_SUMS_FILE=$sums
+    HOPAXIS_SUMS_SHA256=$(hash "$sums")
     export HOPAXIS_SUMS_FILE HOPAXIS_SUMS_SHA256
     if [ "$mode" = docker ]; then
         script=load-image.sh
@@ -207,39 +566,149 @@ install_release() {
         if [ "$mode" = upgrade ]; then set -- "$@" --upgrade; fi
     fi
     if [ -n "$offline" ]; then set -- "$@" --offline "$offline"; fi
-    checked_script "$script"
+    checked "$script" 4194304
+    grep -Fq HOPAXIS_MIRROR_ONLY "$work/$script" && grep -Fq HOPAXIS_SUMS_SHA256 "$work/$script" ||
+        fail '需要支持清单校验与镜像隔离的新版安装器。'
     printf '%s\n' '2/3　逐项核验并安装'
-    sh "$work/$script" "$@"
+    stage install
+    if [ "$mode" != docker ]; then guard_unit node; stopped; fi
+    sh "$work/$script" "$@" </dev/null
 }
-absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail '发现已有配置或数据，禁止覆盖。请使用全新主机，或在原机修复。'; }
-private_config() {
-    [ -d "$config" ] && [ ! -L "$config" ] && [ "$(stat -c '%u:%a' "$config")" = 0:700 ] ||
-        fail '请确认 /etc/hopaxis 为 root 所有且权限为 0700。'
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail '发现已有配置、服务或数据，禁止覆盖。请核对原机状态，使用维护入口修复或升级。'; }
+regular() { [ -f "$1" ] && [ ! -L "$1" ] || fail '本机文件缺失或类型不符，已停止操作。'; }
+private_dir() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = 0:700 ] ||
+        fail "请确认 $1 为 root 所有且权限为 0700。"
 }
+managed() {
+    regular "$1"
+    regular "$config/.installed-${1##*/}"
+    [ "$(hash "$1")" = "$(cat "$config/.installed-${1##*/}")" ] || fail '安装文件已更改或缺少校验记录。'
+}
+check_grants() {
+    [ -n "$kernel_actions" ] || [ "$allow_relays" = 1 ] || return 0
+    if [ "$mode" = docker ]; then
+        docker run --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            "$image" node --help </dev/null >"$work/node-help" 2>&1 || fail '无法核对镜像授权选项。'
+    else
+        managed "$program"
+        "$program" node --help </dev/null >"$work/node-help" 2>&1 || fail '无法核对 Node 授权选项。'
+    fi
+    if [ -n "$kernel_actions" ]; then
+        grep -Fq -e '-kernel-actions' "$work/node-help" && grep -Fq -e '-kernel-manifest' "$work/node-help" ||
+            fail '当前 Node 不支持限定内核授权，请准备兼容版本。'
+    fi
+    if [ "$allow_relays" = 1 ]; then
+        grep -Fq -e '-allow-management-relays' "$work/node-help" || fail '当前 Node 不支持管理中继授权。'
+    fi
+}
+# Shared systemd ownership check. A missing /etc unit may still be supplied
+# by a package, a generator or another unit search path. Never mask it.
+guard_unit() (
+    service=hopaxis-$1.service
+    target=/etc/systemd/system/$service
+    record=/etc/hopaxis/.installed-$service
+    [ ! -L "$target" ] && [ ! -L "$record" ] && [ ! -L "$target.d" ] ||
+        fail "$service 存在链接、屏蔽或异常安装记录，请先核实。"
+    if [ -e "$target" ]; then
+        [ -f "$target" ] && [ -f "$record" ] && [ "$(hash "$target")" = "$(cat "$record")" ] ||
+            fail "$service 未由本安装器管理或已被修改，拒绝覆盖。"
+    else
+        for place in /etc/systemd/system.control /etc/systemd/system.attached \
+            /run/systemd/system.control /run/systemd/transient /run/systemd/system /run/systemd/system.attached \
+            /run/systemd/generator.early /run/systemd/generator /run/systemd/generator.late \
+            /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+            for existing in "$place/$service" "$place/$service.d"; do
+                [ ! -e "$existing" ] && [ ! -L "$existing" ] || fail "已有同名服务或覆盖项 $existing，拒绝遮蔽。"
+            done
+        done
+        if [ -e "$target.d" ] && [ ! -f "$record" ]; then
+            fail "$service 存在无安装记录的覆盖目录，拒绝接管。"
+        fi
+    fi
+    [ -d /run/systemd/system ] || exit 0
+    loaded=$(systemctl --system show "$service" --property=LoadState --value) || fail "无法核对 $service 状态。"
+    fragment=$(systemctl --system show "$service" --property=FragmentPath --value) || fail "无法核对 $service 来源。"
+    case "$loaded" in
+        not-found) [ -z "$fragment" ] || fail "$service 来源不明，拒绝接管。" ;;
+        loaded) [ "$fragment" = "$target" ] && [ -f "$record" ] || fail "$service 已从其他位置加载，拒绝遮蔽。" ;;
+        *) fail "$service 已屏蔽、加载失败或状态不明，拒绝覆盖。" ;;
+    esac
+    if [ ! -e "$target" ]; then
+        state=$(systemctl --system show "$service" --property=ActiveState --value) || fail "无法确认 $service 是否停止。"
+        case "$state" in inactive|failed) ;; *) fail "$service 仍在运行，请保留原机服务并人工核对。" ;; esac
+    fi
+)
+# End shared systemd ownership check.
 stopped() {
     state=$(systemctl --system show "$unit" --property=ActiveState --value)
     case "$state" in inactive|failed) ;; *) fail '请先确认本机 Node 已停止。' ;; esac
 }
 fresh() {
-    for path in "$config/node.env" "$config/node-proxy" "$config/enrollment-token" \
-        /var/lib/hopaxis/node /var/lib/private/hopaxis/node "$drop/30-onboarding.conf" "$folder"; do absent "$path"; done
-    [ ! -L "$drop" ] || fail '拒绝符号链接配置目录。'
+    for path in "$config/node.env" "$config/node-proxy" "$config/enrollment-token" "$config/node.token" \
+        "$data" /var/lib/private/hopaxis/node "$drop" "$folder" "$config"/docker-node.* "$journal"; do absent "$path"; done
     if [ "$mode" = docker ]; then
-        existing=$(docker container ls --all --quiet --filter 'name=^/hopaxis-node$')
-        [ -z "$existing" ] || fail '发现同名容器，请先核对原服务与数据卷。'
-    fi
-    if [ "$compose" = 1 ]; then
-        for path in "$config"/docker-node.* "$config/node.token" "/etc/systemd/system/$unit" "$drop" \
-            "/var/lib/hopaxis-updates/$project" "/etc/systemd/system/hopaxis-update-$project-node.service"; do
+        for path in "$unit_file" "/run/systemd/system/$unit" "/lib/systemd/system/$unit" "/usr/lib/systemd/system/$unit" \
+            "/usr/local/lib/systemd/system/$unit" "/var/lib/hopaxis-updates/$project" "/etc/systemd/system/hopaxis-update-$project-node.service"; do
             absent "$path"
         done
+        existing=$(docker container ls --all --quiet --filter 'name=^/hopaxis-node$')
+        [ -z "$existing" ] || fail '发现同名容器，请先核对原服务与数据卷。'
         label="label=com.docker.compose.project=$project"
         containers=$(docker container ls --all --quiet --filter "$label")
         networks=$(docker network ls --quiet --filter "$label")
         volumes=$(docker volume ls --quiet --filter "$label")
         named=$(docker volume ls --quiet --filter "name=^$volume$")
         [ -z "$containers$networks$volumes$named" ] || fail 'Compose 项目或数据卷已存在，禁止复用。'
+    else
+        if [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1; then
+            existing=$(docker container ls --all --quiet --filter 'name=^/hopaxis-node$')
+            named=$(docker volume ls --quiet --filter "name=^$volume$")
+            [ -z "$existing$named" ] || fail '发现已有 Docker Node 或数据卷，拒绝重复部署。'
+        fi
+        # A partial file-only install can be continued only with its original
+        # management hashes. A foreign unit, overrides or active service wins.
+        if [ -e "$program" ] || [ -L "$program" ]; then managed "$program"; fi
+        guard_unit node
+        stopped
+        overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
+        [ -z "$overrides" ] || fail '发现已有 systemd 覆盖项。'
     fi
+}
+# Record only public deployment parameters and the original file digests in a
+# root-private directory. Never interpret the journal as shell code.
+begin_install() {
+    fresh
+    pending_dir=$(mktemp -d "$config/.node-install.XXXXXXXX")
+    cp "$work/request" "$pending_dir/request"
+    printf '%s\n' "$HOPAXIS_SUMS_SHA256" >"$pending_dir/manifest"
+    cp "$work/proxy" "$pending_dir/proxy"
+    printf '%s\n' "${work##*.}" >"$pending_dir/marker"
+    if [ "$mode" = docker ]; then printf '%s\n' "$image" >"$pending_dir/image"; fi
+    mv "$pending_dir" "$journal"
+    pending_dir=
+}
+resume_install() {
+    private_dir "$journal"
+    for item in request manifest marker proxy; do regular "$journal/$item"; done
+    [ "$(hash "$work/request")" = "$(hash "$journal/request")" ] || fail '已有接入记录与本次命令不符。请保留原身份，用原命令继续，或走维护流程。'
+    if [ -n "${HOPAXIS_SUMS_SHA256:-}" ]; then
+        [ "$(cat "$journal/manifest")" = "$(printf '%s' "$HOPAXIS_SUMS_SHA256" | tr A-F a-f)" ] ||
+            fail '已有安装与本次发布摘要不同。请核实版本后使用升级入口。'
+    fi
+    resume=1
+    printf '%s\n' '识别到本脚本的原机安装，核对身份和实际运行状态。'
+}
+# Only complete files still missing from this installation. Once the service
+# was prepared, missing or changed files require explicit maintenance.
+owned_file() {
+    src=$1 dst=$2 perms=$3
+    shift 3
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ] && [ ! -e "$journal/ready" ]; then
+        install -m "$perms" "$@" "$src" "$dst"
+    fi
+    regular "$dst"
+    [ "$(hash "$src")" = "$(hash "$dst")" ] || fail '本机安装配置被更改，拒绝覆盖。'
 }
 compose_cli() (
     # Do not read a caller's .env, COMPOSE_* options or alternate Docker context.
@@ -259,37 +728,45 @@ check_defaults() {
     printf '%s\n' "$defaults" | awk '/^HOPAXIS_DATA=\/data$/ {n++;next} /^HOPAXIS_/ {exit 1} END{if(n!=1) exit 1}' ||
         fail '镜像或容器的数据目录或权限选项不符。'
 }
-check_compose() {
-    [ ! -L "$file" ] && [ "$(hash "$file")" = "$original" ] || fail 'Compose 配置已改变。'
+check_image() {
+    [ "$image" != "${image#sha256:}" ] && hex "${image#sha256:}" || fail 'Docker 镜像 ID 无效。'
+    platform=$arch
+    if [ "$arch" = armv7 ]; then platform=arm; fi
+    meta=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{len .Config.Entrypoint}} {{index .Config.Entrypoint 0}} {{index .Config.Labels "org.opencontainers.image.source"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+    [ "$meta" = "linux/$platform 65532:65532 1 /usr/local/bin/hopaxis https://github.com/Loong1996/HopAxis $version" ] ||
+        fail 'Docker 镜像架构、来源、版本或入口不匹配。'
+    check_defaults image "$image"
+}
+check_container() {
     check_volume
-    # Inspect only public metadata. Check the exact immutable container before
-    # supplying its credential, and again after starting it by ID.
+    owner=$marker
+    if [ "$compose" = 1 ]; then
+        regular "$file"
+        [ "$(hash "$file")" = "$original" ] || fail 'Compose 配置已改变。'
+        owner="$project node $folder $file"
+    fi
+    # Inspect immutable IDs and bounded fields only. Never log a Docker inspect
+    # dump or use a user-provided Compose file or command.
     found=$(docker container inspect --format '{{.Id}} {{.State.Status}} {{.Image}} {{.Config.User}}
-{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "com.docker.compose.project.working_dir"}} {{index .Config.Labels "com.docker.compose.project.config_files"}}
+{{if index .Config.Labels "com.docker.compose.project"}}{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "com.docker.compose.project.working_dir"}} {{index .Config.Labels "com.docker.compose.project.config_files"}}{{else}}{{index .Config.Labels "io.hopaxis.install"}}{{end}}
 {{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.NetworkMode}} {{.HostConfig.RestartPolicy.Name}}
 {{len .Config.Entrypoint}} {{index .Config.Entrypoint 0}} {{len .Config.Cmd}}{{range .Config.Cmd}} {{.}}{{end}}
 {{len .Mounts}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}} {{.RW}}{{end}}{{end}}
 {{range .Mounts}}{{if eq .Destination "/run/secrets/token"}}{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}
 {{range .Mounts}}{{if eq .Destination "/run/secrets/proxy"}}{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}' "$cid")
     [ "$found" = "$cid $1 $image 65532:65532
-$project node $folder $file
+$owner
 false true host unless-stopped
-1 /usr/local/bin/hopaxis 13 node --data /data --id $id --controller $controller --fingerprint $fingerprint --token-file /run/secrets/token --proxy-file /run/secrets/proxy
+1 /usr/local/bin/hopaxis $cmd_count $node_cmd
 3 volume $volume true
 bind $token false
-bind $folder/proxy false" ] || fail 'Compose 容器状态、来源、镜像、角色或挂载与新建配置不符。'
+bind $secrets/proxy false" ] || fail '容器状态、来源、镜像、角色或挂载与本机安装记录不符。'
     check_defaults container "$cid"
     users=$(docker container ls --all --quiet --no-trunc --filter "volume=$volume")
-    [ "$users" = "$cid" ] || fail '数据卷没有由新建容器独占。'
+    [ "$users" = "$cid" ] || fail '数据卷没有由 Node 容器独占。'
 }
-start_compose() {
-    fresh
-    # Reserve a new, root-only directory, even if two installers raced.
-    mkdir -m 0700 "$folder"
-    token=$folder/token
-    : >"$work/empty"
-    install -m 0600 -o 65532 -g 65532 "$work/empty" "$token"
-    install -m 0400 -o 65532 -g 65532 "$work/proxy" "$folder/proxy"
+render_compose() (
+    file=$work/compose.yaml
     # JSON is a subset of YAML. All substitutions below use validated public
     # values or fixed paths. Never put a token, proxy or socket in the config.
     cat >"$file" <<EOF
@@ -312,22 +789,88 @@ start_compose() {
   "volumes": {"data": {"external": true, "name": "$volume"}}
 }
 EOF
-    original=$(hash "$file")
-    dc config -q
-    marker=${work##*.}
-    created=$(docker volume create --driver local --label "io.hopaxis.install=$marker" "$volume")
-    [ "$created" = "$volume" ] || fail '未能新建独立数据卷。'
+    extra=
+    if [ -n "$announce" ]; then
+        # JSON-escape quotes and backslashes. Compose treats $$ as a literal $.
+        extra=', "--announce-address", "'"$announce"'"'
+        if [ -n "$name" ]; then
+            escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g;s/[$]/$$/g')
+            extra="$extra"', "--name", "'"$escaped"'"'
+        fi
+    fi
+    if [ -n "$kernel_actions" ]; then
+        extra="$extra"', "--kernel-actions", "'"$kernel_actions"'", "--kernel-manifest", "'"$HOPAXIS_SUMS_SHA256"'"'
+    fi
+    if [ "$allow_relays" = 1 ]; then extra="$extra"', "--allow-management-relays"'; fi
+    if [ -n "$extra" ]; then
+        EXTRA="$extra" awk '
+            /"--proxy-file"/ {sub(/\],$/, ""); print $0 ENVIRON["EXTRA"] "],";next}
+            {print}' "$file" >"$work/batch"
+        mv "$work/batch" "$file"
+    fi
+)
+start_docker() {
+    marker=$(cat "$journal/marker")
+    case "$marker" in ''|*[!A-Za-z0-9]*) fail '本机安装标识异常。' ;; esac
+    secrets=$config/docker-node.$marker
+    if [ "$compose" = 1 ]; then secrets=$folder; fi
+    if [ ! -e "$secrets" ] && [ ! -e "$journal/ready" ]; then mkdir -m 0700 "$secrets"; fi
+    private_dir "$secrets"
+    token=$secrets/token
+    owned_file "$work/empty" "$token" 0600 -o 65532 -g 65532
+    owned_file "$journal/proxy" "$secrets/proxy" 0400 -o 65532 -g 65532
+    set -- node --data /data --id "$id" --controller "$controller" --fingerprint "$fingerprint" \
+        --token-file /run/secrets/token --proxy-file /run/secrets/proxy
+    if [ -n "$announce" ]; then set -- "$@" --announce-address "$announce"; fi
+    if [ -n "$name" ]; then set -- "$@" --name "$name"; fi
+    if [ -n "$kernel_actions" ]; then set -- "$@" --kernel-actions "$kernel_actions" --kernel-manifest "$HOPAXIS_SUMS_SHA256"; fi
+    if [ "$allow_relays" = 1 ]; then set -- "$@" --allow-management-relays; fi
+    cmd_count=$# node_cmd=$*
+    if [ "$compose" = 1 ]; then
+        render_compose
+        original=$(hash "$work/compose.yaml")
+        owned_file "$work/compose.yaml" "$file" 0600
+        dc config -q
+    fi
+    if [ ! -e "$journal/ready" ]; then
+        created=$(docker volume create --driver local --label "io.hopaxis.install=$marker" "$volume")
+        [ "$created" = "$volume" ] || fail '未能新建独立数据卷。'
+        check_volume
+        : >"$journal/ready"
+    fi
     check_volume
-    dc create --no-recreate --no-build --pull never node
-    cid=$(dc ps --all -q node)
-    hex "$cid" || fail '请核实项目下只有一个新建的 Node 容器。'
-    check_compose created
-    cat "$work/token" >"$token"
-    rm -f "$work/token"
-    docker container start "$cid" >/dev/null
-    running=$(dc ps -q node)
-    [ "$running" = "$cid" ] || fail '未找到唯一运行的新建 Node 容器。'
-    check_compose running
+    cid=$(docker container ls --all --quiet --no-trunc --filter 'name=^/hopaxis-node$')
+    if [ -e "$journal/cid" ] || [ -L "$journal/cid" ]; then
+        regular "$journal/cid"
+        hex "$cid" && [ "$cid" = "$(cat "$journal/cid")" ] || fail '原容器已删除或更换，不能自动恢复。'
+    elif [ -z "$cid" ]; then
+        if [ "$compose" = 1 ]; then
+            dc create --no-recreate --no-build --pull never node
+            cid=$(dc ps --all -q node)
+        else
+            cid=$(docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host \
+                --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,dst=/data,src=$volume" \
+                --mount "type=bind,src=$token,dst=/run/secrets/token,readonly" \
+                --mount "type=bind,src=$secrets/proxy,dst=/run/secrets/proxy,readonly" \
+                --label "io.hopaxis.install=$marker" "$image" "$@")
+        fi
+    fi
+    hex "$cid" || fail '请核实只有一个与本机配置匹配的 Node 容器。'
+    status=$(docker container inspect "$cid" --format '{{.State.Status}}')
+    case "$status" in
+        created|exited|running) check_container "$status" ;;
+        *) fail '容器不在可安全启动的状态，请先人工核查。' ;;
+    esac
+    if [ ! -e "$journal/cid" ]; then printf '%s\n' "$cid" >"$journal/cid"; fi
+    if [ "$status" != running ]; then
+        absent "$journal/online"
+        docker container start "$cid" >/dev/null
+    fi
+    if [ "$compose" = 1 ]; then
+        [ "$(dc ps -q node)" = "$cid" ] || fail '未找到唯一运行的新建 Node 容器。'
+    fi
+    check_container running
+    printf '%s\n' '容器已运行，正在验证登记和认证心跳。' >&2
 }
 update_hint() {
     printf '项目 %s，服务 node，数据卷 %s，配置 %s。默认未授权更新。\n' "$project" "$volume" "$file"
@@ -341,117 +884,195 @@ update_hint() {
             '仅在维护窗口确认授权后，对预检命令追加 --apply。首次授权会重建节点，断开现有连接。'
     fi
 }
-managed() {
-    [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$config/.installed-${1##*/}" ] &&
-        [ "$(hash "$1")" = "$(cat "$config/.installed-${1##*/}")" ] || fail '安装文件已更改或缺少校验记录。'
-}
-if [ "$mode" = native ] || [ "$mode" = docker ]; then
-    if [ "$compose" = 1 ]; then
-        if [ -e "$config" ] || [ -L "$config" ]; then private_config; fi
-        compose_cli "$work" version >/dev/null || fail '需要系统安装的 Docker Compose 插件。'
+start_native() {
+    guard_unit node
+    managed "$program"
+    managed "$unit_file"
+    actual=$("$program" version </dev/null)
+    if [ "$mode" = retry ]; then version=$actual; fi
+    [ "$actual" = "$version" ] || fail '已安装的程序版本与发布版本不符。'
+    if [ "$mode" = native ]; then
+        if [ "$drivers" = 1 ]; then
+            for driver in realm gost; do managed "/usr/local/lib/hopaxis/$driver"; done
+        fi
+        if [ ! -e "$journal/ready" ]; then
+            stopped
+            absent "$data"
+            absent /var/lib/private/hopaxis/node
+            if [ ! -e "$drop" ]; then install -d -m 0755 "$drop"; fi
+        fi
+        [ -d "$drop" ] && [ ! -L "$drop" ] || fail 'systemd 覆盖目录缺失或不是普通目录。'
+        printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
+            "$id" "$controller" "$fingerprint" >"$work/node.env"
+        if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
+        if [ -n "$name" ]; then
+            escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g')
+            printf 'HOPAXIS_NODE_NAME="%s"\n' "$escaped" >>"$work/node.env"
+        fi
+        if [ -n "$kernel_actions" ]; then
+            printf 'HOPAXIS_KERNEL_ACTIONS=%s\nHOPAXIS_KERNEL_MANIFEST=%s\n' \
+                "$kernel_actions" "$HOPAXIS_SUMS_SHA256" >>"$work/node.env"
+        fi
+        if [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
+        printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
+            'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
+        owned_file "$work/proxy.conf" "$drop/30-onboarding.conf" 0644
+        owned_file "$work/node.env" "$config/node.env" 0600
+        owned_file "$journal/proxy" "$config/node-proxy" 0600
+        owned_file "$work/empty" "$config/enrollment-token" 0600
+        if [ ! -e "$journal/ready" ]; then
+            systemctl --system daemon-reload
+            : >"$journal/ready"
+        fi
+        overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
+        [ "$overrides" = "$drop/30-onboarding.conf" ] || fail '发现非预期的 systemd 覆盖项，请先人工核实。'
+    elif [ "$proxy" = 1 ]; then
+        regular "$drop/30-onboarding.conf"
+        regular "$config/node-proxy"
+        install -m 0600 "$work/proxy" "$config/node-proxy"
+        if [ -d "$journal" ]; then
+            private_dir "$journal"
+            regular "$journal/proxy"
+            install -m 0600 "$work/proxy" "$journal/proxy"
+        fi
     fi
-    fresh
-    deployment=$mode
-    if [ "$compose" = 1 ]; then deployment="Docker Compose · $project/node"; fi
-    printf '新机接入 %s · %s · %s · %s\n控制器公钥指纹 %s\n' "$deployment" "$version" "$id" "$controller" "$fingerprint" >&2
-    printf '%s\n' '请用可信的控制器启动日志核对完整指纹，然后输入指纹末 8 位。' >&2
-    suffix=$(printf '%s' "$fingerprint" | cut -c57-64)
-    IFS= read -r check && [ "$check" = "$suffix" ] || fail '指纹未确认。'
+    [ "$(systemctl --system show "$unit" --property=FragmentPath --value)" = "$unit_file" ] ||
+        fail 'systemd 加载的单元与已核验文件不同。'
+    state=$(systemctl --system show "$unit" --property=ActiveState --value)
+    case "$state" in
+        active) [ "$resume" = 1 ] || fail 'Node 已运行，拒绝重复启动。' ;;
+        inactive|failed)
+            if [ "$mode" = native ]; then
+                [ ! -e "$journal/online" ] || fail '已有上线记录且服务已停止，请通过维护入口确认是否启动。'
+                systemctl --system enable "$unit"
+            fi
+            systemctl --system start "$unit" ;;
+        *) fail '服务状态正在变化，请稍后重试。' ;;
+    esac
+    if [ "$mode" = native ]; then
+        [ "$(systemctl --system is-enabled "$unit")" = enabled ] || fail '尚未确认 Node 已设为开机自启。'
+    fi
+    systemctl --system is-active --quiet "$unit" || fail '服务尚未运行，请检查本机状态。'
+}
+node_status() {
+    retry_token=$1
+    location=$data
+    if [ "$mode" = docker ]; then location=/data; fi
+    set -- node-status --data "$location" --id "$id" --fingerprint "$fingerprint" --version "$version" --since "$since"
+    if [ "$drivers" = 1 ] || [ "$mode" = docker ]; then set -- "$@" --drivers; fi
+    if [ "$retry_token" = 1 ]; then set -- "$@" --retry-token; fi
+    if [ "$mode" = docker ]; then
+        if [ "$retry_token" = 1 ]; then docker exec -i "$cid" /usr/local/bin/hopaxis "$@"
+        else docker exec "$cid" /usr/local/bin/hopaxis "$@"; fi
+    else
+        "$program" "$@"
+    fi
+}
+wait_for_heartbeat() {
+    # CLI success *and* an online response are required. The response is based
+    # on a successful authenticated exchange after this invocation began.
+    tries=0 ticks=0
+    while [ "$ticks" -lt 75 ]; do
+        if answer=$(node_status 0 </dev/null 2>/dev/null); then
+            [ "$answer" = online ] || fail '本机 Node 未返回有效的在线证明。'
+            if [ "$mode" = docker ]; then check_container running
+            else systemctl --system is-active --quiet "$unit" || fail 'Node 服务已停止。'; fi
+            return 0
+        fi
+        case "$answer" in
+            rejected|pending)
+                if [ -e "$journal/online" ] || [ "$mode" = upgrade ] || [ "$mode" = repair ]; then
+                    fail '原身份尚未就绪，拒绝重新登记。请核对原数据目录和证书。'
+                fi
+                if [ "$tries" = 0 ] || [ "$answer" = rejected ]; then
+                    [ "$tries" -lt 3 ] || fail '登记连续失败，请核对登记授权并重新执行原命令。'
+                    if [ "$answer" = rejected ]; then printf '%s\n' '控制器拒绝登记。请核对节点 ID 和授权期限，重新签发凭据。' >&2; fi
+                    read_token
+                    # printf is a sh builtin. The verified CLI consumes the
+                    # secret from a pipe; the empty service files stay empty.
+                    response=$(printf '%s\n' "$secret" | node_status 1 2>/dev/null) || fail '原节点拒绝更新登记凭据，请核对本机身份和版本。'
+                    unset secret
+                    [ "$response" = pending ] || fail '未收到登记重试确认。'
+                    tries=$((tries + 1)) ticks=0
+                    continue
+                fi ;;
+            enrolled|offline) ;;
+            incompatible) fail '节点身份、版本或已上报驱动与预期不符。未修改已有身份，请检查服务和驱动。' ;;
+            *) fail '无法读取本机状态，请确认同版 Node 支持 node-status 并检查服务日志。' ;;
+        esac
+        ticks=$((ticks + 1))
+        if [ "$ticks" = 1 ]; then printf '%s\n' '等待控制器接受本机认证心跳和驱动上报…'; fi
+        sleep 1
+    done
+    fail '尚未收到认证心跳，请核对控制器地址、网络、代理和时钟后重新执行原命令。现有服务与身份已保留。'
+}
+read_binding() {
+    # Legacy wizard files have unquoted IDs and pins. Do not eval or source
+    # EnvironmentFile contents (even for explicitly confirmed maintenance).
+    awk -v key="$1" 'index($0,key "=")==1 {if(++n>1) exit 1; print substr($0,length(key)+2)}' "$config/node.env"
+}
+: >"$work/empty"
+if [ "$mode" = native ] || [ "$mode" = docker ]; then
+    if [ -e "$config" ] || [ -L "$config" ]; then private_dir "$config"; fi
+    if [ "$compose" = 1 ]; then compose_cli "$work" version >/dev/null || fail '需要系统安装的 Docker Compose 插件。'; fi
+    printf '%s\n' "$mode" "$compose" "$version" "$arch" "$id" "$controller" "$fingerprint" "$announce" "$name" "$drivers" "$proxy" >"$work/request"
+    # Omit absent grants entirely to retain byte-for-byte compatibility with
+    # existing journals. SSH preflight uses the exact same canonical order.
+    if [ -n "$kernel_actions" ]; then printf 'kernel-actions=%s\n' "$kernel_actions" >>"$work/request"; fi
+    if [ "$allow_relays" = 1 ]; then printf '%s\n' 'allow-management-relays=1' >>"$work/request"; fi
+    if [ -e "$journal" ] || [ -L "$journal" ]; then resume_install; else fresh; fi
+    confirm_fingerprint
 else
-    private_config
-    [ -s "$config/node.env" ] && [ ! -L "$config/node.env" ] || fail '缺少现有 node.env，禁止重建身份。'
-    [ -f "$config/enrollment-token" ] && [ ! -L "$config/enrollment-token" ] && [ ! -s "$config/enrollment-token" ] ||
-        fail '请先核查并清空旧登记文件，保留 0600 的空文件。'
+    private_dir "$config"
+    regular "$config/node.env"
+    regular "$config/enrollment-token"
+    [ ! -s "$config/enrollment-token" ] || fail '请先核查旧登记文件，保留 0600 的空文件。'
+    id=$(read_binding HOPAXIS_NODE_ID)
+    fingerprint=$(read_binding HOPAXIS_FINGERPRINT)
+    announce=$(read_binding HOPAXIS_ANNOUNCE_ADDRESS)
+    valid_id "$id" && hex "$fingerprint" || fail '无法安全读取原节点 ID 或指纹，请人工核对原配置。'
+    guard_unit node
     stopped
-    printf '保留原节点配置和私有数据，执行 %s %s。操作完成后启动 Node。\n' "$mode" "$version" >&2
+    printf '保留原节点配置和私有数据，执行 %s。操作完成后启动 Node。\n' "$mode" >&2
     confirm "$mode $unit"
 fi
-if [ "$mode" = native ] && [ -e "/etc/systemd/system/$unit" ]; then stopped; fi
-if [ "$mode" != retry ]; then install_release; fi
-printf '%s\n' '3/3　检查程序版本、凭据和本机启动状态'
-printf '%s\n' system >"$work/proxy"
-if [ "$proxy" = 1 ]; then read_proxy; fi
-
 if [ "$mode" = docker ]; then
     tag=ghcr.io/loong1996/hopaxis:${version#v}
     if [ "$version" = dev ]; then tag=hopaxis:dev; fi
-    image=$(docker image inspect "$tag" --format '{{.Id}}')
-    [ "$image" != "${image#sha256:}" ] && hex "${image#sha256:}" || fail 'Docker 镜像 ID 无效。'
-    if [ "$compose" = 1 ]; then
-        meta=$(docker image inspect --format '{{.Os}} {{.Config.User}} {{len .Config.Entrypoint}} {{index .Config.Entrypoint 0}} {{index .Config.Labels "org.opencontainers.image.source"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
-        [ "$meta" = "linux 65532:65532 1 /usr/local/bin/hopaxis https://github.com/Loong1996/HopAxis $version" ] ||
-            fail 'Docker 镜像来源、版本或入口不匹配。'
-        check_defaults image "$image"
-    fi
-    actual=$(docker run --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" version)
-    [ "$actual" = "$version" ] || fail 'Docker 镜像版本不匹配。'
-    if [ ! -d "$config" ]; then absent "$config"; install -d -m 0700 "$config"; fi
-    private_config
-    fresh
-    read_token
-    if [ "$compose" = 1 ]; then
-        start_compose
-    else
-        secrets=$(mktemp -d "$config/docker-node.XXXXXXXX")
-        token=$secrets/token
-        install -m 0600 -o 65532 -g 65532 "$work/token" "$token"
-        install -m 0400 -o 65532 -g 65532 "$work/proxy" "$secrets/proxy"
-        rm -f "$work/token"
-        cid=$(docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host \
-            --read-only --cap-drop ALL --security-opt no-new-privileges --mount type=volume,dst=/data \
-            --mount "type=bind,src=$token,dst=/run/secrets/token,readonly" \
-            --mount "type=bind,src=$secrets/proxy,dst=/run/secrets/proxy,readonly" \
-            "$image" node --data /data --id "$id" --controller "$controller" --fingerprint "$fingerprint" \
-            --token-file /run/secrets/token --proxy-file /run/secrets/proxy)
-        hex "$cid" && [ "$(docker container inspect "$cid" --format '{{.State.Running}}')" = true ] ||
-            fail '容器尚未运行，请检查本机日志。'
-    fi
-    printf '%s\n' '容器已运行。请等面板收到心跳后回车，清空令牌文件。退出也会清空。' >&2
-    IFS= read -r answer
-    if [ "$compose" = 1 ]; then
-        : >"$token"
-        update_hint
-    fi
-else
-    private_config
-    managed /usr/local/bin/hopaxis
-    managed /etc/systemd/system/$unit
-    if [ "$mode" != retry ]; then
-        [ "$(/usr/local/bin/hopaxis version)" = "$version" ] || fail '实际版本与发布版本不符。'
-    fi
-    stopped
-    if [ "$mode" = native ]; then
-        fresh
-        overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
-        [ -z "$overrides" ] || fail '发现已有 systemd 覆盖项，请先人工核实。'
-        read_token
-        printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
-            "$id" "$controller" "$fingerprint" >"$work/node.env"
-        printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
-            'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
-        fresh
-        if [ ! -d "$drop" ]; then install -d -m 0755 "$drop"; fi
-        install -m 0644 "$work/proxy.conf" "$drop/30-onboarding.conf"
-        install -m 0600 "$work/node.env" "$config/node.env"
-        install -m 0600 "$work/proxy" "$config/node-proxy"
-        systemctl --system daemon-reload
-    else
-        if [ "$mode" = retry ]; then read_token; fi
-        if [ "$proxy" = 1 ]; then
-            [ -f "$drop/30-onboarding.conf" ] && [ ! -L "$config/node-proxy" ] ||
-                fail '只有通过向导配置的节点可修改首次接入代理。'
-            install -m 0600 "$work/proxy" "$config/node-proxy"
-        fi
-    fi
-    stopped
-    if [ "$mode" = native ] || [ "$mode" = retry ]; then
-        token=$config/enrollment-token
-        install -m 0600 "$work/token" "$token"
-        rm -f "$work/token"
-    fi
-    if [ "$mode" = native ]; then systemctl --system enable "$unit"; fi
-    systemctl --system start "$unit"
-    systemctl --system is-active --quiet "$unit" || fail '服务尚未运行，请检查本机状态。'
-    # Type=exec has already loaded a private copy via LoadCredential.
 fi
-printf '%s\n' '本机进程已启动。只有控制器收到本机的认证心跳才能确认在线，请在面板核对接入进度。'
+if [ "$resume" = 0 ]; then
+    if [ "$mode" != retry ]; then
+        required=98304
+        if [ "$drivers" = 1 ] || [ "$mode" = docker ]; then required=262144; fi
+        check_space "$work" "$required"
+        if [ "$mode" != docker ]; then check_space /usr/local 65536; fi
+        install_release
+    fi
+    if [ "$mode" = docker ]; then
+        image=$(docker image inspect "$tag" --format '{{.Id}}')
+        check_image
+        actual=$(docker run --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" version)
+        [ "$actual" = "$version" ] || fail 'Docker 镜像版本不匹配。'
+        if [ ! -d "$config" ]; then absent "$config"; install -d -m 0700 "$config"; fi
+    fi
+    private_dir "$config"
+    check_grants
+    printf '%s\n' system >"$work/proxy"
+    if [ "$proxy" = 1 ]; then read_proxy; fi
+    if [ "$mode" = native ] || [ "$mode" = docker ]; then begin_install; fi
+elif [ "$mode" = docker ]; then
+    regular "$journal/image"
+    image=$(cat "$journal/image")
+    check_image
+fi
+if [ "$resume" = 1 ]; then check_grants; fi
+printf '%s\n' '3/3　检查程序版本、启动状态、登记和认证心跳'
+stage start
+since=$(date +%s)
+if [ "$mode" = docker ]; then start_docker </dev/null; else start_native </dev/null; fi
+stage enroll
+wait_for_heartbeat
+if [ "$mode" = native ] || [ "$mode" = docker ]; then : >"$journal/online"; fi
+stage online
+printf '节点 %s 已上线，%s 认证心跳与所需驱动已确认。\n' "$id" "$version"
+if [ "$compose" = 1 ]; then update_hint; fi

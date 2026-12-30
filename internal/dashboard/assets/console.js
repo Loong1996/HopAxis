@@ -15,6 +15,7 @@ import { modules, moduleById } from './modules.js'
 import { installStaffScope } from './staff-scope.js'
 import { adminFactorActions } from './admin-factor.js'
 import { openBatch } from './batch.js'
+import { openManagementRelay } from './management-relays.js'
 
 const shell = $('#shell')
 export const syncStaff = installStaffScope(ui)
@@ -129,6 +130,7 @@ ui.redraw = ()=>render(true)
 ui.navigate = changePage
 
 export const actions = {
+  'node-relays':id=>openManagementRelay(id),
   ...adminFactorActions,
   ...Object.assign({},...modules.map(m=>m.actions)),
   batch:openBatch,

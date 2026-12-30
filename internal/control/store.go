@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, ac
 `
 
 type Options struct {
+	SSHTargets                                               string
+	NodePackageDir, NodePackageSources                       string
+	AllowOfficialPackages                                    bool
 	UpdateBridge, UpdateDir                                  string
 	ReleaseDir                                               string
 	Profile                                                  string
@@ -47,12 +50,18 @@ type snapshot struct {
 	Plan     spec.Plan
 }
 type preview struct {
-	actor   string
-	expires time.Time
-	base    int64
-	next    snapshot
+	memberKernels        *kernelApproval
+	session, kernelProof string
+	actor                string
+	expires              time.Time
+	base                 int64
+	next                 snapshot
 }
 type Server struct {
+	managementRelays managementRelayCache
+	remote           sshRuntime
+	installations    installationProgress
+	nodePackages     nodePackageRuntime
 	settledUsage     map[string]meteredWindow
 	dashboard        dashboardIndex
 	externalServices map[string]externalServiceSnapshot
@@ -111,6 +120,10 @@ func Open(o Options) (*Server, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = s.initNodePackages(); e != nil {
+		db.Close()
+		return nil, e
+	}
 	if e = s.apps.load(db); e != nil {
 		db.Close()
 		return nil, e
@@ -123,12 +136,17 @@ func Open(o Options) (*Server, error) {
 	if settings, err := s.visibleUpdateSettings(); err == nil {
 		s.updateBadge(settings)
 	}
+	if e = s.initSSH(); e != nil {
+		db.Close()
+		return nil, e
+	}
 	s.startWorkers()
 	return s, nil
 }
 func (s *Server) startWorkers() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
+	s.remote.context = ctx
 	for _, m := range modules {
 		if m.Run != nil {
 			s.workers.Go(func() { s.runModule(ctx, m) })
@@ -404,7 +422,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Resources = nil
 			st.Update = nil
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
-				return d == spec.PluginFeature || d == spec.PluginBBRWrite || d == spec.PluginBBRFeature
+				return d == spec.ManagementRelayFeature || d == spec.ManagementRelayFrontFeature || d == spec.KernelFeature || d == spec.PluginFeature || d == spec.PluginBBRWrite || d == spec.PluginBBRFeature
 			})
 		}
 	}
