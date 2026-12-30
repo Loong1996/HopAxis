@@ -95,9 +95,11 @@ python3 -B scripts/lab_linux/ingress_journey.py --out bin/next-release/traffic/f
 
 ## D07　Crisp 客服和 Live2D 看板
 
+v2.4.0 请先阅读[客服设置与看板素材库](widget-companions.md)。旧版内嵌脚本素材包需从原始素材重建。下方历史测评记录对应各自版本。
+
 两个应用彼此独立。在「运行与维护 → 插件商店 → 随附应用」添加并安装，或者导入原始[客服清单](../internal/plugins/catalog/crisp.json)和[看板清单](../internal/plugins/catalog/live2d.json)。需核对内置来源 `hopaxis-store` 和完整文件摘要。主管理员在「操作与信任」中分别授权 `widget.crisp` 或 `widget.live2d`，再进入「配置组件」。授权和安装本身都不会显示入口。选择展示页面、位置和颜色，勾选显示与对应授权声明再保存。公开首页需要先发布，客户门户登录后可见，管理、付款、用户登录和客服代看页面不显示。任何一项授权、启用或配置缺失时不加载该组件。
 
-访客点击入口后仍须同意加载，拒绝或关闭就不加载。切换后台或会话时移除框架，已打开组件每 10 秒向本站复查，无法复核时关闭。卸载前建议先关闭显示。撤销、停用或卸载会清空本组件设置。已打开的旧页面可能暂时保留旧按钮，点击时会再次复核。无组件运行时不轮询。第三方是否已收到用户自愿提供的信息取决于之前的操作，撤销不能删除已发送的内容。
+访客点击入口后仍须同意加载，拒绝或关闭就不加载。切换后台或会话时移除框架，已打开组件每 8 秒向本站复查，无法复核时关闭。卸载前建议先关闭显示。撤销、停用或卸载会清空本组件设置。已打开的旧页面可能暂时保留旧按钮，点击时会再次复核。无组件运行时不轮询。第三方是否已收到用户自愿提供的信息取决于之前的操作，撤销不能删除已发送的内容。
 
 ### 客服工作区
 
@@ -109,20 +111,12 @@ python3 -B scripts/lab_linux/ingress_journey.py --out bin/next-release/traffic/f
 
 [Live2D Cubism Core 的授权说明](https://docs.live2d.com/cubism-sdk-manual/cubism-core/)适用于对应专有组件。本项目不打包、下载或代为授权该 SDK、角色模型及素材。使用前需要独立核实运行时许可、模型展示及**在公开网页向访客浏览器分发资源**的权利。不要在包内放置秘密或私有授权码。Web 资源可被浏览器下载，不能依赖沙箱保护其商业保密性。
 
-管理员提供自包含的浏览器运行时和桥接代码。导出异步函数 `window.HopAxisLive2D.mount({canvas, model, read, assets})`。用 `read(model)` 读取模型入口的 UTF-8 字节，`read(相对文件名)` 返回对应资源的 Uint8Array，`assets` 是本包中可用的相对路径列表。在 canvas 上首帧成功后再完成 Promise。运行时必须自行处理本机 SDK 的授权和兼容，上下文只允许本包内的资源，禁止网络下载和访问宿主帐号。脚本运行在单独的不透明来源沙箱，宿主页不执行此脚本。只能使用已审阅且来源可信的本地文件。
-
-```sh
-python3 -B scripts/package_live2d.py --runtime /offline/adapter.js \
-  --model /offline/model/avatar.model3.json --attribution "本单位获授权的素材及运行时说明" \
-  --out /offline/companion.json
-```
-
-工具只收录模型引用的本地 JSON、MOC3 和 PNG，限 96 个文件，单文件至多 8 MiB，含运行时解码后合计至多 16 MiB，模型需无声。核验生成文件及 SHA-256，再为控制器设置 `HOPAXIS_LIVE2D_BUNDLE`（绝对路径）和 `HOPAXIS_LIVE2D_SHA256`（小写摘要），服务文件不得允许用户组或其他用户写入。重启后在配置页再次复核摘要与授权。旧摘要不匹配时不显示。默认仅桌面展示，可选择手机上由用户触发。减少动画或省流量模式下隐藏看板。
+可直接选择「原创灯笼示例」体验换装和透明照片。使用真实资源时，按[离线工具步骤](widget-companions.md)分别固定纯数据素材库和可选预置运行时的 SHA-256。在控制器本机更新并重启后，从「配置组件」核对署名、摘要、默认角色和服装。旧摘要不匹配时不显示。默认仅桌面展示，可选择手机上由用户触发。减少动画或省流量模式下隐藏看板。
 
 ### 接口、隔离和实测
 
 - 向 `POST /api/v2/plugins/widgets/status` 提交 D05 的安装目标、操作和授权版本。将其结果的版本作为 `expected`，再向 `POST /api/v2/plugins/widgets/save` 提交原范围、`settings`、`confirm:true`，启用时还需 `disclosed:true`。设置记录保存在现有 KV 的 `plugin.widget/v1/` 下。运行时和模型保留于单独文件，制作备份时需独立管理。
-- `GET /api/v2/public/widgets?surface=portal` 或 `surface=public` 只返回公开启动参数，不含账户、登录凭据、网站配置详情或素材。用户同意后访问本站 `/components/frame`。该页面独立设置 CSP、无来源引用、无相同来源授权。宿主页通过只接收固定状态的消息端口等待结果，不采用插件提供的 DOM 或 URL。
+- `GET /api/v2/public/widgets?surface=portal` 或 `surface=public` 只返回公开启动参数，不含账户、登录凭据、网站配置详情或素材。用户同意后访问本站 `/components/frame`。该页面独立设置 CSP、无来源引用、无相同来源授权。宿主页通过独立端口接收固定状态。只有用户请求看板拍照时才接收定长画布像素，不采用插件提供的 DOM 或 URL。
 - 实测命令如下。真实控制器运行在无外网的临时 Docker 网络，浏览器只访问本机测试控制器，Crisp 请求由 Playwright 本地拦截。测试期间不联系供应方、不发送会话消息。
 
 ```sh
@@ -165,7 +159,7 @@ python3 -B scripts/bench_management/widget_actions.py --bin "$D/offline-bin" --o
 
 客户视图先由控制器按当前登录人投影 `widgets_revision`，只有正常登录、确有已授权且正在展示的应用时存在。客服代看、无可展示组件以及未发布站点不发该提示。页面据此决定是否初始化，避免空页面查询。提示只用于刷新，不能凭它访问模型或客服参数。
 
-门户的 `GET /api/v2/public/widgets?surface=portal` 和 `GET /api/v2/public/widgets/content?surface=portal&kind=…&v=…` 独立检查当前客户会话、启用状态、展示范围和现行授权。未登录或注销后返回 401，只有管理会话也不能访问。已授权的临时代看会话返回 403。公开用途使用 `surface=public`，还须站点已发布且本组件允许公开。用户点击「同意并加载」后，宿主页只从本站取不可执行的字节。通过一次性消息端口将内容转交给受限框架。框架由本站 `/components/frame` 返回，仅含固定加载器和预期内容的 SHA-256，校验通过才加载。不会把登录凭据、当前页面 URL、账户数据、规则目标或账单传入。发送给宿主的消息只接受固定状态字符串。
+门户的 `GET /api/v2/public/widgets?surface=portal` 和 `GET /api/v2/public/widgets/content?surface=portal&kind=…&v=…` 独立检查当前客户会话、启用状态、展示范围和现行授权。未登录或注销后返回 401，只有管理会话也不能访问。已授权的临时代看会话返回 403。公开用途使用 `surface=public`，还须站点已发布且本组件允许公开。用户点击「同意并加载」后，宿主页只从本站取不可执行的字节。通过一次性消息端口将内容转交给受限框架。框架由本站 `/components/frame` 返回，仅含固定加载器和预期内容的 SHA-256，校验通过才加载。不会把登录凭据、当前页面 URL、账户数据、规则目标或账单传入。客服仅能回传固定状态。看板还有一次性拍照请求，宿主页校验尺寸后重新编码 PNG。
 
 内嵌页面使用 `sandbox="allow-scripts"`、`credentialless`、`no-referrer`、单独的 CSP 与权限策略。浏览器对 [credentialless 属性](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/credentialless) 的支持存在差异。基础隔离不依赖第三方存储权限。对支持的本地 Chromium 实测，六次框架导航都没有 Cookie、Authorization 或 Referer。Playwright 路由暂停时可能报告尚未完成浏览器过滤的 Cookie，先以独立回环接收端对照，再核实网络服务实际发送的请求头，未记录凭据值。
 

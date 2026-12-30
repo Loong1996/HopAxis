@@ -5,7 +5,6 @@ The JS bridge, fixture data and loader response are local test doubles. No
 third-party SDK, proprietary models, customer records or messages are used.
 """
 import argparse
-import base64
 from contextlib import ExitStack
 import hashlib
 import json
@@ -23,13 +22,6 @@ from run import docker,write,DEFAULT
 
 LIVE="live2d-companion"
 CRISP="crisp-support"
-RUNTIME=b"""window.HopAxisLive2D={async mount({canvas,model,read}){
- const valid=read(model).length>0 && read("sample.moc3").length>0
- if(!valid)throw Error("missing fixture")
- const g=canvas.getContext('2d');g.fillStyle='#12485a';g.fillRect(0,0,canvas.width,canvas.height)
- g.fillStyle='#c4fff4';g.beginPath();g.arc(canvas.width/2,canvas.height/2,canvas.width*.28,0,Math.PI*2);g.fill()
- document.body.dataset.sample='adapter-ok'
-}}"""
 WEBSITE="00000000-2222-4444-8888-121212121212"
 MOCK="""(() => {
  if(window.CRISP_WEBSITE_ID!=='"""+WEBSITE+"""')throw Error('website')
@@ -43,45 +35,22 @@ MOCK="""(() => {
 })()"""
 
 
-def bridge_fixture(path):
-    """Test the optional packaged adapter with strict, local API stand-ins."""
+def build_fixture(path,bridge):
+    """Exercise the same v2 data-only packer as the loopback browser suite."""
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+    from test_widget_companions import fixture,png
     from package_live2d import pack
     with tempfile.TemporaryDirectory(dir=path.parent) as folder:
         root=Path(folder)
-        core,pixi,display=[root/name for name in ["core.js","pixi.js","display.js"]]
-        core.write_text("window.Live2DCubismCore={fixture:true}")
-        pixi.write_text("""window.PIXI={VERSION:'6.test',Application:class {
-         constructor(options){this.ctx=options.view.getContext('2d');this.ticker={};this.stage={addChild:m=>{this.attached=!!m}}}
-         start(){if(!this.attached||!this.drawn)throw Error('invalid adapter order');document.body.dataset.sample='adapter-ok'}
-         render(){this.ctx.fillStyle='#047768';this.ctx.fillRect(4,4,300,240);this.drawn=true}
-         destroy(){this.disposed=true}
-        }}""")
-        display.write_text("""window.PIXI.live2d={Live2DModel:{async from(files,options){
-         if(files.length!==3||files[0].webkitRelativePath!=='sample.model3.json')throw Error('invalid model entry')
-         if(!files.some(f=>f.webkitRelativePath==='textures/test.png'&&f.type==='image/png'))throw Error('missing path')
-         if(!files.every(f=>f instanceof File)||!options.autoUpdate)throw Error('invalid API')
-         const slot={set(...xy){if(!xy.every(n=>n>0))throw Error('invalid fit')}}
-         return {width:159,height:212,anchor:slot,position:slot,scale:slot}
-        }}}""")
-        model=root/"sample.model3.json"
-        model.write_text(json.dumps({"Version":3,"FileReferences":{"Moc":"sample.moc3","Textures":["textures/test.png"]}}))
-        (root/"sample.moc3").write_bytes(b"mock bytes only")
-        (root/"textures").mkdir()
-        (root/"textures/test.png").write_bytes(b"mock bytes only")
-        data=pack(model,core,"Own local stand-in for testing, no SDK",pixi=pixi,display=display)
-        path.write_bytes(data)
-        return hashlib.sha256(data).hexdigest()
-
-
-def sample(path):
-    def encoded(data):return base64.b64encode(data).decode()
-    assets={"sample.model3.json":encoded(json.dumps({"Version":3,"FileReferences":{"Moc":"sample.moc3","Textures":["sample.png"]}}).encode()),
-            "sample.moc3":encoded(b"local adapter test only"),"sample.png":encoded(b"placeholder only")}
-    data={"format":"hopaxis.live2d.v1","license":"HopAxis original sandbox adapter fixture only","runtime":encoded(RUNTIME),
-          "model":"sample.model3.json","assets":[{"name":k,"data":v} for k,v in assets.items()]}
-    path.write_text(json.dumps(data))
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+        if bridge:
+            body,runtime=fixture(root)
+        else:
+            model=root/"sample.png"
+            model.write_bytes(png(bytes([17,128,150,255])))
+            body,runtime=pack(model,"Original offline fixture"),None
+        path.write_bytes(body)
+        path.chmod(0o600)
+        return hashlib.sha256(body).hexdigest(),runtime
 
 
 class WidgetLab(Cluster):
@@ -92,13 +61,21 @@ class WidgetLab(Cluster):
         assert name==self.ctrl
         file=self.directory/("widget-fixture-"+self.key+".json")
         self.stack.callback(file.unlink,missing_ok=True)
-        digest=bridge_fixture(file) if self.bridge else sample(file)
+        digest,runtime=build_fixture(file,self.bridge)
+        extra=[]
+        if runtime:
+            sidecar=file.with_suffix(".js")
+            sidecar.write_bytes(runtime)
+            sidecar.chmod(0o600)
+            self.stack.callback(sidecar.unlink,missing_ok=True)
+            extra=["-e","HOPAXIS_LIVE2D_RUNTIME=/preset.js","-e","HOPAXIS_LIVE2D_RUNTIME_SHA256="+hashlib.sha256(runtime).hexdigest(),
+                   "--mount",f"type=bind,src={sidecar},dst=/preset.js,readonly"]
         docker("run","-d","--pull","never","--name",name,"--network",self.key,"--cap-drop","ALL",
                "--security-opt=no-new-privileges","-e","GOMAXPROCS=2","-e","HOPAXIS_LIVE2D_BUNDLE=/fixture.json",
                "-e","HOPAXIS_LIVE2D_SHA256="+digest,"--label",f"hopaxis.management.lab={self.key}",
                "--mount",f"type=bind,src={self.directory}/next,dst=/hopaxis,readonly",
                "--mount",f"type=bind,src={self.directory}/agent,dst=/probe,readonly",
-               "--mount",f"type=bind,src={file},dst=/fixture.json,readonly",self.image,*args)
+               "--mount",f"type=bind,src={file},dst=/fixture.json,readonly",*extra,self.image,*args)
         self.stack.callback(docker,"rm","-f",name,check=False)
 
 
@@ -300,7 +277,8 @@ def run(args):
             user.locator(".hx-widget-close").click()
             passed("sandbox, source pin, no cookies, authorization or referrer in mock request")
             open_widget(user,"live2d")
-            expect(frame.locator("body")).to_have_attribute("data-sample","adapter-ok")
+            expect(user.locator(".hx-widget-bar .hx-widget-action")).to_be_enabled()
+            if args.bridge:expect(frame.locator("body")).to_have_attribute("data-sample","adapter-ok")
             snap(user,"licensed-adapter-test")
             user.locator(".hx-widget-close").click()
             assert len(external)==1
@@ -344,7 +322,8 @@ def run(args):
                 home=customer(home=True)
                 expect(home.locator("[data-widget]")).to_have_count(2)
                 open_widget(home,"live2d")
-                expect(home.frame_locator(".hx-widget-dialog iframe").locator("body")).to_have_attribute("data-sample","adapter-ok")
+                expect(home.locator(".hx-widget-bar .hx-widget-action")).to_be_enabled()
+                if args.bridge:expect(home.frame_locator(".hx-widget-dialog iframe").locator("body")).to_have_attribute("data-sample","adapter-ok")
                 snap(home,"public")
                 home.close()
                 passed("published public homepage only")

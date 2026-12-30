@@ -1,8 +1,15 @@
 package control
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -146,5 +153,119 @@ func TestWidgetTrustFrameAndRevocation(t *testing.T) {
 	grant(true)
 	if len(state()) != 0 {
 		t.Fatal("regrant resurrected configuration")
+	}
+}
+
+// The portal must not fail open to the demo if a local source is replaced.
+// The operator must explicitly publish either source under the current grant.
+func TestWidgetLiveSources(t *testing.T) {
+	h := accessFixture(t)
+	h.customer(t, "local-art@example.test")
+	viewer := h.loginCustomer(t, "local-art@example.test")
+	var pkg plugins.Package
+	for _, p := range plugins.Market() {
+		if m, e := p.Verify(); e == nil && m.ID == liveID {
+			pkg = p
+		}
+	}
+	target := pluginTarget{ID: liveID, Source: pkg.Source, SHA256: pkg.SHA256}
+	post := func(path string, v any, code int) []byte {
+		t.Helper()
+		raw, _ := h.admin.call(t, "POST /plugins/"+path, accessJSON(v), code)
+		return raw
+	}
+	post("sources", pkg, 200)
+	post("manage", pluginChange{ID: liveID, Source: pkg.Source, SHA256: pkg.SHA256, Operation: "install"}, 200)
+	readBinding := func() pluginBinding {
+		trust := accessRead[pluginPermissions](t, post("permissions", target, 200))
+		return pluginBinding{target, pluginScope{Action: plugins.LiveWidget}, trust.Revision}
+	}
+	allow := true
+	post("permissions/change", pluginConsent{readBinding(), &allow, true}, 200)
+	b := readBinding()
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	if e := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 4, 6))); e != nil {
+		t.Fatal(e)
+	}
+	art := plugins.LiveBundle{Format: "hopaxis.live2d.v2", License: "Sample attribution", Looks: []plugins.LiveLook{
+		{Character: "Local", Costume: "Cyan", Model: "one.png", Assets: []plugins.LiveAsset{{Name: "one.png", Data: buf.Bytes()}}},
+	}}
+	data := accessJSON(art)
+	path := filepath.Join(dir, "assets.json")
+	if e := os.WriteFile(path, []byte(data), 0600); e != nil {
+		t.Fatal(e)
+	}
+	pin := fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
+	t.Setenv("HOPAXIS_LIVE2D_BUNDLE", path)
+	t.Setenv("HOPAXIS_LIVE2D_SHA256", pin)
+	status := func() widgetStatus { return accessRead[widgetStatus](t, post("widgets/status", b, 200)) }
+	initial := status()
+	if initial.Settings.Enabled || initial.Settings.Mobile != "hide" || initial.Digest != pin || len(initial.Looks) != 1 || initial.Looks[0].Costume != "Cyan" {
+		t.Fatal(initial)
+	}
+	cmd := widgetCommand{pluginBinding: b, Expected: initial.Revision, Settings: initial.Settings, Confirm: true, Disclosed: true}
+	cmd.Settings.Enabled = true
+	cmd.Settings.Portal = true
+	cmd.Settings.Source = "https://example.invalid"
+	post("widgets/save", cmd, 422)
+	cmd.Settings.Source = "local"
+	post("widgets/save", cmd, 409)
+	cmd.BundlePin = pin
+	cmd.Settings.Look = 1
+	post("widgets/save", cmd, 409)
+	cmd.Settings.Look = 0
+	cmd.RuntimePin = pin
+	post("widgets/save", cmd, 409)
+	cmd.RuntimePin = ""
+	post("widgets/save", cmd, 200)
+	list := func() []widgetLaunch {
+		raw, _ := viewer.call(t, "GET /public/widgets?surface=portal", "", 200)
+		if bytes.Contains(raw, []byte(pin)) || bytes.Contains(raw, []byte("Cyan")) || bytes.Contains(raw, []byte("Sample attribution")) {
+			t.Fatal("leaked library")
+		}
+		return accessRead[[]widgetLaunch](t, raw)
+	}
+	options := func(launch widgetLaunch) frameOptions {
+		query := "?surface=portal&kind=live2d&v=" + launch.Revision
+		raw, _ := viewer.call(t, "GET /public/widgets/content"+query, "", 200)
+		h.guest.call(t, "GET /public/widgets/content"+query, "", 401)
+		shell := h.guest
+		shell.base = strings.TrimSuffix(shell.base, "/api/v2")
+		body, res := shell.call(t, "GET /components/frame"+query, "", 200)
+		csp := res.Header.Get("Content-Security-Policy")
+		scripts := strings.Split(strings.Split(csp, "script-src ")[1], ";")[0]
+		if strings.Contains(csp, "crisp.chat") || strings.Contains(csp, "allow-same-origin") || strings.Contains(scripts, "blob:") || strings.Contains(scripts, "eval") || bytes.Contains(body, []byte(pin)) {
+			t.Fatal("unsafe renderer policy", csp)
+		}
+		return accessRead[frameOptions](t, raw)
+	}
+	active := list()
+	if len(active) != 1 || active[0].Demo || options(active[0]).Bundle == nil {
+		t.Fatal(active)
+	}
+	// Simulate a cold start with a missing or changed pin.
+	h.widgetAssets = widgetAssets{}
+	t.Setenv("HOPAXIS_LIVE2D_SHA256", strings.Repeat("0", 64))
+	lost := status()
+	if !lost.Unavailable || !lost.Changed || lost.Settings.Enabled || len(list()) != 0 {
+		t.Fatal(lost)
+	}
+	cmd.Expected = lost.Revision
+	post("widgets/save", cmd, 409)
+	cmd.BundlePin = ""
+	cmd.Settings.Source = "demo"
+	post("widgets/save", cmd, 200)
+	demo := list()
+	if len(demo) != 1 || !demo[0].Demo {
+		t.Fatal(demo)
+	}
+	if cfg := options(demo[0]); !cfg.Demo || cfg.Bundle != nil || cfg.Runtime != nil {
+		t.Fatal("demo must contain no imported bytes")
+	}
+	allow = false
+	post("permissions/change", pluginConsent{b, &allow, true}, 200)
+	if len(list()) != 0 {
+		t.Fatal("revoked demo")
 	}
 }

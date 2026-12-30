@@ -23,6 +23,9 @@ import (
 //go:embed widget_frame.js
 var widgetFrameJS []byte
 
+//go:embed widget_live2d.js
+var liveFrameJS []byte
+
 const (
 	crispID = "crisp-support"
 	liveID  = "live2d-companion"
@@ -38,13 +41,17 @@ type widgetSettings struct {
 	Theme    string `json:"theme"`
 	Website  string `json:"website,omitempty"`
 	Mobile   string `json:"mobile"`
+	Source   string `json:"source,omitempty"`
+	Look     int    `json:"look,omitempty"`
 }
 type widgetCommand struct {
 	pluginBinding
-	Expected  string         `json:"expected"`
-	Settings  widgetSettings `json:"settings"`
-	Confirm   bool           `json:"confirm"`
-	Disclosed bool           `json:"disclosed"`
+	Expected   string         `json:"expected"`
+	Settings   widgetSettings `json:"settings"`
+	Confirm    bool           `json:"confirm"`
+	Disclosed  bool           `json:"disclosed"`
+	BundlePin  string         `json:"bundle_sha256,omitempty"`
+	RuntimePin string         `json:"runtime_sha256,omitempty"`
 }
 type widgetStatus struct {
 	Revision    string         `json:"revision"`
@@ -52,6 +59,9 @@ type widgetStatus struct {
 	License     string         `json:"license,omitempty"`
 	Digest      string         `json:"bundle_sha256,omitempty"`
 	Unavailable bool           `json:"unavailable,omitempty"`
+	Runtime     string         `json:"runtime_sha256,omitempty"`
+	Looks       []widgetLook   `json:"looks,omitempty"`
+	Changed     bool           `json:"changed,omitempty"`
 }
 type widgetRecord struct {
 	Target   pluginTarget
@@ -65,6 +75,8 @@ type widgetLaunch struct {
 	Position string `json:"position"`
 	Theme    string `json:"theme"`
 	Mobile   string `json:"mobile"`
+	Demo     bool   `json:"demo,omitempty"`
+	Look     int    `json:"look,omitempty"`
 }
 type frameOptions struct {
 	Kind     string              `json:"kind"`
@@ -72,28 +84,68 @@ type frameOptions struct {
 	Theme    string              `json:"theme"`
 	Website  string              `json:"website,omitempty"`
 	Bundle   *plugins.LiveBundle `json:"bundle,omitempty"`
+	Runtime  []byte              `json:"runtime,omitempty"`
+	Demo     bool                `json:"demo,omitempty"`
+}
+type widgetLook struct {
+	Character string `json:"character"`
+	Costume   string `json:"costume"`
+	Cubism    bool   `json:"cubism"`
 }
 type widgetAssets struct {
-	once       sync.Once
-	license    string
-	digest     string
-	payload    []byte
-	commitment string
+	looks       []widgetLook
+	runtime     string
+	runtimeHash string
+	binding     string
+	once        sync.Once
+	license     string
+	digest      string
+	payload     []byte
+	commitment  string
 }
 
 func (a *widgetAssets) licensed() (string, string) {
 	a.once.Do(func() {
 		pin := os.Getenv("HOPAXIS_LIVE2D_SHA256")
 		data, e := plugins.ReadLiveBundle(os.Getenv("HOPAXIS_LIVE2D_BUNDLE"), pin)
-		if e == nil {
-			packed, err := json.Marshal(frameOptions{Kind: "live2d", Bundle: data})
-			if err == nil {
-				a.license, a.digest, a.payload = data.License, pin, packed
-				a.commitment = fmt.Sprintf("%x", sha256.Sum256(packed))
+		if e != nil {
+			return
+		}
+		var runtime []byte
+		var runtimePin string
+		var looks []widgetLook
+		for _, v := range data.Looks {
+			looks = append(looks, widgetLook{v.Character, v.Costume, v.Cubism()})
+			if v.Cubism() && runtime == nil {
+				runtimePin = os.Getenv("HOPAXIS_LIVE2D_RUNTIME_SHA256")
+				runtime, e = plugins.ReadLiveRuntime(os.Getenv("HOPAXIS_LIVE2D_RUNTIME"), runtimePin)
+				if e != nil || len(runtime)+liveBytes(data) > 16<<20 {
+					return
+				}
 			}
+		}
+		packed, err := json.Marshal(frameOptions{Kind: "live2d", Bundle: data, Runtime: runtime})
+		if err == nil {
+			a.license, a.digest, a.payload = data.License, pin, packed
+			a.looks, a.runtime = looks, runtimePin
+			a.binding = identity.Hash(pin + "/" + runtimePin)
+			if runtime != nil {
+				digest := sha256.Sum256(runtime)
+				a.runtimeHash = base64.StdEncoding.EncodeToString(digest[:])
+			}
+			a.commitment = fmt.Sprintf("%x", sha256.Sum256(packed))
 		}
 	})
 	return a.license, a.digest
+}
+func liveBytes(b *plugins.LiveBundle) int {
+	n := 0
+	for _, look := range b.Looks {
+		for _, file := range look.Assets {
+			n += len(file.Data)
+		}
+	}
+	return n
 }
 func widgetAction(id string) string {
 	switch id {
@@ -129,11 +181,21 @@ func (v widgetSettings) valid(id string) bool {
 	if v.Position != "left" && v.Position != "right" || !slices.Contains([]string{"blue", "purple", "teal", "grey"}, v.Theme) || v.Enabled && !v.Portal && !v.Public {
 		return false
 	}
+	if v.Mobile != "manual" && v.Mobile != "hide" {
+		return false
+	}
 	switch id {
 	case crispID:
-		return v.Mobile == "manual" && (!v.Enabled && v.Website == "" || crispWebsite.MatchString(v.Website) && v.Website != "00000000-0000-0000-0000-000000000000")
+		validID := crispWebsite.MatchString(v.Website) && v.Website != "00000000-0000-0000-0000-000000000000"
+		return v.Source == "" && v.Look == 0 && (validID || !v.Enabled && v.Website == "")
 	case liveID:
-		return v.Website == "" && (v.Mobile == "hide" || v.Mobile == "manual")
+		if v.Website != "" {
+			return false
+		}
+		if v.Source == "local" {
+			return v.Look >= 0 && v.Look < 16
+		}
+		return v.Look == 0 && (v.Source == "demo" || !v.Enabled && v.Source == "")
 	}
 	return false
 }
@@ -156,6 +218,7 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 		if p.ID == liveID {
 			if art, digest := s.widgetAssets.licensed(); art != "" {
 				result.License, result.Digest = art, digest
+				result.Looks, result.Runtime = s.widgetAssets.looks, s.widgetAssets.runtime
 			} else {
 				result.Unavailable = true
 			}
@@ -167,10 +230,16 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 			if !cmd.Confirm || cmd.Settings.Enabled && !cmd.Disclosed || !cmd.Settings.valid(p.ID) {
 				return problem(422, "请核对展示位置、工作区和授权声明")
 			}
-			if p.ID == liveID && cmd.Settings.Enabled && result.Unavailable {
-				return problem(409, "缺少已核验的本地运行时和素材")
+			var pin string
+			if p.ID == liveID && cmd.Settings.Source == "local" {
+				if result.Unavailable || cmd.Settings.Look >= len(result.Looks) || cmd.BundlePin != result.Digest || cmd.RuntimePin != result.Runtime {
+					return problem(409, "请重新核对本地素材与运行时摘要")
+				}
+				pin = s.widgetAssets.binding
+			} else if cmd.BundlePin != "" || cmd.RuntimePin != "" {
+				return problem(422, "组件来源与摘要不一致")
 			}
-			x = widgetRecord{Target: p.target(), Revision: identity.Random(), Bundle: result.Digest, Settings: cmd.Settings}
+			x = widgetRecord{Target: p.target(), Revision: identity.Random(), Bundle: pin, Settings: cmd.Settings}
 			if e = persist.Save(tx, widgetKey(p.ID), x); e != nil {
 				return e
 			}
@@ -190,7 +259,9 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 				result.Settings.Mobile = "hide"
 			}
 		}
-		if p.ID == liveID && x.Settings.Enabled && x.Bundle != result.Digest {
+		if p.ID == liveID && x.Settings.Enabled && (x.Settings.Source == "" || x.Settings.Source == "local" && (result.Unavailable || x.Bundle != s.widgetAssets.binding || x.Settings.Look >= len(result.Looks))) {
+			result.Changed = true
+			result.Settings.Look = 0
 			result.Settings.Enabled = false
 		}
 		return nil
@@ -229,12 +300,15 @@ func (s *Server) visibleWidgets(tx *sql.Tx, surface string) ([]widgetLaunch, []f
 		}
 		item := frameOptions{Kind: widgetKind(id), Position: v.Position, Theme: v.Theme, Website: v.Website}
 		if id == liveID {
-			art, digest := s.widgetAssets.licensed()
-			if art == "" || digest != x.Bundle {
-				continue
+			item.Demo = v.Source == "demo"
+			if !item.Demo {
+				art, _ := s.widgetAssets.licensed()
+				if art == "" || s.widgetAssets.binding != x.Bundle || v.Look >= len(s.widgetAssets.looks) {
+					continue
+				}
 			}
 		}
-		list = append(list, widgetLaunch{Kind: item.Kind, Revision: identity.Hash(x.Revision), Position: v.Position, Theme: v.Theme, Mobile: v.Mobile})
+		list = append(list, widgetLaunch{Kind: item.Kind, Revision: identity.Hash(x.Revision), Position: v.Position, Theme: v.Theme, Mobile: v.Mobile, Demo: item.Demo, Look: v.Look})
 		frames = append(frames, item)
 	}
 	return list, frames, nil
@@ -323,7 +397,7 @@ func (s *Server) widgetFrame(w http.ResponseWriter, r *http.Request) {
 		}
 		var body []byte
 		var commitment string
-		if item.Kind == "live2d" {
+		if item.Kind == "live2d" && !item.Demo {
 			body, commitment = s.widgetAssets.payload, s.widgetAssets.commitment
 		} else {
 			body, e = json.Marshal(frames[i])
@@ -338,16 +412,24 @@ func (s *Server) widgetFrame(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(body)
 			return
 		}
-		digest := sha256.Sum256(widgetFrameJS)
+		script := widgetFrameJS
+		if item.Kind == "live2d" {
+			script = append(append([]byte{}, script...), liveFrameJS...)
+		}
+		digest := sha256.Sum256(script)
 		csp := "sandbox allow-scripts; default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'"
 		if item.Kind == "crisp" {
 			csp += " https://client.crisp.chat; connect-src https://client.crisp.chat https://storage.crisp.chat wss://client.relay.crisp.chat; img-src data: https://image.crisp.chat https://client.crisp.chat https://storage.crisp.chat; font-src https://client.crisp.chat; style-src 'unsafe-inline' https://client.crisp.chat; worker-src blob:; media-src https://client.crisp.chat"
 		} else {
-			csp += " blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:"
+			// Blob data may hold images and model files, never scripts.
+			if !item.Demo && s.widgetAssets.runtimeHash != "" {
+				csp += " 'sha256-" + s.widgetAssets.runtimeHash + "' 'wasm-unsafe-eval'"
+			}
+			csp += "; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:"
 		}
 		h.Set("Content-Security-Policy", csp)
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><html><head><meta charset=utf-8><meta name=referrer content=no-referrer><meta name=viewport content='width=device-width, initial-scale=1'><title>HopAxis</title><style>html,body,canvas{margin:0;width:100%%;height:100%%;overflow:hidden}</style></head><body data-commitment=%s><script>%s</script></body></html>", commitment, widgetFrameJS)
+		fmt.Fprintf(w, "<!doctype html><html><head><meta charset=utf-8><meta name=referrer content=no-referrer><meta name=viewport content='width=device-width, initial-scale=1'><title>HopAxis</title><style>html,body,canvas{margin:0;width:100%%;height:100%%;overflow:hidden}</style></head><body data-commitment=%s><script>%s</script></body></html>", commitment, script)
 		return
 	}
 	http.NotFound(w, r)

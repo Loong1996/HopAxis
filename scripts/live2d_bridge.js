@@ -14,19 +14,20 @@
     Object.defineProperty(file,'webkitRelativePath',{value:name})
     return file
    })
-   const app=new PIXI.Application({view:canvas,width:canvas.width,height:canvas.height,backgroundAlpha:0,
+   const app=new PIXI.Application({view:canvas,width:canvas.width,height:canvas.height,backgroundAlpha:0,preserveDrawingBuffer:true,
                                    autoDensity:false,resolution:1,antialias:true,autoStart:false})
-   let disposed=false
+   let disposed=false,avatar
    const dispose=()=>{
     if(!disposed){
      disposed=true
+     window.removeEventListener('pagehide',dispose)
      app.destroy(false,{children:true,texture:true,baseTexture:true})
     }
    }
    window.addEventListener('pagehide',dispose,{once:true})
    try {
     app.ticker.maxFPS=30
-    const avatar=await PIXI.live2d.Live2DModel.from(files,{autoInteract:false,autoUpdate:true})
+    avatar=await PIXI.live2d.Live2DModel.from(files,{autoInteract:false,autoUpdate:false})
     if(disposed){avatar.destroy();return}
     if(!(avatar.width>0&&avatar.height>0))throw Error('Invalid model geometry')
     const size=Math.min(canvas.width/avatar.width,canvas.height/avatar.height)
@@ -35,7 +36,16 @@
     avatar.scale.set(size*.95)
     app.stage.addChild(avatar)
     app.render()
-    app.start()
+    return {
+     draw(ms,x,y,tap){
+      if(disposed)throw Error('Closed')
+      avatar.focus?.(x,y)
+      if(tap)avatar.tap?.(x,y)
+      avatar.update(ms)
+      app.render()
+     },
+     dispose
+    }
    }catch(e){
     dispose()
     throw e
