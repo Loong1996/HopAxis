@@ -48,7 +48,7 @@ curl -fsSL https://repo.example.org/releases/v2.4.0/install-panel-docker.sh | ba
 bash install-panel-docker.sh install --offline /srv/hopaxis/v2.4.0 --version v2.4.0 --sha256 "$TRUSTED_SUMS_SHA256" --node-cache
 ```
 
-从[发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.4.0)独立核对该版本的 [SHA256SUMS](https://github.com/Loong1996/HopAxis/releases/download/v2.4.0/SHA256SUMS) 文件指纹。正式发布后可与[仓库保存的同版指纹](https://github.com/Loong1996/HopAxis/blob/main/scripts/release-pins/v2.4.0.sha256)交叉检查。请勿混用不同版本的清单、脚本和镜像。
+v2.4.0 的 [SHA256SUMS](https://github.com/Loong1996/HopAxis/releases/download/v2.4.0/SHA256SUMS) 文件指纹为 `ae58c70f8ce81c101383dd3ea32e756d1319ed51782945c35027d98ddeaf33cb`，可与[仓库保存的同版指纹](../scripts/release-pins/v2.4.0.sha256)核对。主分支引导脚本已内置该值。核对发行包内的脚本时请使用对应版本的发布清单。
 
 使用镜像或离线包前，把从独立可信渠道核对的 `SHA256SUMS` 文件本身的 SHA-256 保存为 `TRUSTED_SUMS_SHA256`。镜像站准备 `v2.4.0/` 目录，使用同一批次的脚本、原始清单和对应架构的 Docker 镜像。版本标签中的脚本也包含在清单里，因此标签脚本在官方在线安装时从代码仓库读取本版独立指纹，主分支脚本在正式版验证后直接内置指纹。镜像和离线模式不会为此连接 GitHub。保留显式选择 v2.2.0 时的原指纹。
 
