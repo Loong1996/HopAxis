@@ -57,6 +57,22 @@ struct MobileTests {
             precondition(ReviewReminder.minutes(input) == nil)
         }
         for n in [1, 15, 30, 60, 1440] { precondition(ReviewReminder.minutes(String(n)) == n) }
-        print("iOS release matching, version ordering, link allowlist, theme colors and reminder bounds passed")
+        let session = "0123456789abcdef0123456789abcdef"
+        let low = Subscription(session + ":100:2:604910:20:100:0")!
+        var alerts = Subscription.Monitor(low)
+        let first = alerts.changes(low)
+        precondition(low.low && first.count == 2 && first[0].0 == .expiry && first[0].1 == 10 && first[1].0 == .traffic)
+        precondition(alerts.changes(low).isEmpty)
+        precondition(alerts.changes(Subscription(session + ":100:2:604910:0:0:1")!).isEmpty)
+        precondition(alerts.changes(Subscription("a" + session.dropFirst() + ":100:2:704910:50:100:0")!).isEmpty)
+        let renewed = alerts.changes(Subscription(session + ":100:2:704910:21:100:0")!)
+        precondition(renewed.count == 2 && renewed[0].1 == 100010 && renewed[1].1 == 0)
+        precondition(alerts.changes(Subscription(session + ":100:0:0:0:0:0")!).first?.1 == 0)
+        precondition(Subscription(session + ":100:1:200:0:0:0")?.delay == 1)
+        for bad in ["", "0:1:0:0:0:0", "10:1:10:5:10:0", "10:1:20:20:19:0",
+                    "10:1:20:0:9007199254740992:0", "10:0:20:0:0:0", "10:1:20:0:0:2", "10:1:20:0:0:0:evil"] {
+            precondition(Subscription(session + ":" + bad) == nil)
+        }
+        print("iOS release matching, link allowlist, theme colors, traffic, expiry, renewal and session bounds passed")
     }
 }

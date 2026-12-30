@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.hopaxis.mobile" android:versionCode="200030000" android:versionName="2.3.0">
+    package="io.hopaxis.mobile" android:versionCode="200040000" android:versionName="2.4.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -67,5 +67,6 @@
             </intent-filter>
         </activity-alias>
         <receiver android:name=".Reminder" android:exported="false"/>
+        <receiver android:name=".SubscriptionAlarm" android:exported="false"/>
     </application>
 </manifest>

@@ -8,7 +8,7 @@ esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [ "${1:-all}" != ios ]; then
-  javac --release 8 -Xlint:-options -encoding UTF-8 -d "$tmp" android/src/main/java/io/hopaxis/mobile/Controller.java tests/Check.java
+  javac --release 8 -Xlint:-options -encoding UTF-8 -d "$tmp" android/src/main/java/io/hopaxis/mobile/Controller.java android/src/main/java/io/hopaxis/mobile/Subscription.java tests/Check.java
   java -ea -cp "$tmp" io.hopaxis.mobile.Check tests/urls.tsv
 fi
 if [ "${1:-all}" != android ]; then

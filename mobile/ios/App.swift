@@ -4,6 +4,17 @@ import Network
 import UserNotifications
 import WebKit
 
+extension Subscription.Kind {
+    func request(after interval: TimeInterval) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = "HopAxis · 订阅提醒"
+        content.body = message
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+        return UNNotificationRequest(identifier: rawValue, content: content, trigger: trigger)
+    }
+}
+
 extension ReviewReminder {
     static func request(at time: Date) -> UNNotificationRequest {
         let note = UNMutableNotificationContent()
@@ -48,6 +59,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         panel.suspendIcons()
+        panel.pauseSubscription()
         guard let window else { return }
         cover.frame = window.bounds
         cover.backgroundColor = .systemBackground
@@ -59,11 +71,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         cover.removeFromSuperview()
         panel.checkRecovery()
         panel.resumeIcons()
+        panel.resumeSubscription()
     }
     func sceneDidEnterBackground(_ scene: UIScene) { panel.enterBackground() }
 }
 
 final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private let role = UISegmentedControl(items: ["管理员", "用户门户"])
+    private var portal = false
+    private var subscription: Subscription.Monitor?
+    private var readEpoch = 0
+    private var monitorTask: Task<Void, Never>?
+    private var grantedSession: String?
+    private var nextRead: TimeInterval = 0
+    private var checkedUpdate = false
     private let address = UITextField()
     private let name = UITextField()
     private let favorites = Favorites()
@@ -112,6 +133,12 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         address.addTarget(self, action: #selector(submit), for: .editingDidEndOnExit)
         feedback.numberOfLines = 0
         feedback.textColor = .systemRed
+        if defaults.object(forKey: ThemeIcon.preference) == nil {
+            defaults.set(favorites.entries.isEmpty, forKey: ThemeIcon.preference)
+        }
+        portal = defaults.bool(forKey: "portalEntry")
+        role.selectedSegmentIndex = portal ? 1 : 0
+        role.accessibilityLabel = "登录入口"
         if lockEnabled { showLock() } else { resume() }
     }
 
@@ -203,6 +230,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     private func reset() {
         suspendIcons()
+        stopSubscription()
+        checkedUpdate = false
         generation += 1
         summaryTicket = nil
         updateProgress?.dismiss(animated: false)
@@ -275,11 +304,11 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         logo.heightAnchor.constraint(equalToConstant: 72).isActive = true
         let heading = label("HopAxis", .largeTitle)
         heading.textAlignment = .center
-        let hint = label("仅填写可信的 HTTPS 根地址。请在控制台登录，收藏名称中不要填写凭据。", .subheadline)
+        let hint = label("仅填写可信的 HTTPS 根地址。所选登录入口适用于新地址和下方收藏。请勿在名称中填写凭据。", .subheadline)
         hint.textColor = .secondaryLabel
         let save = button("收藏并连接", action: #selector(submit))
         feedback.text = nil
-        let stack = UIStackView(arrangedSubviews: [logo, heading, hint, name, address, save, feedback])
+        let stack = UIStackView(arrangedSubviews: [logo, heading, hint, role, name, address, save, feedback])
         if !favorites.entries.isEmpty {
             stack.addArrangedSubview(label("已收藏 · \(favorites.entries.count)", .headline))
             let offline = label("点时钟查看本机只读摘要。登录后点顶部主机名可保存摘要。", .footnote)
@@ -358,6 +387,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             feedback.text = "最多收藏 \(Favorites.limit) 个控制器，请先删除一项。"
             return
         }
+        portal = role.selectedSegmentIndex == 1
+        defaults.set(portal, forKey: "portalEntry")
         self.name.text = ""
         address.text = ""
         connect(site)
@@ -379,7 +410,14 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         allowAutomaticRetry = automaticRetry
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "切换", style: .plain, target: self,
                                                              action: #selector(changeServer))
-        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
+        var actions: [UIAction] = []
+        if portal {
+            actions.append(UIAction(title: "订阅余量与自动提醒", image: UIImage(systemName: "bell.badge")) { [weak self] _ in
+                guard self?.generation == ticket else { return }
+                self?.subscriptionMenu()
+            })
+        }
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: actions + [
             UIAction(title: "复查提醒", image: UIImage(systemName: "bell")) { [weak self] _ in
                 guard self?.generation == ticket else { return }
                 self?.remind()
@@ -399,8 +437,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refresh))
         ]
         let host = UIButton(type: .system)
-        host.setTitle(String(value.origin.dropFirst(8)), for: .normal)
-        host.accessibilityHint = "查看地址和本机摘要"
+        host.setTitle((portal ? "用户 · " : "管理 · ") + String(value.origin.dropFirst(8)), for: .normal)
+        host.accessibilityHint = portal ? "查看用户门户地址" : "查看地址和本机摘要"
         host.titleLabel?.lineBreakMode = .byTruncatingMiddle
         host.addTarget(self, action: #selector(showOrigin), for: .touchUpInside)
         navigationItem.titleView = host
@@ -430,7 +468,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             self.fill(panel)
             self.view.bringSubviewToFront(spinner)
             self.spinner = spinner
-            panel.load(URLRequest(url: value.root, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
+            let destination = self.portal ? value.root.appendingPathComponent("portal") : value.root
+            panel.load(URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
         }
     }
 
@@ -438,6 +477,8 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         if view === web {
             spinner?.removeFromSuperview()
             resumeIcons()
+            resumeSubscription()
+            discoverUpdate()
         }
     }
 
@@ -452,9 +493,12 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         detail.textColor = .secondaryLabel
         let retry = button("重新连接", action: #selector(retry))
         let stack = UIStackView(arrangedSubviews: [
-            label(favorites.current?.title ?? "HopAxis", .title2), detail, label(reason), retry,
-            label("本机摘要 · 只读", .headline), label(summaryText(site), .subheadline)
+            label(favorites.current?.title ?? "HopAxis", .title2), detail, label(reason), retry
         ])
+        if !portal {
+            stack.addArrangedSubview(label("本机摘要 · 只读", .headline))
+            stack.addArrangedSubview(label(summaryText(site), .subheadline))
+        }
         layout(stack)
         guard watch else { return }
         let status = label("检测到网络恢复时将自动重试一次。", .footnote)
@@ -486,6 +530,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     @objc private func refresh() { web?.reload() }
     @objc private func showOrigin() {
+        if portal, let site { alert(site.origin + "/portal"); return }
         if let item = favorites.current, item.site == site { showSummary(item) }
     }
 
@@ -498,7 +543,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private func showSummary(_ item: Favorite) {
         guard !locked else { return }
         let ticket = generation
-        let online = site == item.site && web?.isLoading == false
+        let online = !portal && site == item.site && web?.isLoading == false
         let privacy = online ? "\n\n仅保存版本、数量和时间。同一收藏下的使用者均可查看，退出登录后仍保留。" : ""
         let box = UIAlertController(title: "本机摘要 · 只读",
             message: item.site.origin + "\n\n" + summaryText(item.site) + privacy, preferredStyle: .alert)
@@ -522,7 +567,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func capture(_ site: Controller) {
-        guard !locked, self.site == site, let web, site.allows(web.url), !web.isLoading,
+        guard !locked, !portal, self.site == site, let web, site.allows(web.url, portal: self.portal), !web.isLoading,
               summaryTicket == nil else { return }
         let ticket = UUID()
         summaryTicket = ticket
@@ -530,7 +575,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
                                 in: nil, in: .defaultClient) { [weak self, weak web] result in
             guard let self, self.summaryTicket == ticket, let web, self.web === web else { return }
             self.summaryTicket = nil
-            guard site.allows(web.url), case .success(let value) = result,
+            guard site.allows(web.url, portal: self.portal), case .success(let value) = result,
                   let json = value as? String, let summary = OfflineSummary(json) else {
                 self.alert("读取失败，旧摘要未改变。请检查登录、权限和网络。")
                 return
@@ -543,6 +588,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if view === web {
             suspendIcons()
+            pauseSubscription()
             summaryTicket = nil
             updateProgress?.dismiss(animated: false)
             updateProgress = nil
@@ -579,14 +625,14 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let valid = view === web && action.targetFrame?.isMainFrame == true &&
-            site?.allows(action.request.url) == true && action.request.httpMethod == "GET" &&
+            site?.allows(action.request.url, portal: portal) == true && action.request.httpMethod == "GET" &&
             !action.shouldPerformDownload
         decisionHandler(valid ? .allow : .cancel)
     }
 
     func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        let valid = view === web && response.isForMainFrame && site?.allows(response.response.url) == true &&
+        let valid = view === web && response.isForMainFrame && site?.allows(response.response.url, portal: portal) == true &&
             response.response.mimeType == "text/html" && (response.response as? HTTPURLResponse)?.statusCode == 200
         decisionHandler(valid ? .allow : .cancel)
         if !valid && view === web { failed("未收到同源控制台页面，请检查根地址及反向代理。") }
@@ -627,9 +673,26 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         present(box, animated: true)
     }
 
+    // Only indicate availability. Opening the external release page still
+    // requires an explicit check and confirmation in this connection.
+    private func discoverUpdate() {
+        guard !checkedUpdate, let site, let web, !web.isLoading, site.allows(web.url, portal: portal) else { return }
+        checkedUpdate = true
+        web.callAsyncJavaScript(MobileUpdate.query, arguments: ["origin": site.origin],
+                                in: nil, in: .defaultClient) { [weak self, weak web] result in
+            guard let self, let web, self.web === web, !self.locked, !web.isLoading,
+                  site.allows(web.url, portal: self.portal),
+                  case .success(let value) = result, let json = value as? String,
+                  case .available(let tag, _) = MobileUpdate(json, installed: self.version) else { return }
+            let item = self.navigationItem.rightBarButtonItems?.first
+            item?.image = UIImage(systemName: "arrow.down.circle.fill")
+            item?.accessibilityLabel = "更多 · 发现 iOS " + tag
+        }
+    }
+
     private func checkUpdate() {
         guard !locked, presentedViewController == nil else { return }
-        guard let site, let web, !web.isLoading, site.allows(web.url) else {
+        guard let site, let web, !web.isLoading, site.allows(web.url, portal: self.portal) else {
             alert("请等控制台加载完成后再检查更新。")
             return
         }
@@ -645,7 +708,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
                 self.updateProgress = nil
                 progress.dismiss(animated: true) { [weak self, weak web] in
                     guard let self, let web, self.web === web, !self.locked, self.presentedViewController == nil,
-                          !web.isLoading, site.allows(web.url) else { return }
+                          !web.isLoading, site.allows(web.url, portal: self.portal) else { return }
                     guard case .success(let value) = result, let json = value as? String,
                           let update = MobileUpdate(json, installed: self.version) else {
                         self.alert("未能验证 iOS 版本信息，请检查网络和控制器版本。")
@@ -665,7 +728,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             alert("当前版本 v\(version)。控制器暂未发现更新的 iOS 版本。")
         case .available(let tag, let url):
             let box = UIAlertController(title: "发现 iOS \(tag)", message:
-                "当前版本 v\(version)。即将离开控制台，前往 github.com 查看发布说明。未签名 IPA 需自行签名，不能直接安装。开启设备锁后返回需重新登录。",
+                "当前版本 v\(version)。即将离开控制台，前往 github.com 查看发布说明。未签名 IPA 须自行签名，不能直接安装或覆盖升级。开启设备锁后返回需重新登录。",
                 preferredStyle: .alert)
             let ticket = generation
             box.addAction(UIAlertAction(title: "查看 GitHub 发布页", style: .default) { [weak self] _ in
@@ -694,13 +757,13 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     private func scheduleIconRead() {
         guard iconTask == nil, followsIcon, !locked, let web, let site,
-              !web.isLoading, site.allows(web.url), favorites.current?.site == site,
+              !web.isLoading, site.allows(web.url, portal: self.portal), favorites.current?.site == site,
               view.window?.windowScene?.activationState == .foregroundActive else { return }
         let epoch = iconEpoch
         let task = DispatchWorkItem { [weak self, weak web] in
             guard let self, self.iconEpoch == epoch, let web, self.web === web else { return }
             self.iconTask = nil
-            guard self.followsIcon, !self.locked, !web.isLoading, site.allows(web.url),
+            guard self.followsIcon, !self.locked, !web.isLoading, site.allows(web.url, portal: self.portal),
                   self.favorites.current?.site == site,
                   self.view.window?.windowScene?.activationState == .foregroundActive else { return }
             if self.changingIcon || self.presentedViewController != nil {
@@ -711,7 +774,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
                                     in: nil, in: .defaultClient) { [weak self, weak web] result in
                 guard let self, self.iconEpoch == epoch, let web, self.web === web,
                       !self.locked, self.followsIcon, self.favorites.current?.site == site,
-                      !web.isLoading, site.allows(web.url),
+                      !web.isLoading, site.allows(web.url, portal: self.portal),
                       self.view.window?.windowScene?.activationState == .foregroundActive else { return }
                 let hint = (try? result.get()) as? String
                 if self.presentedViewController == nil,
@@ -754,12 +817,12 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             alert(ThemeIcon.label("当前设备不支持更换桌面图标。", "This device does not support alternate icons."))
             return
         }
-        guard let site, let web, !web.isLoading, site.allows(web.url) else { showIcons(nil); return }
+        guard let site, let web, !web.isLoading, site.allows(web.url, portal: self.portal) else { showIcons(nil); return }
         let epoch = iconEpoch
         web.callAsyncJavaScript(ThemeIcon.observation, arguments: ["origin": site.origin],
                                 in: nil, in: .defaultClient) { [weak self, weak web] result in
             guard let self, self.iconEpoch == epoch, let web, self.web === web, !self.locked,
-                  self.presentedViewController == nil, !web.isLoading, site.allows(web.url) else { return }
+                  self.presentedViewController == nil, !web.isLoading, site.allows(web.url, portal: self.portal) else { return }
             self.showIcons(ThemeIcon.observed((try? result.get()) as? String))
         }
     }
@@ -866,6 +929,155 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         box.addAction(save)
         box.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(box, animated: true)
+    }
+
+    func pauseSubscription() {
+        readEpoch &+= 1
+        monitorTask?.cancel()
+        monitorTask = nil
+    }
+
+    private func removeNotifications(_ ids: [String]) {
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    private func stopSubscription() {
+        pauseSubscription()
+        subscription = nil
+        grantedSession = nil
+        removeNotifications(Subscription.Kind.allCases.map(\.rawValue))
+    }
+
+    func resumeSubscription() {
+        guard portalVisible else { return }
+        if let session = grantedSession {
+            grantedSession = nil
+            readSubscription(expected: session)
+        } else if subscription != nil {
+            readSubscription()
+        }
+    }
+
+    private var portalVisible: Bool {
+        guard portal, !locked, let site, let web, !web.isLoading,
+              view.window?.windowScene?.activationState == .foregroundActive else { return false }
+        return site.allows(web.url, portal: true)
+    }
+
+    private func subscriptionMenu() {
+        guard subscription != nil else { readSubscription(manual: true); return }
+        let menu = UIAlertController(title: "订阅提醒已开启", message: "仅用于本次登录。", preferredStyle: .alert)
+        let ticket = generation
+        menu.addAction(UIAlertAction(title: "查看余量与到期时间", style: .default) { [weak self] _ in
+            guard let self, self.generation == ticket else { return }
+            self.readSubscription(manual: true)
+        })
+        menu.addAction(UIAlertAction(title: "关闭自动提醒", style: .destructive) { [weak self] _ in
+            guard let self, self.generation == ticket else { return }
+            self.stopSubscription()
+        })
+        menu.addAction(UIAlertAction(title: "返回", style: .cancel))
+        present(menu, animated: true)
+    }
+
+    private func showSubscription(_ value: Subscription) {
+        guard presentedViewController == nil else { return }
+        let menu = UIAlertController(title: subscription == nil ? "我的订阅" : "订阅提醒已开启",
+            message: value.summary + "\n\n开启后，前台每分钟检查本人订阅，余量不超过 20% 或最近到期前 7 天提醒。退出、切换或设备锁会清除提醒。",
+            preferredStyle: .alert)
+        let ticket = generation
+        if subscription == nil {
+            menu.addAction(UIAlertAction(title: "开启自动提醒", style: .default) { [weak self] _ in
+                guard let self, self.generation == ticket, self.portalVisible else { return }
+                Task {
+                    let granted = try? await self.center.requestAuthorization(options: [.alert, .sound])
+                    guard self.generation == ticket else { return }
+                    guard granted == true else { self.alert("请在系统设置中允许通知。"); return }
+                    // Revalidate the cookie after the system permission prompt.
+                    self.grantedSession = value.session
+                    self.resumeSubscription()
+                }
+            })
+        }
+        menu.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        present(menu, animated: true)
+    }
+
+    private func readSubscription(manual: Bool = false, expected: String? = nil, checkOnly: Bool = false) {
+        guard portalVisible, let site, let web, let script = Subscription.query else {
+            if manual || expected != nil { alert("请等待门户加载完成后重试。") }
+            return
+        }
+        pauseSubscription()
+        let epoch = readEpoch
+        monitorTask = Task { [weak self, weak web] in
+            guard let self, let web, self.readEpoch == epoch else { return }
+            let answer = try? await web.callAsyncJavaScript(script, arguments: ["origin": site.origin, "checkOnly": checkOnly],
+                                                           in: nil, contentWorld: .defaultClient) as? String
+            guard self.readEpoch == epoch, self.web === web, self.portalVisible else { return }
+            if !checkOnly { self.nextRead = ProcessInfo.processInfo.systemUptime + (answer == "loading" ? 3 : 60) }
+            if answer == "denied" || answer == "legacy" {
+                self.stopSubscription()
+                if manual || expected != nil {
+                    self.alert(answer == "denied" ? "请先登录本人用户门户。" : "当前控制器不支持订阅提醒，请升级控制器。")
+                }
+                return
+            }
+            if !checkOnly, let value = answer.flatMap(Subscription.init) {
+                if let current = self.subscription, current.session != value.session {
+                    self.stopSubscription()
+                    if manual { self.showSubscription(value) }
+                    return
+                }
+                if let expected {
+                    guard expected == value.session else { self.alert("会话已变更，请重新设置。"); return }
+                    self.subscription = Subscription.Monitor(value)
+                }
+                if self.subscription != nil {
+                    await self.updateSubscription(value, epoch: epoch)
+                    guard self.readEpoch == epoch else { return }
+                    if expected != nil { self.alert("已开启本次登录的订阅提醒。") }
+                }
+                if manual { self.showSubscription(value) }
+            } else if manual || expected != nil {
+                self.alert("读取失败，请检查网络和控制器版本。")
+            }
+            if self.subscription != nil {
+                // Observe logout locally, without network requests between samples.
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard self.readEpoch == epoch, self.portalVisible else { return }
+                self.readSubscription(checkOnly: ProcessInfo.processInfo.systemUptime < self.nextRead)
+            }
+        }
+    }
+
+    private func updateSubscription(_ value: Subscription, epoch: Int) async {
+        let settings = await center.notificationSettings()
+        guard readEpoch == epoch, var next = subscription else { return }
+        guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
+            stopSubscription()
+            alert("请在系统设置中允许通知。")
+            return
+        }
+        for (kind, delay) in next.changes(value) {
+            removeNotifications([kind.rawValue])
+            if delay == 0 { continue }
+            do {
+                try await center.add(kind.request(after: delay))
+                guard readEpoch == epoch else {
+                    if subscription == nil { removeNotifications([kind.rawValue]) }
+                    return
+                }
+            } catch {
+                if readEpoch == epoch {
+                    stopSubscription()
+                    alert("设置订阅提醒失败，请检查通知权限。")
+                }
+                return
+            }
+        }
+        subscription = next
     }
 
     private func schedule(_ minutes: Int) {

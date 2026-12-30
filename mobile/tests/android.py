@@ -63,7 +63,7 @@ def release_fixture(work, cache, offline, version, unsigned, debug):
     print("Android repeat build, external signing, certificate, package and payload checks passed")
 
 
-def check(work, cache, offline, debug, version):
+def check(work, cache, offline, debug, version, unsigned_only):
     assert build.version_code("v2.9.9999") + 1 == build.version_code("v2.10.0")
     for bad in ("2.1.2", "v2.1.01", "v2.0.10000", "v2.1.2-beta", "v2.1.2\n", "v3.0.0"):
         try:
@@ -71,7 +71,7 @@ def check(work, cache, offline, debug, version):
             raise AssertionError(bad)
         except ValueError:
             pass
-    if debug is None:
+    if not unsigned_only and debug is None:
         dev = work / "dev"
         dev.mkdir()
         build.build(dev, cache, debug=True, output=dev, offline=offline, version=version)
@@ -81,11 +81,17 @@ def check(work, cache, offline, debug, version):
     build.run("javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8",
               "-classpath", os.pathsep.join(map(str, [work / "classes", cache / "android.jar"])),
               "-d", work / "classes", mobile / "tests/AndroidFlow.java", mobile / "tests/androidSecurity.java",
-              mobile / "tests/AndroidUpdates.java", mobile / "tests/AndroidIcons.java")
+              mobile / "tests/AndroidUpdates.java", mobile / "tests/AndroidIcons.java", mobile / "tests/AndroidPortal.java")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidFlow")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.androidSecurity")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidUpdates")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidIcons")
+    if unsigned_only:
+        build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidPortal", work)
+        build.run("node", mobile / "tests/portal_probe.mjs", work)
+        subprocess.run([sys.executable, mobile / "tests/package.py", "android"], check=True,
+                       env=dict(os.environ, HOPAXIS_ANDROID_OUT=str(work)))
+        return
     info = subprocess.check_output([work / "aapt2", "dump", "badging", debug], text=True)
     assert "package: name='io.hopaxis.mobile.debug'" in info
     assert f"versionCode='{build.version_code(version)}' versionName='{version[1:]}'" in info
@@ -161,8 +167,9 @@ def check(work, cache, offline, debug, version):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--offline", action="store_true")
 parser.add_argument("--version", default=build.DEFAULT_TAG)
+parser.add_argument("--unsigned-only", action="store_true", help="run JVM, offline JS and package checks without signing")
 parser.add_argument("--debug-apk", type=Path, help="check this APK instead of building a temporary one")
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix="hopaxis-test-") as directory:
     check(Path(directory), Path(os.environ.get("HOPAXIS_ANDROID_CACHE", directory)),
-          args.offline, args.debug_apk, args.version)
+          args.offline, args.debug_apk, args.version, args.unsigned_only)

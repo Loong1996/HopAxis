@@ -34,6 +34,7 @@ public final class AndroidUpdates {
         @Override public int getResponseCode() throws IOException {
             assert url.toString().equals("https://panel.lan:9810/api/v2/public/mobile");
             assert "GET".equals(getRequestMethod());
+            assert "android".equals(getRequestProperty("X-HopAxis-Platform"));
             assert "application/json".equals(getRequestProperty("Accept"));
             assert !getUseCaches() && !getInstanceFollowRedirects();
             assert getConnectTimeout() > 0 && getReadTimeout() > 0;
@@ -74,6 +75,11 @@ public final class AndroidUpdates {
         String androidOnly = "{\"android\":\"" + NEW + "\",\"url\":\"" + TAG + "\",\"version\":\"" + NEW + "\"}\n";
         assert TAG.equals(MobileUpdate.parse(androidOnly, "v2.9.0").releasePage());
         reject(androidOnly.replace("\"android\"", "\"ios\""));
+        String preview = androidOnly.replace("\"android\"", "\"android_unsigned\"");
+        MobileUpdate unsigned = MobileUpdate.parse(preview, "v2.9.9");
+        assert unsigned.unsigned && NEW.equals(unsigned.available) && unsigned.message.contains("未签名");
+        reject(preview.replace("\"android_unsigned\":\"" + NEW, "\"android_unsigned\":\"v2.2.3"));
+        assert !newer.unsigned;
         assert MobileUpdate.parse(JSON, NEW).available == null;
         assert MobileUpdate.parse(JSON, "v2.10.2").available == null;
         assert MobileUpdate.parse(JSON, "1.0").available == null;

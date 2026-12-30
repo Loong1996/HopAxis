@@ -23,6 +23,10 @@ final class LauncherIcons {
         manager = context.getPackageManager();
         appId = context.getPackageName();
         settings = context.getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        if (!settings.contains("follow")) {
+            // Do not change the icon on upgrades from an existing installation.
+            follow(context.getSharedPreferences("controller", Context.MODE_PRIVATE).getAll().isEmpty());
+        }
         try {
             String pending = settings.getString("transition", null);
             Icon recover = pending == null ? Icon.DEFAULT : Icon.valueOf(pending);

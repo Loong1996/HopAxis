@@ -105,7 +105,7 @@ enum ThemeIcon: String, CaseIterable {
     // palette hint from the active, same-origin, top-level document.
     static let preference = "followPanelIcon"
     static let observation = """
-    if (location.origin !== origin || location.pathname !== '/' || document.hidden) return null;
+    if (location.origin !== origin || !['/', '/portal'].includes(location.pathname) || document.hidden) return null;
     const root = document.documentElement;
     const dark = root.dataset.dark;
     if (dark !== 'true' && dark !== 'false') return null;
@@ -151,6 +151,83 @@ struct IconFollower {
         changedAt = now
         reset()
         return icon
+    }
+}
+
+/// Values live in memory for the current portal session. Only fixed content
+/// and a delay are sent to the notification center.
+struct Subscription {
+    let session: String
+    let now, active, expires, remaining, quota: Int
+    let incomplete: Bool
+
+    static let query: String? = {
+        guard let file = Bundle.main.url(forResource: "portal-summary", withExtension: "js"),
+              let script = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        return "return await (\n" + script + "\n)(origin,checkOnly)"
+    }()
+
+    init?(_ text: String) {
+        guard text.utf8.count <= 128 else { return nil }
+        let parts = text.components(separatedBy: ":")
+        guard parts.count == 7, parts[0].utf8.count == 32,
+              parts[0].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              parts.last == "0" || parts.last == "1" else { return nil }
+        let numbers = parts[1...5].compactMap { item -> Int? in
+            guard let n = Int(item), n >= 0, String(n) == item else { return nil }
+            return n
+        }
+        guard numbers.count == 5 else { return nil }
+        session = parts[0]
+        now = numbers[0]
+        active = numbers[1]
+        expires = numbers[2]
+        remaining = numbers[3]
+        quota = numbers[4]
+        incomplete = parts[6] == "1"
+        guard (1..<253402300800).contains(now), expires < 253402300800,
+              active <= 1000000, remaining <= quota, quota <= 9007199254740991,
+              active == 0 ? expires == 0 && quota == 0 : expires > now else { return nil }
+    }
+
+    var delay: TimeInterval { TimeInterval(max(1, expires - now - 7 * 86400)) }
+    var low: Bool { quota > 0 && remaining * 5 <= quota }
+
+    var summary: String {
+        guard active > 0 else { return "当前没有有效订阅。" }
+        let date = Date(timeIntervalSince1970: TimeInterval(expires)).formatted(date: .abbreviated, time: .shortened)
+        func bytes(_ n: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .binary) }
+        let traffic = quota > 0 ? "余量比例最低的额度 \(bytes(remaining)) / \(bytes(quota))" +
+            String(format:"（%.1f%%）", 100 * Double(remaining) / Double(quota)) : "暂无可确认的流量额度。"
+        return "有效订阅 \(active) 份 · 最近到期 \(date)\n" + traffic + (incomplete ? "\n部分额度未确认，请在门户核对。" : "")
+    }
+
+    enum Kind: String, CaseIterable {
+        case expiry = "subscription.expiry", traffic = "subscription.traffic"
+        var message: String {
+            self == .expiry ? "订阅临近到期，请打开用户门户核对。" : "流量余量不超过 20%，请打开用户门户核对。"
+        }
+    }
+
+    struct Monitor {
+        let session: String
+        private var expiry = 0
+        private var low = false
+        init(_ s: Subscription) { session = s.session }
+        // Zero means withdraw. Unchanged alerts are never rescheduled.
+        mutating func changes(_ s: Subscription) -> [(Kind, TimeInterval)] {
+            guard s.session == session else { return [] }
+            var result: [(Kind, TimeInterval)] = []
+            if expiry != s.expires {
+                expiry = s.expires
+                result.append((.expiry, expiry == 0 ? 0 : s.delay))
+            }
+            if (s.low || !s.incomplete) && s.low != low {
+                low = s.low
+                result.append((.traffic, low ? 1 : 0))
+            }
+            return result
+        }
     }
 }
 

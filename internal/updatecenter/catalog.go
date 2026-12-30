@@ -24,13 +24,14 @@ type ReleaseAsset struct {
 	State string `json:"state"`
 }
 type Release struct {
-	Android   bool   `json:"android,omitempty"`
-	IOS       bool   `json:"ios,omitempty"`
-	Version   string `json:"tag_name"`
-	Notes     string `json:"body,omitempty"`
-	Published string `json:"published_at,omitempty"`
-	Pre       bool   `json:"prerelease,omitempty"`
-	Draft     bool   `json:"draft,omitempty"`
+	AndroidUnsigned bool   `json:"android_unsigned,omitempty"`
+	Android         bool   `json:"android,omitempty"`
+	IOS             bool   `json:"ios,omitempty"`
+	Version         string `json:"tag_name"`
+	Notes           string `json:"body,omitempty"`
+	Published       string `json:"published_at,omitempty"`
+	Pre             bool   `json:"prerelease,omitempty"`
+	Draft           bool   `json:"draft,omitempty"`
 }
 
 func Newer(v, current string) bool {
@@ -125,7 +126,7 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 	release := index.Release
 	// Mobile clients may open the GitHub release, never a URL from a
 	// custom feed. Only a confirmed official listing can advertise binaries.
-	release.Android, release.IOS = false, false
+	release.Android, release.IOS, release.AndroidUnsigned = false, false, false
 	if source == latestURL {
 		for _, a := range index.Assets {
 			if a.State != "uploaded" {
@@ -134,6 +135,8 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 			switch a.Name {
 			case "HopAxis-android.apk":
 				release.Android = true
+			case "HopAxis-unsigned.apk":
+				release.AndroidUnsigned = true
 			case "HopAxis-unsigned.ipa":
 				release.IOS = true
 			}

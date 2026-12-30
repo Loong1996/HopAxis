@@ -464,3 +464,18 @@ SELECT v FROM kv WHERE k >= ? AND k < ?
 
 SELECT created,rowid FROM pay_orders WHERE id=? AND (?='' OR account=?)
 SELECT id,provider,live,cents,state,created,coalesce(settled,0),account,checkout,qr<>'',coalesce(transaction_id,''),merchant FROM pay_orders WHERE (?='' OR account=?) AND (?='' OR id=?) AND (created<? OR (created=? AND rowid<?)) ORDER BY created DESC, rowid DESC LIMIT 101
+
+-- payments.go, payments_deadlines.go, payments_merchants.go
+SELECT qr,checkout FROM pay_orders WHERE id=? AND account=? AND state='pending'
+SELECT merchant,account,provider,reference,state,cents,live,coalesce(transaction_id,''),created FROM pay_orders WHERE id=?
+SELECT id,cents,reference,merchant,state,created FROM pay_orders WHERE id=? AND account=? AND provider='paypal'
+SELECT count(*) FROM pay_orders WHERE account=? AND state IN ('creating','pending')
+SELECT rowid,id FROM pay_orders WHERE rowid>? AND state IN ('pending','creating') AND created<=? ORDER BY rowid LIMIT 128
+SELECT count(*) FROM pay_orders WHERE provider=? AND live=1 AND (state IN ('pending','creating') OR (state IN ('error','expired','cancelled') AND created>=?))
+
+-- commerce_codes_discount.go, commerce_renewals_grants.go
+UPDATE commerce_codes SET remaining=remaining+1 WHERE id=?
+SELECT id,plan,service,state,created,expires FROM commerce_orders WHERE account=? AND kind IN ('pack','admin_pack') ORDER BY rowid DESC LIMIT 400
+
+-- mobile_customer.go
+SELECT service,expires FROM commerce_subscriptions WHERE account=? AND expires>? ORDER BY expires

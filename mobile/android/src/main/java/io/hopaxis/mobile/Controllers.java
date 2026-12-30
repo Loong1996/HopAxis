@@ -22,7 +22,10 @@ final class Controllers {
         // Migrate the original single-controller preference on first launch.
         Object last = saved.get("origin");
         if (last instanceof String) current = Controller.parse((String) last);
-        if (current != null) names.putIfAbsent(current.origin, "");
+        if (current != null) {
+            current = current.entry("portal".equals(saved.get("entry")));
+            names.putIfAbsent(current.origin, "");
+        }
     }
 
     static boolean validName(String name) {
@@ -67,7 +70,10 @@ final class Controllers {
 
     Map<String, String> preferences() {
         Map<String, String> result = new TreeMap<>();
-        if (current != null) result.put("origin", current.origin);
+        if (current != null) {
+            result.put("origin", current.origin);
+            if (current.portal) result.put("entry", "portal");
+        }
         for (Map.Entry<String, String> entry : names.entrySet())
             result.put(PREFIX + entry.getKey(), entry.getValue());
         return result;

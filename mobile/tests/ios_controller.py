@@ -31,9 +31,10 @@ def sim(*args, **kwargs):
 def compile_check(root, bundle):
     app = root / "ControllerCheck.app"
     app.mkdir()
+    (app / "portal-summary.js").write_bytes((IOS.parent / "portal-summary.js").read_bytes())
     info = plistlib.loads((IOS / "Info.plist").read_bytes())
     info.update(CFBundleIdentifier=bundle, CFBundleExecutable="Check", CFBundleName="Check",
-                CFBundleVersion="1", CFBundleShortVersionString="2.3.0")
+                CFBundleVersion="1", CFBundleShortVersionString="2.4.0")
     scenes = info["UIApplicationSceneManifest"]["UISceneConfigurations"]
     scenes["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"] = "Check.ControllerCheck"
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -45,12 +46,13 @@ def compile_check(root, bundle):
     return app
 
 
-def exercise(root, binary, device, app, bundle):
+def exercise(root, binary, device, app, bundle, portal):
     password = secrets.token_urlsafe(24)
     work = root / "data"
     log = root / "controller.log"
     with log.open("w") as stream:
-        ctl = subprocess.Popen([binary, "controller", "--listen", "127.0.0.1:0", "--data", work],
+        flags = ["--profile", "full"] if portal else []
+        ctl = subprocess.Popen([binary, "controller", "--listen", "127.0.0.1:0", "--data", work, *flags],
                                env=dict(PATH="/usr/bin:/bin", HOME=str(root), TMPDIR=str(root),
                                         HOPAXIS_ADMIN_PASSWORD=password, GOMAXPROCS="2"),
                                cwd=root, stdout=stream, stderr=stream)
@@ -72,6 +74,8 @@ def exercise(root, binary, device, app, bundle):
                 run("openssl", "x509", "-in", work / "controller-ca.pem", "-outform", "DER", "-out", root / "local.cer")
                 sim("keychain", device, "add-root-cert", root / "local.cer")
                 env["SIMCTL_CHILD_HOPAXIS_TEST_PASSWORD"] = password
+                if portal:
+                    env["SIMCTL_CHILD_HOPAXIS_CUSTOMER_PASSWORD"] = secrets.token_urlsafe(24)
             result = sim("launch", "--console", "--terminate-running-process", device, bundle, env=env,
                          timeout=85, stdout=subprocess.PIPE)
             if "PASS " + mode + ":" not in result.stdout:
@@ -99,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--runtime", choices=["17-4", "27-2"], required=True)
+    parser.add_argument("--portal", action="store_true", help="also switch to an isolated temporary customer")
     args = parser.parse_args()
     os.umask(0o077)
     binary = args.binary.resolve(strict=True)
@@ -114,7 +119,7 @@ def main():
         print("Created temporary simulator", args.runtime, device, flush=True)
         try:
             sim("bootstatus", device, "-b", stdout=subprocess.DEVNULL, timeout=240)
-            exercise(root, binary, device, app, bundle)
+            exercise(root, binary, device, app, bundle, args.portal)
         finally:
             try:
                 sim("shutdown", device, timeout=90)

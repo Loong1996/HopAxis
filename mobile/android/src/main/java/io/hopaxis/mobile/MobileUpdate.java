@@ -19,8 +19,14 @@ final class MobileUpdate {
     private static final MobileUpdate EMPTY = new MobileUpdate(null, "控制器暂无 Android 版本信息。");
     final String available;
     final String message;
+    final boolean unsigned;
 
     private MobileUpdate(String available, String message) {
+        this(available, message, false);
+    }
+
+    private MobileUpdate(String available, String message, boolean unsigned) {
+        this.unsigned = unsigned;
         this.available = available;
         this.message = message;
     }
@@ -39,7 +45,7 @@ final class MobileUpdate {
     // Only the protocol's flat ASCII string fields are accepted. Reject duplicates,
     // escapes, extra JSON values and arbitrary server text before comparing URLs.
     private static final Pattern FIELD = Pattern.compile(
-            "\"(version|android|ios|url)\"\\s*:\\s*\"([a-zA-Z0-9.:/-]{0,160})\"");
+            "\"(version|android|android_unsigned|ios|url)\"\\s*:\\s*\"([a-zA-Z0-9.:/-]{0,160})\"");
 
     static MobileUpdate parse(String json, String current) {
         if (json.length() > MAX_BYTES || !json.matches("[\\x20-\\x7e\\r\\n\\t]*")) return UNAVAILABLE;
@@ -52,13 +58,14 @@ final class MobileUpdate {
             Matcher field = FIELD.matcher(entry.trim());
             if (!field.matches() || fields.put(field.group(1), field.group(2)) != null) return UNAVAILABLE;
         }
-        String version = fields.get("android");
+        boolean unsigned = !fields.containsKey("android") && fields.containsKey("android_unsigned");
+        String version = fields.get(unsigned ? "android_unsigned" : "android");
         if (version == null || version.isEmpty()) return EMPTY; // e.g. iOS-only release
         if (number(current) < 0 || number(version) < 0 || !version.equals(fields.get("version"))
                 || !(RELEASES + "tag/" + version).equals(fields.get("url"))) return UNAVAILABLE;
         if (number(version) <= number(current))
-            return new MobileUpdate(null, "控制器提供 " + version + "，无需更新。");
-        return new MobileUpdate(version, "发现 Android 新版本 " + version);
+            return new MobileUpdate(null, "控制器提供 " + version + "，无需更新。", unsigned);
+        return new MobileUpdate(version, "发现 Android 新版本 " + version + (unsigned ? "（未签名）" : ""), unsigned);
     }
 
     // Runs off the UI thread, independently of WebView sessions and the panel bundle probe.
@@ -69,6 +76,7 @@ final class MobileUpdate {
             connection = (HttpsURLConnection) url.openConnection();
             connection.setRequestMethod("GET");
             connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("X-HopAxis-Platform", "android");
             connection.setRequestProperty("Accept-Encoding", "identity");
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);

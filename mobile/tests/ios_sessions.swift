@@ -82,6 +82,29 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
             } else { precondition(answer is NSNull || answer == nil) }
         }
 
+        let customer = """
+        const location = {origin:actual, pathname:'/portal', search:''}
+        const shell = {}
+        const document = {hidden:false, querySelector:s => s.includes('login') ? null : shell}
+        const fetch = async (path, options) => {
+          if (path !== '/api/v2/portal/mobile' || options.credentials !== 'same-origin' ||
+              options.mode !== 'same-origin' || options.redirect !== 'error' || options.headers['X-HopAxis-Portal'] !== '1')
+            throw new Error('unexpected portal request')
+          return new Response(body, {status:code, headers:{'Content-Type':'application/json'}})
+        }
+        """ + "\n" + Subscription.query!
+        let body = #"{"session":"0123456789abcdef0123456789abcdef","active":2,"now":100,"expires":604910,"remaining":20,"quota":100,"incomplete":false}"#
+        for (origin, code, expected) in [(a,200,"summary"),(b,200,"denied"),(a,401,"denied"),(a,404,"legacy")] {
+            let answer = try! await mock.callAsyncJavaScript(customer, arguments: [
+                "actual":a,"origin":origin,"code":code,"body":body,"checkOnly":false
+            ], in:nil, contentWorld:.defaultClient) as? String
+            if expected == "summary" {
+                let summary = Subscription(answer!)!
+                precondition(summary.low && summary.delay == 10)
+            } else { precondition(answer == expected) }
+        }
+        print("PASS: WKWebView portal summary, traffic threshold, session denial and legacy fallback")
+
         let theme = """
         const location = {origin: actual};
         const document = {documentElement: {dataset: {brandColor: 'custom'}, style: {getPropertyValue: () => value}}};
@@ -104,6 +127,13 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
         let blocked = try! await mock.callAsyncJavaScript(files, arguments: [:], in: nil, contentWorld: .page)
         precondition(blocked as? Bool == true)
 
+        for kind in Subscription.Kind.allCases {
+            let request = kind.request(after: 3600)
+            let trigger = request.trigger as! UNTimeIntervalNotificationTrigger
+            precondition(trigger.timeInterval == 3600 && !trigger.repeats)
+            precondition(request.identifier == kind.rawValue && request.content.userInfo.isEmpty)
+            precondition(request.content.title == "HopAxis · 订阅提醒" && request.content.body == kind.message)
+        }
         for minutes in [1, 15, 60, 1440] {
             let date = Date().addingTimeInterval(Double(minutes * 60))
             let request = ReviewReminder.request(at: date)
@@ -147,7 +177,7 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
         if #available(iOS 18.4, *) { precondition(scripts.isEmpty) }
         else { precondition(scripts.count == 1 && scripts[0].source == Controller.legacyFileGuard) }
         let actions = panel.navigationItem.rightBarButtonItems?.first?.menu?.children.compactMap { $0 as? UIAction }
-        precondition(actions?.map(\.title) == ["复查提醒", "桌面图标", "检查更新 · v1.0"])
+        precondition(actions?.map(\.title) == ["复查提醒", ThemeIcon.menuTitle, "检查更新 · v1.0"])
         let summary = OfflineSummary("[12,1,2,1]")!
         Favorites().saveSummary(summary, for: site)
         precondition(Favorites().summary(for: site) == summary)

@@ -34,10 +34,10 @@ struct Controller: Equatable {
         origin = "https://" + host + (port == 443 ? "" : ":\(port)")
     }
 
-    func allows(_ url: URL?) -> Bool {
+    func allows(_ url: URL?, portal: Bool = false) -> Bool {
         guard let url, url.user == nil, url.password == nil, url.query == nil,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              ["", "/"].contains(parts.percentEncodedPath),
+              (portal ? ["/portal"] : ["", "/"]).contains(parts.percentEncodedPath),
               let host = parts.percentEncodedHost, parts.scheme?.lowercased() == "https" else { return false }
         let port = parts.port.map { ":\($0)" } ?? ""
         return Controller("https://\(host)\(port)")?.origin == origin

@@ -48,6 +48,11 @@ public class MainActivity extends Activity {
     private final Runnable iconRead = this::observeIcon;
     private int iconGeneration;
     private boolean loaded;
+    private Subscription.Monitor subscription;
+    private String permissionSession;
+    private String grantedSession;
+    private int readEpoch;
+    private final Runnable automaticRead = () -> readSubscription(false, null);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -117,6 +122,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        pauseSubscription();
         pauseIconReads();
         if (lock.enabled()) {
             root.setVisibility(View.INVISIBLE);
@@ -138,6 +144,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        resumeSubscription();
         scheduleIconRead();
         root.setVisibility(View.VISIBLE);
     }
@@ -150,6 +157,7 @@ public class MainActivity extends Activity {
     }
 
     private void clear() {
+        stopSubscription();
         pauseIconReads();
         loaded = false;
         controllers.invalidate();
@@ -261,6 +269,19 @@ public class MainActivity extends Activity {
             form.addView(failure);
             form.addView(button("重试连接", () -> connect(failed)));
         }
+        form.addView(label("登录入口 · 适用于下方地址和收藏", 17));
+        RadioGroup roles = new RadioGroup(this);
+        roles.setOrientation(LinearLayout.HORIZONTAL);
+        RadioButton admin = new RadioButton(this);
+        admin.setId(View.generateViewId());
+        admin.setText("管理员");
+        RadioButton customer = new RadioButton(this);
+        customer.setId(View.generateViewId());
+        customer.setText("用户门户");
+        roles.addView(admin);
+        roles.addView(customer);
+        roles.check(failed != null && failed.portal ? customer.getId() : admin.getId());
+        form.addView(roles);
         form.addView(label("添加控制器", 21));
         form.addView(label("请输入可信的 HTTPS 根地址。登录将在控制器的面板中完成。", 15));
         EditText input = new EditText(this);
@@ -278,8 +299,8 @@ public class MainActivity extends Activity {
                 return;
             }
             if (controllers.favorites().containsKey(c.origin) && name.getText().toString().trim().isEmpty())
-                connect(c);
-            else if (save(c, name)) connect(c);
+                connect(c.entry(customer.isChecked()));
+            else if (save(c, name)) connect(c.entry(customer.isChecked()));
         });
         open.setTextColor(getColor(R.color.on_accent));
         open.setBackgroundColor(getColor(R.color.accent));
@@ -291,7 +312,7 @@ public class MainActivity extends Activity {
             if (!title.isEmpty()) form.addView(label(title, 18));
             form.addView(label(c.origin, 15));
             LinearLayout row = new LinearLayout(this);
-            row.addView(button("连接", () -> connect(c)));
+            row.addView(button("连接", () -> connect(c.entry(customer.isChecked()))));
             row.addView(button("改名", () -> rename(c, title)));
             row.addView(button("移除", () -> show(new AlertDialog.Builder(this)
                     .setTitle("移除此收藏？").setMessage(c.origin).setNegativeButton("取消", null)
@@ -319,11 +340,12 @@ public class MainActivity extends Activity {
 
     private void showUpdate(MobileUpdate update, Button notice) {
         String page = update.releasePage();
-        String note = AppVersion.DEV ? "正式版与开发包分开安装，收藏不会迁移。" :
+        String note = update.unsigned ? "HopAxis-unsigned.apk 须自行签名，未签名包不能直接安装或覆盖升级。"
+                : AppVersion.DEV ? "正式版与开发包分开安装，收藏不会迁移。" :
                 "请核对发布信息，仅安装签名一致的正式包。";
         show(new AlertDialog.Builder(this).setTitle(update.message)
                 .setMessage("当前版本  " + clientVersion() + "\n\n" + note
-                        + "\n将离开应用，前往官方发布页查看 HopAxis-android.apk。\n\n" + page)
+                        + "\n将离开应用，前往官方发布页查看详情。\n\n" + page)
                 .setNegativeButton(update.available == null ? "关闭" : "稍后再说",
                         (d, which) -> notice.setVisibility(View.GONE))
                 .setPositiveButton("打开发布页", (d, which) -> {
@@ -367,7 +389,8 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(12), 0, 0, 0);
-        TextView host = label(c.origin.substring(8), 14);
+        String role = c.portal ? "用户 · " : "管理 · ";
+        TextView host = label(role + c.origin.substring(8), 14);
         host.setSingleLine(true);
         host.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         host.setMinimumHeight(dp(48));
@@ -381,7 +404,7 @@ public class MainActivity extends Activity {
                     chooseIcon();
                 }))
                 .setTitle(name.isEmpty() ? "当前控制器" : name)
-                .setMessage(c.origin + "\n" + clientVersion()).setPositiveButton("关闭", null)
+                .setMessage(c.origin + c.path() + "\n" + clientVersion()).setPositiveButton("关闭", null)
                 .setNegativeButton("检查更新", (d, which) -> checkUpdates(c, notice, true))
                 .setNeutralButton("切换账号", (d, which) -> {
                     disconnect();
@@ -389,7 +412,7 @@ public class MainActivity extends Activity {
                 })));
         bar.addView(host, new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(button("刷新", () -> { if (panel != null) panel.reload(); }));
-        bar.addView(button("提醒", this::remind));
+        bar.addView(c.portal ? button("订阅", this::subscriptionMenu) : button("提醒", this::remind));
         bar.addView(button("切换", () -> {
             disconnect();
             configure(null, "");
@@ -426,15 +449,19 @@ public class MainActivity extends Activity {
                 private boolean checked;
 
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
-                    return !r.isForMainFrame() || !c.allows(r.getUrl().toString(), true);
+                    return !r.isForMainFrame() || !"GET".equals(r.getMethod()) || r.isRedirect() || !c.allows(r.getUrl().toString(), true);
                 }
 
                 @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest r) {
                     String url = r.getUrl().toString();
+                    if (c.portal && "POST".equals(r.getMethod()) && (url.equals(c.origin + "/api/v2/portal/logout")
+                            || url.startsWith(c.origin + "/api/v2/portal/login"))) {
+                        root.post(() -> { if (panel == view) stopSubscription(); });
+                    }
                     if (r.isForMainFrame() && c.allows(url, true) && "GET".equals(r.getMethod())) {
                         boolean local = bundle.probe();
                         root.post(() -> {
-                            if (panel == view) host.setText(c.origin.substring(8) + (local ? " · 内置" : " · 在线"));
+                            if (panel == view) host.setText(role + c.origin.substring(8) + (local ? " · 内置" : " · 在线"));
                         });
                     }
                     String path = bundle.route(url, r.getMethod(), r.isForMainFrame());
@@ -462,6 +489,7 @@ public class MainActivity extends Activity {
                 @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                     if (view == panel) {
                         loaded = false;
+                        pauseSubscription();
                         pauseIconReads();
                     }
                     if (!c.allows(url, true)) {
@@ -473,6 +501,7 @@ public class MainActivity extends Activity {
                 @Override public void onPageFinished(WebView view, String url) {
                     if (view == panel && c.allows(url, true)) {
                         loaded = true;
+                        resumeSubscription();
                         scheduleIconRead();
                     }
                     loading.setVisibility(View.GONE);
@@ -496,7 +525,7 @@ public class MainActivity extends Activity {
                 }
             });
             root.addView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
-            panel.loadUrl(c.origin + "/");
+            panel.loadUrl(c.origin + c.path());
         });
     }
 
@@ -567,6 +596,117 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void pauseSubscription() {
+        readEpoch++;
+        root.removeCallbacks(automaticRead);
+    }
+
+    private void stopSubscription() {
+        pauseSubscription();
+        subscription = null;
+        permissionSession = null;
+        grantedSession = null;
+        SubscriptionAlarm.clear(this);
+    }
+
+    private boolean canReadSubscription() {
+        Controller c = controllers.current();
+        return resumed && !isDestroyed() && loaded && !lock.locked() && panel != null
+                && c != null && c.portal && c.allows(panel.getUrl(), true);
+    }
+
+    private void resumeSubscription() {
+        if (!canReadSubscription()) return;
+        if (grantedSession != null) {
+            String expected = grantedSession;
+            grantedSession = null;
+            readSubscription(false, expected);
+        } else if (subscription != null) {
+            pauseSubscription();
+            root.post(automaticRead);
+        }
+    }
+
+    private void subscriptionMenu() {
+        boolean enabled = subscription != null;
+        show(new AlertDialog.Builder(this).setTitle(enabled ? "订阅提醒已开启" : "我的订阅")
+                .setItems(enabled ? new String[]{"查看余量与到期时间", "关闭订阅提醒", "手动复查提醒"}
+                                  : new String[]{"查看余量与到期时间 · 设置提醒", "手动复查提醒"}, (d, i) -> {
+                    if (i == 0) readSubscription(true, null);
+                    else if (enabled && i == 1) {
+                        stopSubscription();
+                        message("已取消订阅提醒");
+                    } else remind();
+                }));
+    }
+
+    private void showSubscription(Subscription s) {
+        AlertDialog.Builder box = new AlertDialog.Builder(this)
+                .setTitle(subscription == null ? "我的订阅" : "订阅提醒已开启")
+                .setMessage(s.summary() + "\n\n开启后，前台每分钟检查本人订阅，余量不超过 20% 或最近到期前 7 天提醒。退出、切换或设备锁会清除提醒。")
+                .setNegativeButton("关闭", null);
+        if (subscription == null) {
+            box.setPositiveButton("开启自动提醒", (d, i) -> {
+                if (!canReadSubscription()) return;
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    permissionSession = s.session;
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+                } else readSubscription(false, s.session);
+            });
+        } else box.setPositiveButton("关闭自动提醒", (d, i) -> stopSubscription());
+        show(box);
+    }
+
+    private void readSubscription(boolean manual, String expected) {
+        if (!canReadSubscription()) {
+            if (manual || expected != null) message("请等待门户加载完成后重试。");
+            return;
+        }
+        if (!manual && expected == null && subscription == null) return;
+        if (manual) message("正在核对本人订阅…");
+        pauseSubscription();
+        int epoch = readEpoch;
+        PortalProbe probe = new PortalProbe();
+        panel.evaluateJavascript(probe.start(controllers.current()),
+                ignored -> collectSubscription(epoch, probe, manual, expected, 0));
+    }
+
+    private void collectSubscription(int epoch, PortalProbe probe, boolean manual, String expected, int attempt) {
+        if (epoch != readEpoch || !canReadSubscription()) return;
+        panel.evaluateJavascript(probe.collect(), raw -> {
+            if (epoch != readEpoch || !canReadSubscription()) return;
+            if ("\"\"".equals(raw) && attempt < 48) {
+                root.postDelayed(() -> collectSubscription(epoch, probe, manual, expected, attempt + 1), 250);
+                return;
+            }
+            String value = PortalProbe.value(raw);
+            Subscription s = Subscription.parse(value);
+            if (s == null) {
+                if ("denied".equals(value) || "legacy".equals(value)) stopSubscription();
+                if (manual || expected != null) message("denied".equals(value) ? "请先登录本人用户门户。"
+                        : "legacy".equals(value) ? "当前控制器不支持订阅提醒，请升级控制器。" : "读取失败，请检查网络和控制器版本。");
+            } else {
+                if (subscription != null && !subscription.accepts(s)) stopSubscription();
+                if (expected != null) {
+                    if (!expected.equals(s.session)) { message("会话已变更，请重新设置。"); return; }
+                    subscription = new Subscription.Monitor(s);
+                }
+                if (subscription != null) {
+                    if (!SubscriptionAlarm.enabled(this)) {
+                        stopSubscription();
+                        message("请在系统设置中允许通知和「订阅提醒」。");
+                    } else {
+                        SubscriptionAlarm.update(this, subscription, s);
+                        if (expected != null) message("已开启本次登录的订阅提醒。");
+                    }
+                }
+                if (manual && (dialog == null || !dialog.isShowing())) showSubscription(s);
+            }
+            if (subscription != null) root.postDelayed(automaticRead, "loading".equals(value) ? 3000 : 60000);
+        });
+    }
+
     private void remind() {
         show(new AlertDialog.Builder(this).setTitle(Reminder.status(this))
             .setItems(new String[]{"15 分钟后复查线路", "1 小时后复查线路", "取消已有提醒"}, (dialog, index) -> {
@@ -606,6 +746,14 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 2 && permissionSession != null) {
+            String session = permissionSession;
+            permissionSession = null;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                grantedSession = session;
+                resumeSubscription();
+            } else message("未获通知权限，请在系统设置中允许通知。");
+        }
         if (code == 1 && delay > 0)
             schedule(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
     }

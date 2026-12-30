@@ -78,6 +78,15 @@ public class androidSecurity {
         assert PanelBundle.BLOCKED.equals(b.route("https://other.lan/", "GET", true));
         assert new PanelBundle(c).route(root, "GET", true) == null;
 
+        PanelBundle portal = new PanelBundle(c.entry(true));
+        closed = false;
+        assert !portal.probe() && !closed;
+        assert !portal.select(200, PanelVersion.SHA256);
+        assert portal.route(root + "portal", "GET", true) == null;
+        assert portal.route(root + "api/v2/portal/mobile", "GET", false) == null;
+        assert PanelBundle.BLOCKED.equals(portal.route(root, "GET", true));
+        assert PanelBundle.BLOCKED.equals(portal.route(root + "portal", "POST", true));
+        assert IconPalette.query(c.entry(true)).contains("location.pathname!=='/portal'");
         DeviceLock lock = new DeviceLock(false);
         assert !lock.begin(DeviceLock.Action.ENABLE, false);
         assert lock.begin(DeviceLock.Action.ENABLE, true);

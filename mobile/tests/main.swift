@@ -20,7 +20,13 @@ for site in [c, Controller("https://panel.lan:9810")!] {
         precondition(target.range(of: expression, options: .regularExpression) == nil)
     }
 }
-print("iOS origin policy passed")
+precondition(c.allows(URL(string: c.origin + "/portal#subs"), portal: true))
+precondition(!c.allows(URL(string: c.origin + "/portal")))
+for path in ["/", "/portal/", "/portal?token=x", "/portal/pay", "/%70ortal", "/api/v2/state"] {
+    precondition(!c.allows(URL(string: c.origin + path), portal: true))
+}
+precondition(!c.allows(URL(string:"https://panel.lan:9810/portal"), portal: true))
+print("iOS origin and portal-only navigation policy passed")
 
 func testFavorites() {
     let suite = "io.hopaxis.mobile.tests.\(UUID())"

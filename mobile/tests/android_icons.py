@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -25,6 +26,7 @@ def main():
     parser.add_argument("--cache",type=Path,required=True)
     parser.add_argument("--mvn",default="mvn")
     parser.add_argument("--offline",action="store_true")
+    parser.add_argument("--portal",action="store_true",help="include unsigned production classes and subscription alarm tests")
     args=parser.parse_args()
     cache=args.cache.resolve()
     jars=cache/"libs"
@@ -48,12 +50,23 @@ def main():
         cp=os.pathsep.join(map(str,[work,work/"*",jars/"*",sdk/("android-all-instrumented-"+list(platforms)[-1]+".jar")]))
         files=app/"java/io/hopaxis/mobile"
         stubs=Path(os.environ["HOPAXIS_ANDROID_CACHE"])/"android.jar"
+        tests=["io.hopaxis.mobile.LauncherRuntimeTest"]
+        sources=[files/"Controller.java",files/"IconPalette.java",files/"LauncherIcons.java"]
+        if args.portal:
+            sys.path.insert(0,str(root.parent/"android"))
+            import build
+            scratch_app=work/"app"
+            scratch_app.mkdir()
+            build.build(scratch_app,stubs.parent,output=scratch_app,offline=True)
+            cp=os.pathsep.join((cp,str(scratch_app/"classes")))
+            tests.append("io.hopaxis.mobile.PortalRuntimeTest")
+            sources=[root/"icons/PortalRuntimeTest.java"]
         compile_cp=os.pathsep.join((str(stubs),cp))
         run("javac","--release","17","-encoding","UTF-8","-d",work,"-cp",compile_cp,
-            files/"Controller.java",files/"IconPalette.java",files/"LauncherIcons.java",root/"icons/LauncherRuntimeTest.java")
+            *sources,root/"icons/LauncherRuntimeTest.java")
         run("java","-ea","-Xmx1500m","-Drobolectric.offline=true","-Drobolectric.dependency.dir="+str(sdk),
             "-Dhopaxis.manifest="+str(app/"AndroidManifest.xml"),"-cp",cp,"org.junit.runner.JUnitCore",
-            "io.hopaxis.mobile.LauncherRuntimeTest",cwd=work)
+            *tests,cwd=work)
 
 
 if __name__=="__main__":

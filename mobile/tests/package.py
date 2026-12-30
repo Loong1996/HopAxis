@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import plistlib
+import struct
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -18,6 +19,12 @@ if which != "ios":
         assert apk.read("classes.dex").startswith(b"dex\n")
         assert b"Lio/hopaxis/mobile/MainActivity;" in apk.read("classes.dex")
         assert b"Lio/hopaxis/mobile/Reminder;" in apk.read("classes.dex")
+        assert b"Lio/hopaxis/mobile/SubscriptionAlarm;" in apk.read("classes.dex")
+        assert b"/api/v2/portal/mobile" in apk.read("classes.dex")
+        assert b"addJavascriptInterface" not in apk.read("classes.dex")
+        assert not any(name.upper().startswith("META-INF/") for name in apk.namelist())
+        apk.fp.seek(apk.start_dir - 16)
+        assert apk.fp.read(16) != b"APK Sig Block 42"
         assert apk.read("AndroidManifest.xml")[:2] == b"\x03\0"
         resources = apk.getinfo("resources.arsc")
         assert resources.compress_type == zipfile.ZIP_STORED
@@ -27,7 +34,7 @@ if which != "ios":
     ns = "{http://schemas.android.com/apk/res/android}"
     for name in ["allowBackup", "usesCleartextTraffic"]:
         assert app.attrib[ns + name] == "false"
-    assert app.find("receiver").attrib[ns + "exported"] == "false"
+    assert all(item.attrib[ns + "exported"] == "false" for item in app.findall("receiver"))
     assert {item.attrib[ns + "name"] for item in manifest.findall("uses-permission")} == {
         "android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS"}
     print("Android package passed")
@@ -38,9 +45,16 @@ if which != "android":
         prefix = "Payload/HopAxis.app/"
         info = plistlib.loads(ipa.read(prefix + "Info.plist"))
         assert info["CFBundleIdentifier"] == "io.hopaxis.mobile"
+        assert ipa.read(prefix + "portal-summary.js") == (mobile / "portal-summary.js").read_bytes()
         assert "NSAppTransportSecurity" not in info
         assert info["DTPlatformName"] == "iphoneos"
-        assert ipa.read(prefix + info["CFBundleExecutable"])[:4] == b"\xcf\xfa\xed\xfe"
+        executable = ipa.read(prefix + info["CFBundleExecutable"])
+        assert executable[:4] == b"\xcf\xfa\xed\xfe"
+        offset = 32  # mach_header_64
+        for _ in range(struct.unpack_from("<I", executable, 16)[0]):
+            command, size = struct.unpack_from("<II", executable, offset)
+            assert command != 0x1d and size >= 8  # LC_CODE_SIGNATURE
+            offset += size
         assert not any("_CodeSignature" in path or "mobileprovision" in path for path in ipa.namelist())
         assert not plistlib.loads(ipa.read(prefix + "PrivacyInfo.xcprivacy"))["NSPrivacyTracking"]
     print("iOS package passed")

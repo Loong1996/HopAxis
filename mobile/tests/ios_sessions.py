@@ -26,6 +26,7 @@ def listen(server):
 with tempfile.TemporaryDirectory() as tmp, socket.socket() as a, socket.socket() as b:
     app = pathlib.Path(tmp) / (module + ".app")
     app.mkdir()
+    (app / "portal-summary.js").write_bytes((ios.parent / "portal-summary.js").read_bytes())
     info = plistlib.loads((ios / "Info.plist").read_bytes())
     info.update(CFBundleIdentifier=bundle, CFBundleExecutable=module, CFBundleName=module,
                 CFBundleVersion="1", CFBundleShortVersionString="1.0")

@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -146,6 +147,10 @@ def build(work, cache, debug=False, output=ROOT / "bin/mobile", offline=False,
     gen.mkdir()
     classes.mkdir()
     assets, fingerprint = dashboard()
+    script = (ROOT / "mobile/portal-summary.js").read_text(encoding="utf-8")
+    (gen / "PortalScript.java").write_text(
+        'package io.hopaxis.mobile; final class PortalScript { static final String QUERY = '
+        + json.dumps(script) + '; }\n', encoding="ascii")
     (gen / "PanelVersion.java").write_text(
         'package io.hopaxis.mobile; final class PanelVersion { static final String SHA256 = "'
         + fingerprint + '"; }\n', encoding="ascii")

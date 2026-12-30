@@ -62,6 +62,10 @@ public class AndroidFlow {
             list.select(b);
             throw new AssertionError("Forgotten controller selected");
         } catch (IllegalArgumentException expected) {}
+        list.select(a.entry(true));
+        assert new Controllers(list.preferences()).current().portal;
+        list.select(a);
+        assert !new Controllers(list.preferences()).current().portal;
         assert Controllers.validName("🗺 控制器 01");
         assert !Controllers.validName("abc\u202etest");
         assert !Controllers.validName("123456789012345678901234567890123");

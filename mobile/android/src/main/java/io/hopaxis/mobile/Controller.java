@@ -12,7 +12,15 @@ final class Controller {
         Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
     final String origin;
 
-    private Controller(String origin) { this.origin = origin; }
+    final boolean portal;
+
+    private Controller(String origin, boolean portal) {
+        this.origin = origin;
+        this.portal = portal;
+    }
+
+    Controller entry(boolean customer) { return new Controller(origin, customer); }
+    String path() { return portal ? "/portal" : "/"; }
 
     static Controller parse(String text) {
         Matcher m = ROOT.matcher(text);
@@ -30,7 +38,7 @@ final class Controller {
             for (String s : labels) if (!LABEL.matcher(s).matches()) return null;
             if (!labels[labels.length - 1].matches("[a-z].*")) return null;
         }
-        return new Controller("https://" + host + (port == 443 ? "" : ":" + port));
+        return new Controller("https://" + host + (port == 443 ? "" : ":" + port), false);
     }
 
     boolean allows(String url, boolean mainFrame) {
@@ -40,6 +48,6 @@ final class Controller {
         Controller other = parse(url.substring(0, slash));
         if (other == null || !origin.equals(other.origin)) return false;
         String rest = url.substring(slash);
-        return !mainFrame || rest.isEmpty() || rest.equals("/") || rest.startsWith("/#");
+        return !mainFrame || !portal && rest.isEmpty() || rest.equals(path()) || rest.startsWith(path() + "#");
     }
 }

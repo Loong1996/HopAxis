@@ -58,7 +58,9 @@ public class LauncherRuntimeTest {
         assertEquals(EnumSet.allOf(Icon.class), names);
         LauncherIcons icons = new LauncherIcons(app);
         assertTrue(icons.supported());
-        assertFalse(icons.following());
+        assertTrue(icons.following());
+        icons.follow(false);
+        assertFalse(new LauncherIcons(app).following());
         assertEquals(Icon.DEFAULT, icons.current());
         icons.follow(true);
         assertTrue(new LauncherIcons(app).following());

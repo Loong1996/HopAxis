@@ -20,6 +20,7 @@ final class PanelBundle {
 
     // Called on a WebView interception thread, never on the main thread.
     boolean probe() {
+        if (controller.portal) return false; // The APK contains only the admin shell.
         HttpsURLConnection request = null;
         try {
             request = (HttpsURLConnection) new URL(controller.origin + "/").openConnection();
@@ -38,7 +39,7 @@ final class PanelBundle {
     }
 
     boolean select(int status, String fingerprint) {
-        local = status == 200 && PanelVersion.SHA256.equals(fingerprint);
+        local = !controller.portal && status == 200 && PanelVersion.SHA256.equals(fingerprint);
         return local;
     }
 

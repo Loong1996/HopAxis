@@ -213,7 +213,13 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 	// or DB read is triggered by checking a phone for updates.
 	mux.HandleFunc("GET /api/v2/public/mobile", func(w http.ResponseWriter, r *http.Request) {
 		info := map[string]string{}
-		if m := s.updates.mobile.Load(); m != nil && (m.Android || m.IOS) {
+		// Old Android clients reject unknown fields and only understand signed builds.
+		w.Header().Add("Vary", "X-HopAxis-Platform")
+		android := r.Header.Get("X-HopAxis-Platform") == "android"
+		if m := s.updates.mobile.Load(); m != nil && (m.Android || m.IOS || android && m.AndroidUnsigned) {
+			if android && m.AndroidUnsigned {
+				info["android_unsigned"] = m.Version
+			}
 			info["version"] = m.Version
 			info["url"] = "https://github.com/Loong1996/HopAxis/releases/tag/" + m.Version
 			if m.Android {

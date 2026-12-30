@@ -29,7 +29,7 @@ final class IconPalette {
     static String query(Controller site) {
         // Controller restricts the authority to ASCII labels, IPv4 and a port.
         return "(function(){if(location.origin!=='" + site.origin
-                + "'||location.pathname!=='/'||document.hidden)return null;"
+                + "'||location.pathname!=='" + site.path() + "'||document.hidden)return null;"
                 + "const r=document.documentElement,d=r.dataset.dark;"
                 + "if(d!=='true'&&d!=='false')return null;"
                 + "let c=r.dataset.brandColor;"
