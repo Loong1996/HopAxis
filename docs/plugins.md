@@ -6,9 +6,9 @@
 
 ## 内置 BBR 参数管理
 
-1.2.0 支持拥塞控制、默认队列、TCP 收发缓冲、MTU 探测和 TCP Fast Open。安装或升级后，先「检查网络参数」，再「核对并保存方案」。检查和保存都不会改变节点网络。旧方案在升级时清除，原节点的恢复记录继续保留。
+新版节点支持在「BBR 参数管理」点击「一键开启 BBR」，选择原生或 Docker 节点，预览并确认宿主机的 `bbr + fq` 变更。默认勾选开机持久化，可取消。自动检查和预览不会改动内核，也不会覆盖手动保存的调参方案。手动方案仍可配置 TCP 收发缓冲、MTU 探测、TCP Fast Open 和保活等参数。
 
-**默认只读。** 修改运行值需要 Linux 节点本机设置 `HOPAXIS_ALLOW_BBR=1` 和管理员二次确认。启动文件默认关闭，仅在另行设置 `HOPAXIS_ALLOW_BBR_PERSIST=1` 后可选。应用和恢复都要单独确认文件操作。清除方案或卸载不会还原节点。
+Linux 节点的 `HOPAXIS_ALLOW_BBR` 和 `HOPAXIS_ALLOW_BBR_PERSIST` 缺省均为 `1`。设为 `0` 可分别禁止全部写入或仅禁止启动文件操作。新接入的 Docker 节点使用宿主机辅助服务，旧部署须先在宿主机接入。应用和恢复都要单独确认文件操作。清除方案或卸载不会还原节点。
 
 请参阅 [BBR 参数范围、冲突检查和恢复步骤](bbr.md)。已安装的 1.0.0、1.1.0 清单继续按原摘要验证。推荐先升级节点，再手动升级内置插件并重新保存方案。
 
@@ -98,7 +98,7 @@
 | `node.info` | 读取节点操作系统和处理器架构 |
 | `bbr.inspect` | 读取拥塞控制和默认队列信息，1.2.0 内置版本另查受控 TCP 参数和授权范围内的启动配置 |
 | `bbr.plan` | 检查参数并在成功回执后保存控制器方案 |
-| `bbr.apply` | 仅内置清单可用，二次确认后应用已保存方案 |
+| `bbr.apply` | 仅内置清单可用，确认后应用已保存方案或一键开启 BBR |
 | `bbr.restore` | 仅内置清单可用，二次确认后恢复本机原值 |
 
 已有标识只接受原来源的更高版本。导入新版本不会自动替换已安装版本。停用保留方案，升级保留启停状态并清除旧方案，卸载清除方案并保留商店记录。这三项都会取消待处理的只读任务。卸载后清理保留数据即可移除离线来源。历史记录继续保留，撤销节点身份或删除节点会使其待处理任务失效，并清除对应方案。
@@ -194,7 +194,8 @@ printf '%s\n' "$sign_dir/catalog.json"
 | `POST /plugins/runtime` | 传 `source`、`id`、安装快照的 `sha256`，读取已启用插件的 `values`、`records` 和不透明的 `revision` |
 | `POST /plugins/settings` | 同运行数据请求，附加当前 `revision` 和按键列出所有设置值的 `values` 对象 |
 | `POST /plugins/resources` | 同运行数据请求，附加当前 `revision`、集合标识 `resource`、记录标识 `key` 和 `operation`。新增 `create`、修改 `update` 须附 `value`，删除 `delete` 不可附带内容 |
-| `POST /plugins/prepare` | `id`、已安装的 `sha256`、`node`、`action`（应用或恢复）。返回 `current`、`target`、一次性 `confirmation` 和到期时间 `expires`（Unix 秒）。这一步不创建写入任务 |
+| `GET /plugins/bbr/{task}` | 主管理员查询指定内置 BBR 任务的状态、启动配置状态及失败原因，不返回签名指令 |
+| `POST /plugins/prepare` | `id`、已安装的 `sha256`、`node`、`action`（应用或恢复）。返回 `current`、`target`、一次性 `confirmation` 和到期时间 `expires`（Unix 秒）。快速开启可附加 `quick` 和检查回执的 `observation`，见 [BBR 操作](bbr.md)。这一步不创建写入任务 |
 | `POST /plugins/actions` | `id`、`source`（旧版清单可省略）、已安装的 `sha256`、`node`、`action`。保存方案须附 `"target":{"algorithm":"bbr","qdisc":"fq"}` 等合法组合。应用或恢复须附预览返回的 `target` 和 `confirmation`，以及管理员输入的 `confirm_node`。涉及[启动文件](bbr.md)时另附 `"confirm_persist":true` |
 
 商店每项的 `blocked` 给出不能安装或升级的原因，`installed.blocked` 对应当前安装快照。存在运行数据时，`data_summary` 提供版本、设置数、记录数和清理所需的 `revision`。设置、资源共用同一修订标识。修改成功返回最新运行数据。提交旧标识、错误来源、错误摘要或清理已变化的数据会返回 409，请重新读取并核对。管理和运行数据请求上限 16 KiB。事件记录设置保存、记录增删改、升级、保留及清理结果，不记录设置值或记录内容。

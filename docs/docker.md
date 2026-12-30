@@ -4,6 +4,10 @@
 
 新机可以直接[一键安装 Docker 管理面板](install-panel.md)，按当前源码、受信镜像或离线方式启动。
 
+## 在 Linux 宿主机开启 BBR
+
+使用含 `setup-bbr.sh` 的新包和接入向导安装 Linux 节点时，`join-node.sh docker` 及 `docker --compose` 会在支持的宿主机上配置 BBR 辅助服务。两项授权默认开启，修改参数需在面板确认。自己使用 Compose 模板或已有容器时，请先按[已有节点接入说明](bbr.md)在宿主机上安装同版辅助服务。不要给容器添加特权、网络管理能力、Docker 套接字或可写的系统参数目录。
+
 ## 节点分发
 
 在有 Docker Engine 的新 Linux 主机上，从[安装向导](onboarding.md)选择 Compose 或独立 Docker。镜像由受信清单验证，导入后只按本地镜像 ID 启动。新装无需提前向目标机复制安装脚本或应用容器的令牌文件。

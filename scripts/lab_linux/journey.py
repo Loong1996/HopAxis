@@ -178,7 +178,7 @@ def mirror(tmp, port, upstream, events, fault=None):
 
 
 @contextmanager
-def chrome(tmp, pin, origin):
+def chrome(tmp, pin, origin, *, headless=True):
     # The Playwright API client validates the private CA. This isolated Chrome
     # profile trusts only the exact test SPKI for its one allowed HTTPS origin.
     os.environ["NODE_EXTRA_CA_CERTS"] = str(tmp / "ca.crt")
@@ -187,7 +187,7 @@ def chrome(tmp, pin, origin):
         args = ["--no-proxy-server", "--disable-background-networking",
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 "--ignore-certificate-errors-spki-list=" + spki]
-        browser = pw.chromium.launch(headless=True, chromium_sandbox=True, args=args,
+        browser = pw.chromium.launch(headless=headless, chromium_sandbox=True, args=args,
                                      channel=None if Path(pw.chromium.executable_path).exists() else "chrome")
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce",
