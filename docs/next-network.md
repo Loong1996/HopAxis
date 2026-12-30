@@ -44,14 +44,14 @@
 | 传输 | 额外条件及结果 |
 |---|---|
 | 标准 WireGuard | 受管模式复用用户态网络栈。双 Node 实际 TCP、UDP、轮换、重启、撤销和私网 IPv6 配置校验通过。 |
-| ForwardxWG | Linux 上单独构建适配程序。按[上游固定版本](https://github.com/poouo/Forwardx/tree/379e6280278dbf686fe39f28cacbdb06767b091e)及适用许可自行取得 `forwardx_wireguard_bind.go`。`sh scripts/build-forwardxwg.sh /绝对路径/forwardx_wireguard_bind.go /新路径/adapter` 校验源文件，输出程序摘要。Node 配置 `HOPAXIS_ALLOW_FORWARDXWG=1`、`HOPAXIS_FORWARDXWG` 和 `HOPAXIS_FORWARDXWG_SHA256`。只接受指定版本及普通、不可被其他用户写入的文件。隔离 Linux ARM64 实测经独立程序回连和双协议回显，出口退出时阻断，重启、轮换和撤销通过。未打包该第三方程序。 |
+| ForwardxWG | 可按[独立适配组件](optional-transports.md)安装随版程序，也可在 Linux 上单独构建适配程序。按[上游固定版本](https://github.com/poouo/Forwardx/tree/379e6280278dbf686fe39f28cacbdb06767b091e)及适用许可自行取得 `forwardx_wireguard_bind.go`。`sh scripts/build-forwardxwg.sh /绝对路径/forwardx_wireguard_bind.go /新路径/adapter` 校验源文件，输出程序摘要。Node 配置 `HOPAXIS_ALLOW_FORWARDXWG=1`、`HOPAXIS_FORWARDXWG` 和 `HOPAXIS_FORWARDXWG_SHA256`。只接受指定版本及普通、不可被其他用户写入的文件。隔离 Linux ARM64 实测经独立程序回连和双协议回显，出口退出时阻断，重启、轮换和撤销通过。公开发行包将适配器、对应源码和许可放在独立归档内。 |
 | Mimic | 仅兼容已授权的 Linux amd64、arm64 Bookworm 0.7.1 官方可执行文件，固定摘要在 `internal/wgtunnel/mimic_linux.go`。使用已经具有对应内核支持及运行权限的专用测试机。由本机管理员设置 `HOPAXIS_ALLOW_MIMIC=1`、`HOPAXIS_MIMIC`、`HOPAXIS_MIMIC_INTERFACE`、`HOPAXIS_MIMIC_NETWORK` 和 `HOPAXIS_MIMIC_LOCAL`。最后两项分别为专网名称及接口已持有的单个 IP 和端口。专用非回环接口，MTU 1280，原始和对外端口必须相同。Debian 6.1 ARM64 实测识别官方程序及缺少模块时拒绝，不会代装依赖或改用直连。未验证具有模块环境的数据传输。 |
 
 验证 Mimic 时，管理员可在已满足条件的独占测试接口上复用上述组网步骤，查看组件预检和握手，执行[独立承载测速](next-diagnostics.md)，用自有回显核对两个方向的载荷。停用后检查只释放专用监听，撤回本机授权后再次预检须显示不可用。保留原专网和旧版本备份，先撤销当前关联再恢复原模板。不要给普通面板容器增加宿主权限。
 
 ## A09、A10　FXP 和 Nginx Stream
 
-**FXP** 继续按[原驱动手册](fxp.md)核验独立可执行文件、协议版本和可信对端。`fxp-v2udp` 支持多个入口、必经中继及候选出口，每个分支有独立端口和端到端凭据，必经中继只转发封装后的 UDP。前一跳到后一跳的专用地址使用 `reachable_from`。入口计量、限速和实际分支按业务入口核算。缺程序、摘要不匹配、旧能力或必经中继不可用时不降为直连。V1、V3 的原有限制保持。用兼容的 2.2.126 程序实测两个入口、两名中继、两个出口，共 14 个监听。两种业务协议经分支合计回显 12,288 B。停止两个出口或第二个必经中继时没有载荷到达落地。
+**FXP** 继续按[原驱动手册](fxp.md)核验独立可执行文件、协议版本和可信对端。`fxp-v2udp` 支持多个入口、必经中继及候选出口，每个分支有独立端口和端到端凭据，必经中继只转发封装后的 UDP。前一跳到后一跳的专用地址使用 `reachable_from`。入口计量、限速和实际分支按业务入口核算。缺程序、摘要不匹配、旧能力或必经中继不可用时不降为直连。新版 V1、V3 的多跳、多出口和独立参数见 [FXP 手册](fxp.md)。用兼容的 2.2.126 程序实测两个入口、两名中继、两个出口，共 14 个监听。两种业务协议经分支合计回显 12,288 B。停止两个出口或第二个必经中继时没有载荷到达落地。
 
 **Stream** 在各参与节点本地配置 `HOPAXIS_ALLOW_STREAM=1`、`HOPAXIS_NGINX`，指向支持 Stream 的受信 Nginx。管理端「运行与维护 → Nginx Stream」创建协议、入口、出口和证书版本，再点「新建关联模板」「新增监听」。支持单固定出口或出口组。使用单独的进程目录与配置，停用或回退仅涉及 HopAxis 管理的监听。
 

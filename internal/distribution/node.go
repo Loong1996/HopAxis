@@ -30,6 +30,8 @@ func NodeLimit(name string) int64 {
 		return MaxManifest
 	case DriverVersionsName:
 		return 4096
+	case "hopaxis-forwardxwg-linux.tar.gz":
+		return 32 << 20
 	case "join-node.sh", "install.sh", "load-image.sh", "hopaxis-node.service", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "install-panel-docker.sh":
 		return 256 << 10
 	case "hopaxis-dev-linux.tar.gz", "hopaxis-offline-linux.tar.gz":
@@ -93,6 +95,9 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 	}
 	if sel.Docker {
 		names = append(names, "load-image.sh")
+	}
+	if sel.Drivers && s.Files["hopaxis-forwardxwg-linux.tar.gz"] != "" {
+		names = append(names, "hopaxis-forwardxwg-linux.tar.gz")
 	}
 	if sel.Drivers && s.Files[DriverVersionsName] != "" {
 		names = append(names, DriverVersionsName)

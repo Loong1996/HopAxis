@@ -165,7 +165,10 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx create --use --driver docker-container
-          sh scripts/package.sh "$GITHUB_REF_NAME"
+          HOPAXIS_PACKAGE_FORWARDXWG=1 sh scripts/package.sh "$GITHUB_REF_NAME"
+          tar -xzf dist/hopaxis-forwardxwg-linux.tar.gz -C "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP/forwardxwg" && sha256sum -c SHA256SUMS --quiet)
+          test "$("$RUNNER_TEMP/forwardxwg/bin/forwardxwg-amd64" --version)" = "hopaxis-forwardxwg/1 379e6280278dbf686fe39f28cacbdb06767b091e"
           (cd dist && sha256sum -c SHA256SUMS && unzip -tq hopaxis-sdk.zip && unzip -tq HopAxis-market.zip && tar -tzf HopAxis-market.tgz >/dev/null)
           docker load < dist/hopaxis-docker-linux-amd64.tar.gz
           test "$(docker run --rm ghcr.io/loong1996/hopaxis:${GITHUB_REF_NAME#v} version)" = "$GITHUB_REF_NAME"
@@ -243,5 +246,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
-            hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz \
+            hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
             HopAxis-market.zip HopAxis-market.tgz hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

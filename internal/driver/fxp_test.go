@@ -138,6 +138,28 @@ func TestFXPAuthorization(t *testing.T) {
 			t.Fatal("local authorization mismatch")
 		}
 	}
+	if runtime.GOOS == "linux" {
+		link := path + "-link"
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOPAXIS_FXP", link)
+		if f, err := openFXP(link); err == nil {
+			f.Close()
+			t.Fatal("followed a symbolic link")
+		}
+		t.Setenv("HOPAXIS_FXP", path)
+		if err := os.Chmod(path, 0775); err != nil {
+			t.Fatal(err)
+		}
+		if f, err := openFXP(path); err == nil {
+			f.Close()
+			t.Fatal("group-writable helper accepted")
+		}
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(path, []byte("changed"), 0700); err != nil {
 		t.Fatal(err)
 	}

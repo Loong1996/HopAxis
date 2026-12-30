@@ -45,7 +45,7 @@ def package(work):
     source = work / "project"
     for name in ("install.sh", "compose.yaml", "README.md", "deploy/docker/load-image.sh",
                  "internal/geodata/README.md", "internal/geodata/labels.json", "scripts/build_map_labels.py",
-                 "scripts/build_market_offline.sh", "scripts/build_geodata.py", "scripts/build_province_map.py",
+                 "scripts/build_market_offline.sh", "scripts/package_forwardxwg.py", "scripts/build_geodata.py", "scripts/build_province_map.py",
                  "go.mod", "go.sum", "scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
                  "scripts/package_live2d.py", "scripts/live2d_bridge.js", "scripts/package.sh", "scripts/fetch-drivers.sh", "scripts/hopaxis-manage.sh", "scripts/hopaxis-manage-linux.py",
                  "scripts/join-node.sh", "scripts/setup-updates.sh", "scripts/install-panel-docker.sh",

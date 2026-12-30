@@ -58,6 +58,14 @@ python3 -B scripts/openwrt.py --version "$opkg" --out "$work/packages" \
 cp "$work/packages/"*.ipk "$out/"
 # Archive the exact same verified catalog used by the administration UI.
 sh scripts/build_market_offline.sh "$out"
+# The independent companion has its own license, executable and buildable source.
+# Normal source and offline builds never fetch upstream code implicitly.
+wg_asset=hopaxis-forwardxwg-linux.tar.gz
+if [ -n "${HOPAXIS_FXWG_INPUT:-}" ]; then
+  python3 -B scripts/package_forwardxwg.py --input "$HOPAXIS_FXWG_INPUT" --out "$out"
+elif [ "${HOPAXIS_PACKAGE_FORWARDXWG:-0}" = 1 ]; then
+  python3 -B scripts/package_forwardxwg.py --download --out "$out"
+fi
 if [ -n "${HOPAXIS_VERIFIED_MOBILE:-}" ]; then
   for asset in HopAxis-unsigned.apk HopAxis-unsigned.ipa HopAxis-android.apk HopAxis-debug.apk; do
     if [ "$version" != dev ] && [ "$asset" = HopAxis-debug.apk ]; then continue; fi
@@ -91,8 +99,9 @@ done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
 cp -R "$work/licenses" "$out/HopAxis-market.zip" "$out/HopAxis-market.tgz" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+if [ -s "$out/$wg_asset" ]; then cp "$out/$wg_asset" "$bundle/"; else wg_asset=; fi
 mkdir -p "$bundle/scripts" "$bundle/integrations/forwardxwg"
-cp scripts/build-forwardxwg.sh scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
+cp scripts/build-forwardxwg.sh scripts/package_forwardxwg.py scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
 cp integrations/forwardxwg/adapter.go.in "$bundle/integrations/forwardxwg/"
 cp go.mod go.sum "$bundle/"
 mkdir -p "$bundle/internal/plugins" "$bundle/internal/geodata"
@@ -105,9 +114,9 @@ for arch in amd64 arm64 armv7; do
   cp "$work/$arch/realm" "$work/$arch/gost" "$work/$arch/"LICENSE.* "$bundle/drivers/$arch/"
 done
 (cd "$bundle" && if command -v sha256sum >/dev/null; then
-  sha256sum *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  sha256sum *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 else
-  shasum -a 256 *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  shasum -a 256 *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 fi)
 tar -czf "$out/$archive" -C "$work/archive" hopaxis
 python3 - "$out" <<'PY'

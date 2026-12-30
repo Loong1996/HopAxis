@@ -88,12 +88,15 @@ def linux_bundle(path, outer):
                           "docs/install-panel.md", "docs/next-progress.md", "internal/geodata/README.md", "themes/harbor/theme.json",
                           "modules/maintenance.json", "plugins/handover-v2.json"}, LINUX)
     check(inner, f"{LINUX} 缺少内层清单或清单为空")
-    require(inner, COMMON | {"scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
+    require(inner, COMMON | {"scripts/build-forwardxwg.sh", "scripts/package_forwardxwg.py", "integrations/forwardxwg/adapter.go.in",
                              "scripts/package_live2d.py", "scripts/live2d_bridge.js", "go.mod", "go.sum",
                              "scripts/build_geodata.py", "scripts/build_province_map.py", "scripts/build_map_labels.py",
                              "internal/geodata/labels.json"} |
             {f"internal/plugins/catalog/{n}.json" for n in ("operations", "ingress", "crisp", "live2d")} |
             {f"drivers/{a}/{f}" for a in ARCH for f in DRIVERS}, "内层清单")
+    adapter = "hopaxis-forwardxwg-linux.tar.gz"
+    if adapter in outer or adapter in files:
+        check(inner.get(adapter) is not None and inner[adapter] == outer.get(adapter), "独立适配器缺失或内外层不符")
     for name, value in inner.items():
         check(files.get(name) == value != hashlib.sha256(b"").hexdigest(), f"内层校验失败 {name}")
     for name in COMMON | {"compose.yaml"}:

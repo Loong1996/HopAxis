@@ -113,15 +113,24 @@ release_wizard() {
     terminal
     companion install.sh
     if [ "$action" = tools ]; then
-        prompt '选择工具（英文逗号分隔 realm,gost,nginx,socat,fxp，Realm 与 GOST 成对安装）'
+        prompt '选择工具（英文逗号分隔 realm,gost,nginx,socat,fxp,forwardxwg，Realm 与 GOST 成对安装）'
         list=$answer
         set -- --tools-only --tools "$list"
         case ",$list," in
-            *,fxp,*) prompt '获授权的本机 FXP 程序绝对路径'; set -- "$@" --fxp "$answer"
-                prompt 'FXP 的独立可信 SHA-256'; set -- "$@" "$answer"
+            *,fxp,*) prompt '输入 release 使用固定上游 v2.3.314，或输入获授权的本机 FXP 绝对路径'
+                if [ "$answer" = release ]; then set -- "$@" --fxp-release
+                else
+                    set -- "$@" --fxp "$answer"
+                    prompt 'FXP 的独立可信 SHA-256'; set -- "$@" "$answer"
+                fi
                 prompt '仅与可信对端通信，输入 trusted peers 明确授权'
                 [ "$answer" = 'trusted peers' ] || fail '已取消。'
                 set -- "$@" --trusted-fxp-peers ;;
+        esac
+        case ",$list," in
+            *,forwardxwg,*) prompt '安装并授权独立适配器请输入 forwardxwg'
+                [ "$answer" = forwardxwg ] || fail '已取消。'
+                set -- "$@" --allow-forwardxwg ;;
         esac
         prompt '升级已安装的受管工具？输入 upgrade 开启，其他输入仅新增'
         if [ "$answer" = upgrade ]; then set -- "$@" --upgrade; fi
@@ -217,7 +226,7 @@ if [ -z "$directory" ]; then
             action=retry; proxy_only=1 ;;
         controller/install|controller/repair|controller/upgrade|controller/reinstall|node/tools) release_wizard ;;
         node/inventory)
-            for item in /usr/local/lib/hopaxis/realm /usr/local/lib/hopaxis/gost /usr/local/lib/hopaxis/fxp nginx socat; do
+            for item in /usr/local/lib/hopaxis/realm /usr/local/lib/hopaxis/gost /usr/local/lib/hopaxis/fxp /usr/local/lib/hopaxis/forwardxwg nginx socat; do
                 path=$(command -v "$item" || :)
                 if [ -n "$path" ] && [ -x "$path" ]; then
                     printf '%s  %s  SHA-256 %s\n' "${item##*/}" "$path" "$(sha "$path")"

@@ -1,6 +1,6 @@
 import {html,$,button,select,check,notice,status,details,title,stamp,empty} from './ui.js'
 import {ui,request,driverName} from './state.js'
-import {open,close,notify,report} from './sheet.js'
+import {open,close,notify,report,copyField} from './sheet.js'
 import {t} from './console-preferences.js'
 import {english} from './i18n-en.js'
 import {kernelLabels} from './kernels-en.js'
@@ -44,9 +44,26 @@ const data=()=>$('#kernel-list')?.directory
 const choose=()=>data()?.nodes.find(n=>n.id===selected)
 const busy=node=>data()?.tasks.some(job=>job.node===node.id&&active(job))
 
+Object.assign(english,{
+ '可选传输组件':'Optional transports',
+ '仅在受管原生 Node 上操作。先核对本版 install.sh，再在节点终端执行所需的命令。安装后手动重启节点。':'Run only on a managed native Node. Verify install.sh for your release, run the chosen command on the node and restart it manually.',
+ 'FXP 使用固定版本及摘要，要求隔离本机并信任出口和全部相邻对端。不要在共享主机上启用。':'FXP uses an exact version and digest. Isolate the host and trust every adjacent peer and exit. Keep it off on shared hosts.',
+ '独立组件包含对应源码。启用专网和批准对端仍需另行授权。':'The standalone component includes its source. Enabling a private network and its allowed peers requires separate authorization.',
+ '离线安装需在命令末尾补充 --offline 和可信目录。FXP 程序需单独从上游准备。':'Append --offline and the trusted directory for offline installation. Obtain the FXP runtime separately from its publisher.'
+})
+function transportHelp(){
+ open({title:'可选传输组件',body:html`
+  <p data-i18n>仅在受管原生 Node 上操作。先核对本版 install.sh，再在节点终端执行所需的命令。安装后手动重启节点。</p>
+  ${notice(text('FXP 使用固定版本及摘要，要求隔离本机并信任出口和全部相邻对端。不要在共享主机上启用。'),'warn')}
+  ${copyField('install-fxp','FXP · amd64 / arm64','sudo sh ./install.sh --tools-only --tools fxp --fxp-release --trusted-fxp-peers')}
+  <p data-i18n>独立组件包含对应源码。启用专网和批准对端仍需另行授权。</p>
+  ${copyField('install-fxwg','ForwardxWG · amd64 / arm64 / armv7','sudo sh ./install.sh --tools-only --tools forwardxwg --allow-forwardxwg')}
+  <small data-i18n>离线安装需在命令末尾补充 --offline 和可信目录。FXP 程序需单独从上游准备。</small>
+ `})
+}
 function view(){
   return html`${title('转发内核管理','查看节点实际驱动，单独管理外置 Realm 和 GOST。HopAxis 本体升级仍在节点维护中进行。',
-    html`<div class="page-actions inline kernel-actions">${button('page','全站转发方式','lock','small','target-policy')}${button('kernel-batch','批量维护','layers')}
+    html`<div class="page-actions inline kernel-actions">${button('kernel-transports','可选传输组件','package','small')}${button('page','全站转发方式','lock','small','target-policy')}${button('kernel-batch','批量维护','layers')}
     ${button('kernel-batch','仅安装缺失内核','package','primary','install')}</div>`)}
     <div id="kernel-list"><p role="status" data-i18n>正在读取内核状态…</p></div>`
 }
@@ -256,7 +273,7 @@ export function showKernelNode(id){
   return ui.navigate('kernels')
 }
 export const kernels={id:'kernels',label:'转发内核管理',group:'运行与维护',icon:'stack',view,mount,actions:{
-  'kernel-node':showKernelNode,'kernel-batch':batch,'kernel-details':showDetails,'kernel-operate':operate,
+  'kernel-transports':transportHelp,'kernel-node':showKernelNode,'kernel-batch':batch,'kernel-details':showDetails,'kernel-operate':operate,
   'kernel-scan':()=>preview('refresh',[{node:selected,driver:'native'}]),'kernel-reload':mount,
   'kernel-log':log,'kernel-cancel':cancel,'kernel-retry':id=>{const j=task(id);if(j)return preview(j.action,j.targets)}
 }}

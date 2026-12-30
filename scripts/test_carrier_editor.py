@@ -65,7 +65,9 @@ def setup(args):
     if args.fxp:
         digest=hashlib.sha256(args.fxp.read_bytes()).hexdigest()
         assert digest in ("65b00a52a62df1689c1cb69e5828fc5c003c668aa33818babff48f4e17efcca9",
-                          "ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961")
+                          "ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961",
+                          "03b13cb9cb921a2db3e80a5131571f18b26042365a16f2540b334a6ab9e92116",
+                          "1f9a7e658b0d54f3e119b046e32afff90e20cf7fa4879c544c8d157583e3740a")
         files += ["--mount",f"type=bind,source={args.fxp.resolve()},target=/fxp,readonly",
                   "-e","HOPAXIS_TEST_FXP=yes","-e","HOPAXIS_FXP=/fxp","-e","HOPAXIS_FXP_SHA256="+digest,
                   "-e","HOPAXIS_FXP_TRUSTED_PEERS=yes"]

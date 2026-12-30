@@ -207,9 +207,11 @@ def service_env(role):
     if role == "node":
         env.update(HOPAXIS_REALM=str(LIB / "realm"), HOPAXIS_GOST=str(LIB / "gost"))
     files = [CONFIG / (role + ".env")]
-    if role == "node" and exists(CONFIG / "fxp.env"):
-        managed(CONFIG / "fxp.env")
-        files.append(CONFIG / "fxp.env")
+    if role == "node":
+        for name in ("fxp.env", "forwardxwg.env"):
+            if exists(CONFIG / name):
+                managed(CONFIG / name)
+                files.append(CONFIG / name)
     for path in files:
         if role == "controller" and not exists(path):
             continue
@@ -382,7 +384,7 @@ def native(role, action):
                     if role == "node" and path.name == "30-onboarding.conf":
                         require(read(path) == "[Service]\nLoadCredential=manager-proxy:/etc/hopaxis/node-proxy\n"
                                 "Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy", "代理覆盖设置已修改。")
-                    elif role == "node" and path.name == "60-fxp.conf":
+                    elif role == "node" and path.name in ("60-fxp.conf", "61-forwardxwg.conf"):
                         extras.append(managed(path))
                     else:
                         raise SystemExit("存在手工覆盖项，拒绝清理。")
@@ -404,12 +406,13 @@ def native(role, action):
                     "仅支持本机 SQLite。外部主库请使用绑定环境运行 hopaxis passwd。")
             managed(PROGRAM)
         else:
-            names = ["controller.env"] if role == "controller" else ["node.env", "node-proxy", "enrollment-token", "fxp.env"]
+            names = ["controller.env"] if role == "controller" else ["node.env", "node-proxy", "enrollment-token", "fxp.env", "forwardxwg.env"]
             extras += [regular(CONFIG / n) for n in names if exists(CONFIG / n)]
             if role == "node":
                 extras += journal_files("native")
-                if exists(CONFIG / "fxp.env"):
-                    extras.append(managed(CONFIG / "fxp.env"))
+                for item in ("fxp.env", "forwardxwg.env"):
+                    if exists(CONFIG / item):
+                        extras.append(managed(CONFIG / item))
                 if not systemd and exists(RUN / name):
                     safe_dir(RUN / name)
                     for path in (RUN / name).iterdir():
@@ -714,6 +717,7 @@ def cleanup_shared():
     safe_dir(CONFIG, True)
     paths = [PROGRAM, PROGRAM.with_name("hopaxis-manage")]
     paths += [LIB / name for name in ("realm", "gost", "LICENSE.realm", "LICENSE.gost", "fxp",
+                                       "forwardxwg", "hopaxis-forwardxwg-linux.tar.gz",
                                        "hopaxis-manage-linux.py", "join-node.sh", "install.sh", "install-panel-docker.sh")]
 
     def plan():

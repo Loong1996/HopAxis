@@ -31,31 +31,40 @@ func openFXP(path string) (*os.File, error) {
 		len(pin) != 2*sha256.Size || os.Getenv("HOPAXIS_FXP_TRUSTED_PEERS") != "yes" {
 		return nil, errFXPDisabled
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
+	if filepath.Clean(path) != path {
 		return nil, errFXPDisabled
 	}
-	f, err := os.Open(path)
+	f, err := openNoFollow(path)
 	if err != nil {
 		return nil, errFXPDisabled
 	}
+	info, err := f.Stat()
+	const max = 64 << 20
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 || info.Size() <= 0 || info.Size() > max {
+		f.Close()
+		return nil, errFXPDisabled
+	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), pin) {
+	if n, err := io.Copy(hash, io.LimitReader(f, max+1)); err != nil || n != info.Size() || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), pin) {
 		f.Close()
 		return nil, errFXPDisabled
 	}
 	return f, nil
 }
 
-// Known 2.2.126 ARM64 and AMD64 builds. Verify compatibility independently
+// Pinned ARM64 and AMD64 releases v2.3.313 and v2.3.314. Verify compatibility independently
 // of the local administrator's existing executable trust pin.
-func fxpKnownBuild() bool {
+func fxpKnownBuild() bool { return fxpVersionLabel() != "" }
+func fxpVersionLabel() string {
 	switch strings.ToLower(os.Getenv("HOPAXIS_FXP_SHA256")) {
 	case "65b00a52a62df1689c1cb69e5828fc5c003c668aa33818babff48f4e17efcca9",
 		"ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961":
-		return true
+		return "2.2.126"
+	case "03b13cb9cb921a2db3e80a5131571f18b26042365a16f2540b334a6ab9e92116",
+		"1f9a7e658b0d54f3e119b046e32afff90e20cf7fa4879c544c8d157583e3740a":
+		return "2.3.314"
 	}
-	return false
+	return ""
 }
 
 // The V2 stream format changed in upstream 2.2.126.

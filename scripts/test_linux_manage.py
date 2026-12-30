@@ -138,6 +138,67 @@ esac""")
         self.assertNotIn("PLAINTEXT", env)
         self.assertTrue((self.root / "etc/systemd/system/hopaxis-node.service.d/60-fxp.conf").exists())
 
+    def test_opt_in_transport_components(self):
+        h = self.host
+        h.stub("systemctl", """case "$*" in
+    --version) echo 'systemd 253' ;;
+    *LoadState*) echo not-found ;;
+    *ActiveState*) echo inactive ;;
+    *FragmentPath*|daemon-reload) : ;;
+    *) exit 9 ;;
+esac""")
+        # A fixed test pin and a synthetic ELF header keep this unit independent
+        # from any third-party runtime. Both transports still require approval.
+        lib = self.root / "usr/local/lib/hopaxis"
+        cfg = self.root / "etc/hopaxis"
+        fxp = "forwardx-fxp-linux-amd64"
+        wg = "hopaxis-forwardxwg-linux.tar.gz"
+        fxp_data, adapter = b"synthetic-fxp", b"standalone-adapter"
+        old = "1f9a7e658b0d54f3e119b046e32afff90e20cf7fa4879c544c8d157583e3740a"
+        self.assertIn(old, self.cli.read_text())
+        self.cli.write_text(self.cli.read_text().replace(old, china.digest(fxp_data)))
+        self.execute("node")
+        args = ["--tools-only", "--tools", "fxp,forwardxwg", "--fxp-release"]
+        self.execute(*args, ok=False)
+        args += ["--trusted-fxp-peers"]
+        self.execute(*args, ok=False)
+        args += ["--allow-forwardxwg"]
+        def prepare(body):
+            blob = china.archive({"forwardxwg/bin/forwardxwg-amd64": adapter,
+                                  "forwardxwg/SHA256SUMS": china.manifest({"bin/forwardxwg-amd64": body})})
+            self.files[wg] = blob
+            (h.release / wg).write_bytes(blob)
+            (h.release / "SHA256SUMS").write_bytes(china.manifest(self.files))
+        (h.release / fxp).write_bytes(fxp_data)
+        prepare(b"bad")
+        self.execute(*args, ok=False)
+        self.assertFalse((lib / "forwardxwg").exists())
+        prepare(adapter)
+        (h.release / fxp).write_bytes(b"bad")
+        self.execute(*args, ok=False)
+        self.assertFalse((lib / "forwardxwg").exists())
+        (h.release / fxp).write_bytes(fxp_data)
+        self.execute(*args)
+        self.assertEqual((lib / "fxp").read_bytes(), fxp_data)
+        self.assertEqual((lib / "forwardxwg").read_bytes(), adapter)
+        self.assertEqual((lib / wg).read_bytes(), self.files[wg])
+        settings = (cfg / "forwardxwg.env").read_text()
+        self.assertIn("HOPAXIS_ALLOW_FORWARDXWG=1", settings)
+        self.assertIn("HOPAXIS_FORWARDXWG_SHA256=" + china.digest(adapter), settings)
+        self.assertNotIn("ALLOW_MANAGED_WG", settings)
+        self.assertIn("HOPAXIS_FXP_TRUSTED_PEERS=yes", (cfg / "fxp.env").read_text())
+        self.assertTrue((self.root / "etc/systemd/system/hopaxis-node.service.d/61-forwardxwg.conf").exists())
+        # Both assets can be staged from the explicitly selected mirror with
+        # no GitHub fallback, including when an optional artifact is missing.
+        m = china.MIRROR
+        h.serve(m, {china.VERSION + "/" + wg: self.files[wg]})
+        opts = {"HOPAXIS_SUMS_FILE": str(h.release / "SHA256SUMS"), "HOPAXIS_MIRROR_ONLY": "1"}
+        reqs = h.run_script(self.cli, *args, "--mirror", m, ok=False, **opts)
+        self.assertTrue(all(url.startswith(m + "/") for url in reqs))
+        h.serve(m, {"forwardx/v2.3.314/" + fxp: fxp_data})
+        reqs = h.run_script(self.cli, *args, "--mirror", m, **opts)
+        self.assertEqual(reqs, [m + "/" + china.VERSION + "/" + wg, m + "/forwardx/v2.3.314/" + fxp])
+
     def test_packages_are_explicit_and_fixed(self):
         h = self.host
         h.stub("apt-get", 'echo "$*" >>"$ROOT/packages"')

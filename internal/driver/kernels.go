@@ -267,9 +267,7 @@ func (k *kernelManager) scan(ctx context.Context, state kernelIndex) (map[string
 				row.State, row.Reason = "permission", "fxp_license"
 			} else {
 				found[name] = fxp
-				if fxpKnownBuild() {
-					row.Version = "2.2.126"
-				}
+				row.Version = fxpVersionLabel()
 			}
 		default:
 			path := map[string]string{"realm": k.opt.RealmPath, "gost": k.opt.GOSTPath,

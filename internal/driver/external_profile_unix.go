@@ -7,10 +7,14 @@ import (
 	"syscall"
 )
 
+func openNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+
 func openExternalFile(path string) (*os.File, error) {
 	// Check the opened descriptor, not a path which might be replaced.
 	// Non-blocking mode also prevents a FIFO from hanging a Node reload.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openNoFollow(path)
 	if err != nil {
 		return nil, errExternalFile
 	}

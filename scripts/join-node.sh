@@ -724,16 +724,25 @@ stopped() {
     state=$(native_state)
     case "$state" in inactive|failed) ;; *) fail '请先确认本机 Node 已停止。' ;; esac
 }
-check_fxpoverride() {
-    managed "$drop/60-fxp.conf"
-    managed "$config/fxp.env"
-    managed /usr/local/lib/hopaxis/fxp
+transport_overrides() {
+    extra_drop=
+    for tool in fxp forwardxwg; do
+        case "$tool" in fxp) file=60-fxp.conf ;; forwardxwg) file=61-forwardxwg.conf ;; esac
+        if [ -e "$drop/$file" ] || [ -L "$drop/$file" ]; then
+            managed "$drop/$file"
+            managed "$config/$tool.env"
+            managed "/usr/local/lib/hopaxis/$tool"
+            if [ "$tool" = forwardxwg ]; then managed /usr/local/lib/hopaxis/hopaxis-forwardxwg-linux.tar.gz; fi
+            extra_drop="${extra_drop:+$extra_drop }$drop/$file"
+        fi
+    done
 }
 fresh() {
     for path in "$config/node.env" "$config/node-proxy" "$config/enrollment-token" "$config/node.token" \
         "$data" /var/lib/private/hopaxis/node "$folder" "$config"/docker-node.* "$journal"; do absent "$path"; done
     if [ "$mode" != docker ] && [ "$init" = systemd ] && [ -d "$drop" ] && [ ! -L "$drop" ]; then
-        check_fxpoverride
+        transport_overrides
+        [ -n "$extra_drop" ] || fail '未发现已登记的传输组件。'
         absent "$drop/30-onboarding.conf"
     else absent "$drop"; fi
     if [ "$mode" = docker ]; then
@@ -763,7 +772,7 @@ fresh() {
         if [ "$init" = systemd ]; then
             overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
             if [ -d "$drop" ]; then
-                [ "$overrides" = "$drop/60-fxp.conf" ] || fail '非预期的 systemd 覆盖项。'
+                [ "$overrides" = "$extra_drop" ] || fail '非预期的 systemd 覆盖项。'
             else [ -z "$overrides" ] || fail '发现已有 systemd 覆盖项。'; fi
         fi
     fi
@@ -1025,7 +1034,8 @@ start_native() {
         if [ "$init" = systemd ]; then
             overrides=$(systemctl --system show "$unit" --property=DropInPaths --value)
             expected_drop=$drop/30-onboarding.conf
-            if [ -e "$drop/60-fxp.conf" ]; then check_fxpoverride; expected_drop="$expected_drop $drop/60-fxp.conf"; fi
+            transport_overrides
+            if [ -n "$extra_drop" ]; then expected_drop="$expected_drop $extra_drop"; fi
             [ "$overrides" = "$expected_drop" ] || fail '发现非预期的 systemd 覆盖项，请先人工核实。'
         fi
     elif [ "$proxy" = 1 ]; then

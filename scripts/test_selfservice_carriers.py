@@ -26,6 +26,8 @@ def carriers(ctl, args, report):
     if digest not in {
         "65b00a52a62df1689c1cb69e5828fc5c003c668aa33818babff48f4e17efcca9",
         "ae7e11b102e41d37178bb6be95a4c3dbb8eea097825c970ca96e370789aef961",
+        "03b13cb9cb921a2db3e80a5131571f18b26042365a16f2540b334a6ab9e92116",
+        "1f9a7e658b0d54f3e119b046e32afff90e20cf7fa4879c544c8d157583e3740a",
     }:
         raise ValueError("FXP 2.2.126 digest mismatch")
     image = lab.docker("image", "inspect", "nginx:stable-alpine", "--format", "{{.Id}}")

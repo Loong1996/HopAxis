@@ -1,6 +1,6 @@
 # FXP 自管转发
 
-入口、出口均为同一管理方控制的 Linux Node 时，可使用外置 `forwardx-fxp`。每个分支由一条明确授权的路径、一个自管出口和一个固定落地组成。HopAxis 不打包或下载 FXP，也不需要运行 ForwardX 面板。请按上游许可单独取得并核验可信程序。
+入口、出口均为同一管理方控制的 Linux Node 时，可使用外置 `forwardx-fxp`。每个分支由一条明确授权的路径、一个自管出口和一个固定落地组成。无需运行 ForwardX 面板。HopAxis 不在主程序中捆绑 FXP。可在核对上游许可及隔离条件后，通过[可选传输安装](optional-transports.md)显式下载固定版本，也可单独指定可信文件与摘要。
 
 ## 已验证的组合
 
@@ -10,7 +10,7 @@
 | `fxp-v2udp` | UDP。两端均有 `fxp-v2-stream-v1` 时可选 TCP 或双协议 | UDP，使用上游内置的自适应前向纠错（FEC） |
 | `fxp-v3` | TCP、UDP、双协议 | TCP 默认使用 TLS，可选 HTTP 或 WebSocket 握手。UDP 使用 FXP 数据报。双协议需同时放行 TCP 和 UDP |
 
-本次使用 [ForwardX v2.3.313](https://github.com/poouo/Forwardx/releases/tag/v2.3.313) 随附的 FXP 2.2.126，在断网 Linux ARM64 容器验证 13 种组合。此前 2.2.125 的 TCP 承载测试失败。入口和出口只有在本地已授权且可执行文件摘要匹配本版已知官方 ARM64 或 AMD64 制品时才声明 `fxp-v2-stream-v1`，AMD64 尚未在原生主机实测。其他版本及自编译程序仍只允许 V2 的 UDP 业务。
+本轮也用 [ForwardX v2.3.314](https://github.com/poouo/Forwardx/releases/tag/v2.3.314) 的 Linux ARM64 与 AMD64 制品（后者使用跨架构容器）分别完成了 V1、V2、V3、多跳、V2 回连及专网回环测试。此前使用 [ForwardX v2.3.313](https://github.com/poouo/Forwardx/releases/tag/v2.3.313) 随附的 FXP 2.2.126，在断网 Linux ARM64 容器验证 13 种组合。此前 2.2.125 的 TCP 承载测试失败。入口和出口只有在本地已授权且可执行文件摘要匹配本版已知官方 ARM64 或 AMD64 制品时才声明 `fxp-v2-stream-v1`，AMD64 尚未在原生主机实测。其他版本及自编译程序仍只允许 V2 的 UDP 业务。
 
 ## V3 的 TCP 连接类型
 
@@ -22,7 +22,7 @@
 | `http` | `fxp-v3` 和 `fxp-v3-http-v1` | 明文 HTTP 握手 |
 | `ws` | `fxp-v3` 和 `fxp-v3-ws-v1` | 明文 WebSocket 升级握手。升级后传送 FXP 数据，不兼容通用 WebSocket 客户端 |
 
-**明文握手只能用于已隔离的可信网络。** HTTP 和 WebSocket 模式没有外层 TLS，链路上的其他参与者可以看到握手信息。FXP 仍使用链路密钥。仅在确认入口、出口及两端之间的网络均由自己管理时，才在两端 Node 的进程环境中额外设置 `HOPAXIS_FXP_V3_PLAINTEXT=yes` 并重启。该授权覆盖本机的两种明文外层，仍需满足下文三项基础授权，且程序摘要必须匹配已知 2.2.126 制品。
+**明文握手只能用于已隔离的可信网络。** HTTP 和 WebSocket 模式没有外层 TLS，链路上的其他参与者可以看到握手信息。FXP 仍使用链路密钥。仅在确认入口、出口及两端之间的网络均由自己管理时，才在两端 Node 的进程环境中额外设置 `HOPAXIS_FXP_V3_PLAINTEXT=yes` 并重启。该授权覆盖本机的两种明文外层，仍需满足下文三项基础授权，且程序摘要必须匹配已验证的 v2.3.313 或 v2.3.314 制品。
 
 在模板中确认风险后，预览会标出连接类型和缺少能力的节点。下发时控制器检查两端上报的能力，包括新入口复用的出口。Node 在接收配置和重新启动外置进程前检查本机授权。连接失败时不会尝试其他类型。切换类型会更换出口链路标识和密钥，可能中断现有连接。撤销授权前，请先将相关模板改回 TLS 并确认下发成功，再移除两端环境变量并重启。
 

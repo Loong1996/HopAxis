@@ -13,7 +13,7 @@ roles=
 offline=
 upgrade=0
 drivers=0 manage=0 manage_only=0 init=auto sync_time=0
-tools= packages=0 fxp= fxp_sha= fxp_trust=0 tools_only=0
+tools= packages=0 fxp= fxp_sha= fxp_trust=0 fxp_release=0 allow_fxwg=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -34,14 +34,17 @@ while [ "$#" -gt 0 ]; do
         --packages) packages=1 ;;
         --fxp) [ "$#" -ge 3 ] || fail '--fxp 需要本地程序路径和可信 SHA-256。'; fxp=$2 fxp_sha=$3; shift 2 ;;
         --trusted-fxp-peers) fxp_trust=1 ;;
+        --fxp-release) fxp_release=1 ;;
+        --allow-forwardxwg) allow_fxwg=1 ;;
         --upgrade) upgrade=1 ;;
         --offline) [ "$#" -gt 1 ] && [ -d "$2" ] || fail 'Expected a trusted release directory.'; offline=$(CDPATH= cd -P -- "$2" && pwd -P); shift ;;
         --help|-h)
             printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--upgrade] [--offline DIRECTORY]' \
                '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
-               '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp' \
+               '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp,forwardxwg' \
                '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
-               'FXP 需 --fxp /绝对路径 SHA256 --trusted-fxp-peers，须已授权且仅连接可信对端。' \
+               'FXP 需 --fxp-release 或 --fxp /绝对路径 SHA256，并显式指定 --trusted-fxp-peers。' \
+               'ForwardxWG 适配器需要 --allow-forwardxwg，仅安装组件，受管组网和对端需另行授权。' \
                'Use trusted --offline files or HOPAXIS_MIRRORS=https://host/path,... with' \
                'HOPAXIS_SUMS_FILE or HOPAXIS_SUMS_SHA256. Set HOPAXIS_MIRROR_ONLY=1 to prohibit fallback.' \
                'Default: install only /usr/local/bin/hopaxis. No services are started or stopped.'; exit 0 ;;
@@ -330,15 +333,32 @@ fi
 case "$tools" in *[!a-z,]*|,*|*,|*,,*) fail '工具名用英文逗号分隔。' ;; esac
 selected() { case ",$tools," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 for tool in $(printf '%s' "$tools" | tr , ' '); do
-    case "$tool" in realm|gost) drivers=1 ;; nginx|socat|fxp) ;; *) fail "未知工具 $tool" ;; esac
+    case "$tool" in realm|gost) drivers=1 ;; nginx|socat|fxp|forwardxwg) ;; *) fail "未知工具 $tool" ;; esac
 done
 if selected fxp; then
-    case "$fxp" in /*) ;; *) fail 'FXP 只接受已获授权的本地绝对路径。' ;; esac
-    [ "$fxp_trust" = 1 ] && [ -f "$fxp" ] && [ ! -L "$fxp" ] && [ "${#fxp_sha}" = 64 ] ||
-        fail '请提供 FXP 常规文件、独立核验摘要并明确 --trusted-fxp-peers。'
+    [ "$fxp_trust" = 1 ] || fail '仅与可信对端通信时才能注明 --trusted-fxp-peers。'
+    if [ "$fxp_release" = 1 ]; then
+        [ -z "$fxp$fxp_sha" ] || fail '不能同时使用 --fxp 和 --fxp-release。'
+        # Independent pins for upstream v2.3.314. Never trust a mirror to select an executable.
+        case "$arch" in
+            arm64) fxp_sha=03b13cb9cb921a2db3e80a5131571f18b26042365a16f2540b334a6ab9e92116 ;;
+            amd64) fxp_sha=1f9a7e658b0d54f3e119b046e32afff90e20cf7fa4879c544c8d157583e3740a ;;
+            *) fail '本版上游 FXP 仅提供 amd64 和 arm64 程序。' ;;
+        esac
+    else
+        case "$fxp" in /*) ;; *) fail '请提供授权程序绝对路径或选择 --fxp-release。' ;; esac
+        [ -f "$fxp" ] && [ ! -L "$fxp" ] && [ "${#fxp_sha}" = 64 ] ||
+            fail '请提供 FXP 常规文件和独立核验的摘要。'
+    fi
 else
-    [ -z "$fxp$fxp_sha" ] && [ "$fxp_trust" = 0 ] || fail '请指定 --tools fxp。'
+    [ -z "$fxp$fxp_sha" ] && [ "$fxp_trust$fxp_release" = 00 ] || fail '请指定 --tools fxp。'
 fi
+if selected forwardxwg; then
+    [ "$allow_fxwg" = 1 ] || fail '请在核对适配器来源后明确 --allow-forwardxwg。'
+else
+    [ "$allow_fxwg" = 0 ] || fail '请指定 --tools forwardxwg。'
+fi
+transport_tools() { selected fxp || selected forwardxwg; }
 if [ "$packages" = 1 ]; then
     [ -z "$offline$mirrors" ] && [ "$mirror_only" = 0 ] && { selected nginx || selected socat; } ||
         fail '仅普通在线模式可明确授权安装系统包。镜像或离线请预装 Nginx Stream 和 socat。'
@@ -470,8 +490,8 @@ if [ "$drivers" = 1 ]; then
     check_elf "$work/gost"
 fi
 
-if selected fxp; then
-    [ "$roles" = node ] || [ "$roles" = 'controller node' ] || [ "$tools_only" = 1 ] || fail '安装 FXP 需选择 node、both 或 --tools-only。'
+if transport_tools; then
+    [ "$roles" = node ] || [ "$roles" = 'controller node' ] || [ "$tools_only" = 1 ] || fail '安装传输组件需选择 node、both 或 --tools-only。'
     if [ "$tools_only" = 1 ]; then
         if [ "$init" = systemd ]; then service_path=/etc/systemd/system/hopaxis-node.service
         else service_path=/etc/init.d/hopaxis-node; fi
@@ -479,7 +499,31 @@ if selected fxp; then
         [ -f "$service_path" ] && [ ! -L "$service_path" ] && [ -f "$marker" ] && [ ! -L "$marker" ] &&
             [ "$(hash "$service_path")" = "$(cat "$marker")" ] || fail '请先安装受管 Node 服务或随 node 一起安装 FXP。'
     fi
-    cp -- "$fxp" "$work/fxp"
+fi
+if selected forwardxwg; then
+    bundle_wg=hopaxis-forwardxwg-linux.tar.gz
+    checked "$bundle_wg" 33554432
+    tar -xzOf "$work/$bundle_wg" "forwardxwg/bin/forwardxwg-$arch" >"$work/forwardxwg"
+    check_elf "$work/forwardxwg"
+    wg_sha=$(hash "$work/forwardxwg")
+    tar -xzOf "$work/$bundle_wg" forwardxwg/SHA256SUMS >"$work/wg-sums"
+    [ "$wg_sha" = "$(awk -v n="bin/forwardxwg-$arch" '$2==n{print $1}' "$work/wg-sums")" ] ||
+        fail '独立适配器与组件内层摘要不一致。'
+    printf '%s\n' HOPAXIS_FORWARDXWG=/usr/local/lib/hopaxis/forwardxwg "HOPAXIS_FORWARDXWG_SHA256=$wg_sha" HOPAXIS_ALLOW_FORWARDXWG=1 >"$work/forwardxwg.env"
+    printf '%s\n' '[Service]' 'EnvironmentFile=/etc/hopaxis/forwardxwg.env' >"$work/61-forwardxwg.conf"
+fi
+if selected fxp; then
+    if [ "$fxp_release" = 1 ]; then
+        source_fxp=forwardx-fxp-linux-$arch
+        if [ -n "$offline" ]; then
+            [ -f "$offline/$source_fxp" ] && [ ! -L "$offline/$source_fxp" ] || fail "离线目录缺少 $source_fxp"
+            cp -- "$offline/$source_fxp" "$work/fxp"
+        else
+            download "forwardx/v2.3.314/$source_fxp" "https://github.com/poouo/Forwardx/releases/download/v2.3.314/$source_fxp" "$fxp_sha" "$work/fxp" 16777216
+        fi
+    else
+        cp -- "$fxp" "$work/fxp"
+    fi
     [ "$(hash "$work/fxp")" = "$fxp_sha" ] || fail 'FXP 摘要不符。'
     check_elf "$work/fxp"
     printf '%s\n' HOPAXIS_FXP=/usr/local/lib/hopaxis/fxp "HOPAXIS_FXP_SHA256=$fxp_sha" HOPAXIS_FXP_TRUSTED_PEERS=yes >"$work/fxp.env"
@@ -546,7 +590,7 @@ config=/etc/hopaxis
 [ ! -L "$config" ] || fail "$config is a symlink."
 if [ "$init" = systemd ]; then
     for role in $roles; do guard_unit "$role"; done
-    if [ "$tools_only" = 1 ] && selected fxp; then guard_unit node; fi
+    if [ "$tools_only" = 1 ] && transport_tools; then guard_unit node; fi
 fi
 if [ ! -d "$config" ]; then install -d -m 0700 "$config"; fi
 [ "$(stat -c '%u:%a' "$config")" = 0:700 ] || fail "$config must be root-owned, mode 0700."
@@ -605,6 +649,12 @@ components() {
         if [ "$init" = systemd ]; then component "hopaxis-$role.service" /etc/systemd/system 0644
         else component "hopaxis-$role" /etc/init.d 0755; fi
     done
+    if selected forwardxwg; then
+        component forwardxwg /usr/local/lib/hopaxis 0755
+        component hopaxis-forwardxwg-linux.tar.gz /usr/local/lib/hopaxis 0644
+        component forwardxwg.env /etc/hopaxis 0600
+        if [ "$init" = systemd ]; then component 61-forwardxwg.conf /etc/systemd/system/hopaxis-node.service.d 0644; fi
+    fi
     if selected fxp; then
         component fxp /usr/local/lib/hopaxis 0755
         component fxp.env /etc/hopaxis 0600
@@ -642,7 +692,7 @@ if [ "$change" = 1 ]; then
 fi
 if [ "$init" = systemd ]; then
     for role in $roles; do guard_unit "$role"; done
-    if [ "$tools_only" = 1 ] && selected fxp; then guard_unit node; fi
+    if [ "$tools_only" = 1 ] && transport_tools; then guard_unit node; fi
 fi
 if [ "$packages" = 1 ]; then install_packages; fi
 if selected nginx; then
@@ -671,6 +721,6 @@ fi
 stage=install
 components
 if [ "$manage" = 1 ]; then printf '%s\n' '已安装全局命令 hopaxis-manage menu。'; fi
-if [ -d /run/systemd/system ] && { [ -n "$roles" ] || selected fxp; }; then systemctl daemon-reload; fi
+if [ -d /run/systemd/system ] && { [ -n "$roles" ] || transport_tools; }; then systemctl daemon-reload; fi
 if [ "$manage_only$tools_only" != 00 ]; then printf '%s\n' '所选维护已完成，不自动重启服务。'; exit 0; fi
 printf '已安装 HopAxis %s (%s)，服务尚未启动。手动配置请参阅离线包 docs/linux.md。\n' "$version" "$arch"
