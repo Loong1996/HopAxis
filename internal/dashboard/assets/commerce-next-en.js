@@ -53,6 +53,7 @@ const messages={
  '更换后请使用新邮箱登录。此操作将注销所有客户会话。':'Use the new address for future sign-ins. All customer sessions will end.',
  '更换邮箱':'Change email','验证邮箱':'Verify email','设置登录密码':'Set password','临时支持':'Temporary support','只读诊断':'Read-only diagnostics',
  '有限代操作':'Limited delegated actions','退出并返回管理台':'Leave and return to console','一次性网页登录':'One-time sign-in',
+ 'Telegram / Discord 私聊登录':'Sign in with Telegram or Discord',
  '仅在本人刚刚申请了私聊登录时继续。两分钟内有效，验证失败后请重新申请。':'Continue only if you just requested a private sign-in link. Valid for 2 minutes. Request another after a failed verification.',
  '确认登录':'Confirm sign-in','若地址和账户符合条件，验证码将通过所选通道发送。请稍候并检查垃圾邮件。':'If eligible, a code will arrive through the selected channel. Check your spam folder.',
  '验证码无效、过期或尚未送达，请重新核对':'The code is invalid, expired or still being delivered.',

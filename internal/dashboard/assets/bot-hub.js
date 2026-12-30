@@ -50,19 +50,44 @@ async function mount(){
   ${button('bot-help','查看命令','info','small')}
  </section>
  <div class="hx-bot-grid">${channels.map(k=>channelView(data,k))}</div>
+ ${data.inbound&&data.bots&&telegramView(data.inbound)}
  <section class="surface block">
   <div class="between"><h2>私聊更新确认</h2>${data.bots&&can&&button('bot-upgrade','授权一次更新','up','small')}</div>
-  <p>网页预先核对版本和本机授权后，在指定管理员的私聊内确认。助手无权发起更新。</p>
+  <p>管理员可从私聊申请升级或节点回退。网页复核目标、版本与本机授权后，仍须在指定私聊确认。助手无权发起更新。</p>
   ${!can&&notice('请先配置管理员身份并单独开启更新确认。')}
   ${data.approvals?.map(v=>html`<div class="between key-line"><div><strong translate="no">${label[v.channel]} · ${v.node||'Controller'} · ${v.from} → ${v.target}</strong>
    <br><small translate="no">${v.id.slice(0,8)}　${stamp(v.expires*1000)}　${v.status}</small></div>
-   ${v.status==='waiting'&&button('bot-cancel-update','撤销','close','small red',v.id)}</div>`)}
+   ${v.status==='proposed'&&button('bot-review-update',v.action==='rollback'?'复核回退':'复核升级','eye','small primary',v.id)}
+   ${['waiting','proposed'].includes(v.status)&&button('bot-cancel-update','撤销','close','small red',v.id)}</div>`)}
   ${button('page','更新中心','up','plain small','updates')}
  </section>`
 }
+const transports={webhook:'Webhook',poll:'长轮询',off:'本机停止'}
+function telegramView({settings:v,changed,webhook}){
+ return html`<section class="surface block"><div class="between"><h2>Telegram 个人机器人接收</h2>
+ <div class="actions">${button('bot-inbound','切换方式','settings','small')}${button('bot-check','在线自检','pulse','small')}</div></div>
+ ${details([['接收方式',transports[v.mode]],['回调地址',webhook||'需要 HTTPS 端口 443、80、88 或 8443'],['上次轮询',v.last?stamp(v.last*1000):'暂无']])}
+ ${changed&&notice('本机令牌已变化，请重新配置。','warn')}${v.error&&notice(v.error,'warn')}
+ <p>高位端口可使用长轮询。两种方式均需本机个人入站密钥。仅显式切换或自检会联系 Telegram，启用长轮询后将持续接收。</p></section>`
+}
+function transport(checkOnly){
+ const data=host().data,v=data.inbound.settings
+ open({title:checkOnly?'在线核对机器人身份与回调':'切换 Telegram 入站方式',apply:checkOnly?'确认自检':'确认切换',
+ body:html`${!checkOnly&&select('接收方式','mode',Object.entries(transports),v.mode)}
+ ${notice(checkOnly?'将请求 getMe 和 getWebhookInfo，不发送测试消息。':'Webhook 会覆盖现有回调，长轮询会删除回调并保留待收消息。本机停止仅拒收，不改远端。先核实机器人专供本站使用。','warn')}
+ ${getForm(data,'验证管理员身份')}`,confirm:async form=>{
+  const state=await request('/bots/telegram/mode',{mode:checkOnly?'check':form.get('mode'),revision:v.revision,...credentials(form)})
+  if(!checkOnly){close();notify('已保存接收方式。');await mount();return}
+  open({title:'Telegram 自检结果',body:html`${details([
+   ['机器人',state.username],['回调',state.matches?'与本站一致':state.registered?'指向其他地址':'未注册'],
+   ['待收消息',state.pending],['消息与按钮',state.messages&&state.callbacks?'均可接收':'检查 allowed_updates'],
+   ['最近错误',state.last_error?stamp(state.last_error*1000):'暂无']])}
+   ${(v.mode==='poll'&&state.registered||v.mode==='webhook'&&!state.matches)&&notice('远端状态与本机模式不一致，请重新切换。','warn')}`})
+ }})
+}
 function edit(){
  const data=host().data,p=data.policy
- const settings=[['paused','暂停此通道'],['personal','个人服务与规则查询'],['writes','允许本人规则变更和兑换'],['login','开放网页一次性登录，仍需客户本人同意'],['operations','授权本机指定的管理员查询、续期和重置用量'],['alerts','向指定管理员私聊发送作业异常提醒'],['updates','允许管理员确认网页预授权的更新'],['guide','开放私聊分步助手']]
+ const settings=[['paused','暂停此通道'],['personal','个人服务与规则查询'],['writes','允许本人规则变更和兑换'],['login','开放网页一次性登录，仍需客户本人同意'],['operations','授权本机指定的管理员查询、续期和重置用量'],['alerts','向指定管理员私聊发送作业异常提醒'],['updates','允许管理员发起升级、节点回退并确认网页复核的维护任务'],['guide','开放私聊分步助手']]
  open({title:'调整私聊与助手权限',wide:true,body:html`
   ${notice('私聊内容会经过对应平台。仅授权本人控制的私聊账号，切勿在对话里发送密码、密钥或动态码。','warn')}
   ${p.version===0&&data.telegram.writes&&notice('现有 Telegram 规则启停按本机许可执行。首次保存本页后，还需勾选个人服务和本人规则写入才能继续使用。','warn')}
@@ -83,11 +108,16 @@ function edit(){
    close();notify('授权已更新。原确认将失效。');await mount()
   }})
 }
-function handoff(){
+function handoff(proposal){
  const data=host().data,p=data.policy
  const ready=ui.state.nodes.filter(n=>n.enrolled&&n.online&&!n.diverged&&!n.update?.busy&&['maint-v1','updates-v1'].every(d=>n.drivers?.includes(d)))
  const version=ui.state.version,revision=ui.state.revision
  const eligible=channels.filter(k=>!p[k].paused&&p[k].updates&&data[k].admin)
+ if(proposal){
+  const v=data.approvals.find(x=>x.id===proposal&&x.status==='proposed')
+  if(!v||revision!==v.revision)throw new Error('请刷新后核对申请和目录版本。')
+  return review(v.node,v.channel,v.target,v.from,v.action)
+ }
  open({title:'授权一次更新',body:html`
   ${select('确认通道','channel',eligible.map(k=>[k,label[k]]))}
   ${select('升级对象','node',[['','控制器 · '+version],...ready.map(n=>[n.id,n.id+' · '+n.version])])}
@@ -96,10 +126,13 @@ function handoff(){
  `,apply:'预览更新',confirm:async form=>{
   const node=form.get('node'),channel=form.get('channel'),target=form.get('version').trim()
   const current=node?ready.find(n=>n.id===node)?.version:version
+  return review(node,channel,target,current)
+ }})
+ async function review(node,channel,target,current,action){
   const ticket=node?'':(await request('/updates/preview',{action:'upgrade',version:target,current,revision})).ticket
-  open({title:'确认更新授权',push:true,body:html`${details([['通道',label[channel]],['对象',node||'Controller'],['版本',current+' → '+target],['目录版本',revision]])}
+  open({title:action==='rollback'?'确认回退授权':'确认更新授权',push:!proposal,body:html`${details([['申请',proposal?.slice(0,8)||'网页发起'],['通道',label[channel]],['对象',node||'Controller'],['版本',current+' → '+target],['目录版本',revision]])}
    ${getForm(data,'确认后仍须私聊核准')}`,apply:'签发一次性命令',confirm:async values=>{
-    const res=await request('/bots/update',{node,channel,target,current,ticket,revision,policy:p.version,...credentials(values)})
+    const res=await request('/bots/update',{proposal,node,channel,target,current,ticket,revision,policy:p.version,...credentials(values)})
     open({title:'仅发送给本人管理的机器人',body:html`${notice('请先核对机器人身份。此命令仅显示一次，过期后需重新授权。','warn')}
      ${details([['通道',label[channel]],['有效至',stamp(res.expires*1000)]])}
      ${copyField('bot-approval','一次性命令',res.command,true)}`})
@@ -107,7 +140,7 @@ function handoff(){
     setTimeout(()=>{if(field.isConnected){field.value='';field.textContent='';field.closest('.copy-field').textContent='命令已过期。'}},Math.max(0,Math.min(120000,res.expires*1000-Date.now())))
     await mount()
    }})
- }})
+ }
 }
 function revoke(cancel){
  const data=host().data
@@ -125,14 +158,19 @@ function help(){
 /hx create &lt;name&gt; &lt;grant&gt; &lt;template&gt; auto &lt;host:port&gt; tcp inherit
 /hx redeem &lt;code&gt;
 /hx login
+/hx mobile &lt;code&gt;
+/hx profile (Discord)
 /hx unlink</pre>
  <h3 data-i18n>管理员</h3><p>管理员命令使用独立的 /ops。续期按赠送一期处理，不扣客户余额。展示统计重置不清除原始账单。</p>
  <pre translate="no">/ops users 1
 /ops user &lt;id&gt;
 /ops reset &lt;id&gt; display
 /ops renew &lt;id&gt; &lt;plan&gt;
+/ops upgrade panel v2.x.y
+/ops upgrade &lt;node&gt; v2.x.y
+/ops rollback &lt;node&gt;
 /ops receipts</pre>
  <p>Discord 先选斜杠命令，再在 command 中输入剩余文字。未核实回执前请勿重新提交。</p>`})
 }
 export default {id:'bot-hub',label:'私聊与助手权限',group:'系统运维',icon:'people',view,mount,actions:{
- 'bot-reload':mount,'bot-edit':edit,'bot-upgrade':handoff,'bot-cancel-update':revoke,'bot-help':help}}
+ 'bot-check':()=>transport(true),'bot-inbound':()=>transport(false),'bot-reload':mount,'bot-edit':edit,'bot-upgrade':()=>handoff(),'bot-review-update':handoff,'bot-cancel-update':revoke,'bot-help':help}}

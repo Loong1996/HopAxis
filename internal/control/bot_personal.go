@@ -202,6 +202,15 @@ func (s *Server) chatPersonal(tx *sql.Tx, a chatActor, p botPolicy, op string, a
 		if len(args) == 0 {
 			return pendingChat(tx, a, x, "确认解绑本渠道，旧凭据和通知将失效。")
 		}
+	case "mobile":
+		if len(args) == 1 && v.Login && s.botLimits(a.Channel).Login && loginChatEnabled(tx, a) {
+			f, ok := s.portalAuth.lookup("mobile/"+identity.Hash(args[0]), false)
+			if ok && f.Channel == a.Channel && f.Version == p.Version && !f.Ready {
+				x.Proof = identity.Hash(args[0])
+				return pendingChat(tx, a, x, "确认本人正在 "+s.botPortal()+" 发起的手机登录？配对码末尾 "+args[0][len(args[0])-6:]+"。不要确认他人提供的命令。")
+			}
+		}
+		return message("请从登录页重新申请配对码并核对授权。"), nil
 	case "login":
 		if len(args) == 0 && v.Login && s.botPortal() != "" && loginChatEnabled(tx, a) {
 			return pendingChat(tx, a, x, "为本人签发一次性网页登录链接。请勿分享。")

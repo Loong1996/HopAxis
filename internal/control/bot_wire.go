@@ -132,6 +132,11 @@ func (b discordBot) handlePrivate(ctx context.Context, in discordInteraction, cm
 	err := b.server.db.Update(func(tx *sql.Tx) error {
 		var e error
 		msg, e = discordClaim(tx, in.ID, botSubject("discord", in.User.ID), time.Now().Unix())
+		if e == nil && msg == "" && cmd.Namespace == "hx" && cmd.Line == "profile" && in.Type == 2 {
+			returnMsg, err := b.refreshProfile(tx, in)
+			msg = returnMsg
+			return err
+		}
 		return e
 	})
 	if err != nil {

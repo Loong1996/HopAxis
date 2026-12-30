@@ -1,6 +1,8 @@
 # Discord 私聊查询与管理员草稿
 
-HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。控制器无需 Bot Token，也不会连接 Discord 网关、主动发送消息或执行用户输入的脚本。此绑定独立于第三方登录、Telegram 和告警通知，不提供登录或转发管理权限。
+新版站外订阅、签名公告、接收切换和多端登录见[消息与私聊授权](message-delivery.md)。
+
+HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。基础查询无需 Bot Token。控制器不连接 Discord 网关，不执行用户输入的脚本。此绑定独立于第三方登录、Telegram 和告警通知。登录、主动推送和规则办理须另行授权。
 
 ## 启用
 

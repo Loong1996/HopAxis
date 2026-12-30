@@ -101,6 +101,7 @@ func (s *Server) bulletinCustomer(r *http.Request) (any, error) {
 		if r.Method == "POST" {
 			return inbox.markRead(tx, cmd)
 		}
+		inbox.Current = s.options.Version
 		result = inbox
 		return nil
 	})

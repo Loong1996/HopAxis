@@ -58,9 +58,11 @@ type discordInteraction struct {
 		Type int `json:"type"`
 	} `json:"channel"`
 	User struct {
-		ID     string `json:"id"`
-		Bot    bool   `json:"bot"`
-		System bool   `json:"system"`
+		ID       string `json:"id"`
+		Bot      bool   `json:"bot"`
+		System   bool   `json:"system"`
+		Username string `json:"username"`
+		Display  string `json:"global_name"`
 	} `json:"user"`
 	Data struct {
 		CustomID  string `json:"custom_id"`

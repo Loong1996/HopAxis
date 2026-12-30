@@ -19,6 +19,7 @@ export function loginExtras(register) {
  return html`${((register&&policy.register_challenge)||(!register&&policy.login_challenge))&&html`<div class="access-captcha" data-purpose="${register?'register':'login'}" aria-live="polite"></div>`}
   ${register&&policy.verify_email&&codeFields('register')}
   ${register&&policy.google_registration&&googleEnabled()&&button('google-signup','通过 Google 注册','link','plain')}
+  ${!register&&policy.bot_signin&&html`<a class="btn plain" href="/api/v2/bots/signin" data-i18n>Telegram / Discord 私聊登录</a>`}
   ${!register&&(policy.recover_email||policy.recover_telegram)&&button('access-forgot','忘记密码','key','small plain')}`
 }
 

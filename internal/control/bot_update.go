@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -16,6 +17,7 @@ import (
 const botUpdateKey = "bots/update-confirmations/v1"
 
 type botUpdatePermit struct {
+	Action                                     string
 	ID, Channel, Node, Current, Target, Status string
 	Expires                                    int64
 	Session, Code, Subject, Generation, Factor string
@@ -31,6 +33,19 @@ func botUpdateRecords(db persist.DB) ([]botUpdatePermit, error) {
 // Both the webhook and the administrator status view hold Server.mu. A web
 // approval does not survive logout, factor replacement or a process restart.
 func (s *Server) botUpdateStatus(db persist.DB, x botUpdatePermit) string {
+	if x.Status == "proposed" {
+		if time.Now().Unix() >= x.Expires {
+			return "expired"
+		}
+		if !s.appEnabled("bots") || !s.botLimits(x.Channel).Admin || x.Subject != botSubject(x.Channel, botAdminID(x.Channel)) || x.Apps != s.apps.value.Load().Revision {
+			return "revoked"
+		}
+		p, e := loadBotPolicy(db)
+		if e != nil || p.Version != x.Policy {
+			return "revoked"
+		}
+		return x.Status
+	}
 	if x.Status == "waiting" {
 		if time.Now().Unix() >= x.Expires {
 			return "expired"
@@ -84,12 +99,12 @@ func (s *Server) botApprovals() ([]map[string]any, error) {
 	}
 	items := []map[string]any{}
 	for _, x := range list {
-		items = append(items, map[string]any{"channel": x.Channel, "node": x.Node, "id": x.ID, "from": x.Current, "target": x.Target, "status": s.botUpdateStatus(s.db, x), "expires": x.Expires})
+		items = append(items, map[string]any{"action": x.Action, "revision": x.Revision, "channel": x.Channel, "node": x.Node, "id": x.ID, "from": x.Current, "target": x.Target, "status": s.botUpdateStatus(s.db, x), "expires": x.Expires})
 	}
 	return items, nil
 }
 func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) error {
-	if !s.appEnabled("bots") || !s.botLimits(x.Channel).Admin || !updatecenter.Newer(x.Target, x.Current) {
+	if !s.appEnabled("bots") || !s.botLimits(x.Channel).Admin || (x.Action == "rollback" && (x.Node == "" || !spec.ValidVersion(x.Target) || x.Current == x.Target) || x.Action != "rollback" && !updatecenter.Newer(x.Target, x.Current)) {
 		return problem(409, "请核对通道授权和更新版本")
 	}
 	p, e := loadBotPolicy(tx)
@@ -103,6 +118,9 @@ func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) er
 	if e = s.readyToUpdate(tx, x.Revision); e != nil {
 		return e
 	}
+	if x.Status == "proposed" {
+		return s.botUpdateHost(tx, x, issuing)
+	}
 	f, e := readAdminFactor(tx)
 	if e != nil {
 		return e
@@ -114,6 +132,9 @@ func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) er
 	if x.Factor != factor || !time.Now().Before(s.sessions[x.Session]) || time.Now().Unix() >= x.Expires {
 		return problem(409, "管理员确认已失效")
 	}
+	return s.botUpdateHost(tx, x, issuing)
+}
+func (s *Server) botUpdateHost(tx *sql.Tx, x *botUpdatePermit, issuing bool) error {
 	generation := ""
 	if x.Node == "" {
 		h, e := s.updateHost()
@@ -130,6 +151,9 @@ func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) er
 			return problem(409, "该节点未上线、未在本机授权升级，或版本已变化")
 		}
 		var cert string
+		if x.Action == "rollback" && (n.Update == nil || n.Update.Previous != x.Target) {
+			return problem(409, "节点回退目标已变化")
+		}
 		if e = tx.QueryRow("SELECT cert FROM nodes WHERE id=?", x.Node).Scan(&cert); e != nil || cert == "" {
 			return problem(409, "请重新核对节点身份")
 		}
@@ -150,6 +174,7 @@ func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) er
 func (s *Server) botUpdateAuthorize(r *http.Request) (any, error) {
 	var in struct {
 		botCredentialsCheck
+		Proposal string `json:"proposal"`
 		Policy   int64  `json:"policy"`
 		Revision int64  `json:"revision"`
 		Channel  string `json:"channel"`
@@ -170,7 +195,7 @@ func (s *Server) botUpdateAuthorize(r *http.Request) (any, error) {
 		}
 		if in.Cancel != "" {
 			for i, x := range list {
-				if x.ID != in.Cancel || x.Status != "waiting" {
+				if x.ID != in.Cancel || (x.Status != "waiting" && x.Status != "proposed") {
 					continue
 				}
 				list[i].Status = "revoked"
@@ -190,8 +215,25 @@ func (s *Server) botUpdateAuthorize(r *http.Request) (any, error) {
 		x := botUpdatePermit{ID: identity.Random(), Channel: in.Channel, Node: in.Node, Current: in.Current, Target: in.Target, Revision: in.Revision,
 			Session: session, Policy: in.Policy, Apps: s.apps.value.Load().Revision, Subject: botSubject(in.Channel, botAdminID(in.Channel)), Status: "waiting",
 			Code: identity.Hash(secret), Expires: now.Add(120 * time.Second).Unix()}
+		var origin botUpdatePermit
+		if in.Proposal != "" {
+			for _, v := range list {
+				if v.ID == in.Proposal && s.botUpdateStatus(tx, v) == "proposed" {
+					origin = v
+					break
+				}
+			}
+			if origin.ID == "" || origin.Policy != x.Policy || origin.Revision != x.Revision || origin.Subject != x.Subject || origin.Channel != x.Channel || origin.Node != x.Node || origin.Current != x.Current || origin.Target != x.Target {
+				return problem(409, "私聊申请已变化，请重新发起")
+			}
+			x.Action = origin.Action
+			x.ID = origin.ID
+		}
 		if e = s.botUpdateCheck(tx, &x, true); e != nil {
 			return e
+		}
+		if origin.ID != "" && origin.Generation != x.Generation {
+			return problem(409, "申请时的对象身份已变化")
 		}
 		if x.Node == "" {
 			intent, ok := s.updates.tickets[session]
@@ -201,6 +243,7 @@ func (s *Server) botUpdateAuthorize(r *http.Request) (any, error) {
 			x.Expires = intent.Expires.Unix()
 			delete(s.updates.tickets, session)
 		}
+		list = slices.DeleteFunc(list, func(v botUpdatePermit) bool { return v.ID == x.ID })
 		for i, v := range list {
 			if v.Status == "waiting" && v.Node == x.Node {
 				list[i].Status = "revoked"
@@ -230,6 +273,11 @@ func (s *Server) botUpdateConfirm(tx *sql.Tx, a chatActor, code string) (botRepl
 		}
 		if x.Node != "" {
 			req := maintRequest{Action: "upgrade", Nodes: []string{x.Node}, Version: x.Target, Expected: map[string]maintenanceSelection{x.Node: {Current: x.Current}}}
+			if x.Action == "rollback" {
+				req.Action = "rollback"
+				req.Version = ""
+				req.Expected[x.Node] = maintenanceSelection{Current: x.Current, Previous: x.Target}
+			}
 			if e = queueMaintenanceTx(tx, req, a.label()); e != nil {
 				return botReply{}, e
 			}
@@ -278,4 +326,70 @@ func (s *Server) submitBotUpdate(x updateIntent) bool {
 	}
 	s.updates.approved = x
 	return true
+}
+
+// A proposal has no approval code, web session or dispatch authority. Only the
+// authenticated panel may convert one into an exact, short-lived permit.
+func (s *Server) proposeBotUpdate(tx *sql.Tx, a chatActor, op string, args []string) (botReply, error) {
+	if !a.Admin || !(op == "upgrade" && len(args) == 2 || op == "rollback" && len(args) == 1) {
+		return message("用法 /ops upgrade panel 或节点编号 v2.x.y，或 /ops rollback 节点编号"), nil
+	}
+	p, e := loadBotPolicy(tx)
+	if e != nil {
+		return botReply{}, e
+	}
+	cur, e := current(tx)
+	if e != nil {
+		return botReply{}, e
+	}
+	x := botUpdatePermit{Action: op, ID: identity.Random(), Channel: a.Channel, Subject: a.Subject, Policy: p.Version, Apps: s.apps.value.Load().Revision, Revision: cur.Revision, Status: "proposed", Expires: time.Now().Unix() + 600}
+	if op == "upgrade" {
+		x.Target = args[1]
+		if !spec.ValidVersion(x.Target) {
+			return message("请指定正式版本 v2.x.y。"), nil
+		}
+	}
+	if args[0] == "panel" {
+		x.Current = s.options.Version
+	} else {
+		x.Node = args[0]
+		if !slices.ContainsFunc(cur.Catalog.Nodes, func(n spec.Node) bool { return n.ID == x.Node }) {
+			return message("请核对节点编号。"), nil
+		}
+		n, e := status(tx, x.Node)
+		if e != nil {
+			return botReply{}, e
+		}
+		x.Current = n.Version
+		if op == "rollback" && n.Update != nil {
+			x.Target = n.Update.Previous
+		}
+	}
+	if e = s.botUpdateCheck(tx, &x, true); e != nil {
+		return botReply{}, e
+	}
+	list, e := botUpdateRecords(tx)
+	if e != nil {
+		return botReply{}, e
+	}
+	list = slices.DeleteFunc(list, func(v botUpdatePermit) bool {
+		return v.Status == "proposed" && v.Channel == a.Channel && v.Subject == a.Subject && v.Node == x.Node
+	})
+	if len(list) >= 20 {
+		i := len(list) - 1
+		for i >= 0 && slices.Contains([]string{"waiting", "proposed", "queued"}, s.botUpdateStatus(tx, list[i])) {
+			i--
+		}
+		if i < 0 {
+			return message("更新申请已满，请先处理待办。"), nil
+		}
+		list = slices.Delete(list, i, i+1)
+	}
+	if e = persist.Save(tx, botUpdateKey, append([]botUpdatePermit{x}, list...)); e != nil {
+		return botReply{}, e
+	}
+	if e = audit(tx, a.label(), "bot_update_propose", strings.Join([]string{x.ID, op, args[0], x.Current, x.Target}, "/")); e != nil {
+		return botReply{}, e
+	}
+	return message(fmt.Sprintf("申请 %s · %s · %s → %s。请在 10 分钟内登录面板，在私聊与助手权限中复核并签发一次性命令。尚未执行。", x.ID[:8], botText(args[0], 48), x.Current, x.Target)), nil
 }

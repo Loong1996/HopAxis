@@ -117,30 +117,7 @@ func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(contex
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if cb := u.Callback; cb != nil {
-			var m struct {
-				ID   int64           `json:"message_id"`
-				Chat json.RawMessage `json:"chat"`
-				Date int64           `json:"date"`
-				From struct {
-					Bot bool `json:"is_bot"`
-				} `json:"from"`
-			}
-			if path != tgPath || u.Message.ID != 0 || u.Message.Text != "" || cb.ID == "" || len(cb.ID) > 128 || cb.Instance == "" || json.Unmarshal(cb.Message, &m) != nil || !m.From.Bot || m.ID <= 0 || m.Date <= 0 || m.Date > time.Now().Unix()+10 || m.Date < time.Now().Unix()-3600 {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if _, ok := parseChat(cb.Data, true); !ok {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			u.Message.ID = m.ID
-			u.Message.From = cb.From
-			u.Message.Chat = m.Chat
-			u.Message.Date = time.Now().Unix()
-			u.Message.Text = cb.Data
-		}
-		sender := u.sender(time.Now())
+		sender := u.prepare(path)
 		if sender == 0 {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -314,4 +291,30 @@ func (s *Server) telegramSummary(ctx context.Context, command string) (string, e
 	default:
 		return "", errors.New("未知查询")
 	}
+}
+
+// Polling and webhook input must pass the same callback, private sender and freshness checks.
+func (u *telegramUpdate) prepare(path string) int64 {
+	if cb := u.Callback; cb != nil {
+		var m struct {
+			ID   int64           `json:"message_id"`
+			Chat json.RawMessage `json:"chat"`
+			Date int64           `json:"date"`
+			From struct {
+				Bot bool `json:"is_bot"`
+			} `json:"from"`
+		}
+		if path != tgPath || u.Message.ID != 0 || u.Message.Text != "" || cb.ID == "" || len(cb.ID) > 128 || cb.Instance == "" || json.Unmarshal(cb.Message, &m) != nil || !m.From.Bot || m.ID <= 0 || m.Date <= 0 || m.Date > time.Now().Unix()+10 || m.Date < time.Now().Unix()-3600 {
+			return 0
+		}
+		if _, ok := parseChat(cb.Data, true); !ok {
+			return 0
+		}
+		u.Message.ID = m.ID
+		u.Message.From = cb.From
+		u.Message.Chat = m.Chat
+		u.Message.Date = time.Now().Unix()
+		u.Message.Text = cb.Data
+	}
+	return u.sender(time.Now())
 }

@@ -200,6 +200,8 @@ func (s *Server) chatAdmin(tx *sql.Tx, a chatActor, op string, args []string) (b
 		return botReply{}, e
 	}
 	switch op {
+	case "upgrade", "rollback":
+		return s.proposeBotUpdate(tx, a, op, args)
 	case "receipts":
 		n, e := botPage(args)
 		if e != nil {

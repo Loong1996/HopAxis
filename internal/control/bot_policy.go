@@ -119,7 +119,11 @@ func (s *Server) botSettings() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
+	mode, e := s.telegramModeState()
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"inbound": mode, "policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
 		"bots": s.appEnabled("bots"), "assistant": s.appEnabled("assistant"), "mfa": mfa.Mode == "enabled", "approvals": updates}, nil
 }
 

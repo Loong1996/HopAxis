@@ -168,7 +168,11 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 			check(slices.Concat(adminWrites, appWrites), 400, "admin")
 			check([]string{"GET /batch-tasks/missing", "GET /market/export/missing", "GET /market/records/missing", "GET /themes/media/missing",
 				"GET /commerce/ticket?id=missing"}, 404, "admin")
-			check([]string{"POST /dns/missing/sync"}, 409, "admin") // No provider file configured.
+			// The optional encrypted vault may have zero profiles. An unknown
+			// record therefore fails independently of a filesystem credential file.
+			check([]string{"POST /dns/missing/sync"}, 404, "admin")
+			check([]string{"GET /map/sharing"}, 200, "admin")
+			check([]string{"POST /map/locations", "POST /map/sharing"}, 400, "admin")
 			check(observe, 200, "admin", "observer", "custom")
 			check([]string{"GET /audit"}, 200, "admin", "auditor", "custom")
 			check([]string{"GET /nodes/a/ports?protocol=tcp"}, 200, "admin", "observer", "custom")

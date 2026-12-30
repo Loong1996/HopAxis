@@ -16,6 +16,8 @@ const discordLinksKey = "discord/links"
 // One record per account, pending OR linked. User and Code are
 // application-scoped digests, independent of federated login identities.
 type discordLink struct {
+	Profile    string `json:"profile,omitempty"`
+	Refreshed  int64  `json:"refreshed,omitempty"`
 	Login      bool   `json:"login,omitempty"`
 	Generation string `json:"generation,omitempty"`
 	Recipient  string `json:"recipient,omitempty"`
@@ -61,7 +63,7 @@ func (b discordBot) portal(w http.ResponseWriter, r *http.Request) {
 			write(w, nil, err)
 			return
 		}
-		if input.Action != "issue" && input.Action != "unlink" {
+		if input.Action != "issue" && input.Action != "unlink" && input.Action != "forget" {
 			write(w, nil, problem(400, "无效的绑定操作"))
 			return
 		}
@@ -116,6 +118,11 @@ func (b discordBot) portal(w http.ResponseWriter, r *http.Request) {
 			code := identity.Random()
 			links[account] = discordLink{Code: identity.Hash(b.app + "/code/" + code), Expires: now + 300}
 			result["code"] = code
+		case "forget":
+			l := links[account]
+			l.Profile = ""
+			l.Refreshed = 0
+			links[account] = l
 		case "unlink":
 			delete(links, account)
 		}
@@ -123,6 +130,8 @@ func (b discordBot) portal(w http.ResponseWriter, r *http.Request) {
 		if l.Generation != "" {
 			result["binding"] = identity.Hash(l.Generation)
 		}
+		result["profile"] = l.Profile
+		result["refreshed"] = l.Refreshed
 		result["login"] = l.Login
 		result["account"], result["bound"], result["tail"], result["expires"] = account, l.User != "", l.Tail, l.Expires
 		if b.key != nil {
@@ -195,4 +204,39 @@ func (b discordBot) accountCommand(tx *sql.Tx, in discordInteraction, user strin
 	default:
 		return "不支持此命令。", nil
 	}
+}
+
+// Copy only the display name delivered by the signed, private interaction.
+// A portal client cannot supply an ID, a profile or a URL.
+func (b discordBot) refreshProfile(tx *sql.Tx, in discordInteraction) (string, error) {
+	p, e := loadBotPolicy(tx)
+	if e != nil {
+		return "", e
+	}
+	a, e := b.server.botIdentity(tx, "discord", in.User.ID, false, p)
+	if e != nil {
+		return "请核对本人绑定和个人服务权限。", nil
+	}
+	links, e := discordLinks(tx, time.Now().Unix())
+	if e != nil {
+		return "", e
+	}
+	l := links[a.Account]
+	if l.Generation != a.Generation || l.User != a.Subject {
+		return "请核对绑定。", nil
+	}
+	name := in.User.Display
+	if name == "" {
+		name = in.User.Username
+	}
+	if !bulletinPlain(name, 80, false) {
+		return "未获得有效显示名。", nil
+	}
+	l.Profile = botText(name, 64)
+	l.Refreshed = time.Now().Unix()
+	links[a.Account] = l
+	if e = persist.Save(tx, discordLinksKey, links); e != nil {
+		return "", e
+	}
+	return "已授权将本次私聊显示名同步到本人门户。可在 Discord 绑定页清除。", audit(tx, a.label(), "discord_profile", a.Account)
 }

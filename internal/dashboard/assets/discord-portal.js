@@ -23,6 +23,8 @@ function render(box, state) {
     ${state.enabled && html`<p>请核对机器人应用 ID <code>${state.application_id}</code>。使用网页一次性登录需要在此另行确认。</p>
       <p>在机器人私聊中使用 <code>/status</code> 查看状态，<code>/traffic</code> 查本月流量，<code>/plan</code> 查套餐和到期时间，<code>/tickets</code> 查工单进度。</p>`}
     ${botConsent('discord',state)}
+    ${state.bound&&state.personal&&notice('如同意同步本人显示名，请在私聊发送 /hx profile。每次仅同步本条已验签消息的显示名。')}
+    ${state.bound&&state.profile&&html`<p>显示名 · <strong translate="no">${state.profile}</strong> · ${stamp(state.refreshed*1000)} ${button('discord-forget','清除资料','trash','small')}</p>`}
     ${pending && notice('绑定码有效至 ' + stamp(state.expires * 1000) + '。重新生成后旧码立即失效。')}
     <div class="actions">
       ${state.enabled && !state.bound && button('discord-issue', pending ? '重新生成绑定码' : '生成绑定码', 'key', 'primary')}
@@ -48,10 +50,11 @@ function change(action) {
   if (!box) return
   const account = box.dataset.account
   const issue = action === 'issue'
-  const title = issue ? '生成 Discord 绑定码' : '解除 Discord 绑定或撤销绑定码'
+  const forget=action==='forget'
+  const title = forget?'清除已同步显示名':issue ? '生成 Discord 绑定码' : '解除 Discord 绑定或撤销绑定码'
   open({
-    title, apply: issue ? '生成绑定码' : '确认解除', danger: !issue,
-    body: html`${notice(issue ? '持码人可绑定并查询你的套餐、流量和工单状态。仅在本人 Discord 中使用。' : '解除后，原 Discord 不再能查询此账户，未使用的绑定码也将失效。', 'warn')}
+    title, apply: forget?'清除资料':issue ? '生成绑定码' : '确认解除', danger: !issue,
+    body: html`${notice(forget?'仅移除已同步的显示名，保留绑定和登录授权。':issue ? '持码人可绑定并查询你的套餐、流量和工单状态。仅在本人 Discord 中使用。' : '解除后，原 Discord 不再能查询此账户，未使用的绑定码也将失效。', 'warn')}
       ${input('当前登录密码', 'password', '', html`type="password" autocomplete="current-password" required`)}
       ${input('动态码或恢复码（已开启两步验证时必填）', 'code', '', html`autocomplete="one-time-code" autocapitalize="off" maxlength="80"`)}`,
     confirm: async values => {
@@ -60,6 +63,7 @@ function change(action) {
       if (!current || current.dataset.account !== account) return
       render(current, result)
       close()
+      if(forget)return notify('已清除资料。')
       if (!issue) return notify('已解除绑定，绑定码已失效。')
       open({ title: '在 Discord 私聊中完成绑定', body: html`
         <p>核对应用 ID <code>${result.application_id}</code>，在与该机器人的私聊中选择 <code>/bind</code>，将绑定码粘贴到 <code>code</code> 参数。</p>
@@ -72,6 +76,7 @@ function change(action) {
 const actions = {
   'bot-login-discord':()=>changeBotConsent('discord',$('#discord-portal'),mount),
   'discord-issue': () => change('issue'),
+  'discord-forget':()=>change('forget'),
   'discord-unlink': () => change('unlink'),
   'discord-refresh': () => mount(),
 }

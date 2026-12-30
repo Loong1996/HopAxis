@@ -65,6 +65,10 @@ func (s *Server) telegramUserRoutes(mux *http.ServeMux) {
 	writes := enabled && os.Getenv(tgWrites) == "1"
 	if enabled {
 		telegramWebhook(mux, tgPath, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
+			mode, e := loadTelegramMode(s.db)
+			if e != nil || mode.Mode != "webhook" || mode.Credential != "" && mode.Credential != identity.Hash(botToken("telegram")) || !identity.Matches(secret, telegramSecret(tgSecretFile)) {
+				return "", e
+			}
 			return s.tgReceive(ctx, u, sender, writes)
 		})
 	}
@@ -109,7 +113,11 @@ func (s *Server) tgPortal(w http.ResponseWriter, r *http.Request, enabled, write
 			return e
 		}
 		mode := p.Telegram
-		enabled = enabled && !mode.Paused
+		transport, err := loadTelegramMode(tx)
+		if err != nil {
+			return err
+		}
+		enabled = enabled && !mode.Paused && transport.Mode != "off" && (transport.Credential == "" || transport.Credential == identity.Hash(botToken("telegram")))
 		out["enabled"], out["personal"], out["login"], out["login_available"] = enabled, mode.Personal, link.Login, enabled && mode.Personal && mode.Login && s.botLimits("telegram").Login
 		if link.Generation != "" {
 			out["binding"] = identity.Hash(link.Generation)

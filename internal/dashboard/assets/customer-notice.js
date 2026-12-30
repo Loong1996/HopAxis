@@ -1,3 +1,4 @@
+import {externalOptions} from './customer-external.js'
 import {html,$,button,check,input,notice,status,stamp} from './ui.js'
 import {request} from './state.js'
 import {open,close,notify} from './sheet.js'
@@ -8,6 +9,7 @@ const sessions=new WeakMap()
 function view(data){
  return html`<div id="customer-inbox" data-account="${data.accounts[0].id}"><p role="status">正在读取站内通知…</p></div>`
 }
+function sessionSupport(box){return sessions.get(box).support}
 function render(box){
  const {state,unreadOnly}=sessions.get(box)
  const p=state.settings
@@ -15,6 +17,7 @@ function render(box){
  box.innerHTML=html`<div class="between">
    <h3 aria-live="polite">收件箱 · ${state.unread} 条未读</h3>
    <div class="actions">
+    ${!sessionSupport(box)&&button('customer-notice-external','站外提醒与公告订阅','bell','small')}
     ${button('customer-notice-filter',unreadOnly?'查看全部':'只看未读','','small')}
     ${state.unread>0&&button('customer-notice-all','全部已读','done','small')}
     ${button('customer-notice-options',p.enabled?'提醒设置':'开启提醒','bell','small primary')}
@@ -22,7 +25,7 @@ function render(box){
   </div>
   ${notice(p.enabled?
    '仅站内提醒 · 到期前 '+p.days+' 天 · 入口额度使用达 '+p.percent+'%'+(p.balance_cents?' · 余额低于 '+money(p.balance_cents):'')+'。在用户中心刷新时检查，保留最近 100 条。':
-   '提醒已关闭。开启后，可在这里查看余额、套餐到期、入口额度、按量异常、订单结果和工单回复。不会向站外发送消息。')}
+   '提醒已关闭。开启后，可在这里查看余额、套餐到期、入口额度、按量异常、订单结果和工单回复。站外订阅单独设置。')}
   ${list.map(item=>row(html`${status(item.read?'已读':'未读',item.read?'muted':'warn')} ${item.title}`,
     html`${item.detail}<br><small>${stamp(item.at*1000)}</small>`,
     !item.read&&button('customer-notice-read','标为已读','done','small',item.id)))}
@@ -37,7 +40,7 @@ async function mount(data,refresh){
   const state=await request(path+'?account='+encodeURIComponent(account.id))
   if(!box.isConnected)return
   if(state.account!==account.id)throw Object.assign(new Error('登录状态已变更，请重新登录。'),{status:401})
-  sessions.set(box,{account,state,refresh,unreadOnly:false})
+  sessions.set(box,{account,state,support:data.support,refresh,unreadOnly:false})
   render(box)
  }catch(error){
   if(!box.isConnected)return
@@ -78,6 +81,7 @@ function options(session,box){
  })
 }
 const actions={
+ 'customer-notice-external':run(externalOptions),
  'customer-notice-options':run(options),
  'customer-notice-read':run((session,box,id)=>update(session,box,{action:'read',id})),
  'customer-notice-all':run((session,box)=>update(session,box,{action:'read_all'})),

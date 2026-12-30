@@ -35,10 +35,12 @@ type customerNoticeBatch struct {
 	now              time.Time
 	previous, active map[string]bool
 	added            []customerNotice
+	keys             []string
 }
 
 func (batch *customerNoticeBatch) emit(key, kind, title, detail string) {
 	if !batch.previous[key] && !batch.active[key] && len(batch.added) < customerNoticeLimit {
+		batch.keys = append(batch.keys, key)
 		batch.added = append(batch.added, customerNotice{ID: identity.Random(), At: batch.now.Unix(), Kind: kind, Title: title, Detail: detail})
 	}
 	batch.active[key] = true
@@ -158,7 +160,7 @@ func (b *customerInbox) observe(tx *sql.Tx, user string, cur snapshot, state map
 	return changed, nil
 }
 
-func (batch *customerNoticeBatch) traffic(tx *sql.Tx, user string, cur snapshot, subs []map[string]any, plans map[string]commercePlan, percent int) error {
+func (batch *customerNoticeBatch) entryQuota(tx *sql.Tx, user string, cur snapshot, subs []map[string]any, plans map[string]commercePlan, percent int) error {
 	// Use the per-entry quota the Node actually enforces, including packs,
 	// reset periods, direction and multiplier. Monthly totals cannot replace it.
 	owned := map[string]spec.Service{}
@@ -218,6 +220,13 @@ func (batch *customerNoticeBatch) traffic(tx *sql.Tx, user string, cur snapshot,
 				batch.emit("quota/"+key, "quota", "入口流量即将用尽", fmt.Sprintf("%s · 至少一个入口已用 %d%%。", name, l.UsedBytes*100/limit))
 			}
 		}
+	}
+	return nil
+}
+
+func (batch *customerNoticeBatch) traffic(tx *sql.Tx, user string, cur snapshot, subs []map[string]any, plans map[string]commercePlan, percent int) error {
+	if err := batch.entryQuota(tx, user, cur, subs, plans, percent); err != nil {
+		return err
 	}
 	grants, err := meteredLoad(tx)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 const (
@@ -24,6 +25,9 @@ const (
 
 // Only these fields can cross from the administrator's draft to a customer.
 type bulletinText struct {
+	Rich      bool   `json:"rich,omitempty"`
+	Popup     bool   `json:"popup,omitempty"`
+	Release   string `json:"release,omitempty"`
 	Title     string `json:"title"`
 	Body      string `json:"body"`
 	Important bool   `json:"important"`
@@ -33,6 +37,7 @@ type bulletinText struct {
 
 type bulletinDraft struct {
 	bulletinText
+	Push     bool     `json:"push,omitempty"`
 	Audience string   `json:"audience"`
 	Accounts []string `json:"accounts,omitempty"`
 }
@@ -41,6 +46,7 @@ type bulletin struct {
 	bulletinDraft
 	ID          string `json:"id"`
 	Version     string `json:"version"`
+	PushAt      int64  `json:"push_at,omitempty"`
 	WithdrawnAt int64  `json:"withdrawn_at,omitempty"`
 }
 
@@ -98,6 +104,9 @@ func (d *bulletinDraft) validate(tx *sql.Tx, now int64) error {
 	d.Body = strings.TrimSpace(strings.ReplaceAll(d.Body, "\r\n", "\n"))
 	if !bulletinPlain(d.Title, 100, false) || !bulletinPlain(d.Body, 4000, true) {
 		return problem(422, "请填写纯文本标题（1 至 100 字）和正文（1 至 4000 字），不支持 HTML 标签或控制字符")
+	}
+	if d.Release != "" && (!d.Popup || !spec.ValidVersion(d.Release)) {
+		return problem(422, "版本弹窗须填写 v2.x.y 正式版本并启用弹窗")
 	}
 	if d.PublishAt == 0 {
 		d.PublishAt = now
@@ -186,6 +195,9 @@ func (b *bulletinBoard) change(tx *sql.Tx, cmd bulletinCommand, now int64) error
 			return err
 		}
 		item.bulletinDraft = *cmd.Item
+		if item.Push {
+			item.PushAt = now
+		}
 	}
 	if discard != "" {
 		counts, err := loadBulletinCounts(tx)
@@ -206,6 +218,7 @@ func (b *bulletinBoard) change(tx *sql.Tx, cmd bulletinCommand, now int64) error
 }
 
 type bulletinSummary struct {
+	Popup   bool   `json:"popup,omitempty"`
 	Version string `json:"version"`
 	Unread  int    `json:"unread"`
 	Urgent  string `json:"urgent,omitempty"`
@@ -220,6 +233,7 @@ type bulletinMessage struct {
 }
 
 type bulletinInbox struct {
+	Current string `json:"current,omitempty"`
 	bulletinSummary
 	Account string            `json:"account"`
 	Items   []bulletinMessage `json:"items"`
@@ -267,6 +281,7 @@ func (b bulletinBoard) inbox(tx *sql.Tx, user string, now int64) (bulletinInbox,
 			continue
 		}
 		out.Unread++
+		out.Popup = out.Popup || item.Popup
 		if item.Important && out.Urgent == "" {
 			out.Urgent = item.Title
 		}

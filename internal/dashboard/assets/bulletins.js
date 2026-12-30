@@ -1,3 +1,5 @@
+import {bulletinBody} from './bulletin-format.js'
+import {developerMount,developerActions} from './bulletin-developer.js'
 import {html,$,button,title,notice,empty,stamp,input,check,select,status} from './ui.js'
 import {request} from './state.js'
 import {open,close,notify} from './sheet.js'
@@ -7,6 +9,7 @@ const sessions=new WeakMap()
 const time=seconds=>stamp(seconds*1000)
 function view(){
  return html`${title('客户公告','向全部客户或指定账户发布消息。重要公告会在用户中心持续提醒，直到客户确认已读。')}
+ <section id="developer-feed" class="surface block" aria-live="polite"></section>
  <section id="bulletin-board" class="surface block module-group" aria-live="polite">正在读取公告…</section>`
 }
 function phase(item,now){
@@ -27,12 +30,13 @@ async function mount(){
  ${items.map(item=>{
   const [label,tone]=phase(item,now)
   return html`<article class="record">
-   <div class="between"><div class="inline">${status(label,tone)}${item.important&&status('重要','warn')}<strong translate="no">${item.title}</strong></div>
+   <div class="between"><div class="inline">${status(label,tone)}${item.popup&&status(item.release||'弹窗','warn')}${item.push&&status('推送','ok')}${item.important&&status('重要','warn')}<strong translate="no">${item.title}</strong></div>
    ${tone!=='muted'&&html`<div class="actions">${button('bulletin-edit','编辑','edit','small',item.id)}${button('bulletin-withdraw','撤回','close','small red',item.id)}</div>`}</div>
    <small>${item.audience==='all'?'全部客户':'指定 '+item.accounts.length+' 个账户'} · ${state.reads[item.version]||0} 人已读 · ${time(item.publish_at)} 发布${item.expires_at&&html` · ${time(item.expires_at)} 到期`||''}${item.withdrawn_at&&html` · ${time(item.withdrawn_at)} 撤回`}</small>
-   <p class="event-lines" translate="no">${item.body}</p>
+   <p class="event-lines" translate="no">${bulletinBody(item)}</p>
   </article>`
  })}`
+ await developerMount()
 }
 
 function local(seconds){
@@ -64,7 +68,11 @@ function edit(id,btn){
  const dateAttrs=html`type="datetime-local" step="1" max="9999-12-31T23:59:59"`
  open({title:id?'编辑公告':'新建公告',apply:'预览公告',body:html`
   ${input('标题','title',item?.title,html`required maxlength="100"`)}
-  <label class="field"><span>正文（纯文本）</span><textarea name="body" rows="6" required maxlength="4000">${item?.body}</textarea></label>
+  <label class="field"><span>正文</span><textarea name="body" rows="6" required maxlength="4000">${item?.body}</textarea></label>
+  ${check('富文本排版','rich',item?.rich,'支持 **粗体**、_斜体_、行内反引号代码、行首 ## 小标题和 - 项目。禁止 HTML。')}
+  ${check('弹窗提醒','popup',item?.popup)}
+  ${input('仅指定版本弹窗','release',item?.release,html`placeholder="v2.x.y"`,'留空对所有版本弹窗。公告列表始终按接收范围可见。')}
+  ${check('推送给已订阅的私聊用户','push',item?.push,'按发布排期与站外频控投递标题，已发消息无法撤回。')}
   ${check('重要公告','important',item?.important,'未读时在用户中心顶部显示标题。')}
   ${select('接收范围','audience',[['accounts','指定账户'],['all','全部客户']],audience)}
   <div id="bulletin-targets" ${audience==='all'?'hidden':''}>
@@ -74,7 +82,7 @@ function edit(id,btn){
   ${input('到期时间','expires_at',local(item?.expires_at),dateAttrs,'留空长期有效。')}
   ${id&&notice('保存修改后，客户需要重新确认已读，已读人数也将重置。','warn')}`,
   confirm:d=>{
-   const draft={title:d.get('title').trim(),body:d.get('body').trim(),important:d.has('important'),audience:d.get('audience'),
+   const draft={popup:d.has('popup'),rich:d.has('rich'),push:d.has('push'),release:d.get('release').trim(),title:d.get('title').trim(),body:d.get('body').trim(),important:d.has('important'),audience:d.get('audience'),
     accounts:d.get('audience')==='all'?[]:d.getAll('accounts'),publish_at:seconds(d.get('publish_at')),expires_at:seconds(d.get('expires_at'))}
    if(!draft.title||!draft.body)throw new Error('请填写标题和正文。')
    if(draft.audience==='accounts'&&(!draft.accounts.length||draft.accounts.length>128))throw new Error('请选择 1 至 128 个账户。')
@@ -83,11 +91,12 @@ function edit(id,btn){
    open({title:'确认公告',push:true,apply:scheduled?'确认定时发布':'确认发布',body:html`
     ${notice(html`接收范围 · <span translate="no">${recipients}</span>`,'warn')}
     <small>${scheduled?time(draft.publish_at)+' 发布':'立即发布'} · ${draft.expires_at?time(draft.expires_at)+' 到期':'长期有效'}</small>
-    <h3 translate="no">${draft.important&&status('重要','warn')} ${draft.title}</h3><p class="event-lines" translate="no">${draft.body}</p>`,
+    <p>${draft.popup?'弹窗 · '+(draft.release||'全部版本'):''} ${draft.push?'向订阅者推送标题':''}</p>
+    <h3 translate="no">${draft.important&&status('重要','warn')} ${draft.title}</h3><p class="event-lines" translate="no">${bulletinBody(draft)}</p>`,
     confirm:()=>save({action:id?'edit':'create',item:draft},scheduled?'已安排发布':'公告已发布')})
   }
  })
  $('#sheet [name=audience]').addEventListener('change',event=>{$('#bulletin-targets').hidden=event.target.value==='all'})
 }
 export default {id:'bulletins',label:'客户公告',group:'账户与计费',icon:'bell',view,mount,
- actions:{'bulletin-create':edit,'bulletin-edit':edit,'bulletin-withdraw':edit,'bulletin-reload':mount}}
+ actions:{...developerActions,'bulletin-create':edit,'bulletin-edit':edit,'bulletin-withdraw':edit,'bulletin-reload':mount}}

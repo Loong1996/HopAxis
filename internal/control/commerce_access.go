@@ -334,7 +334,7 @@ func (s *Server) portalOptions(r *http.Request) (any, error) {
 		return nil, e
 	}
 	return map[string]any{"registration": c.Registration, "verify_email": p.RequireEmail,
-		"google_registration": c.Registration && p.GoogleRegistration, "captcha": p.Captcha,
+		"bot_signin": s.hasBotSignin(), "google_registration": c.Registration && p.GoogleRegistration, "captcha": p.Captcha,
 		"register_challenge": p.RegisterChallenge, "login_challenge": s.portalAuth.loginRisk(r, p),
 		"recover_email": p.RecoverEmail, "recover_telegram": p.RecoverTelegram, "cooldown": p.Cooldown}, nil
 }

@@ -84,7 +84,7 @@ func botMenu(admin bool, mode botChannel) botReply {
 	if admin {
 		text := "管理员私聊 · /ops\nusers [页码] 用户列表\nuser 账号 额度与订阅\nrenew 账号 套餐编号 赠送一期\nreset 账号 display 重置自助统计\nreset 账号 grant 授权编号 或 rule 规则编号 重置共享额度\nreceipts 更新回执"
 		if mode.Updates {
-			text += "\nupdate 确认码 核准网页指定的更新"
+			text += "\nupgrade panel 或节点编号 v2.x.y 发起升级\nrollback 节点编号 申请回退\nupdate 确认码 核准网页指定的更新"
 		}
 		if mode.Guide {
 			text += "\nai 需求 分步助手"
@@ -95,7 +95,7 @@ func botMenu(admin bool, mode botChannel) botReply {
 	buttons := []botButton{{"自助规则", "hx rules"}, {"可用授权", "hx grants"}, {"本人用量", "hx usage"}}
 	if mode.Login {
 		buttons = append(buttons, botButton{"网页登录", "hx login"})
-		text += "\nlogin 签发限时网页登录链接"
+		text += "\nlogin 签发限时网页登录链接\nmobile 配对码 确认本人手机登录"
 	}
 	if mode.Writes {
 		text += "\nredeem 兑换码 充值或兑换套餐\nstart / stop / restart / delete 后跟规则编号\ncreate 名称 授权 模板 入口 目标 协议 [PROXY]\nupdate 或 copy 后加原规则编号，再填同一组字段。入口可填 auto，目标可填 #别名编号 或 主机:端口。"
@@ -247,7 +247,7 @@ func (r chatResult) show(tx *sql.Tx, a chatActor) (botReply, error) {
 	return message(body, botButton{"核对结果", prefix + " result"}, botButton{"菜单", prefix + " help"}), nil
 }
 func botState(label string) string {
-	if v, ok := map[string]string{"pending": "等待确认", "awaiting": "待核对", "queued": "已排队", "failed": "失败或已补偿", "refunded": "已退回", "completed": "已完成", "succeeded": "已完成", "settled": "已结算", "rolling_back": "正在回退", "waiting": "等待确认", "expired": "已过期", "revoked": "已撤销", "paid": "已支付", "ready": "已就绪", "upgraded": "已更新", "rolled_back": "已回退", "success": "成功", "canceled": "已取消"}[label]; ok {
+	if v, ok := map[string]string{"proposed": "待网页复核", "pending": "等待确认", "awaiting": "待核对", "queued": "已排队", "failed": "失败或已补偿", "refunded": "已退回", "completed": "已完成", "succeeded": "已完成", "settled": "已结算", "rolling_back": "正在回退", "waiting": "等待确认", "expired": "已过期", "revoked": "已撤销", "paid": "已支付", "ready": "已就绪", "upgraded": "已更新", "rolled_back": "已回退", "success": "成功", "canceled": "已取消"}[label]; ok {
 		return v
 	}
 	return "待核实"
@@ -284,6 +284,8 @@ func (s *Server) chatConfirm(tx *sql.Tx, a chatActor, p botPolicy, action, code 
 	switch x.Kind {
 	case "unlink":
 		return message("个人账号已解绑。"), s.unlinkChat(tx, a)
+	case "mobile":
+		return s.approveMobile(tx, a, p, x.Proof)
 	case "login":
 		if !cfg.Login || !s.botLimits(a.Channel).Login || !loginChatEnabled(tx, a) {
 			return expired, nil
