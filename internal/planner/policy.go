@@ -21,8 +21,11 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 	if p.PublishPrivate && p.Strategy != "reverse" {
 		return fmt.Errorf("内网发布需使用反向连接")
 	}
-	if t.Driver != "gost" && (!spec.FXPDriver(t.Driver) && t.StreamProfile == "" || p.Strategy == "reverse" && t.Driver != "fxp-v2udp") {
-		return fmt.Errorf("正向多出口支持 GOST、FXP 和 Nginx Stream，反向连接支持 GOST 和 FXP V2 UDP")
+	if p.Strategy == "reverse" && t.Driver != "gost" && t.Driver != "fxp-v2udp" {
+		return fmt.Errorf("反向连接仅支持 GOST 和 FXP V2 UDP")
+	}
+	if t.Driver != "gost" && !spec.FXPDriver(t.Driver) && t.StreamProfile == "" {
+		return fmt.Errorf("正向多出口仅支持 GOST、FXP 和 Nginx Stream")
 	}
 	if p.ReversePort < 0 || p.ReversePort > 65535 || p.Strategy != "reverse" && (p.ReverseAddress != "" || p.ReversePort != 0) {
 		return fmt.Errorf("回连地址和独立承载端口仅适用于反向隧道")
