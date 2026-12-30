@@ -137,6 +137,17 @@ func TestRestoreActiveRolloutAndRestart(t *testing.T) {
 	if r := poll("entry"); r.Target != nil || !slices.Equal(r.BlockedRelays, []string{blocked}) {
 		t.Fatalf("lost relay exclusion after restart: %v", r.BlockedRelays)
 	}
+	// A persisted heartbeat is history, not proof that the exit reconnected.
+	// Authenticate each affected exit before submitting the next deployment.
+	for _, id := range c.Templates[0].Policy.Exits {
+		st, err := status(s.db, id)
+		if err != nil || !st.Enrolled || st.Online || st.LastSeen == nil {
+			t.Fatalf("%s: expected retained history and an offline exit after restart: %v", id, err)
+		}
+		if poll(id).Target != nil {
+			t.Fatalf("reconnected exit %s received the committed assignment again", id)
+		}
+	}
 	// The Node applies the exclusion mask before replacing its listeners.
 	// Old dynamic listeners can still serve connections until removal succeeds.
 	empty := c

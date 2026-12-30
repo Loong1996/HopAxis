@@ -136,6 +136,12 @@ func TestMemberRolloutRecoveryAndIsolation(t *testing.T) {
 	}
 	// A normal change can release the conflicting socket. A retry must not
 	// re-enable the other service or resubmit the successful sibling.
+	// The candidate acknowledged above cannot renew the busy Node's heartbeat.
+	st, err := status(f.s.db, "busy")
+	if err != nil || !st.Enrolled || st.Online || st.LastSeen == nil {
+		t.Fatalf("busy: restart must preserve the last observation but require a fresh heartbeat: %v", err)
+	}
+	f.report(t, "busy", false)
 	cur.Catalog.Services[1].Disabled = true
 	j := submit(t, f.s, cur.Catalog, cur.Revision)
 	rows = f.call(t, "POST /member-rollouts/"+rows["busy"].ID+"/retry", "{}")
