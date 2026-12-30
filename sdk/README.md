@@ -2,6 +2,31 @@
 
 三个客户端使用相同的 HTTPS v2 接口。先阅读 [权限与变更流程](../docs/api.md)。所有示例均在后端运行，密钥由运行环境注入。下面以 `hk-01` 为已开通的线路 ID，替换成实际值。默认使用系统或运行时的 CA 信任库。私有 CA 可传给 Python 的 `ca_file` 参数、PHP 构造器的第 3 个参数，或在启动 Node.js 前设置 `NODE_EXTRA_CA_CERTS`。
 
+## 本轮新增的 HTTPS 会话示例
+
+管理接口和客户接口使用各自从正常登录取得的会话，二次验证和单设备限制仍适用。请在受信服务内创建严格验证 CA 和域名的 `HTTPSConnection`。不要把管理 Cookie、客户 Cookie 或 Bearer 密钥混用、写入代码或传给其他站点。
+
+- [管理流量](examples/management_traffic.py)读取策略、节点详情和提交操作。
+- [运维观察](examples/administrative_observations.py)只读访问获准的观测结果。
+- [客户自助规则](examples/selfservice.py)用本人的会话和授权。以下示例只预览，展示给本人并取得确认后才调用 `commit`。`source` 使用当前来源的授权编号，手动授权为 `manual`。模板使用客户看到的选项 ID。`host` 和 `target_port` 必须满足本次授权。
+
+```python
+from examples.selfservice import CustomerRules
+
+rules = CustomerRules(https_connection, customer_cookie, account_id)
+state = rules.state()
+review = rules.preview(
+    state, name="我的线路", source="manual",
+    template=state["grant"]["templates"][0]["id"],
+    host=approved_host, target_port=8443, protocol="both",
+)
+# Display review.name, review.host, review.target_port and review.entry_port.
+# After receiving the customer's confirmation:
+# result = rules.commit(review, confirmed_port=customer_confirmed_port)
+```
+
+状态为 `pending` 时等待 Node 回执。对同一次请求重试复用同一个 `review`，先查 `state()` 核对已执行的结果。只有 `phase=confirmed` 且存在 `endpoints` 时才展示当前已确认入口。编辑单目标规则时先重新取得 `state()`，向 `preview` 增加 `rule_id`，默认保留原监听端口。授权或目录过期时重新预览。已登录普通客户的脚本验收见 `scripts/test_portal_sdk.py`。
+
 ## Python 3.10+
 
 复制 [hopaxis.py](python/hopaxis.py) 到应用包，或将该文件所在目录加入 Python 模块搜索路径。

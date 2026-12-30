@@ -35,6 +35,9 @@ export type DynamicLimit = {
   step_mbps?: number
 }
 export type NodeLimits = {
+  block_http?: boolean
+  block_tls?: boolean
+  block_socks?: boolean
   dynamic?: DynamicLimit
   max_ips?: number
   max_connections?: number
@@ -81,7 +84,9 @@ export type GroupPath = {
 }
 export type WireGuard = string
 export type ExitPolicy = {
-  strategy: 'failover' | 'round_robin' | 'latency' | 'reverse'
+  strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash' | 'latency' | 'reverse'
+  reverse_address?: string
+  reverse_port?: number
   exits?: string[]
 }
 export type Transport = {
@@ -99,6 +104,7 @@ export type Path = {
   mapping?: string
 }
 export type Template = {
+  stream_profile?: string
   fxp_v3_transport?: FXPV3Transport
   carrier?: Carrier
   entry_group?: string
@@ -121,7 +127,17 @@ export type TargetPool = {
   strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash'
   addresses: string[]
 }
+export type BonusGrant = {
+  id: string
+  bytes: number
+  expires: number
+}
+export type BonusPolicy = {
+  boundary?: number
+  grants: BonusGrant[] | null
+}
 export type ServiceLimits = {
+  bonus?: BonusPolicy
   max_ips?: number
   max_connections?: number
   expires_at?: string
@@ -130,6 +146,17 @@ export type ServiceLimits = {
   reset?: 'never' | 'daily' | 'weekly' | 'monthly'
   reset_day?: number
   multiplier_milli?: number
+}
+export type SharedQuota = {
+  bonus?: BonusPolicy
+  pool_id?: ''
+  quota_bytes: number
+  direction?: 'upload' | 'download' | 'total' | 'max'
+  multiplier_milli?: number
+  reset?: 'never' | 'daily' | 'weekly' | 'monthly'
+  reset_day?: number
+  expires_at?: string
+  epoch?: string
 }
 export type Service = {
   id: string
@@ -146,6 +173,7 @@ export type Service = {
   disabled?: boolean
   up_mbps?: number
   down_mbps?: number
+  shared_quota?: SharedQuota
   warn_bytes?: number
 } & ({ target: string } | { destination_id: string })
 export type Catalog = {
@@ -157,7 +185,29 @@ export type Catalog = {
   templates: Template[] | null
   services: Service[] | null
 }
+export type BonusUse = {
+  id: string
+  remaining: number
+  unconfirmed?: number
+}
+export type BonusReport = {
+  at: number
+  grants: BonusUse[] | null
+}
+export type ExitBranch = {
+  listener_ids?: string[]
+  via?: string[]
+  node_id: string
+  endpoint: string
+  listener_id: string
+}
+export type StreamLink = {
+  ref: string
+  branches?: ExitBranch[]
+}
 export type FXPLink = {
+  routed?: boolean
+  next?: string
   v3_transport?: 'http' | 'ws'
   link_id: string
   protocol: Protocol
@@ -186,16 +236,19 @@ export type Listener = {
   meter: boolean
   service_id: string
   role: 'entry' | 'transit'
+  stream?: StreamLink
   fxp?: FXPLink
+  fxp_alternates?: FXPLink[]
   targets?: TargetPool
   tunnel?: Tunnel
-  strategy?: 'failover' | 'round_robin' | 'latency' | 'chain-failover' | 'chain-round_robin' | 'chain-latency' | 'chain-fixed' | 'chain-backup-fixed' | 'chain-backup-failover' | 'chain-backup-round_robin' | 'chain-backup-latency' | 'reverse' | 'reverse-accept' | 'reverse-exit'
+  strategy?: 'failover' | 'round_robin' | 'random' | 'ip_hash' | 'latency' | 'chain-failover' | 'chain-round_robin' | 'chain-random' | 'chain-ip_hash' | 'chain-latency' | 'chain-fixed' | 'chain-backup-fixed' | 'chain-backup-failover' | 'chain-backup-round_robin' | 'chain-backup-random' | 'chain-backup-ip_hash' | 'chain-backup-latency' | 'reverse' | 'reverse-accept' | 'reverse-exit'
   relay_hop?: boolean
   relay_chain?: Tunnel[]
   relay_paths?: RelayPath[]
   alternatives?: Tunnel[]
   external_profile?: string
   wireguard?: WireGuard
+  wireguard_revision?: number
   transport?: Transport
   restart_token?: string
   node_limits?: NodeLimits
@@ -204,11 +257,6 @@ export type Listener = {
   down_mbps?: number
   node_up_mbps?: number
   node_down_mbps?: number
-}
-export type ExitBranch = {
-  node_id: string
-  endpoint: string
-  listener_id: string
 }
 export type RelayBranch = {
   listener_ids: string[] | null
@@ -256,15 +304,20 @@ export type NICLimitReport = {
   error?: string
 }
 export type LimitUsage = {
+  bonus?: BonusReport
   service_id: string
   connections: number
   ips: number
   used_bytes: number
-  paused?: 'expired' | 'quota' | 'storage'
+  paused?: 'expired' | 'quota' | 'storage' | 'shared'
   next_reset?: string
 }
 export type LimitReport = {
   nic?: NICLimitReport
+  http_denied?: number
+  tls_denied?: number
+  socks_denied?: number
+  unclassified?: number
   upload_limited: boolean
   download_limited: boolean
   connections: number
@@ -277,6 +330,8 @@ export type ExitStatus = {
   service_id: string
   connected: boolean
   branch: number
+  state?: 'waiting' | 'connecting' | 'unreachable' | 'authenticating' | 'connected' | 'reconnecting'
+  retried?: boolean
   relay_path?: number
   latency_ms: number
 }
@@ -386,8 +441,17 @@ export class Client {
       throw new APIError(response.status, data?.error ?? 'Invalid HopAxis response')
     }
     // Keep Node credentials out of public plans even on a nonconforming response.
+    for (const service of data.catalog?.services ?? []) {
+      delete service.self
+      delete service.grant_quota
+    }
     for (const listener of data.plan?.listeners ?? []) {
-      if (listener.fxp) delete listener.fxp.key
+      delete listener.self_targets
+      delete listener.shared
+      if (listener.stream) delete listener.stream.material
+      for (const link of [listener.fxp, ...(listener.fxp_alternates ?? [])]) {
+        if (link) delete link.key
+      }
       const tunnels = [listener.tunnel, ...(listener.relay_chain ?? []), ...(listener.alternatives ?? [])]
       for (const path of listener.relay_paths ?? []) {
         tunnels.push(...(path.relay_chain ?? []), ...(path.exits ?? []))
@@ -409,7 +473,12 @@ export class Client {
       retain(node, ['id', 'enrolled', 'online', 'last_seen', 'version', 'drivers', 'revision', 'error',
         'diverged', 'meter_error', 'limits', 'exits', 'interfaces', 'rx_rate', 'tx_rate'])
       if (node.drivers) node.drivers = node.drivers.filter(d =>
-        !['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1'].includes(d))
+        !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
+        !['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1', 'self-target-v1',
+          'management-relay-v1', 'management-relay-front-v1', 'kernels-v1', 'power-off-v1',
+          'support-pack-v1', 'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1',
+          'wg-managed-v1', 'forwardxwg-v1', 'mimic-0.7.1', 'health-probes-v1',
+          'carrier-check-v1'].includes(d))
     }
     return state
   }

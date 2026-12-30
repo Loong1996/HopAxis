@@ -44,6 +44,9 @@ final class APIError extends RuntimeException {}
  *     step_mbps?: int
  * }
  * @phpstan-type NodeLimits array{
+ *     block_http?: bool,
+ *     block_tls?: bool,
+ *     block_socks?: bool,
  *     dynamic?: DynamicLimit,
  *     max_ips?: int,
  *     max_connections?: int
@@ -90,7 +93,9 @@ final class APIError extends RuntimeException {}
  * }
  * @phpstan-type WireGuard string
  * @phpstan-type ExitPolicy array{
- *     strategy: 'failover'|'round_robin'|'latency'|'reverse',
+ *     strategy: 'failover'|'round_robin'|'random'|'ip_hash'|'latency'|'reverse',
+ *     reverse_address?: string,
+ *     reverse_port?: int,
  *     exits?: list<string>
  * }
  * @phpstan-type Transport array{
@@ -108,6 +113,7 @@ final class APIError extends RuntimeException {}
  *     mapping?: string
  * }
  * @phpstan-type Template array{
+ *     stream_profile?: string,
  *     fxp_v3_transport?: FXPV3Transport,
  *     carrier?: Carrier,
  *     entry_group?: string,
@@ -130,7 +136,17 @@ final class APIError extends RuntimeException {}
  *     strategy: 'failover'|'round_robin'|'random'|'ip_hash',
  *     addresses: list<string>
  * }
+ * @phpstan-type BonusGrant array{
+ *     id: string,
+ *     bytes: int,
+ *     expires: int
+ * }
+ * @phpstan-type BonusPolicy array{
+ *     boundary?: int,
+ *     grants: list<BonusGrant>|null
+ * }
  * @phpstan-type ServiceLimits array{
+ *     bonus?: BonusPolicy,
  *     max_ips?: int,
  *     max_connections?: int,
  *     expires_at?: string,
@@ -139,6 +155,17 @@ final class APIError extends RuntimeException {}
  *     reset?: 'never'|'daily'|'weekly'|'monthly',
  *     reset_day?: int,
  *     multiplier_milli?: int
+ * }
+ * @phpstan-type SharedQuota array{
+ *     bonus?: BonusPolicy,
+ *     pool_id?: '',
+ *     quota_bytes: int,
+ *     direction?: 'upload'|'download'|'total'|'max',
+ *     multiplier_milli?: int,
+ *     reset?: 'never'|'daily'|'weekly'|'monthly',
+ *     reset_day?: int,
+ *     expires_at?: string,
+ *     epoch?: string
  * }
  * @phpstan-type Service array{
  *     id: string,
@@ -155,6 +182,7 @@ final class APIError extends RuntimeException {}
  *     disabled?: bool,
  *     up_mbps?: int,
  *     down_mbps?: int,
+ *     shared_quota?: SharedQuota,
  *     warn_bytes?: int
  * }
  * @phpstan-type Catalog array{
@@ -166,7 +194,29 @@ final class APIError extends RuntimeException {}
  *     templates: list<Template>|null,
  *     services: list<Service>|null
  * }
+ * @phpstan-type BonusUse array{
+ *     id: string,
+ *     remaining: int,
+ *     unconfirmed?: int
+ * }
+ * @phpstan-type BonusReport array{
+ *     at: int,
+ *     grants: list<BonusUse>|null
+ * }
+ * @phpstan-type ExitBranch array{
+ *     listener_ids?: list<string>,
+ *     via?: list<string>,
+ *     node_id: string,
+ *     endpoint: string,
+ *     listener_id: string
+ * }
+ * @phpstan-type StreamLink array{
+ *     ref: string,
+ *     branches?: list<ExitBranch>
+ * }
  * @phpstan-type FXPLink array{
+ *     routed?: bool,
+ *     next?: string,
  *     v3_transport?: 'http'|'ws',
  *     link_id: string,
  *     protocol: Protocol,
@@ -195,16 +245,19 @@ final class APIError extends RuntimeException {}
  *     meter: bool,
  *     service_id: string,
  *     role: 'entry'|'transit',
+ *     stream?: StreamLink,
  *     fxp?: FXPLink,
+ *     fxp_alternates?: list<FXPLink>,
  *     targets?: TargetPool,
  *     tunnel?: Tunnel,
- *     strategy?: 'failover'|'round_robin'|'latency'|'chain-failover'|'chain-round_robin'|'chain-latency'|'chain-fixed'|'chain-backup-fixed'|'chain-backup-failover'|'chain-backup-round_robin'|'chain-backup-latency'|'reverse'|'reverse-accept'|'reverse-exit',
+ *     strategy?: 'failover'|'round_robin'|'random'|'ip_hash'|'latency'|'chain-failover'|'chain-round_robin'|'chain-random'|'chain-ip_hash'|'chain-latency'|'chain-fixed'|'chain-backup-fixed'|'chain-backup-failover'|'chain-backup-round_robin'|'chain-backup-random'|'chain-backup-ip_hash'|'chain-backup-latency'|'reverse'|'reverse-accept'|'reverse-exit',
  *     relay_hop?: bool,
  *     relay_chain?: list<Tunnel>,
  *     relay_paths?: list<RelayPath>,
  *     alternatives?: list<Tunnel>,
  *     external_profile?: string,
  *     wireguard?: WireGuard,
+ *     wireguard_revision?: int,
  *     transport?: Transport,
  *     restart_token?: string,
  *     node_limits?: NodeLimits,
@@ -213,11 +266,6 @@ final class APIError extends RuntimeException {}
  *     down_mbps?: int,
  *     node_up_mbps?: int,
  *     node_down_mbps?: int
- * }
- * @phpstan-type ExitBranch array{
- *     node_id: string,
- *     endpoint: string,
- *     listener_id: string
  * }
  * @phpstan-type RelayBranch array{
  *     listener_ids: list<string>|null,
@@ -265,15 +313,20 @@ final class APIError extends RuntimeException {}
  *     error?: string
  * }
  * @phpstan-type LimitUsage array{
+ *     bonus?: BonusReport,
  *     service_id: string,
  *     connections: int,
  *     ips: int,
  *     used_bytes: int,
- *     paused?: 'expired'|'quota'|'storage',
+ *     paused?: 'expired'|'quota'|'storage'|'shared',
  *     next_reset?: string
  * }
  * @phpstan-type LimitReport array{
  *     nic?: NICLimitReport,
+ *     http_denied?: int,
+ *     tls_denied?: int,
+ *     socks_denied?: int,
+ *     unclassified?: int,
  *     upload_limited: bool,
  *     download_limited: bool,
  *     connections: int,
@@ -286,6 +339,8 @@ final class APIError extends RuntimeException {}
  *     service_id: string,
  *     connected: bool,
  *     branch: int,
+ *     state?: 'waiting'|'connecting'|'unreachable'|'authenticating'|'connected'|'reconnecting',
+ *     retried?: bool,
  *     relay_path?: int,
  *     latency_ms: int
  * }
@@ -412,9 +467,15 @@ final class Client
             throw new APIError($value['error'] ?? 'Invalid HopAxis response', $status);
         }
         // Keep Node credentials out of public plans even on a nonconforming response.
+        foreach ($value['catalog']['services'] ?? [] as $index => $_) {
+            unset($value['catalog']['services'][$index]['self'], $value['catalog']['services'][$index]['grant_quota']);
+        }
         foreach ($value['plan']['listeners'] ?? [] as $index => $listener) {
             $public = &$value['plan']['listeners'][$index];
-            unset($public['fxp']['key']);
+            unset($public['fxp']['key'], $public['stream']['material'], $public['self_targets'], $public['shared']);
+            foreach ($listener['fxp_alternates'] ?? [] as $i => $_) {
+                unset($public['fxp_alternates'][$i]['key']);
+            }
             if (isset($listener['tunnel'])) {
                 $public['tunnel'] = self::publicTunnel($listener['tunnel']);
             }
@@ -458,7 +519,14 @@ final class Client
             $state['nodes'][$index] = array_intersect_key($node, $fields);
             if (isset($node['drivers'])) {
                 $state['nodes'][$index]['drivers'] = array_values(
-                    array_diff($node['drivers'], ['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1'])
+                    array_filter($node['drivers'], static fn ($d) =>
+                        !str_starts_with($d, 'mimic-needs-') && !str_starts_with($d, 'forwardxwg-needs-') &&
+                        !in_array($d, ['plugins-v1', 'bbr-write-v1', 'bbr-tuning-v1',
+                                       'self-target-v1', 'management-relay-v1', 'management-relay-front-v1',
+                                       'kernels-v1', 'power-off-v1', 'support-pack-v1',
+                                       'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1',
+                                       'wg-managed-v1', 'forwardxwg-v1', 'mimic-0.7.1',
+                                       'health-probes-v1', 'carrier-check-v1'], true))
                 );
             }
         }
@@ -480,7 +548,7 @@ final class Client
         }
         // Associative decoding loses the distinction between {} and [] and
         // between a map keyed by numeric Node IDs and a JSON array.
-        foreach (['nodes' => ['reachable_from', 'limits'], 'services' => ['limits', 'targets'],
+        foreach (['nodes' => ['reachable_from', 'limits'], 'services' => ['limits', 'targets', 'shared_quota'],
                   'templates' => ['transport', 'policy', 'group_path']] as $group => $objects) {
             foreach ($catalog[$group] ?? [] as $index => $item) {
                 foreach ($objects as $field) {

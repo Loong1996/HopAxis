@@ -2,6 +2,14 @@
 
 控制器提供 HTTPS 接口，前缀为 `/api/v2`。后端可直接使用 [Python、PHP 和 TypeScript 客户端](../sdk/README.md)。SDK 请求只携带 `Authorization: Bearer <密钥>`，POST 使用 `Content-Type: application/json`。地址参数只填源站，例如 `https://panel.example.com:9810`。请在控制器配置受信任的证书，或在调用方安装已核验的私有 CA，确保证书名称与域名匹配。Node 的登记指纹、一次性令牌和管理密码不适用于 SDK。
 
+## 这批开发版接口的边界
+
+现有七条 Bearer 路径保持不变。管理通信、来源统计、托管密钥、插件权限、主机保护、支付与增量合并仍需相应网页会话及单独授权。普通客户使用 `/portal/selfservice`，只传自己的账户、版本、授权编号和可见的模板别名。接口密钥无法代客户创建自助规则，也不能给规则加内部授权。门户状态与更新示例见[自助规则请求](next-selfservice.md)和 [Python 示例](../sdk/examples/selfservice.py)。
+
+- `GET /management-traffic`、`GET /logical-usage`、`GET /shared-quotas` 针对管理员。客户 `GET /portal/logical-usage` 要求当前登录用户编号，历史管理筛选无效。不要把状态中的管理信息返回客户。
+- 下发前核验 Node 能力，尤其是 `entry-admission-v1`、`shared-budget-v1`、`account-admission-v1`、`protocol-filter-v1`、`exit-selection-v2`、`fxp-v2-route-v1` 和 `wg-reverse-v1`。不兼容时先升级或解除关联。受管资源的凭据、账户额度分配、DNS 拨号边界和授权来源不在公开计划中。
+- 应用前按响应的真实预览核对每条分支。已确认后再发布当前可用的对外入口。计量状态和策略暂停是独立信号，目录里仍有监听不代表可以转发。见[运行手册](next-network.md)。
+
 ## 选择权限
 
 在控制台为每个后端签发独立密钥，仅保存在服务器的机密配置中。轮换时先切换调用方，再移除旧密钥。不要把密钥、完整目录、作业或 IX 信息发给订阅用户。
@@ -95,17 +103,20 @@ print(preview["id"], preview["plan"]["changes"])
 | --- | --- |
 | `nodes[].primary_ipv4`、`nodes[].primary_ipv6` | [双栈主地址](primary-ip.md)按地址族独立保存网卡单播 IP 偏好。提交空字符串或省略对应字段会清除该族偏好。不会改写业务地址、NAT、`egress_ip` 或 `reachable_from`。Bearer 接口不提供实时选中地址、候选列表和回退状态 |
 | `nodes[].limits` | 节点共享 `max_ips`、`max_connections` 和动态限速 `dynamic`。监听的 `node_limits` 为节点配置，状态的 `nodes[].limits` 提供上下行限速标志及连接数 |
+| `nodes[].limits.block_http`、`block_socks`、`block_tls` | 分别控制用户态 TCP 入口的协议识别，默认关闭。只能提供 Node 真正支持的选项 |
+| `services[].shared_quota` | 同一逻辑规则跨入口共享的严格总量。以 `quota_bytes` 表示正数字节，`multiplier_milli` 为千分倍率。需开启入口计量，内部授权池和执行凭据不能随目录回传 |
+| `templates[].stream_profile` | 由主管理员已建立的 Stream 资源版本，仅用于其允许的协议、入口和出口。密钥及私有身份不会返回 SDK |
 | `nodes[].limits.dynamic.interface` | 按指定网卡调整双向共享上限。需 Linux 节点具备 `nic-limit-v1`，网卡名须在 `nodes[].interfaces` 状态列表中。方向 `direction` 可用 `tx`（默认）、`rx` 或 `max`。`burst_ms` 为 1 至 100 毫秒，0 使用默认 5 毫秒。`step_mbps` 不超过触发值与临时限速之差，0 表示自动。状态 `nodes[].limits.nic` 的 `rx_rate`、`tx_rate` 单位为字节/秒，`cap_mbps` 为当前共享上限。省略网卡及相关参数时，沿用上下行独立限速。见[网卡反馈](limits.md#按出口网卡的实际收发调节) |
 | `services[].limits` | 每个入口独立执行连接限制、有效期和字节额度。时间使用带时区的 RFC 3339。方向和 UTC 重置周期要求先设置额度。状态的 `limits.entries[]` 按线路列出用量、暂停原因及下次重置时间。见[限额说明](limits.md) |
 | `services[].targets` | `addresses` 包含 2 至 11 个不重复的地址，第一项与 `target` 一致。`strategy` 可选 `failover`、`round_robin`、`random` 或 `ip_hash`。支持 `native` 直连或正向 `gost` 自管隧道（含多跳、多出口和 WireGuard 承载），不支持 `destination_id`、商家映射、私网直达或反向隧道。见[目标组](targets.md) |
 | `templates[].carrier` | [正向 GOST 自管隧道](gost-carriers.md)默认使用 `tls`。改用 `wss`、`mux-tls`、`mux-wss`、`tcp` 或 `mux-tcp` 时，所有相关节点都须具备 `gost-carrier-v1` 和 `gost-relay`。后两种仅用于受管 WireGuard 入口直达自管出口，另需逐对授权。反向、无自管出口的直连及其他驱动请省略该字段 |
 | `templates[].transport` | 非内核 NAT 的 TCP 入口可配置 PROXY 接收和可信来源、发送版本、Fast Open、TLS 校验名及 WSS 路径。仅入口监听应用这些选项。见[传输说明](transports.md) |
 | `templates[].external_profile` | 使用 `external` 时必填。节点本机[已授权的固定传输配置名](managed-transport.md)，不能与隧道、商家映射或多目标组并用 |
-| `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳、备用中转或多入口多出口。逐跳使用同地址族的私网 IP。不可与反向隧道并用 |
+| `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳、备用中转或多入口多出口。逐跳使用同地址族的私网 IP。托管专网另可使用单入口、单出口反向连接，需明确授权对端方向与端口 |
 | `templates[].paths[].hops` | GOST 不设出口策略时，依次经过指定的 1 至 8 台自管 IX，最后一台为唯一出口。空列表表示没有自管 IX |
 | `templates[].paths[].hop_candidates` | 仅正向 GOST。二维节点 ID 数组，为同位置的中转增加有序备用节点。每级最多 7 个备选，空数组保留固定层级，固定末级出口不能设置备用。将每层的主节点数 1 加上备选数后逐层相乘，含主路径最多 8 种组合。见[备用中转](policies.md#显式备用中转) |
-| `templates[].policy` | GOST 的 `failover`、`round_robin`、`latency` 要求按顺序指定 2 至 8 个出口。各入口可在 `paths[].hops` 中设置 0 至 8 级固定中转。`reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
-| `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。每条入口路径在 `hops` 指定一个自管出口，不可与商家映射、WireGuard、目标组或出口策略并用 |
+| `templates[].policy` | 受管 GOST、FXP V2 UDP 及 Stream 的 `failover`、`round_robin`、`latency`、`random` 和 `ip_hash` 要求按顺序指定 2 至 8 个出口。GOST 和 FXP V2 UDP 可在 `paths[].hops` 中指定固定中转，Stream 出口组不支持该叠加。GOST 的 `reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
+| `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。V1、V3 在 `hops` 指定唯一出口。V2 UDP 可在 `hops` 设置顺序中继并用 `policy.exits` 指定多个出口，`fxp_alternates` 返回备选链路，`routed` 和 `next` 标识多段和第一跳。FXP 不接受商家映射、WireGuard 或多落地组合 |
 | `templates[].fxp_v3_transport` | 仅 `fxp-v3` 的 `tcp` 或 `both` 可指定 `tls`、`http`、`ws`。默认 TLS。纯 UDP 和其他驱动请省略此字段。双协议中的 UDP 仍使用 FXP 数据报 |
 
 ### FXP V3 与 GOST 专网承载

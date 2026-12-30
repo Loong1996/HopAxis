@@ -16,16 +16,19 @@ schemas = doc["components"]["schemas"]
 # Explicit allowlists: new admin or Node-session structs must never become
 # public simply because they were added to internal/spec.
 public = set("""
-    Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service TargetPool
-    DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
-    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink State History
+    Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service SharedQuota TargetPool
+    BonusGrant BonusUse BonusPolicy BonusReport DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
+    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink StreamLink State History
     NodeStatus Job Usage Preview
 """.split())
 private = {
+    "Service": {"self", "grant_quota"},
+    "Listener": {"self_targets", "shared"},
     "Tunnel": {"username", "password", "ca", "cert", "key", "server_name"},
     "FXPLink": {"key"},
+    "StreamLink": {"material"},
     "NodeStatus": {"resources", "gost_wg_grants", "update"},
-    "State": {"external_database", "disabled_pages", "hidden_pages", "update_available"},  # Administrator session only.
+    "State": {"entry_visibility", "site_pages", "external_database", "disabled_pages", "hidden_pages", "update_available"},  # Administrator session only.
 }
 routes = {
     "GET /state": "state",
@@ -91,7 +94,7 @@ def check_models():
         # distinguish an absent optional field from a required nullable field.
         if name in {"State", "Job", "History", "Usage", "Preview", "Plan", "Listener", "Route",
                     "ExitBranch", "ExitStatus", "NodeStatus", "LimitReport", "LimitUsage", "Catalog",
-                    "FXPLink", "TargetPool", "EntryGroup", "ExitGroup", "NICLimitReport", "RelayPath", "RelayBranch"}:
+                    "BonusGrant", "BonusUse", "BonusPolicy", "BonusReport", "FXPLink", "StreamLink", "TargetPool", "EntryGroup", "ExitGroup", "NICLimitReport", "RelayPath", "RelayBranch"}:
             assert set(spec["required"]) == always, (name, always ^ set(spec["required"]))
         for key, kind in fields.items():
             if (name, key) == ("State", "keys"):
@@ -103,8 +106,10 @@ def check_models():
         assert schemas["State"]["properties"][key]["const"] == ""
     assert schemas["GroupPath"]["properties"].keys() == schemas["Path"]["properties"].keys()
     assert set(schemas["Tunnel"]["properties"]) == {"relay_id", "endpoint", "protocol", "targets", "carrier"}
-    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol", "v3_transport"}
+    assert set(schemas["FXPLink"]["properties"]) == {"link_id", "endpoint", "protocol", "v3_transport", "routed", "next"}
     assert set(schemas["PublishedEndpoint"]["properties"]) == {"entry", "endpoint"}
+    validator("StreamLink").validate({"ref": "stream-demo"})
+    assert not validator("StreamLink").is_valid({"ref": "stream-demo", "material": {"private_key": "no"}})
     models.sync(schemas)
 
 
@@ -242,6 +247,7 @@ def check_links():
     reverse = {"strategy": "reverse", "exits": ["x"]}
     validator("Template").validate(dict(template, policy=reverse))
     assert not validator("Template").is_valid(dict(template, policy=reverse, wireguard="wg"))
+    validator("Template").validate(dict(template, paths=[{"entry":"a"}], policy={**reverse,"reverse_address":"10.0.0.1","reverse_port":17001}, wireguard="wg"))
     assert not validator("Template").is_valid(dict(template, wireguard="wg"))
     chained = dict(template, paths=[{"entry": "a", "hops": hops}])
     policy = {"strategy": "round_robin", "exits": ["x", "y"]}
@@ -254,7 +260,7 @@ def check_links():
     listener = dict(id="l", node_id="a", driver="gost", bind="", target="192.0.2.4:443",
                     port=443, protocol="tcp", allow=[], meter=False, service_id="app", role="entry")
     entry = dict(listener, tunnel=tunnel, relay_chain=chain, alternatives=[dict(tunnel, relay_id="y")])
-    for strategy in ("chain-failover", "chain-round_robin", "chain-latency"):
+    for strategy in ("chain-failover", "chain-round_robin", "chain-latency", "chain-ip_hash", "chain-random"):
         entry["strategy"] = strategy
         validator("Listener").validate(entry)
     for invalid in ([], chain * 2, [dict(tunnel, protocol="udp")], [dict(tunnel, password="hidden")]):
@@ -279,7 +285,10 @@ def check_links():
             validator("Template").validate(dict(fxp, protocol=protocol))
         validator("Template").validate(fxp)
         assert not validator("Template").is_valid(dict(fxp, wireguard="wg"))
-        for invalid in (None, [], ["x", "y"]):
+        if driver == "fxp-v2udp":
+            validator("Template").validate(dict(fxp, paths=[{"entry": "a", "hops": ["x", "y"]}]))
+            validator("Template").validate(dict(fxp, policy={"strategy": "ip_hash", "exits": ["x", "y"]}, paths=[{"entry": "a", "hops": ["m", "n"]}]))
+        for invalid in (None, []) if driver == "fxp-v2udp" else (None, [], ["x", "y"]):
             assert not validator("Template").is_valid(dict(fxp, paths=[{"entry": "a", "hops": invalid}]))
         link = {"link_id": "x", "protocol": fxp["protocol"], "endpoint": "192.0.2.1:443"}
         linked = dict(listener, driver=driver, protocol=fxp["protocol"], fxp=link)

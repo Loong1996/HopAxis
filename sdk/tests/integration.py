@@ -52,7 +52,10 @@ def extended_previews(writer, state, raw_preview):
         # the controller itself, even in runs without the schema dependencies.
         assert raw_preview(catalog)["plan"] == plan
         for listener in plan["listeners"]:
-            assert listener.get("fxp", {}).keys() <= {"link_id", "protocol", "endpoint", "v3_transport"}
+            links = [listener.get("fxp", {}), *listener.get("fxp_alternates", [])]
+            assert all(link.keys() <= {"link_id", "protocol", "endpoint", "v3_transport", "routed", "next"}
+                       for link in links)
+            assert "self_targets" not in listener and "shared" not in listener
             tunnels = [listener.get("tunnel", {}), *listener.get("alternatives", []),
                        *listener.get("relay_chain", [])]
             for path in listener.get("relay_paths", []):
@@ -74,7 +77,7 @@ def extended_previews(writer, state, raw_preview):
     assert all(l["port"] == 0 for l in connectors)
     assert len({l["tunnel"]["relay_id"] for l in connectors}) == 2
 
-    for strategy in ("failover", "round_robin", "latency"):
+    for strategy in ("failover", "round_robin", "latency", "random", "ip_hash"):
         template["policy"] = {"strategy": strategy, "exits": ["x", "y"]}
         template["paths"] = [{"entry": "edge"}, {"entry": "second", "hops": hops}]
         plan = preview()
@@ -123,6 +126,28 @@ def extended_previews(writer, state, raw_preview):
             assert exit_node["fxp"] == link
             assert entry["fxp"] == dict(link, endpoint="10.0.0.2:25001")
     del template["fxp_v3_transport"]
+
+    # A01/A05/A07/A09 exercise the combined plan and the unfiltered HTTP payload.
+    # Nothing here is applied to the mTLS Node.
+    original_limits = deepcopy(catalog["nodes"][0]["limits"])
+    original_template = deepcopy(template)
+    catalog["nodes"][0]["limits"].update(block_http=True, block_socks=True, block_tls=True)
+    service["shared_quota"] = dict(quota_bytes=134217728, reset="daily", multiplier_milli=1250, direction="max")
+    template.update(driver="fxp-v2udp", paths=[dict(entry="edge", hops=hops[:2])],
+                    meter=True, policy=dict(strategy="ip_hash", exits=["x", "y"]))
+    routed = preview()
+    assert len(routed["listeners"]) == 7
+    routed_entry, = [l for l in routed["listeners"] if l["role"] == "entry"]
+    assert routed_entry["strategy"] == "ip_hash"
+    assert routed_entry["node_limits"]["block_http"] and routed_entry["node_limits"]["block_tls"]
+    primary = routed_entry["fxp"]
+    secondary, = routed_entry["fxp_alternates"]
+    assert primary["routed"] and secondary["routed"] and primary["next"] != secondary["next"]
+    assert all(len(b["listener_ids"]) == 4 for b in routed["routes"][0]["exits"])
+    template.clear()
+    template.update(original_template)
+    catalog["nodes"][0]["limits"] = original_limits
+    del service["shared_quota"]
 
     del service["destination_id"]
     addresses = [service["target"], "127.0.0.1:1236"]
@@ -208,25 +233,37 @@ def credential_fixture(cert, key):
         return {"tunnel": t, "relay_chain": [t], "alternatives": [t],
                 "relay_paths": [{"relay_chain": [t], "exits": [t]}]}
 
-    expected = [{"fxp": fxp}, listener(tunnel), {"fxp": v3}]
+    expected = [{"fxp": fxp}, listener(tunnel), {"fxp": v3},
+                {"stream": {"ref": "fixture"}, "fxp_alternates": [fxp, v3]}]
     exposed = dict(tunnel, username="u", password="p", ca="ca", cert="c", key="k", server_name="s")
     listeners = [{"fxp": dict(fxp, key="k")}, listener(exposed), {"fxp": dict(v3, key="k")}]
+    listeners.append({"stream": {"ref": "fixture", "material": {"private_key": "private"}},
+                      "fxp_alternates": [dict(fxp, key="secret"), dict(v3, key="hidden")],
+                      "shared": [{"id": "private"}], "self_targets": {"public": True}})
     node = dict(id="edge", enrolled=True, online=True, last_seen=None, version="test", revision=1,
                 error="", diverged=False, meter_error="", interfaces=["eth0"], rx_rate=1, tx_rate=2,
                 limits=dict(upload_limited=False, download_limited=False, connections=0, ips=0),
                 exits=[], drivers=["native", "fxp-v3", "fxp-v3-http-v1", "fxp-v3-ws-v1", "gost-wg-tcp-v1"])
     edge = dict(id="edge", address="example.org", primary_ipv4="192.0.2.7", primary_ipv6="2001:db8::7")
-    catalog = dict(nodes=[edge], mappings=None, templates=None, services=None)
+    service = dict(id="fixture", shared_quota={"quota_bytes": 32768})
+    catalog = dict(nodes=[edge], mappings=None, templates=None, services=[service])
     public = dict(version="test", revision=1, catalog=catalog, plan=dict(listeners=expected),
                   nodes=[node], jobs=[], usage=[], history=[], keys=None, controller="", fingerprint="")
     if "--schema" in sys.argv:
         from schema import schemas
         assert node.keys() == schemas["NodeStatus"]["properties"].keys()
         assert public.keys() == schemas["State"]["properties"].keys()
-    private = dict(node, drivers=node["drivers"] + ["plugins-v1", "bbr-write-v1", "bbr-tuning-v1"],
+    hidden_drivers = ["plugins-v1", "bbr-write-v1", "bbr-tuning-v1", "self-target-v1",
+                      "management-relay-v1", "management-relay-front-v1", "kernels-v1", "power-off-v1",
+                      "support-pack-v1", "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1",
+                      "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1", "health-probes-v1",
+                      "carrier-check-v1", "mimic-needs-module", "forwardxwg-needs-version"]
+    private = dict(node, drivers=node["drivers"] + hidden_drivers,
                    resources=dict(primary={"ipv4": {"selected": "hidden"}}), primary={"ipv6": {}},
                    gost_wg_grants={"private": "hidden"})
-    body = json.dumps(dict(public, nodes=[private], plan=dict(listeners=listeners),
+    private_catalog = dict(catalog, services=[dict(service, self={"managed": True}, grant_quota={"pool_id": "test"})])
+    body = json.dumps(dict(public, nodes=[private], plan=dict(listeners=listeners), catalog=private_catalog,
+                           entry_visibility={"groups": ["private"]}, site_pages=[{"name": "private"}],
                            keys=["hidden"], controller="private", fingerprint="private", staff={},
                            external_database=True, disabled_pages=[], hidden_pages=[], update_available="test",
                            blocked_relays=["x"])).encode()
@@ -418,7 +455,8 @@ def integration(tmp, binary):
             assert saved["services"][0]["target"] == "127.0.0.1:1234"
             print("PASS Python, PHP, TypeScript: TLS, scopes, redaction, batch, limits, transport, "
                   "target pools, reverse, 8-hop chains, groups, standby paths, GOST carriers, NIC limits, "
-                  "WireGuard mesh, FXP preview, primary IPs, apply, retry, job, published endpoints")
+                  "WireGuard mesh, FXP multi-hop and alternate exits, shared quota, protocol filters, "
+                  "primary IPs, apply, retry, job, published endpoints")
 
 
 if __name__ == "__main__":

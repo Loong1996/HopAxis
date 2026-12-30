@@ -61,6 +61,9 @@ class DynamicLimit(_DynamicLimit, total=False):
 
 
 class NodeLimits(TypedDict, total=False):
+    block_http: bool
+    block_tls: bool
+    block_socks: bool
     dynamic: DynamicLimit
     max_ips: int
     max_connections: int
@@ -124,10 +127,12 @@ WireGuard = str
 
 
 class _ExitPolicy(TypedDict):
-    strategy: Literal['failover', 'round_robin', 'latency', 'reverse']
+    strategy: Literal['failover', 'round_robin', 'random', 'ip_hash', 'latency', 'reverse']
 
 
 class ExitPolicy(_ExitPolicy, total=False):
+    reverse_address: str
+    reverse_port: int
     exits: list[str]
 
 
@@ -158,6 +163,7 @@ class _Template(TypedDict):
 
 
 class Template(_Template, total=False):
+    stream_profile: str
     fxp_v3_transport: FXPV3Transport
     carrier: Carrier
     entry_group: str
@@ -178,7 +184,22 @@ class TargetPool(TypedDict):
     addresses: list[str]
 
 
+class BonusGrant(TypedDict):
+    id: str
+    bytes: int
+    expires: int
+
+
+class _BonusPolicy(TypedDict):
+    grants: list[BonusGrant] | None
+
+
+class BonusPolicy(_BonusPolicy, total=False):
+    boundary: int
+
+
 class ServiceLimits(TypedDict, total=False):
+    bonus: BonusPolicy
     max_ips: int
     max_connections: int
     expires_at: str
@@ -187,6 +208,21 @@ class ServiceLimits(TypedDict, total=False):
     reset: Literal['never', 'daily', 'weekly', 'monthly']
     reset_day: int
     multiplier_milli: int
+
+
+class _SharedQuota(TypedDict):
+    quota_bytes: int
+
+
+class SharedQuota(_SharedQuota, total=False):
+    bonus: BonusPolicy
+    pool_id: Literal['']
+    direction: Literal['upload', 'download', 'total', 'max']
+    multiplier_milli: int
+    reset: Literal['never', 'daily', 'weekly', 'monthly']
+    reset_day: int
+    expires_at: str
+    epoch: str
 
 
 class _Service(TypedDict):
@@ -207,6 +243,7 @@ class Service(_Service, total=False):
     disabled: bool
     up_mbps: int
     down_mbps: int
+    shared_quota: SharedQuota
     warn_bytes: int
 
 
@@ -223,12 +260,47 @@ class Catalog(_Catalog, total=False):
     destinations: list[Destination] | None
 
 
+class _BonusUse(TypedDict):
+    id: str
+    remaining: int
+
+
+class BonusUse(_BonusUse, total=False):
+    unconfirmed: int
+
+
+class BonusReport(TypedDict):
+    at: int
+    grants: list[BonusUse] | None
+
+
+class _ExitBranch(TypedDict):
+    node_id: str
+    endpoint: str
+    listener_id: str
+
+
+class ExitBranch(_ExitBranch, total=False):
+    listener_ids: list[str]
+    via: list[str]
+
+
+class _StreamLink(TypedDict):
+    ref: str
+
+
+class StreamLink(_StreamLink, total=False):
+    branches: list[ExitBranch]
+
+
 class _FXPLink(TypedDict):
     link_id: str
     protocol: Protocol
 
 
 class FXPLink(_FXPLink, total=False):
+    routed: bool
+    next: str
     v3_transport: Literal['http', 'ws']
     endpoint: str
 
@@ -264,16 +336,19 @@ class _Listener(TypedDict):
 
 
 class Listener(_Listener, total=False):
+    stream: StreamLink
     fxp: FXPLink
+    fxp_alternates: list[FXPLink]
     targets: TargetPool
     tunnel: Tunnel
-    strategy: Literal['failover', 'round_robin', 'latency', 'chain-failover', 'chain-round_robin', 'chain-latency', 'chain-fixed', 'chain-backup-fixed', 'chain-backup-failover', 'chain-backup-round_robin', 'chain-backup-latency', 'reverse', 'reverse-accept', 'reverse-exit']
+    strategy: Literal['failover', 'round_robin', 'random', 'ip_hash', 'latency', 'chain-failover', 'chain-round_robin', 'chain-random', 'chain-ip_hash', 'chain-latency', 'chain-fixed', 'chain-backup-fixed', 'chain-backup-failover', 'chain-backup-round_robin', 'chain-backup-random', 'chain-backup-ip_hash', 'chain-backup-latency', 'reverse', 'reverse-accept', 'reverse-exit']
     relay_hop: bool
     relay_chain: list[Tunnel]
     relay_paths: list[RelayPath]
     alternatives: list[Tunnel]
     external_profile: str
     wireguard: WireGuard
+    wireguard_revision: int
     transport: Transport
     restart_token: str
     node_limits: NodeLimits
@@ -282,12 +357,6 @@ class Listener(_Listener, total=False):
     down_mbps: int
     node_up_mbps: int
     node_down_mbps: int
-
-
-class ExitBranch(TypedDict):
-    node_id: str
-    endpoint: str
-    listener_id: str
 
 
 class _RelayBranch(TypedDict):
@@ -359,7 +428,8 @@ class _LimitUsage(TypedDict):
 
 
 class LimitUsage(_LimitUsage, total=False):
-    paused: Literal['expired', 'quota', 'storage']
+    bonus: BonusReport
+    paused: Literal['expired', 'quota', 'storage', 'shared']
     next_reset: str
 
 
@@ -372,6 +442,10 @@ class _LimitReport(TypedDict):
 
 class LimitReport(_LimitReport, total=False):
     nic: NICLimitReport
+    http_denied: int
+    tls_denied: int
+    socks_denied: int
+    unclassified: int
     entries: list[LimitUsage]
     error: str
 
@@ -385,6 +459,8 @@ class _ExitStatus(TypedDict):
 
 
 class ExitStatus(_ExitStatus, total=False):
+    state: Literal['waiting', 'connecting', 'unreachable', 'authenticating', 'connected', 'reconnecting']
+    retried: bool
     relay_path: int
 
 
@@ -504,9 +580,17 @@ class Client:
                 raise APIError(response.status, value.get("error", "request failed"))
             # Node-only credentials must not reach callers, even if a
             # controller accidentally includes them in a state or preview.
+            for service in value.get("catalog", {}).get("services") or []:
+                service.pop("self", None)
+                service.pop("grant_quota", None)
             for listener in value.get("plan", {}).get("listeners") or []:
-                if "fxp" in listener:
-                    listener["fxp"].pop("key", None)
+                listener.pop("self_targets", None)
+                listener.pop("shared", None)
+                if listener.get("stream"):
+                    listener["stream"].pop("material", None)
+                for link in [listener.get("fxp"), *(listener.get("fxp_alternates") or [])]:
+                    if link is not None:
+                        link.pop("key", None)
                 tunnels = [listener.get("tunnel"), *listener.get("relay_chain", []),
                            *listener.get("alternatives", [])]
                 for path in listener.get("relay_paths", []):
@@ -530,7 +614,13 @@ class Client:
                 del node[field]
             if node.get("drivers") is not None:
                 node["drivers"] = [d for d in node["drivers"]
-                                   if d not in ("plugins-v1", "bbr-write-v1", "bbr-tuning-v1")]
+                                   if not d.startswith(("mimic-needs-", "forwardxwg-needs-"))
+                                   and d not in ("plugins-v1", "bbr-write-v1", "bbr-tuning-v1",
+                                                 "self-target-v1", "management-relay-v1", "management-relay-front-v1",
+                                                 "kernels-v1", "power-off-v1", "support-pack-v1",
+                                                 "ingress-v1", "ingress-nft-v1", "ingress-iptables-v1",
+                                                 "wg-managed-v1", "forwardxwg-v1", "mimic-0.7.1",
+                                                 "health-probes-v1", "carrier-check-v1")]
         return cast(State, state)
 
     def preview(self, revision: int, catalog: Catalog) -> Preview:
