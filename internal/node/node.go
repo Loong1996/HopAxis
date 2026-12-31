@@ -47,6 +47,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	download         nodeDownload
 	channel          channelSettings
 	viaWSS           atomic.Bool
 	continuity       continuity
@@ -126,6 +127,7 @@ func Run(ctx context.Context, o Options) error {
 	defer n.health.close()
 	defer n.carrier.close()
 	defer n.ix.close()
+	defer n.download.close()
 	if err := n.restoreContinuity(); err != nil {
 		return err
 	}
@@ -567,6 +569,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		n.driver.FocusFlows(nil)
 	}
 	if reply.Diverged {
+		n.download.close()
 		if !n.diverged {
 			n.support.add("diverged")
 			log.Print("控制器版本与本机分歧，保留当前配置和待确认用量")
@@ -600,7 +603,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	}
 	n.managementRelayReply(ctx, reply)
 	n.ingressReply(reply)
-	if reply.Plugin != nil && reply.Plugin.Command != nil || reply.Maintenance != nil && reply.Maintenance.ID != "" {
+	if reply.Plugin != nil && reply.Plugin.Command != nil || reply.Maintenance != nil && reply.Maintenance.ID != "" && reply.Maintenance.ID != n.download.id && n.o.UpdateBridge == "" {
 		n.communication.quick = true
 	}
 	if err := n.kernelReply(ctx, reply); err != nil {

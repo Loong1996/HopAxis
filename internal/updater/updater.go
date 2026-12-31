@@ -403,6 +403,9 @@ func Versions(dir string) *spec.UpdateState {
 }
 
 func Stage(ctx context.Context, dir, local, current string, task spec.Maintenance, proxy string) error {
+	if p, _ := ctx.Value(preparedKey{}).(*Prepared); p != nil && p.task != task.ID {
+		return errors.New("预取任务已变化")
+	}
 	if runtime.GOOS != "linux" || !release(current) {
 		return errors.New("仅 Linux 正式版支持自升级")
 	}

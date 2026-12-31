@@ -190,6 +190,9 @@ func allowedChannelRequest(r *http.Request, anonymous, claim bool) bool {
 		if p == "/api/v2/node/events" || p == "/healthz" {
 			return true
 		}
+		if rem, ok := strings.CutPrefix(p, "/api/v2/node/update-packages/"); ok && strings.Count(rem, "/") == 1 {
+			return true
+		}
 		if rem, ok := strings.CutPrefix(p, "/api/v2/node/kernel-packages/"); ok && strings.Count(rem, "/") == 1 {
 			return true
 		}

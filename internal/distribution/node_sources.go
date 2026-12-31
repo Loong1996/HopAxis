@@ -179,6 +179,19 @@ func officialDigest(ctx context.Context, version string, tr http.RoundTripper) (
 	return pin, nil
 }
 
+// PreferAccelerator is enabled only by an explicit operation on a host
+// which already permits official releases. It can serve pinned public
+// release bodies, never the independent pin, a private mirror or a query.
+func (f *Fetcher) PreferAccelerator() {
+	if !slices.Contains(f.roots, Official) || !ValidDigest(f.digest) {
+		return
+	}
+	const fast = "https://gh-proxy.com/" + Official
+	if !slices.Contains(f.roots, fast) {
+		i := slices.Index(f.roots, Official)
+		f.roots = slices.Insert(f.roots, i, fast)
+	}
+}
 func (f *Fetcher) Close() { f.tr.CloseIdleConnections() }
 
 func safeNetworkError(err error) error {
@@ -374,6 +387,25 @@ func (f *Fetcher) Prefetch(ctx context.Context, s *Stage, sel Selection) error {
 	if err != nil {
 		return err
 	}
+	return f.materialize(ctx, s, meta, names)
+}
+
+// Repair only a single architecture-specific upgrade asset. Do not download
+// unrelated tools or treat a partial release as a full installation kit.
+func (f *Fetcher) Upgrade(ctx context.Context, s *Stage, name string) error {
+	if f.version != s.version || f.digest != s.digest || !UpgradeFile(name) {
+		return os.ErrInvalid
+	}
+	meta, err := f.acquireManifest(ctx, s)
+	if err != nil || name == ManifestName {
+		return err
+	}
+	if !ValidDigest(meta.Files[name]) {
+		return os.ErrNotExist
+	}
+	return f.materialize(ctx, s, meta, []string{name})
+}
+func (f *Fetcher) materialize(ctx context.Context, s *Stage, meta Snapshot, names []string) error {
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err

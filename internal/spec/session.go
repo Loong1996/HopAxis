@@ -27,6 +27,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	Download         *DownloadProgress      `json:"download,omitempty"`
 	Flows            *FlowReport            `json:"flows,omitempty"`
 	IX               *IXReport              `json:"ix_probe,omitempty"`
 	Queue            *UsageQueue            `json:"usage_queue,omitempty"`

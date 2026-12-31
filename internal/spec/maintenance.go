@@ -22,14 +22,16 @@ type UpdateState struct {
 }
 
 type Maintenance struct {
-	Recipient string    `json:"recipient,omitempty"`
-	ID        string    `json:"id"`
-	Node      string    `json:"node"`
-	Action    string    `json:"action"`
-	Version   string    `json:"version,omitempty"`
-	Proxy     string    `json:"proxy,omitempty"`
-	Created   time.Time `json:"created"`
-	Expires   time.Time `json:"expires"`
+	NoOrigin   bool      `json:"no_origin,omitempty"`
+	Accelerate bool      `json:"accelerate,omitempty"`
+	Recipient  string    `json:"recipient,omitempty"`
+	ID         string    `json:"id"`
+	Node       string    `json:"node"`
+	Action     string    `json:"action"`
+	Version    string    `json:"version,omitempty"`
+	Proxy      string    `json:"proxy,omitempty"`
+	Created    time.Time `json:"created"`
+	Expires    time.Time `json:"expires"`
 }
 type MaintenanceReceipt struct {
 	Cleaned   bool   `json:"cleaned,omitempty"`

@@ -135,7 +135,7 @@ def broken_release(work, arch):
     (folder/"SHA256SUMS").write_text("".join(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n" for p in [binary,archive]))
 
 
-def fixture(root, prefix, image, pkgs, mode):
+def fixture(root, prefix, image, pkgs, mode, panel=None):
     models={"name":prefix,"services":{},"volumes":{"controller":{},"node":{}}}
     for role in ("controller","node"):
         env={"HOPAXIS_PACKAGE_DIR":"/versions"}
@@ -149,6 +149,16 @@ def fixture(root, prefix, image, pkgs, mode):
             env.update(HOPAXIS_NODE_ID="edge",HOPAXIS_CONTROLLER="https://controller:9800",
                 HOPAXIS_TOKEN_FILE="/data/enrollment-token",HOPAXIS_FINGERPRINT="${TEST_PIN:-}")
         volumes=[role+":/data",str(pkgs)+":/versions:ro"]
+        if panel and role=="controller":
+            env.update(HOPAXIS_RELEASE_DIR="/release",HOPAXIS_SUMS_VERSION=panel,
+                       HOPAXIS_ALLOW_OFFICIAL_PACKAGES="0",
+                       HOPAXIS_SUMS_SHA256=hashlib.sha256((pkgs/panel/"SHA256SUMS").read_bytes()).hexdigest())
+            volumes.append(str(pkgs)+":/release:ro")
+        if panel and role=="node":
+            # No offline release tree, no registry proxy or GitHub path.
+            env.pop("HOPAXIS_PACKAGE_DIR")
+            env.update(HTTPS_PROXY="http://127.0.0.1:1", NO_PROXY="controller")
+            volumes=[role+":/data"]
         if mode=="docker":
             # The parent directory is private and temporary. UID 65532 on the
             # Docker VM must be able to write a receipt into the child dir.
@@ -171,13 +181,14 @@ def fixture(root, prefix, image, pkgs, mode):
 
 
 class Trial:
-    def __init__(self, root, mode, exe, image, pkgs):
+    def __init__(self, root, mode, exe, image, pkgs, panel=None):
+        self.panel=panel
         self.project=PREFIX+"-"+mode
         self.root=root
         self.mode=mode
         self.exe=exe
         self.pkgs=pkgs
-        self.file=fixture(root,self.project,image,pkgs,mode)
+        self.file=fixture(root,self.project,image,pkgs,mode,panel)
         self.services=[]
         self.client=None
 
@@ -206,10 +217,11 @@ class Trial:
         command=[self.exe,"update-host","--project",self.project,
             "--service",role,"--file",self.file,"--state",self.root/("private-"+role),
             "--bridge",self.root/("mailbox-"+role),"--package-dir",self.pkgs]
+        if self.panel and role=="node":command=command[:-2]
         run(*command,"--check-setup",cwd=self.root)
         assert not (self.root/("private-"+role)/"journal.json").exists()
         p=subprocess.Popen(command,
-            cwd=self.root,env=ENV,stdout=stream,stderr=stream)
+            cwd=self.root,env=(dict(ENV,HTTPS_PROXY="http://127.0.0.1:1") if self.panel and role=="node" else ENV),stdout=stream,stderr=stream)
         self.services.append((p,stream))
         def listening():
             if p.poll()!=None:raise RuntimeError("host worker failed: "+(self.root/(role+".log")).read_text()[-420:])
@@ -388,6 +400,10 @@ class Trial:
             return next((p for p in self.request("maintenance") if p["id"] not in seen and p["status"]!="pending"),None)
         job=wait(complete,145,"Node version receipt")
         assert job["status"]==("failed" if recovered else "succeeded"),job
+        if self.panel and action=="upgrade" and not recovered:
+            progress=job.get("download",{})
+            assert progress.get("source") in ("cache","panel","panel-fill"),progress
+            print("PASS verified Node delivery",self.mode,progress["source"],flush=True)
         node=self.request("state")["nodes"][0]
         assert node["online"] and node["version"]==(recovered or target),(node["version"],node["online"])
         self.compose("cp","node:/data/update-backups/node-"+job["id"]+".db",self.root/"node-backup.db")
@@ -413,6 +429,10 @@ class Trial:
                                  if j["id"] not in seen and j["status"] != "pending"), None)
                 job = wait(done, 120, "Compose environment mismatch")
                 assert job["status"] == "failed", job["status"]
+                if self.panel:
+                    status=json.loads((self.root / "mailbox-node/package-progress.json").read_text())
+                    assert status["source"] == "panel" and status["phase"] == "ready", status
+                    print("PASS cold Compose host received and verified the image from panel", flush=True)
                 report = json.loads((self.root / "mailbox-node/status.json").read_text())
                 item = next((r for r in report.get("history", []) if r["id"] == job["id"]), None)
                 assert item, ("missing host receipt", job["result"], report["phase"])
@@ -487,12 +507,14 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true",help="exercise the real control UI using Chromium and WebKit")
     parser.add_argument("--shots",type=Path,help="optional screenshot directory")
+    parser.add_argument("--panel-cache",action="store_true",help="verify Node and Compose delivery through the panel with GitHub denied")
     parser.add_argument("--with-failure", action="store_true",help="also exercise automatic recovery from failed startup")
     parser.add_argument("--mode",choices=["native","docker","both"],default="both")
     parser.add_argument("--binaries",type=Path,help="pre-built local host, start, end binaries")
     parser.add_argument("--before",default="v2.8901.1")
     parser.add_argument("--after",default="v2.8901.2")
     args=parser.parse_args()
+    if args.panel_cache and args.with_failure:parser.error("use a separate offline fixture for --with-failure")
     arch=hostarch()
     assert all(v.startswith("v2.") and len(v.split("."))==3 and all(x.isdigit() for x in v.split(".")[1:]) for v in (args.before,args.after))
     next_tag=REGISTRY+args.after[1:]
@@ -507,7 +529,7 @@ def main():
             for mode in (("native","docker") if args.mode=="both" else [args.mode]):
                 home=parent/mode
                 home.mkdir()
-                trial=Trial(home,mode,exe,image,pkgs)
+                trial=Trial(home,mode,exe,image,pkgs,args.after if args.panel_cache else None)
                 trial.browser=args.browser
                 trial.shots=args.shots
                 if trial.shots:trial.shots.mkdir(parents=True,exist_ok=True)

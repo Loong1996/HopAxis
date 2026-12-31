@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
@@ -111,7 +112,30 @@ func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceRece
 		result.Error = err.Error()
 		return true
 	}
-	if err := updatecenter.Submit(n.o.UpdateBridge, updatecenter.Node, n.o.Version, task.Action, task.Version, task.ID, h.Generation); err != nil {
+	// A container cannot provide the host with an offline path or a mirror
+	// address. Never turn a stricter local policy into host GitHub access.
+	var noOrigin, panel bool
+	if task.Action != "rollback" && target != h.Previous {
+		mode := os.Getenv("HOPAXIS_MIRROR_ONLY")
+		if mode != "" && mode != "0" && mode != "1" {
+			result.Error = "HOPAXIS_MIRROR_ONLY 仅允许 0 或 1"
+			return true
+		}
+		if n.o.PackageDir != "" && h.Source != "offline" {
+			result.Error = "节点已指定离线目录，请先在 Compose 宿主更新服务配置离线安装包"
+			return true
+		}
+		if h.Source != "offline" && h.Source != "mirrors-only" {
+			noOrigin = task.NoOrigin || mode == "1"
+			supported := updatecenter.DeliveryEnabled(n.o.UpdateBridge, h)
+			if noOrigin && !supported {
+				result.Error = "禁止回源，请先升级 Compose 宿主更新服务或为宿主配置离线源"
+				return true
+			}
+			panel = supported && mode != "1" && n.negotiated(spec.DeliveryFeature)
+		}
+	}
+	if err := updatecenter.SubmitNode(n.o.UpdateBridge, n.o.Version, task.Action, task.Version, task.ID, h.Generation, noOrigin, panel); err != nil {
 		if errors.Is(err, updatecenter.ErrUnavailable) {
 			ok = false
 			return unavailable()

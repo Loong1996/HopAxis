@@ -65,7 +65,7 @@ func (p *nodePackageRuntime) validateJob(req *packageRequest) (*packageJob, erro
 	if req.Review != p.review() {
 		return nil, problem(409, "分发设置已更新，请重新核对")
 	}
-	if p.state.Job.busy() {
+	if p.state.Job.busy() || p.auto != nil {
 		return nil, problem(409, "已有安装包任务正在进行，请等待或取消后重试")
 	}
 	j := &packageJob{Action: req.Action, Selection: req.Selection, Review: req.Review, Version: cfg.Version, Digest: cfg.Digest, Status: "queued"}
@@ -284,7 +284,7 @@ func (s *Server) retryPackage(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains([]string{"failed", "interrupted", "cancelled"}, j.Status) || j.Review != p.review() || j.Action == "clean" {
+	if p.auto != nil || !slices.Contains([]string{"failed", "interrupted", "cancelled"}, j.Status) || j.Review != p.review() || j.Action == "clean" {
 		return nil, problem(409, "任务或设置已改变，请重新预览操作")
 	}
 	j.Status = "queued"
@@ -471,6 +471,9 @@ func (s *Server) bindPackageDigest(ctx context.Context, j *packageJob, digest st
 	next.Job = next.Job.copy()
 	next.Job.Digest = digest
 	if err := s.savePackageState(next, "pin", j.ID+" "+j.Version+" "+digest); err != nil {
+		return err
+	}
+	if err := s.cacheOfficialPinLocked(j.Version, digest); err != nil {
 		return err
 	}
 	j.Digest = digest

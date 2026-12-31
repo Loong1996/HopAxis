@@ -371,6 +371,36 @@ func (s *Stage) Publish(sel Selection) error {
 	if err != nil {
 		return err
 	}
+	return s.publishFiles(meta, names)
+}
+func UpgradeFile(name string) bool {
+	if name == ManifestName {
+		return true
+	}
+	for _, arch := range architectures {
+		if name == "hopaxis-linux-"+arch || name == "hopaxis-docker-linux-"+arch+".tar.gz" {
+			return true
+		}
+	}
+	return false
+}
+func (s *Stage) PublishUpgrade(name string) error {
+	if !UpgradeFile(name) {
+		return os.ErrInvalid
+	}
+	meta, err := s.Manifest()
+	if err != nil {
+		return err
+	}
+	if name == ManifestName {
+		return s.publishFiles(meta, nil)
+	}
+	if !ValidDigest(meta.Files[name]) {
+		return os.ErrNotExist
+	}
+	return s.publishFiles(meta, []string{name})
+}
+func (s *Stage) publishFiles(meta Snapshot, names []string) error {
 	publish := []string{}
 	for _, name := range names {
 		if checkedFile(s.published, name, meta.Files[name]) == nil {

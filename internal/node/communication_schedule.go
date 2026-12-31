@@ -223,6 +223,9 @@ func (n *Node) loop(ctx context.Context) error {
 					continue
 				}
 				c.interval = n.heartbeatInterval(now)
+				if n.download.id != "" {
+					c.interval = max(1, min(2, c.interval))
+				}
 				nextSync = now.Add(seconds(c.interval))
 				if c.enabled() {
 					c.counter.save(n.db, false)
@@ -264,6 +267,10 @@ func (n *Node) loop(ctx context.Context) error {
 			changed := n.ingress.receipt != result.receipt
 			n.ingress.accept(result)
 			if changed && delay == time.Second {
+				nextSync = time.Time{}
+			}
+		case <-n.download.wake:
+			if delay == time.Second {
 				nextSync = time.Time{}
 			}
 		case <-n.ix.wake:

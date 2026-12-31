@@ -122,6 +122,7 @@ func (n *Node) changeProxy(ctx context.Context, addr string) error {
 }
 func (n *Node) maintenanceReport(r *spec.Report) {
 	r.Status.Drivers = append(r.Status.Drivers, "maint-v1", spec.LifecycleFeature)
+	n.downloadReport(r)
 	showVersions := slices.Contains(n.features, spec.UpdateStateFeature)
 	if h, ok := n.updateService(); ok && h.Phase != "starting" {
 		r.Status.Drivers = append(r.Status.Drivers, "updates-v1", "docker-updates-v1")
@@ -160,6 +161,7 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 	}
 	task := reply.Maintenance
 	if task == nil || task.ID == last.ID || task.Node != n.o.ID || time.Now().After(task.Expires) || reply.Target != nil {
+		n.download.close()
 		return nil
 	}
 	result := spec.MaintenanceReceipt{ID: task.ID, Version: n.o.Version}
@@ -181,6 +183,7 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 		}
 	case "upgrade", "rollback", "downgrade":
 		if n.o.UpdateBridge != "" {
+			n.offerImage(ctx, *task)
 			if !n.dockerUpdate(task, &result) {
 				return nil
 			}
@@ -194,14 +197,16 @@ func (n *Node) maintain(ctx context.Context, reply spec.Reply) error {
 			result.Error = outcome
 		} else if (task.Action == "upgrade" || task.Action == "downgrade") && task.Version == n.o.Version {
 			// A restart can race the controller's first acknowledgement.
-		} else if err := n.allowUpdate(task.Version, reply); err != nil {
-			result.Error = err.Error()
-		} else if _, err := n.updateBackup(ctx, task.ID); err != nil {
-			result.Error = err.Error()
-		} else if err := updater.Stage(ctx, n.o.Driver.DataDir, n.o.PackageDir, n.o.Version, *task, n.proxy); err != nil {
-			result.Error = err.Error()
 		} else {
-			return updater.ErrRestart
+			ready, err := n.applyUpdate(ctx, *task, reply)
+			if !ready {
+				return nil
+			}
+			n.download.close()
+			if err == nil {
+				return updater.ErrRestart
+			}
+			result.Error = err.Error()
 		}
 	default:
 		result.Error = "不支持该维护类型"

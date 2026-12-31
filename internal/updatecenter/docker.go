@@ -28,6 +28,7 @@ type DockerConfig struct {
 	CheckSetup                                         bool
 }
 type composePlatform struct {
+	panelFingerprint string
 	DockerConfig
 	arch         string
 	docker       string
@@ -280,6 +281,7 @@ func (d *composePlatform) current(ctx context.Context) (artifact, error) {
 	if err != nil {
 		return artifact{}, err
 	}
+	d.panelFingerprint = trustedController(c.Config.Cmd, env)
 	d.containerID = id
 	d.dataMount = dataVolume
 	d.launchDigest = digest

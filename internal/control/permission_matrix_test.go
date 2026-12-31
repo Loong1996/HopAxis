@@ -81,7 +81,7 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 		"GET /releases", "GET /maintenance", "GET /dispatch-quota", "GET /discovery", "GET /handoff", "GET /admin/factor",
 	}
 	adminWrites := []string{
-		"POST /route-health/watch", "POST /ix-sources/check",
+		"POST /route-health/watch", "POST /ix-sources/check", "POST /maintenance/ssh",
 		"POST /installation-address", "POST /ssh-installs/preview", "POST /ssh-installs/apply", "POST /ssh-installs/missing/cancel",
 		"POST /management-relays/preview", "POST /management-relays/apply",
 		"POST /kernels/preview", "POST /kernels/apply", "POST /kernels/missing/cancel",

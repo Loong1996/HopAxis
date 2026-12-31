@@ -1,3 +1,4 @@
+import {packageProgress,sshUpgrade} from './update-delivery.js'
 import {updateLabel} from './node-permissions.js'
 import {waveStatus,origin,removal} from './maintenance-actions.js'
 import {chooseVersion,versionNodes} from './node-versions.js'
@@ -23,6 +24,7 @@ function view(){
  <section class="surface block module-group maintenance-work">
  ${nodes.length?html`<div class="between"><h2 data-i18n>批量操作</h2><div class="actions">
    ${ready>0&&button('maintain',kinds.upgrade,'up','small primary','upgrade')}
+   ${ready>0&&button('ssh-upgrade','SSH 一键升级','tools','small')}
    ${versionNodes(true).length>0&&button('maintain',kinds.rollback,'history','small','rollback')}
    ${canProxy&&button('maintain',kinds.proxy,'link','small','proxy')}
  </div></div>
@@ -44,13 +46,33 @@ function view(){
  <div class="between"><h2>最近任务</h2>${nodes.length>0&&button('wave-status','波次进度','refresh','small')}</div>
  <div id="maintenance-jobs"></div></section>`
 }
+let jobsTimer, jobsEpoch=0
 async function mount(){
- const box=$('#maintenance-jobs')
- const list=await request('/maintenance')
- if(!box?.isConnected)return
- box.innerHTML=list.length?list.map(j=>html`<div class="record"><div class="between">
- <strong>${name('nodes',j.node)} · ${actions[j.action]} ${j.version}</strong>${status(...states[j.status])}</div>
- <small>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`
+ clearTimeout(jobsTimer)
+ const box=$('#maintenance-jobs'),epoch=++jobsEpoch
+ const active=()=>box?.isConnected && ui.page==='maintenance' && epoch===jobsEpoch
+ if(!active())return
+ async function read(){
+  const list=await request('/maintenance')
+  if(!active())return
+  box.innerHTML=list.length?list.map(j=>html`<div class="record"><div class="between">
+   <strong><span data-i18n-skip>${name('nodes',j.node)}</span> · <span data-i18n>${actions[j.action]}</span> ${j.version}</strong>${status(...states[j.status])}</div>
+   ${packageProgress(j)}<small data-i18n-skip>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`
+  if(list.some(j=>j.status==='pending'&&['upgrade','downgrade'].includes(j.action)))schedule()
+ }
+ function schedule(){
+  jobsTimer=setTimeout(async()=>{
+   if(!active())return
+   if(document.hidden||ui.editing||ui.busy||window.getSelection()?.toString())return schedule()
+   try{await read()}catch(error){
+    if(!active())return
+    if(error.status===401)return window.dispatchEvent(new Event('session-expired'))
+    if(!$('.delivery-retry',box))box.insertAdjacentHTML('afterbegin','<small class="delivery-retry" role="status" data-i18n>进度暂时无法刷新，将自动重试。</small>')
+    schedule()
+   }
+  },2500)
+ }
+ await read()
 }
 export async function manageConnection(id,method){
  const relay=await request('/management-relays')
@@ -83,5 +105,5 @@ async function discovery() {
  return showInstall({id:'',fingerprint:ui.state.fingerprint,phase:'new'},true,state)
 }
 async function revoke(review){await request('/discovery',{count:0,review:review||undefined});close();notify('批量接入密钥已撤销')}
-export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'ix-upgrade':id=>maintain('upgrade',id),'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
+export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'ssh-upgrade':sshUpgrade,'ix-upgrade':id=>maintain('upgrade',id),'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
 

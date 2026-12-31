@@ -83,3 +83,4 @@
 .rh-fold{margin:0;padding:8px 0;border-top:var(--line);font-size:14px}
 .rh-fold summary{cursor:pointer;color:var(--accent);font-weight:550;padding-block:5px}
 @media(max-width:540px){.rh-path{padding-left:12px}.rh-step{padding:12px}.rh-step::before{left:-19px}.rh-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#route-health .rh-actions button{flex:1 1 auto}}
+.node-delivery{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-block:7px;font-size:13px}.node-delivery progress{width:min(200px,100%);accent-color:var(--accent);height:8px}

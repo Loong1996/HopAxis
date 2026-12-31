@@ -89,6 +89,11 @@ func (h *Host) publish(phase, detail string) (Status, error) {
 		History: append([]Record(nil), h.record.History...), Generation: h.advertised.Generation}
 	if st.Generation == "" || phase == Idle {
 		st.Generation = rand.Text()
+		if h.Role == Node && h.mode == Docker {
+			if err := writeJSON(h.Bridge, protocolFile, st.Generation, 0644); err != nil {
+				return Status{}, err
+			}
+		}
 	}
 	if p := h.record.Pending; p != nil {
 		req := p.Request
@@ -199,7 +204,8 @@ func (h *Host) fallback(ctx context.Context, msg string) error {
 	}
 	return h.finish("reverted", msg)
 }
-func (h *Host) runTask(ctx context.Context, req Request) (result error) {
+func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) {
+	req := job.Request
 	if n, ok := h.platform.(*native); ok {
 		retired := h.record.Previous
 		defer func() {
@@ -230,7 +236,11 @@ func (h *Host) runTask(ctx context.Context, req Request) (result error) {
 			}
 		}
 		var err error
-		next, err = h.platform.stage(ctx, req.Target)
+		stageCtx := ctx
+		if d, ok := h.platform.(*composePlatform); ok {
+			stageCtx = d.deliveryContext(ctx, job)
+		}
+		next, err = h.platform.stage(stageCtx, req.Target)
 		if err != nil {
 			log.Printf("更新包校验失败: %v", err)
 			return h.finish("failed", "获取或校验发布制品失败，运行版本未变。请核对下载源、架构和清单")
@@ -393,14 +403,15 @@ func (h *Host) run(ctx context.Context) error {
 		case <-h.platform.exited():
 			return errors.New("受管服务已退出")
 		case <-tick.C:
-			var req Request
+			var req deliveryRequest
 			if readJSON(h.Bridge, requestFile, &req) != nil {
 				continue
 			}
 			h.mu.Lock()
 			current := h.advertised
 			h.mu.Unlock()
-			if current.Phase != Idle || req.validate(current, time.Now()) != nil {
+			if current.Phase != Idle || req.validate(current, time.Now()) != nil ||
+				(req.NoOrigin || req.Panel) && (h.Role != Node || h.mode != Docker || req.Action == "rollback") {
 				continue
 			}
 			if _, dup := current.Find(req.ID); dup {

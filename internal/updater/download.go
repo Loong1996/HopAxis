@@ -22,6 +22,10 @@ import (
 
 const origin = "https://github.com/Loong1996/HopAxis/releases/download"
 
+type sizedBody struct {
+	io.ReadCloser
+	length int64
+}
 type source func(context.Context, string) (io.ReadCloser, error)
 
 func localSource(dir string) source {
@@ -62,7 +66,7 @@ func remoteSource(tr http.RoundTripper, base, version string, official bool) sou
 			res.Body.Close()
 			return nil, errors.New("发布文件不可用")
 		}
-		return res.Body, nil
+		return &sizedBody{res.Body, res.ContentLength}, nil
 	}
 }
 
@@ -113,6 +117,9 @@ func fetch(ctx context.Context, dir, local, v, asset, proxy string) error {
 	if !spec.ValidVersion(v) || !semver.IsValid(v) {
 		return errors.New("无效版本")
 	}
+	if p, _ := ctx.Value(preparedKey{}).(*Prepared); p != nil {
+		return p.stage(ctx, dir, v, asset)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	if local != "" {
@@ -122,7 +129,12 @@ func fetch(ctx context.Context, dir, local, v, asset, proxy string) error {
 		if err != nil {
 			return err
 		}
-		return src.stage(ctx, dir, v, asset, m.digest)
+		delivery(ctx).event(asset, "local", "check", "", 0, 0)
+		if err := src.stage(ctx, dir, v, asset, m.digest); err != nil {
+			return err
+		}
+		delivery(ctx).event(asset, "local", "ready", "", 0, 0)
+		return nil
 	}
 	tr, err := updateTransport(proxy)
 	if err != nil {
@@ -133,11 +145,16 @@ func fetch(ctx context.Context, dir, local, v, asset, proxy string) error {
 }
 
 func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper) error {
+	if !spec.ValidVersion(v) || !semver.IsValid(v) {
+		return errors.New("无效版本")
+	}
 	mode := os.Getenv("HOPAXIS_MIRROR_ONLY")
 	if mode != "" && mode != "0" && mode != "1" {
 		return errors.New("HOPAXIS_MIRROR_ONLY 仅允许 0 或 1")
 	}
-	bases, err := mirrorBases(mode == "1")
+	d := delivery(ctx)
+	strict := mode == "1" || d.NoOrigin
+	bases, err := mirrorBases(mode == "1" || d.NoOrigin && os.Getenv("HOPAXIS_MIRRORS") != "")
 	if err != nil {
 		return err
 	}
@@ -145,68 +162,135 @@ func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper
 	if err != nil {
 		return err
 	}
-	var sources []source
-	for _, base := range bases {
-		sources = append(sources, remoteSource(tr, base, v, false))
+	base := d.DataDir
+	if base == "" {
+		base = dir
 	}
+	cache := openCache(base, v)
+	if cache != nil {
+		defer cache.Close()
+	}
+	type choice struct {
+		label string
+		src   source
+	}
+	var sources []choice
 	var official source
-	if mode != "1" {
+	if !strict {
 		official = remoteSource(tr, origin, v, true)
-		sources = append(sources, official)
 	}
-
-	// Without a pin or public key a mirror or cache can supply only bytes
-	// checked against an independently acquired local or official manifest.
 	var fixed *manifest
-	switch {
-	case t.file != "":
-		fixed, err = t.manifest(ctx, localSource(filepath.Dir(t.file)), filepath.Base(t.file), asset)
-	case t.pin == "" && t.key == nil:
-		if official == nil {
+	defaultTrust := t.file == "" && t.pin == "" && t.key == nil
+	panelName, proof, previous := "panel", "", ""
+	panel := d.panelSource(&proof, &panelName)
+	usePanel := d.Panel != nil && mode != "1"
+	if defaultTrust {
+		if mode == "1" {
 			return errors.New("禁回源须设置 HOPAXIS_SUMS_SHA256、HOPAXIS_SUMS_FILE 或 HOPAXIS_RELEASE_KEY")
 		}
-		fixed, err = t.manifest(ctx, official, sumsName, asset)
+		if d.ID != "" {
+			t.pin = d.anchor(v)
+		}
+		// Resolve trust before accepting anything from a writable cache. A
+		// non-default mirror may never vouch for its own unpinned manifest.
+		if t.pin == "" && usePanel {
+			d.event(asset, "panel", "check", "", 0, 0)
+			check, cancel := context.WithTimeout(ctx, 20*time.Second)
+			m, e := t.manifest(check, panel, sumsName, asset)
+			cancel()
+			if e == nil && verifyPin(proof, d.Fingerprint, v, rawPin(m), d.ID) {
+				fixed = m
+			} else {
+				usePanel = false
+				previous = "panel"
+			}
+		}
+		if fixed == nil && t.pin == "" {
+			if official == nil {
+				return errors.New("禁止回源，面板没有可独立核验的清单")
+			}
+			d.event(asset, "github", "check", previous, 0, 0)
+			fixed, err = t.manifest(ctx, official, sumsName, asset)
+		}
+	} else if t.file != "" {
+		fixed, err = t.manifest(ctx, localSource(filepath.Dir(t.file)), filepath.Base(t.file), asset)
 	}
 	if err != nil {
 		return err
 	}
-
-	cacheManifest := fixed == nil
-	cache := openCache(dir, v)
 	if cache != nil {
-		defer cache.Close()
-		sources = append([]source{cachedSource(cache)}, sources...)
+		sources = append(sources, choice{"cache", cachedSource(cache)})
 	}
-	for i, src := range sources {
+	for _, url := range bases {
+		sources = append(sources, choice{"mirror", remoteSource(tr, url, v, false)})
+	}
+	if usePanel {
+		sources = append(sources, choice{"panel", panel})
+	}
+	if official != nil {
+		sources = append(sources, choice{"github", official})
+	}
+	for i, c := range sources {
 		if ctx.Err() != nil {
 			return errors.New("升级下载已取消或超时")
 		}
-		// A stalled mirror must leave time for the rest of the list.
 		attempt := ctx
 		cancel := func() {}
 		if deadline, ok := ctx.Deadline(); ok && i+1 < len(sources) {
 			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(sources)-i))
 		}
+		label := c.label
+		d.event(asset, label, "check", previous, 0, 0)
 		m := fixed
 		if m == nil {
-			m, err = t.manifest(attempt, src, sumsName, asset)
-			// A pin identifies the same byte sequence across all sources.
-			// A signature alone can also be valid for an older release, so
-			// reacquire that manifest if staging fails.
+			m, err = t.manifest(attempt, c.src, sumsName, asset)
 			if t.pin != "" && err == nil {
 				fixed = m
 			}
 		}
 		if m != nil {
+			src := source(func(cx context.Context, name string) (io.ReadCloser, error) {
+				body, e := c.src(cx, name)
+				if c.label == "panel" {
+					label = panelName
+				}
+				if e != nil {
+					return nil, e
+				}
+				var size int64
+				switch a := body.(type) {
+				case PanelFile:
+					size = a.Size
+				case *os.File:
+					if st, err := a.Stat(); err == nil {
+						size = st.Size()
+					}
+				case *sizedBody:
+					size = a.length
+				}
+				d.event(asset, label, "fetch", previous, 0, size)
+				return &progressReader{ReadCloser: body, total: size, emit: func(n, limit int64) { d.event(asset, label, "fetch", previous, n, limit) }}, nil
+			})
 			err = src.stage(attempt, dir, v, asset, m.digest)
 		}
 		cancel()
 		if err == nil {
-			if cache != nil && i != 0 {
-				saveCache(cache, artifactPath(dir, v, asset), asset, m, cacheManifest)
+			d.event(asset, label, "verify", previous, 0, 0)
+			if cache != nil && c.label != "cache" {
+				saveCache(cache, artifactPath(dir, v, asset), asset, m, t.file == "")
 			}
+			if defaultTrust {
+				d.remember(v, rawPin(m))
+			}
+			d.event(asset, label, "ready", previous, 0, 0)
 			return nil
 		}
+		if label != "cache" || previous == "" {
+			previous = label
+		}
+	}
+	if err == nil {
+		return errors.New("没有获准访问的更新源")
 	}
 	return fmt.Errorf("更新源均失败，最后一次错误为 %w", err)
 }

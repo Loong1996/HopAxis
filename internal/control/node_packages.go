@@ -26,6 +26,9 @@ const nodePackagesKey = "node-packages/v1"
 
 type nodePackageRuntime struct {
 	mu           sync.Mutex
+	auto         *upgradeFlight
+	trusted      map[string]string
+	resolvePin   func(context.Context, string) (string, error)
 	allowed      []string
 	official     bool
 	panelVersion string
@@ -131,6 +134,17 @@ func packageOrigin(address string) string {
 func (s *Server) initNodePackages() error {
 	p := &s.nodePackages
 	p.wake = make(chan struct{}, 1)
+	p.trusted = releasepins.Known()
+	p.resolvePin = distribution.OfficialDigest
+	var prior map[string]string
+	if err := tgLoad(s.db, autoPinsKey, &prior); err != nil {
+		return err
+	}
+	for version, pin := range prior {
+		if p.trusted[version] == "" && updatecenter.ValidVersion(version) && distribution.ValidDigest(pin) {
+			p.trusted[version] = pin
+		}
+	}
 	var err error
 	p.allowed, err = distribution.AllowedMirrors(s.options.NodePackageSources)
 	if err != nil {
@@ -186,6 +200,10 @@ func (s *Server) initNodePackages() error {
 	}
 	if pin != "" {
 		p.pins[version] = pin
+		// An explicit host pin scoped to this version is independent from browser settings.
+		if p.trusted[version] == "" && os.Getenv("HOPAXIS_SUMS_VERSION") == version {
+			p.trusted[version] = pin
+		}
 	}
 	err = persist.Load(s.db, nodePackagesKey, &p.state)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -347,7 +365,7 @@ func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
 	if req.Review != p.review() {
 		return nil, problem(409, "分发设置已更新，请重新核对")
 	}
-	if p.state.Job != nil && p.state.Job.busy() {
+	if p.auto != nil || p.state.Job != nil && p.state.Job.busy() {
 		return nil, problem(409, "请先等待或取消进行中的安装包任务")
 	}
 	next := p.state
@@ -363,6 +381,7 @@ func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
 }
 
 func (s *Server) nodePackageRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v2/node/update-packages/{id}/{name}", s.serveUpgrade)
 	s.adminRoute(mux, "GET /node-packages", func(r *http.Request) (any, error) { return s.packageView(), nil })
 	s.adminRoute(mux, "POST /node-packages/settings", s.packageSettingsRoute)
 	s.adminRoute(mux, "POST /node-packages/preview", func(r *http.Request) (any, error) { return s.submitPackage(r, true) })

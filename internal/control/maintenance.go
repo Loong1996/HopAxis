@@ -20,11 +20,12 @@ type maintenanceSelection struct {
 }
 
 type maintRequest struct {
-	Expected map[string]maintenanceSelection `json:"expected,omitempty"`
-	Nodes    []string                        `json:"nodes"`
-	Action   string                          `json:"action"`
-	Version  string                          `json:"version"`
-	Proxy    string                          `json:"proxy"`
+	Accelerate bool                            `json:"accelerate,omitempty"`
+	Expected   map[string]maintenanceSelection `json:"expected,omitempty"`
+	Nodes      []string                        `json:"nodes"`
+	Action     string                          `json:"action"`
+	Version    string                          `json:"version"`
+	Proxy      string                          `json:"proxy"`
 }
 
 func init() {
@@ -35,6 +36,8 @@ func init() {
 		Routes: (*Server).maintenanceRoutes})
 }
 func (s *Server) maintenanceRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "POST /maintenance/ssh", s.sshUpgradeCommand)
+	mux.HandleFunc("POST /api/v2/node/maintenance-trigger", s.runSSHTicket)
 	s.adminRoute(mux, "GET /maintenance", func(r *http.Request) (any, error) {
 		rows, e := s.db.Query("SELECT id,node,action,version,created,expires,status,result FROM maintenance ORDER BY rowid DESC LIMIT 100")
 		if e != nil {
@@ -51,7 +54,11 @@ func (s *Server) maintenanceRoutes(mux *http.ServeMux) {
 			if state == "pending" && time.Now().Unix() >= expires {
 				state = "expired"
 			}
-			out = append(out, map[string]any{"id": id, "node": node, "action": action, "version": version, "created": time.Unix(created, 0), "status": state, "result": result})
+			row := map[string]any{"id": id, "node": node, "action": action, "version": version, "created": time.Unix(created, 0), "status": state, "result": result}
+			if p, ok := s.delivery.get(id); ok {
+				row["download"] = p
+			}
+			out = append(out, row)
 		}
 		return out, rows.Err()
 	})
@@ -158,7 +165,7 @@ func planMaintenance(tx *sql.Tx, req maintRequest, actor string, wave map[string
 				return problem(409, "节点 "+id+" 版本已变化，请重新确认")
 			}
 		}
-		task := spec.Maintenance{ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
+		task := spec.Maintenance{Accelerate: req.Action == "upgrade" && req.Accelerate, ID: identity.Random(), Node: id, Action: req.Action, Version: target, Proxy: req.Proxy, Created: now, Expires: now.Add(15 * time.Minute)}
 		if req.Action == "cleanup" {
 			if !slices.Contains(n.Drivers, spec.LifecycleFeature) {
 				return problem(409, "请先升级节点以支持在线清理")
@@ -301,6 +308,7 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 	if t.Action == "downgrade" && r.Status.Version == t.Version && !slices.Contains(r.Status.Drivers, spec.LifecycleFeature) {
 		t.Action = "upgrade"
 	}
+	t.Accelerate = false // panel download preference, never part of the node wire format
 	reply.Maintenance = &t
 	return nil
 }

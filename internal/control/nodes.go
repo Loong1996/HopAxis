@@ -461,6 +461,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 	if e == nil && !diverged {
 		s.commitQueue(r)
 		s.externalServiceExchange(r, &reply)
+		s.deliveryExchange(r, &reply)
 		s.ixExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		if flowCurrent {
 			s.flowExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())

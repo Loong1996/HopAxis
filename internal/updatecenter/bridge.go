@@ -51,6 +51,16 @@ type Request struct {
 	Generation string    `json:"generation"`
 	Created    time.Time `json:"created"`
 }
+
+// These fields are consumed only while downloading. Do not store them in
+// Status.Task or the journal: a rollback can restart a strict older reader.
+// Binding restrictions to the request avoids a separate policy file that
+// could be replaced, missed or left over from another generation.
+type deliveryRequest struct {
+	Request
+	NoOrigin bool `json:"no_origin,omitempty"`
+	Panel    bool `json:"panel,omitempty"`
+}
 type Record struct {
 	ID       string    `json:"id"`
 	Action   string    `json:"action"`
@@ -211,6 +221,14 @@ func (s Status) Find(id string) (Record, bool) {
 	return Record{}, false
 }
 func Submit(dir, role, version, action, target, id, generation string) error {
+	return submit(dir, role, version, action, target, id, generation, false, false)
+}
+
+func SubmitNode(dir, version, action, target, id, generation string, noOrigin, panel bool) error {
+	return submit(dir, Node, version, action, target, id, generation, noOrigin, panel)
+}
+
+func submit(dir, role, version, action, target, id, generation string, noOrigin, panel bool) error {
 	s, e := Read(dir, role)
 	now := time.Now().UTC()
 	if e != nil || !s.Fresh(now) {
@@ -232,14 +250,17 @@ func Submit(dir, role, version, action, target, id, generation string) error {
 	if _, ok := s.Find(id); ok {
 		return ErrStale
 	}
-	var other Request
+	if (noOrigin || panel) && !DeliveryEnabled(dir, s) {
+		return ErrStale
+	}
+	var other deliveryRequest
 	if err := readJSON(dir, requestFile, &other); err == nil && other.validate(s, now) == nil {
-		if other.ID == id && other.Action == req.Action && other.Target == req.Target {
+		if other.ID == id && other.Action == req.Action && other.Target == req.Target && other.NoOrigin == noOrigin && other.Panel == panel {
 			return nil
 		}
 		return ErrBusy
 	}
-	if err := writeJSON(dir, requestFile, req, 0644); err != nil {
+	if err := writeJSON(dir, requestFile, deliveryRequest{Request: req, NoOrigin: noOrigin, Panel: panel}, 0644); err != nil {
 		return errors.New("更新请求目录不可写")
 	}
 	return nil

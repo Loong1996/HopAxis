@@ -58,11 +58,13 @@ function versionDialog(title,action,version,list,latest='') {
       ${version&&html`<button type="button" class="btn small plain" data-target-version="${version}">${t('当前面板')} ${version}</button>`}
       ${latest&&latest!==version&&formal.test(latest)&&html`<button type="button" class="btn small plain" data-target-version="${latest}">${t('最新正式版')} ${latest}</button>`}
       </div><small data-i18n>默认与面板同版，也可输入其他正式版。仅升级低于目标版本的节点，每台节点使用自己的更新源。</small>`}
+    ${upgrade&&html`<p><small data-i18n>新版节点先核验本机缓存，再从面板取包。面板缺包时自动补齐，最后按本机策略回源。自定义镜像、离线和禁回源设置优先。</small></p>
+       ${check(t('面板补包时尝试国内加速'),'accelerate',false,t('仅将公开发布文件交给 GH-Proxy。禁回源或使用旧版节点时不启用。'))}`}
     ${choose&&select(t('执行方式'),'deployment',[['direct',t('一次提交')],['waves',t('分波执行')]],'direct')}
     <div id="version-policy"></div>
     <div class="between"><h3 data-i18n>选择节点</h3><small id="version-count" aria-live="polite"></small></div>
     <div id="version-choices" class="checks">${list.map(n=>html`<label class="check"><input type="checkbox" name="ids" value="${n.id}">
-      <span><span data-i18n-skip>${name('nodes',n.id)}</span> <small data-i18n-skip>${n.version}
+      <span><span data-i18n-skip>${name('nodes',n.id)}</span> ${upgrade&&(n.drivers.includes('delivery-host-legacy')?html`<small data-i18n>请先升级 Compose 宿主更新服务，旧服务不支持面板缓存，禁回源任务将停止。</small>`:!n.drivers.includes('update-delivery-v1')&&html`<small data-i18n>旧节点沿用本机源，本次不走面板缓存。</small>`)}<small data-i18n-skip>${n.version}
         ${rollback?(n.update?.previous?' → '+n.update.previous:' · '+t('由旧节点核对上一版')):''}</small>${upgrade&&html`<small class="version-reason"></small>`}</span></label>`)}</div>
     <div id="version-auth" hidden></div>
     ${check('已核对选择范围、版本及维护窗口','confirm',false)}`,
@@ -76,7 +78,7 @@ function versionDialog(title,action,version,list,latest='') {
         const current=serial(expected.get(id).current)
         return current===null||current>=serial(target)
       })))throw new Error(t('只能升级到更高的 v2.x.y 正式版'))
-      const payload={nodes,action,version:history?version:target,
+      const payload={nodes,action,...(upgrade&&values.has('accelerate')?{accelerate:true}:{}),version:history?version:target,
         expected:Object.fromEntries(nodes.map(id=>[id,expected.get(id)]))}
       if(waves){
         await approved('/maintenance/waves',{size:Number(values.get('size')),interval:Number(values.get('interval')),request:payload},values,form)
@@ -130,7 +132,7 @@ function versionDialog(title,action,version,list,latest='') {
     form.elements.version.dispatchEvent(new Event('input',{bubbles:true}))
   }
   form.addEventListener('input',e=>{
-    if(['ids','version','size','interval'].includes(e.target.name)){
+    if(['ids','version','size','interval','accelerate'].includes(e.target.name)){
       form.elements.confirm.checked=false
       if(e.target.name==='version')filter()
       count()
