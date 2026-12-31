@@ -252,7 +252,19 @@ jobs:
           for arch in amd64 arm64 armv7; do
             docker load < "hopaxis-docker-linux-$arch.tar.gz"
             docker tag "$repo:$tag" "$repo:$tag-$arch"
-            docker push "$repo:$tag-$arch"
+            # GHCR can acknowledge uploaded layers before its manifest API sees them.
+            # Retry only that response, keeping the same already verified local image.
+            log="$RUNNER_TEMP/hopaxis-push-$arch.log"
+            for attempt in 1 2 3; do
+              if docker push "$repo:$tag-$arch" 2>&1 | tee "$log"; then
+                break
+              fi
+              if [[ $attempt == 3 ]] || ! grep -Fqi 'blob unknown to registry' "$log"; then
+                exit 1
+              fi
+              echo "::warning::GHCR has not indexed all $arch layers. Retrying the same image."
+              sleep "$((5 * attempt))"
+            done
             refs+=("$repo:$tag-$arch")
           done
           docker buildx imagetools create -t "$repo:$tag" -t "$repo:latest" "${refs[@]}"
