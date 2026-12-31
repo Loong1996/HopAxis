@@ -1,3 +1,4 @@
+import { ixPreview } from './ix-sources.js'
 import { accessName, accessBroad, accessGroups } from './access-fields.js'
 import { policyList } from './access-rules.js'
 import { html, $, button, details, notice, makeID, select } from './ui.js'
@@ -104,6 +105,7 @@ function compactPreview(plan, ctx, requirements=[]) {
     ${newGroups.map(g=>html`<section class="ac-review"><h3><span data-i18n>同时保存规则组</span> · <span data-i18n-skip>${g.name}</span></h3>${policyList(g)}</section>`)}
     ${groupBroad && notice('访问规则可能放行较大范围，请核对规则顺序和默认动作。','warn')}
     ${template && templatePreview(template,draft,find('templates',template.id))}
+    ${template && ixPreview(template,draft)}
     ${fxpV3Preview(template,draft,plan.listeners,involved,nodeName)}
     ${missing.length > 0 && notice('这些节点未连接，请先完成接入并重新预览。' + missing.map(nodeName).join('、'),'warn')}
     ${unavailable.size > 0 && notice('缺少所选驱动，请检查 ' + [...unavailable].join('、'),'warn')}

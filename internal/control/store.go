@@ -54,6 +54,7 @@ type snapshot struct {
 	Plan     spec.Plan
 }
 type preview struct {
+	ix                   ixBook
 	plugin               *pluginBinding
 	memberKernels        *kernelApproval
 	session, kernelProof string
@@ -68,6 +69,7 @@ type Server struct {
 	journal          panelJournal
 	database         databaseRuntime
 	access           accessState
+	ix               ixRuntime
 	carrier          carrierRuntime
 	widgetAssets     widgetAssets
 	site             siteRuntime
@@ -201,6 +203,7 @@ func Open(o Options) (*Server, error) {
 		return nil, e
 	}
 	s.access.wake = make(chan struct{}, 1)
+	s.ix.wake = make(chan struct{}, 1)
 	s.startWorkers()
 	return s, nil
 }
@@ -382,6 +385,9 @@ func current(db persist.DB) (snapshot, error) {
 		err = e
 		cur.Plan.ManagedWG = wg.routes()
 	}
+	if err == nil {
+		err = ixAttach(db, &cur)
+	}
 	return cur, err
 }
 func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
@@ -463,6 +469,9 @@ func commitVersion(tx *sql.Tx, next snapshot, j spec.Job) error {
 		return err
 	}
 	if err := pruneBoard(tx, next.Catalog); err != nil {
+		return err
+	}
+	if err := ixPrune(tx, next.Catalog); err != nil {
 		return err
 	}
 	if err := syncAccessNames(tx, next.Catalog.AccessGroups); err != nil {
@@ -556,7 +565,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Update = nil
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
 				switch d {
-				case spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
+				case spec.IXFeature, spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
 					spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
 					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature, spec.PluginBBRAdvanced, spec.IngressManaged,
 					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,

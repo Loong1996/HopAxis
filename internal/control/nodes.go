@@ -308,6 +308,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		if d.Job.ID != "" && d.Job.Nodes[d.Job.Completed] == id && a.Generation > 0 {
 			reason, err := targetRestoreConflict(tx, d)
 			if err == nil && reason == "" {
+				reason = ixConflict(tx, d)
+			}
+			if err == nil && reason == "" {
 				reason, err = addressSyncConflict(tx, d, now)
 			}
 			if err == nil && reason == "" {
@@ -321,7 +324,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 				// A delayed acknowledgement must never settle an expired purchase.
 				// Compensate even when the Node applied before losing connectivity.
 				if reason == "" {
-					reason = deadlineReason
+					reason = d.deadlineMessage()
 				}
 				d.rollback(reason)
 				if err = d.advance(tx); err != nil {
@@ -457,6 +460,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 	if e == nil && !diverged {
 		s.commitQueue(r)
 		s.externalServiceExchange(r, &reply)
+		s.ixExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		if s.carrier.active != nil {
 			s.carrierExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		}

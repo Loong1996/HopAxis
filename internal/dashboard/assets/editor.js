@@ -49,9 +49,9 @@ function nodeFields(item) {
       <summary>监听地址、端口映射与统计网卡</summary>
       <div class="fields">
         ${input('本机监听 IP','bind',item.bind || '',html`placeholder="自动选择同族通配地址" list="node-addresses"`)}
-        ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="默认取对外 IP" list="node-addresses"`)}
+        ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="留空自动识别" list="node-addresses"`)}
       </div>
-      <small>作为上游时，若对外地址为域名或经过 NAT，请填入下一跳看到的源 IP。</small>
+      <small data-i18n>域名自动跟随全部同族地址，并补充下一跳实测的出口 IP。填入单个 IP 可改为固定放行。</small>
       ${input('排除端口','excluded',item.excluded?.join(', '),html`placeholder="22, 9800"`)}
       ${input('NAT 映射','nat',item.nat?.map(m => m.port + '=' + m.external).join(', '),html`placeholder="10001=30001, 10002=30002"`,'按「本机端口=对外端口」填写，在商家控制台完成对应映射。')}
       ${input('统计网卡','interfaces',item.interfaces?.join(', '),html`placeholder="全部非回环网卡"`,node(item.id).interfaces?.length ?

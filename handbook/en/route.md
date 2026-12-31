@@ -18,6 +18,8 @@ Start with a single TCP entry and a test application you control. Add more entri
 | Allow failover | Select an exit group and an explicit failover or balancing policy |
 | Join saved tunnels | Order members in a [forwarding group](../../docs/forward-groups.md) and preview adjacent endpoints |
 
+For a managed hop, leave the outbound IP blank on the upstream node to allow every DNS address of the matching family. Use a hostname you control. Upgraded peers also verify the source seen by the relay. Open **Automatic relay sources** in the template details to check the result. Enter one explicit IP to override automatic updates.
+
 A failed fixed hop blocks that path. When using NAT port mapping, give clients the confirmed public endpoint.
 
 ## Change or undo a route

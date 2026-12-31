@@ -159,7 +159,6 @@ export const nextEnglish = {
   '安装新节点':'Install new node',
   '原生 Node 需在本机启用 --allow-updates，Docker Node 需接入宿主机更新服务。凭据、下载源和回滚版本由节点本机保管。':'Enable --allow-updates on native nodes. Connect Docker nodes to the host update service. Credentials, download sources and rollback versions stay on the node.',
   '填写这台机器在各上游网络中可达的 IP 或域名。留空时沿用对外地址，端口仍遵循本机 NAT 映射。':'Enter the IP or hostname reachable from each upstream network. Leave blank to use the public address. Ports follow local NAT mappings.',
-  '作为上游时，若对外地址为域名或经过 NAT，请填入下一跳看到的源 IP。':'For upstream nodes using NAT or a hostname, enter the source IP seen by the next hop.',
   '令牌已过期':'Token expired', '已登记，等待首次上报':'Registered, waiting for first report', '已登记，当前离线':'Registered, currently offline',
   '已收到心跳':'Heartbeat received', '上次上报':'Last report', '未报告版本':'Version unavailable',
   '节点上次报告了配置或计量问题，请打开节点详情检查。':'The last report flagged configuration or metering issues. Check node details.',

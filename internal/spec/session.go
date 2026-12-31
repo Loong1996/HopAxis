@@ -27,6 +27,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	IX               *IXReport              `json:"ix_probe,omitempty"`
 	Queue            *UsageQueue            `json:"usage_queue,omitempty"`
 	PublicExit       *PublicExitSample      `json:"public_exit,omitempty"`
 	AccessDigest     string                 `json:"access_digest,omitempty"`
@@ -53,6 +54,7 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	IX              *IXCommand             `json:"ix_probe,omitempty"`
 	OfflinePolicy   *OfflinePolicy         `json:"offline_policy,omitempty"`
 	IngressHost     *HostPermit            `json:"ingress_host,omitempty"`
 	AccessDNS       *AccessDNS             `json:"access_dns,omitempty"`

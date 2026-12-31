@@ -20,6 +20,7 @@ import (
 // A pending job pins both versions. Its cursor and the next Node assignment
 // are committed together, including during reverse-order compensation.
 type deployment struct {
+	IX       ixBook `json:"ix_change,omitempty"`
 	indexed  bool
 	Job      spec.Job
 	Next     snapshot
@@ -29,6 +30,12 @@ type deployment struct {
 
 const deadlineReason = "开通任务超时，正在撤销下发，请等待节点确认后核对账单"
 
+func (d *deployment) deadlineMessage() string {
+	if d.Job.Actor == ixActor {
+		return "中转来源同步超时，正在恢复上次有效的白名单"
+	}
+	return deadlineReason
+}
 func (d *deployment) expired(now time.Time) bool {
 	return d.Job.Status == "pending" && !d.Deadline.IsZero() && !now.Before(d.Deadline)
 }
@@ -40,7 +47,7 @@ func expireDeployment(tx *sql.Tx) error {
 	if err != nil || !d.expired(time.Now()) {
 		return err
 	}
-	d.rollback(deadlineReason)
+	d.rollback(d.deadlineMessage())
 	return d.advance(tx)
 }
 
@@ -63,7 +70,15 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 	if base != cur.Revision {
 		return out, problem(409, "配置已有更新，请刷新后重新预览")
 	}
-	next, e := checkedCatalog(s.db, actor, cur, c)
+	var pending bool
+	var seeds ixBook
+	next, e := checkedCatalogWithIX(s.db, actor, cur, c, &pending)
+	if pending && actor == "admin" {
+		cur, seeds, e = s.prepareIXDraft(cur, c)
+		if e == nil {
+			next, e = checkedCatalog(s.db, actor, cur, c)
+		}
+	}
 	if e != nil {
 		return out, e
 	}
@@ -76,13 +91,16 @@ func (s *Server) preview(actor string, base int64, c spec.Catalog, rollback *int
 		return out, problem(429, "待确认预览过多，请稍后重试")
 	}
 	out = spec.Preview{ID: identity.Random(), Plan: next.Plan}
-	s.plans[out.ID] = preview{actor: actor, expires: time.Now().Add(5 * time.Minute), base: base, next: next}
+	s.plans[out.ID] = preview{actor: actor, expires: time.Now().Add(5 * time.Minute), base: base, next: next, ix: seeds}
 	return out, nil
 }
 
 // checkedCatalog is shared by the ordinary preview and the step-by-step
 // assistant. It cannot register a plan, consume an approval or submit a job.
 func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (snapshot, error) {
+	return checkedCatalogWithIX(db, actor, cur, c, nil)
+}
+func checkedCatalogWithIX(db persist.DB, actor string, cur snapshot, c spec.Catalog, pending *bool) (snapshot, error) {
 	var e error
 	if len(c.Nodes) > 1000 || len(c.Services) > spec.MaxServices || len(c.Templates) > 2000 || len(c.Mappings) > 5000 {
 		return snapshot{}, problem(400, "本次变更超出资源数量限制")
@@ -95,6 +113,9 @@ func checkedCatalog(db persist.DB, actor string, cur snapshot, c spec.Catalog) (
 		return snapshot{}, err
 	}
 	plan, e := planner.Build(c, cur.Plan)
+	if pending != nil {
+		*pending = errors.Is(e, planner.ErrIXPending)
+	}
 	if e != nil {
 		return snapshot{}, problem(422, e.Error())
 	}
@@ -415,6 +436,9 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 		if cur.Revision != p.base {
 			return problem(409, "原版本已改变，请重新预览")
 		}
+		if !sameIXSources(cur.Plan, p.next.Plan, p.ix) {
+			return problem(409, "出站来源已有更新，请重新预览")
+		}
 		if p.session != "" && !time.Now().Before(s.sessions[session]) {
 			return problem(401, "登录已过期")
 		}
@@ -431,7 +455,7 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 		if e := s.confirmPluginOperation(tx, cur, p, ids); e != nil {
 			return e
 		}
-		result, e = startDeployment(tx, actor, id, cur, p.next, ids)
+		result, e = startDeploymentIX(tx, actor, id, cur, p.next, ids, p.ix)
 		return e
 	})
 	if err == nil {
@@ -443,6 +467,10 @@ func (s *Server) applyInSession(actor, id, session string) (spec.Job, error) {
 // Caller owns the writer transaction and has checked the principal, base
 // revision, active deployment, protected resources and required nodes.
 func startDeployment(tx *sql.Tx, actor, id string, cur, next snapshot, ids []string) (spec.Job, error) {
+	return startDeploymentIX(tx, actor, id, cur, next, ids, nil)
+}
+
+func startDeploymentIX(tx *sql.Tx, actor, id string, cur, next snapshot, ids []string, ix ixBook) (spec.Job, error) {
 	if err := guardTargetPolicy(tx, cur.Catalog, next.Catalog); err != nil {
 		return spec.Job{}, err
 	}
@@ -459,7 +487,10 @@ func startDeployment(tx *sql.Tx, actor, id string, cur, next snapshot, ids []str
 		return spec.Job{}, err
 	}
 	next.Revision = j.Revision
-	d := deployment{Job: j, Next: next, Previous: cur}
+	d := deployment{Job: j, Next: next, Previous: cur, IX: ix}
+	if actor == ixActor && len(ix) > 0 {
+		d.Deadline = time.Now().Add(60 * time.Second)
+	}
 	if err = audit(tx, actor, "apply", id); err != nil {
 		return spec.Job{}, err
 	}
@@ -515,6 +546,9 @@ func (d *deployment) advance(tx *sql.Tx) error {
 	if j.Completed == len(j.Nodes) {
 		if j.Status == "pending" {
 			if e := commitAddressSync(tx, *d); e != nil {
+				return e
+			}
+			if e := ixPersist(tx, d.IX); e != nil {
 				return e
 			}
 			if e := commitVersion(tx, d.Next, *j); e != nil {

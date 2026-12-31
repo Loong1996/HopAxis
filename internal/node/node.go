@@ -55,6 +55,7 @@ type Node struct {
 	bbrBridge        bbrConnection
 	access           entryAccess
 	carrier          nodeCarrier
+	ix               ixProbe
 	power            nodePower
 	ingress          ingressRuntime
 	support          supportRuntime
@@ -124,6 +125,7 @@ func Run(ctx context.Context, o Options) error {
 	defer n.observer.close()
 	defer n.health.close()
 	defer n.carrier.close()
+	defer n.ix.close()
 	if err := n.restoreContinuity(); err != nil {
 		return err
 	}
@@ -537,6 +539,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	}
 	n.healthReport(&report)
 	n.carrierReport(&report)
+	n.ixReport(&report)
 	n.supportReport(&report)
 	n.powerReport(&report, time.Now().UTC())
 	n.ingressReport(&report)
@@ -559,6 +562,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 			n.observeReply(ctx, spec.Reply{})
 			n.healthReply(ctx, spec.Reply{})
 			n.carrierReply(ctx, spec.Reply{})
+			n.ix.close()
 		}
 		n.diverged = true
 		return false, nil
@@ -577,6 +581,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 	}
 	n.features = reply.Features
+	n.ixReply(ctx, reply)
 	n.carrierReply(ctx, reply)
 	n.supportReply(reply)
 	if err := n.powerReply(ctx, reply, time.Now().UTC()); err != nil {

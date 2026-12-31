@@ -96,7 +96,7 @@ sudo journalctl -u hopaxis-ix-link -n 20 --no-pager
 
 - 在「节点管理」签发一次性令牌，有效期 10 分钟。按[登记并启动 Node](linux.md#登记并启动-node)写入 `HOPAXIS_NODE_ID`、上面选择的 `HOPAXIS_CONTROLLER` 和 `HOPAXIS_FINGERPRINT`。两种路径都使用**控制器日志中的公钥指纹**。SSH 主机密钥单独核验。登记后保留节点数据目录。
 - 检查 `sudo journalctl -u hopaxis-node -n 30 --no-pager` 和面板中的在线状态、驱动能力。SSH 监听成功仅证明本地端口已建好，仍须检查 Node 上报。首次登记完成后按部署说明清空令牌文件内容。
-- 在前置 A、B 上分别确认至 IX 业务地址的可达性。两台前置的 `egress_ip` 分别填 **IX 实际看到的各自业务源 IP**，包括可能的 SNAT。填写跳板管理地址或控制器 IP 可能导致业务被拒绝。只有对外地址为 IP 且与实际出口一致时才可省略。当前每个节点只有一个 `egress_ip`。
+- 在前置 A、B 上分别确认至 IX 业务地址的可达性。前置使用域名时 `egress_ip` 留空即可[自动识别中转来源](ix-sources.md)。手填时只使用该单个 IP，请核对 IX 实际看到的业务源 IP，尤其是 SNAT 场景。
 - 按[线路示例](routing.md#华南三入口示例)预览 A、B 共用 IX 甲的监听，确认来源、端口和目标。应用后从授权客户端分别通过两个入口验证真实业务响应。UDP 应使用能返回有效应答的测试服务。IX 到落地也必须有可用路径，域名目标还需要 IX 侧有可用 DNS。
 
 ## 方式三　只有商家映射

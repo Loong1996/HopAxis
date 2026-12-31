@@ -37,7 +37,7 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	if err != nil {
 		return zero, err
 	}
-	inv, err := inspect(c)
+	inv, err := inspect(c, previous.IXSources)
 	if err != nil {
 		return zero, err
 	}
@@ -109,6 +109,7 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	plan.MeterPools = previous.MeterPools
 	plan.SelfHolds = previous.SelfHolds
 	plan.ManagedWG = previous.ManagedWG
+	plan.IXSources = previous.IXSources
 	if err := applyLimits(c, &plan); err != nil {
 		return zero, err
 	}
@@ -292,7 +293,7 @@ func (b *builder) transit(t spec.Template, policy string, n, prev *node, dest, d
 			preferred: b.prior[id].Port,
 		})
 	}
-	l.Allow = append(l.Allow, b.wgSource(l, prev))
+	l.Allow = append(l.Allow, b.wgSources(l, prev)...)
 	if l.Tunnel != nil && dest != "" {
 		l.Tunnel.Targets = append(l.Tunnel.Targets, dest)
 	}

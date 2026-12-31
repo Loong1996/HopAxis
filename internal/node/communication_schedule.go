@@ -40,7 +40,7 @@ func (n *Node) heartbeatInterval(now time.Time) int {
 		interval = min(interval, 10)
 	}
 	// Preserve dynamic feedback and short-lived authorization renewals.
-	if n.carrier.cancel != nil {
+	if n.carrier.cancel != nil || n.ix.cancel != nil {
 		interval = 1
 	}
 	if n.health.cancel != nil || (n.driver != nil && n.driver.SharedActive()) || len(n.accountLimits) > 0 || len(n.managementRelay.fronts) > 0 || len(n.managementRelay.client.Paths) > 0 {
@@ -264,6 +264,10 @@ func (n *Node) loop(ctx context.Context) error {
 			changed := n.ingress.receipt != result.receipt
 			n.ingress.accept(result)
 			if changed && delay == time.Second {
+				nextSync = time.Time{}
+			}
+		case <-n.ix.wake:
+			if delay == time.Second {
 				nextSync = time.Time{}
 			}
 		case <-n.carrier.wake:

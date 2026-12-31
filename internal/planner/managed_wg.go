@@ -11,11 +11,11 @@ import (
 
 // The overlay lives only on these exact private adjacent edges. It does not
 // rewrite the catalog, entry address, or the same host's other routes.
-func (b *builder) wgSource(l *spec.Listener, previous *node) string {
+func (b *builder) wgSources(l *spec.Listener, previous *node) []string {
 	if _, ok := b.wg[l.WireGuard]; ok {
 		b.upstream[l.ID] = append(b.upstream[l.ID], previous.ID)
 	}
-	return netip.PrefixFrom(previous.source, previous.source.BitLen()).String()
+	return b.sourcePrefixes(previous, b.nodes[l.NodeID], "")
 }
 func (b *builder) authorizeWG() error {
 	if len(b.wg) == 0 {

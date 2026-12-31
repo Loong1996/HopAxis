@@ -129,6 +129,8 @@ func (h *eventHub) sent(id string, serial uint64) wake {
 func (s *Server) wakeNode(id string) { s.traffic.events.signal(id, false) }
 func (s *Server) managementCommitted(topic, id string) {
 	switch topic {
+	case "ix":
+		s.ix.signal(true)
 	case "access":
 		s.access.reload.Store(true)
 		s.access.notify()
@@ -137,6 +139,7 @@ func (s *Server) managementCommitted(topic, id string) {
 	case "assignment", "task":
 		s.traffic.events.signal(id, topic == "assignment")
 	case "identity":
+		s.ix.signal(true)
 		s.traffic.reload.Store(true)
 		s.traffic.events.close(id)
 	}

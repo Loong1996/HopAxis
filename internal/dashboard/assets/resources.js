@@ -1,3 +1,4 @@
+import { autoSource, ixDetails, bindIXDetails } from './ix-sources.js'
 import {permissions,showDriver} from './node-permissions.js'
 import {accessName} from './access-fields.js'
 import { startNodeUsage } from './management-traffic.js'
@@ -32,7 +33,7 @@ function templatePath(path) {
   return pathChain(list.length === 1 ? [...list,'直达落地'] : list)
 }
 function drivers(n) {
-  return n.drivers?.filter(d=>showDriver(d)&&!['kernels-v1','management-relay-v1','management-relay-front-v1','update-state-v1','update-mirrors-v1','nic-limit-v1','limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
+  return n.drivers?.filter(d=>showDriver(d)&&!['ix-source-v1','kernels-v1','management-relay-v1','management-relay-front-v1','update-state-v1','update-mirrors-v1','nic-limit-v1','limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
 }
 function nodeRow(item) {
   const info = node(item.id)
@@ -114,12 +115,13 @@ function nodeDetails(item) {
     ${limitStatus('nodes',item)}
     ${hostActions(item)}
     ${primaryDetails(item)}
+    ${ixDetails('nodes',item)}
     ${!ui.state.staff&&permissions(info)}
     ${info.error && notice(info.error,'bad')}
     ${info.meter_error && notice('计量异常，'+info.meter_error,'warn')}
     ${details([
       ['节点 ID',item.id],['Node 版本',info.version || '—'],['启用驱动',drivers(info)],
-      ['对外地址',item.address],['监听 IP',item.bind],['出站源 IP',item.egress_ip || '取对外 IP'],
+      ['对外地址',item.address],['监听 IP',item.bind],['出站源 IP',item.egress_ip || (autoSource(item) ? html`<span data-i18n>自动识别</span>` : item.address)],
       ['端口池',item.pool || '仅手动指定'],['排除端口',item.excluded?.join('、') || '无'],
       ...Object.entries(item.reachable_from||{}).map(([id,addr])=>['从 '+name('nodes',id),addr]),
       ['NAT 映射',item.nat?.map(m=>m.port + ' → ' + m.external).join('，') || '无'],
@@ -137,6 +139,7 @@ function nodeDetails(item) {
 }
 function templateDetails(item) {
   return html`<div class="paths-mini">${item.paths.map(templatePath)}</div>
+    ${ixDetails('templates',item)}
     ${details([
       ...(item.policy ? [['出口策略',item.policy.strategy],['出口节点',item.policy.exits.map(id=>name('nodes',id)).join('、')]]:[]),
       ['模板 ID',item.id],['转发内核',driverName(item.driver)],['协议',protocolName(item.protocol)],
@@ -168,4 +171,5 @@ export function inspect(kind,id) {
       ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
   })
   if(kind==='nodes'&&!ui.state.staff){bindHostActions(item);startNodeUsage()}
+  if (kind === 'nodes' || kind === 'templates') bindIXDetails(kind,id)
 }

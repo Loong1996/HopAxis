@@ -3,7 +3,6 @@ package planner
 import (
 	"fmt"
 	"net"
-	"net/netip"
 	"slices"
 	"strings"
 
@@ -82,11 +81,8 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 			if p.Strategy == "reverse" {
 				from, to = to, from
 			}
-			if !from.source.IsValid() {
-				return fmt.Errorf("节点 %s 连接 %s 时必须提供实际出口 IP", from.ID, to.ID)
-			}
-			if from.source.Is4() == strings.Contains(to.Bind, ":") {
-				return fmt.Errorf("节点 %s 与 %s 监听地址的地址族不匹配", from.ID, to.ID)
+			if err := inv.checkSource(t, from, to, p.ReverseAddress); err != nil {
+				return err
 			}
 		}
 	}
@@ -104,7 +100,12 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 		exit := b.nodes[p.Exits[0]]
 		// Keys cover both endpoints, fixed target and ACL. A change in any of
 		// them invalidates the old reverse channel before it can be repurposed.
-		carrierID := identity("reverse", policy, l.ID, entry.Bind, exit.ID, l.Target, exit.source.String())
+		prefixes := b.sourcePrefixes(exit, entry, p.ReverseAddress)
+		scope := exit.source.String()
+		if !exit.source.IsValid() {
+			scope = "ix/" + ixLink(exit.Node, entry.Node, p.ReverseAddress).Key
+		}
+		carrierID := identity("reverse", policy, l.ID, entry.Bind, exit.ID, l.Target, scope)
 		backID := identity("reverse-exit", carrierID)
 		if _, ok := b.wg[t.WireGuard]; ok {
 			b.upstream[carrierID] = []string{exit.ID}
@@ -112,7 +113,7 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 		b.listeners[carrierID] = &spec.Listener{
 			WireGuard: t.WireGuard, ID: carrierID, NodeID: entry.ID, Role: "transit", Driver: "gost", Strategy: "reverse-accept",
 			Bind: entry.Bind, Protocol: "tcp", NodeUpMbps: entry.UpMbps, NodeDownMbps: entry.DownMbps,
-			Allow:  []string{netip.PrefixFrom(exit.source, exit.source.BitLen()).String()},
+			Allow:  slices.Clone(prefixes),
 			Tunnel: &spec.Tunnel{RelayID: carrierID, Protocol: t.Protocol, Targets: []string{l.Target}},
 		}
 		b.requests = append(b.requests, request{nodes: []*node{entry}, ids: []string{carrierID}, proto: "tcp",

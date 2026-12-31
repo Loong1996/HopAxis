@@ -107,6 +107,9 @@ func allowed(sources []string) ([]string, error) {
 func validProtocol(p string) bool { return p == "tcp" || p == "udp" || p == "both" }
 
 type inventory struct {
+	domains         map[string]bool
+	ix              map[string][]string
+	live            map[string]bool
 	accessGroups    map[string]spec.AccessGroup
 	accessRevisions map[string]string
 	nodes           map[string]*node
@@ -115,7 +118,7 @@ type inventory struct {
 	services        []spec.Service
 }
 
-func inspect(c spec.Catalog) (*inventory, error) {
+func inspect(c spec.Catalog, sources map[string][]string) (*inventory, error) {
 	inv := &inventory{
 		accessGroups: map[string]spec.AccessGroup{}, accessRevisions: map[string]string{},
 		nodes: make(map[string]*node), vendors: make(map[string]spec.Mapping),
@@ -134,6 +137,9 @@ func inspect(c spec.Catalog) (*inventory, error) {
 			return nil, fmt.Errorf("节点 %s · %w", r.ID, err)
 		}
 		inv.nodes[r.ID] = n
+	}
+	if err := inv.attachIX(c, sources); err != nil {
+		return nil, err
 	}
 	if err := inv.mappings(c.Mappings); err != nil {
 		return nil, err
@@ -417,11 +423,8 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 			if kernelNAT(t.Driver) && !dial.Is4() {
 				return fmt.Errorf("%s 中转 %s 须使用固定 IPv4 地址", t.Driver, id)
 			}
-			if !prev.source.IsValid() {
-				return fmt.Errorf("节点 %s 连接 %s 的来源不明确，请填写实际出口 IP", prev.ID, id)
-			}
-			if prev.source.Is4() == strings.Contains(n.Bind, ":") {
-				return fmt.Errorf("节点 %s 出口 IP 与 %s 监听地址的地址族不匹配", prev.ID, id)
+			if err := inv.checkSource(t, prev, n, ""); err != nil {
+				return err
 			}
 		}
 		prev = n

@@ -31,7 +31,7 @@ func InspectPool(c spec.Catalog, plan spec.Plan, id, proto string) (PortSummary,
 	if !validProtocol(proto) {
 		return result, fmt.Errorf("协议无效")
 	}
-	inv, e := inspect(c)
+	inv, e := inspect(c, plan.IXSources)
 	if e != nil {
 		return result, e
 	}

@@ -498,6 +498,7 @@ DELETE FROM observe_samples WHERE minute<=?
 -- health_calendar.go, support_pack_logs.go
 SELECT k FROM kv WHERE k LIKE 'quality/v1/%' AND k<? ORDER BY k LIMIT 512
 SELECT id,cert,status FROM nodes WHERE cert<>''
+SELECT id,cert FROM nodes WHERE cert<>''
 
 -- customer_directory.go, customer_operations.go
 SELECT id,email,enabled,cents,created FROM commerce_accounts WHERE id=?

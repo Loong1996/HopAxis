@@ -2,6 +2,7 @@ package control
 
 import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/planner"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 	"maps"
@@ -34,7 +35,19 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 	}
 	return result, nil
 }
+
+const ixRollbackWarning = "旧版无法维护域名中转白名单，请先在相应上游节点固定出站源 IP 或移除这些路径"
+
 func guardRollback(db persist.DB, target string) error {
+	if target != "v2.8.0" && !updatecenter.Newer(target, "v2.8.0") {
+		cur, err := current(db)
+		if err != nil {
+			return err
+		}
+		if len(planner.AutomaticIX(cur.Catalog)) > 0 {
+			return problem(409, ixRollbackWarning)
+		}
+	}
 	if target != pasteMin && !updatecenter.Newer(target, pasteMin) {
 		if err := guardChannelRollback(db); err != nil {
 			return err
@@ -117,6 +130,9 @@ func routingRollbackWarnings(db persist.DB) ([]string, error) {
 	}
 	if len(cur.Catalog.AccessGroups) > 0 {
 		out = append(out, accessRollbackWarning)
+	}
+	if len(planner.AutomaticIX(cur.Catalog)) > 0 {
+		out = append(out, ixRollbackWarning)
 	}
 	if slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.UsesBonus) || slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool { return v.Limits != nil && v.Limits.Bonus != nil }) {
 		out = append(out, "请先处理仍有独立赠量权益的线路")

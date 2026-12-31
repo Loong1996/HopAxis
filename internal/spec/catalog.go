@@ -131,6 +131,9 @@ type Service struct {
 	WarnBytes     uint64         `json:"warn_bytes,omitempty"`
 }
 type Plan struct {
+	// Private controller observations. Never accepted from an API catalog,
+	// included in a public plan or copied to an unrelated Node.
+	IXSources map[string][]string     `json:"-"`
 	ManagedWG ManagedWGRoutes         `json:"-"`
 	SelfHolds map[string]SelfPortHold `json:"-"`
 	// Rehydrated from the billing ledger on every controller snapshot read.
