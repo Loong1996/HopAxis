@@ -21,7 +21,7 @@ def unpack(data):
 class OpenWrtTests(unittest.TestCase):
     def test_package(self):
         for kind, arch in [("node", "x86_64"), ("luci", "all")]:
-            args = kind, "2.6.1-1", arch, 0, b"mock"
+            args = kind, "2.6.2-1", arch, 0, b"mock"
             name, raw = build(*args)
             self.assertEqual(build(*args)[1], raw)
             package = unpack(raw)
