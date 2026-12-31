@@ -1,10 +1,10 @@
 # 安装节点、首次接入和换机
 
-本文对应 HopAxis v2.5.0。已有 v2.1.0 服务请先看[迁移与升级](update-center.md)。新机向导需要支持 `node-status` 的同版 Node 和带 `join-node.sh` 的发布包。不要在旧清单里单独补入新脚本。
+本文对应 HopAxis v2.5.1。已有 v2.1.0 服务请先看[迁移与升级](update-center.md)。新机向导需要支持 `node-status` 的同版 Node 和带 `join-node.sh` 的发布包。不要在旧清单里单独补入新脚本。
 
 ## 新节点默认授权
 
-v2.5.0 原生、独立 Docker 和 Compose 节点默认允许面板按需管理。请在「安装后的本机授权」取消不需要的功能。接入不会自动开启 BBR、创建防火墙规则或升级。已有配置中未设置的开关在升级后采用新版默认值，升级前请先看[全部开关和保留限制](node-permissions.md)及[已有节点接入宿主机服务](bbr.md)。
+v2.5.1 原生、独立 Docker 和 Compose 节点默认允许面板按需管理。请在「安装后的本机授权」取消不需要的功能。接入不会自动开启 BBR、创建防火墙规则或升级。已有配置中未设置的开关在升级后采用新版默认值，升级前请先看[全部开关和保留限制](node-permissions.md)及[已有节点接入宿主机服务](bbr.md)。
 
 ## 一台新 VPS 怎么接入
 
@@ -75,7 +75,7 @@ Linux 支持 amd64、arm64、armv7。原生需要正在运行的 systemd 247 及
 
 ### Compose 新装与旧实例接入更新
 
-**v2.5.0 起，systemd 主机通过同版向导新装正式版 Compose 节点时默认接入镜像更新。** 请在节点详情核实「Compose 镜像更新」。独立 Docker 和无 systemd 的安装默认更新数据卷内的节点程序。关闭 `HOPAXIS_ALLOW_UPDATES` 后两种方式均不启用。`dev` 仅用于测试。
+**v2.5.1 起，systemd 主机通过同版向导新装正式版 Compose 节点时默认接入镜像更新。** 请在节点详情核实「Compose 镜像更新」。独立 Docker 和无 systemd 的安装默认更新数据卷内的节点程序。关闭 `HOPAXIS_ALLOW_UPDATES` 后两种方式均不启用。`dev` 仅用于测试。
 
 下列步骤用于尚未接入镜像更新的旧 Compose 项目。已接入的项目无需重复执行。首次授权需要 systemd，会重建该节点容器并断开现有连接。先确认心跳，备份卷和私有配置，安排维护窗口。
 

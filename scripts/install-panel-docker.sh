@@ -18,7 +18,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9810   Required for remote access
   --profile light|full   Initial applications, default light
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.5.0. Other releases may require --sha256
+  --version v2.x.y       Default v2.5.1. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -274,7 +274,7 @@ panel_main() {
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
     bind=127.0.0.1 port=9810 advertise= profile=light cache=0 allow_docker=0 check=0 offline=
     project=hopaxis-panel sync_time=0 manage=0
-    version=${HOPAXIS_VERSION:-v2.5.0}
+    version=${HOPAXIS_VERSION:-v2.5.1}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -345,7 +345,7 @@ panel_main() {
     # SHA256SUMS includes this script. The tag cannot embed its own
     # manifest digest. The release is pinned in the source repository
     # after publication. Offline and mirror installs never request it.
-    if [[ -z $pin && $version == v2.5.0 && $action == install && $check == 0 &&
+    if [[ -z $pin && $version == v2.5.1 && $action == install && $check == 0 &&
           -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
         pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
             --max-filesize 128 --retry 2 \

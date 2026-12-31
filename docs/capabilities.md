@@ -1,8 +1,8 @@
-# HopAxis v2.5.0 功能与验证范围
+# HopAxis v2.5.1 功能与验证范围
 
-本版参阅[发布说明](releases/v2.5.0.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。不要让两个控制器同时管理同一套数据。
+本版参阅[发布说明](releases/v2.5.1.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。不要让两个控制器同时管理同一套数据。
 
-## v2.5.0 新增与扩展
+## v2.5.1 新增与扩展
 
 [节点默认权限](node-permissions.md)覆盖原生、独立 Docker 和 Compose 部署，支持逐项关闭。新增[宿主机 BBR](bbr.md)、受限网络操作、原生与容器运行组件和更新接入。面板统一应用中心和分类导航。转发对照与测试条件见[内置转发和 Realm 实测](bench-realm.md)。
 
