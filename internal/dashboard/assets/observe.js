@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {showRouteHealth} from './route-health.js'
 import {openCalendar} from './health-probes-calendar.js'
 import {startNodeUsage} from './management-traffic.js'
@@ -231,7 +232,7 @@ async function results(turn,activeID=''){
     }
   }else{
     records=rows
-    dest.innerHTML=rows.length?html`${rows.map(record)}`:html`<small>暂无测试记录。</small>`
+    paint(dest,rows.length?html`${rows.map(record)}`:html`<small>暂无测试记录。</small>`)
   }
   const active=rows.find(r=>!r.finished)
   const changed=running!==!!active
@@ -332,29 +333,38 @@ export const observeActions={
   },
 }
 const qualityModes={latency:'延迟',jitter:'轮间波动',success:'成功率'}
-export default {id:'observe',label:'监控与测速',group:'运行监控',icon:'gauge',view:observePage,mount:mountObserve,actions:observeActions}
+function pollObserve(){
+  const turn=generation
+  if(!$('#observe-page'))return
+  history(turn).catch(e=>report(e,'#observe-chart',turn))
+  if(!running){
+    readResults(turn)
+    reloadLatency(turn,true)
+  }
+}
+export default {poll:pollObserve,id:'observe',label:'监控与测速',group:'运行监控',icon:'gauge',view:observePage,mount:mountObserve,actions:observeActions}
 let latencyRequest=0, qualityMode='latency', qualityData
 
-function reloadLatency(turn){
+function reloadLatency(turn,quiet=false){
   const token=++latencyRequest
-  qualityData=null
+  if(!quiet)qualityData=null
   const dest=$('#observe-latency')
   const r=route()
   if(!dest)return
   const reverse=r && ui.state.plan.listeners.find(l=>l.id===r.listener_ids[0])?.strategy==='reverse'
   dest.hidden=!r||speed()||trace()||reverse||ui.state.plan.listeners.some(l=>r.listener_ids.includes(l.id)&&l.wireguard)
   if(dest.hidden)return
-  dest.innerHTML=html`<small>读取分段历史中…</small>`
+  if(!quiet)dest.innerHTML=html`<small>读取分段历史中…</small>`
   const query=new URLSearchParams({service_id:r.service_id,entry:r.entry,kind})
   request('/observe/latency?'+query).then(data=>{
     if(!dest.isConnected||turn!==generation||token!==latencyRequest)return
     qualityData=data
-    dest.innerHTML=html`<div class="between"><h3>${kinds[kind]} 历史</h3>
+    paint(dest,html`<div class="between"><h3>${kinds[kind]} 历史</h3>
       <div class="inline">${choose('自动探测','period',intervalOptions,String(data.minutes))}
       ${button('observe-schedule','应用周期','done','small')}</div></div>
       ${data.reason&&notice('本轮未采集，'+data.reason,'warn')}
       <small>最近 7 天内最多 288 轮。无读数不计入失败，连续三轮各三次均无响应会标记持续失败。</small>
-      <div id="observe-quality"></div>`
+      <div id="observe-quality"></div>`,quiet)
     renderQuality()
   }).catch(e=>{if(token===latencyRequest)report(e,'#observe-latency',turn)})
 }

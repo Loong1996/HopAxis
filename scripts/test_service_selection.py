@@ -164,7 +164,9 @@ def exercise(browser):
     assert page.evaluate("window.copied") == "a.test:1001"
     expect(loc('.service-item[data-id=cs-first]')).to_be_visible()
     click('.service-item[data-id=cs-first]')
-    expect(loc('.service-actions button')).to_have_count(1)
+    # An active subscription permits read-only diagnostics and subscription management only.
+    assert sorted(loc('.service-actions button').evaluate_all("rows=>rows.map(row=>row.dataset.do)")) == [
+        "biz-subscriptions", "route-health"]
     click('.service-actions [data-do=biz-subscriptions]')
     expect(loc('#commerce [data-id=orders]')).to_have_attribute("aria-pressed", "true")
 

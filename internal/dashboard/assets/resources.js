@@ -1,3 +1,4 @@
+import {inboundDetails,bindInbound} from './inbound-access.js'
 import { autoSource, ixDetails, bindIXDetails } from './ix-sources.js'
 import {permissions,showDriver} from './node-permissions.js'
 import {accessName} from './access-fields.js'
@@ -115,6 +116,7 @@ function nodeDetails(item) {
     ${limitStatus('nodes',item)}
     ${hostActions(item)}
     ${primaryDetails(item)}
+    ${inboundDetails()}
     ${ixDetails('nodes',item)}
     ${!ui.state.staff&&permissions(info)}
     ${info.error && notice(info.error,'bad')}
@@ -170,6 +172,6 @@ export function inspect(kind,id) {
     secondary:html`${button('edit-'+kind,'编辑','edit','',id)}
       ${kind==='templates' && button('use-template','新建线路','add','primary',id)}`
   })
-  if(kind==='nodes'&&!ui.state.staff){bindHostActions(item);startNodeUsage()}
+  if(kind==='nodes'&&!ui.state.staff){bindHostActions(item);bindInbound(item.id);startNodeUsage()}
   if (kind === 'nodes' || kind === 'templates') bindIXDetails(kind,id)
 }

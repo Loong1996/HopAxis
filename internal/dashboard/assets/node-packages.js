@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {html, $, button, tool, input, select, check, notice, status, size, stamp, title} from './ui.js'
 import {ui, request} from './state.js'
 import {open,close,notify,report,copyField} from './sheet.js'
@@ -197,7 +198,7 @@ async function mount(){
   if(!box)return
   const data=await request(endpoint)
   if(!box.isConnected)return
-  box.innerHTML=render(data)
+  paint(box,render(data))
   box.packages=data
   bindChoice(box,data)
   if(active(data.job))watch(box,data.job.id)

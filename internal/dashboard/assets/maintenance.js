@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {packageProgress,sshUpgrade} from './update-delivery.js'
 import {updateLabel} from './node-permissions.js'
 import {waveStatus,origin,removal} from './maintenance-actions.js'
@@ -55,9 +56,9 @@ async function mount(){
  async function read(){
   const list=await request('/maintenance')
   if(!active())return
-  box.innerHTML=list.length?list.map(j=>html`<div class="record"><div class="between">
+  paint(box,list.length?list.map(j=>html`<div class="record"><div class="between">
    <strong><span data-i18n-skip>${name('nodes',j.node)}</span> · <span data-i18n>${actions[j.action]}</span> ${j.version}</strong>${status(...states[j.status])}</div>
-   ${packageProgress(j)}<small data-i18n-skip>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`
+   ${packageProgress(j)}<small data-i18n-skip>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`)
   if(list.some(j=>j.status==='pending'&&['upgrade','downgrade'].includes(j.action)))schedule()
  }
  function schedule(){

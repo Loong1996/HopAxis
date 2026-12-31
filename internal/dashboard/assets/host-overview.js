@@ -79,7 +79,7 @@ function view(){
   const open=[...previous?.querySelectorAll('details')||[]].map(d=>d.open)
   queueMicrotask(()=>{
     const root=$('#host-overview')
-    if(root)mount(root,ctx,open)
+    if(root&&root!==previous)mount(root,ctx,open)
   })
   const attrs=html`type="date" min="${date(34)}" max="${date(0)}" required`
   return html`${title('运维总览','统一筛选最近 35 天的入口用量、来源地域、主机事件和实收。')}

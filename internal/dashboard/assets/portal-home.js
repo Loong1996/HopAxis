@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {listingCopy} from './commerce-description.js'
 // The portal has a single customer snapshot. Only an explicit history request
 // may read outside its recent window. No filters or endpoints go into storage.
@@ -63,8 +64,8 @@ function collection(box,{name,field,options,items,match,render,emptyText,limit=2
   summary.innerHTML=html`${label('匹配')} ${matches.length} / ${items.length}`
   pages.innerHTML=count>1?html`${page>0&&button('portal-page','上一页','back','small',page-1)}
     <small>${page+1} / ${count}</small>${page<count-1&&button('portal-page','下一页','next','small',page+1)}`:''
-  rows.innerHTML=matches.length?render(matches.slice(page*limit,(page+1)*limit)):
-   empty(controls.hidden?emptyText:'没有匹配的记录。请修改关键词或清除筛选。')
+  paint(rows,matches.length?render(matches.slice(page*limit,(page+1)*limit)):
+   empty(controls.hidden?emptyText:'没有匹配的记录。请修改关键词或清除筛选。'))
  }
  input.oninput=select.onchange=()=>update()
  $('[data-do=portal-clear]',box).onclick=()=>{input.value='';select.value='';update();input.focus()}
@@ -150,7 +151,7 @@ function entry(s,index){
 function subscriptions(data,box){
  if(!data.subscriptions.length){
   if(!$('.portal-start',box))box.innerHTML=html`<div class="portal-start"></div><div class="portal-insight-slot" hidden></div>`
-  $('.portal-start',box).innerHTML=firstSteps(data)
+  paint($('.portal-start',box),firstSteps(data))
   mountInsightsSummary(data,$('.portal-insight-slot',box))
   return
  }
@@ -170,7 +171,7 @@ function subscriptions(data,box){
   return {...s,active,seconds,soon:active&&seconds<=7*day,name:p?.body.name,
    entries:active?s.endpoints||[]:[],waiting:pending(data,s.plan),offer:canBuy(data,p)}
  }).sort((a,b)=>Number(b.active)-Number(a.active)||(a.active?a.expires-b.expires:b.expires-a.expires))
- $('.portal-summary',box).innerHTML=overview(items)
+ paint($('.portal-summary',box),overview(items))
  mountInsightsSummary(data,$('.portal-insight-slot',box))
  const states={'':'全部',active:'有效',soon:'7 天内到期',expired:'已到期',stopped:'已停用',missing:'无可用入口',waiting:'处理中'}
  collection($('.portal-list',box),{name:'搜索套餐或入口',field:'订阅状态',options:states,items,
@@ -188,7 +189,7 @@ function plans(data,box){
   render:list=>html`${list.map(({body:p,id,renew,waiting,available,inventory,selfservice,description})=>html`<div class="plan-listing">${row(html`<span translate="no">${p.name}</span>`,
     html`${planDetails({...p,selfservice},inventory)}${selfProductSummary({selfservice})}${!p.public&&html`<br>${label('专属授权')}`}`,
     waiting?status('处理中','warn'):data.support?status('只读诊断','muted'):available?button('buy',renew?'续费':'购买','add','small primary',id):status('已售罄','muted'))}${listingCopy(description)}</div>`)}`})
- $('.portal-help',box).innerHTML=items.length?jump('billing','订单与余额','card'):support(data)
+ paint($('.portal-help',box),items.length?jump('billing','订单与余额','card'):support(data))
 }
 
 function recordList(box,data,type,history,saved){

@@ -153,6 +153,22 @@ def run(args):
             loc = page.locator
             if not loc('[data-do=route-health]:visible').count():
                 loc('[data-do=select-service][data-id=web]').first.click()
+            toggle = loc('[data-do=map-access]')
+            expect(toggle).to_have_attribute("aria-pressed","false")
+            toggle.click()
+            relay_acl = loc('[data-ports][data-node=b]')
+            expect(relay_acl).to_contain_text("127.0.0.1/32")
+            expect(relay_acl).to_contain_text("已生效")
+            loc('.station[data-id=b]').click()
+            loc('#sheet [data-inbound] > summary').click()
+            expect(loc('#sheet .acl-port')).to_contain_text(str(relay))
+            expect(loc('#sheet .acl-port')).to_contain_text("本地入口")
+            expect(loc('#sheet .acl-port')).to_contain_text("仅供测试")
+            page.keyboard.press("Escape")
+            if args.shots:
+                args.shots.mkdir(exist_ok=True,parents=True)
+                page.screenshot(path=args.shots/f"route-access-{engine}.png")
+            toggle.click()
             loc('[data-do=route-health]').first.click()
             expect(loc(".rh-step")).to_have_count(2)
             expect(loc("#route-health")).to_contain_text("127.0.0.1/32")

@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {browse,historyWave} from './updates-history.js'
 import {versionNodes,versionHint,chooseVersion} from './node-versions.js'
 import {html, $, icon, symbol, title, button, input, check, notice, status, stamp, details} from './ui.js'
@@ -47,7 +48,7 @@ function render(box,d){
  const kept=$('details.up-notes',box)?.open
  const last=h.history?.[0]
  box.setAttribute('aria-busy','false')
- box.innerHTML=html`<section class="surface up-overview">
+ paint(box,html`<section class="surface up-overview">
    <div class="up-release">
     ${symbol('up')}
     <div class="up-copy">
@@ -83,7 +84,7 @@ function render(box,d){
   ${!last&&html`<p>暂无记录。切换前会自动备份，回滚不会覆盖现有数据库。</p>`}
   ${(h.history||[]).map(r=>html`<details class="up-notes"><summary>${status(resultNames[r.status]||r.status,r.status==='succeeded'?'ok':'warn')} ${r.from} → ${r.target} <small>${stamp(r.finished)}</small></summary>
    <p>${r.detail}</p>${r.backup&&html`<p>备份文件　<code>update-backups/${r.backup}</code></p>`}</details>`)}
- </section>`
+ </section>`)
  clearTimeout(timer)
  if(busy&&connected)timer=setTimeout(()=>{if(box.isConnected)load(box).catch(e=>{
      if(!box.isConnected)return

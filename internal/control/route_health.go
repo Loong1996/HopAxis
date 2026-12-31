@@ -100,10 +100,11 @@ type flowBinding struct {
 	Generation int64
 	Revision   int64
 	Listeners  []struct {
-		ID    string   `json:"id"`
-		Allow []string `json:"allow"`
-		Group string   `json:"access_group"`
-		Port  int      `json:"port"`
+		ID       string   `json:"id"`
+		Allow    []string `json:"allow"`
+		Group    string   `json:"access_group"`
+		Protocol string   `json:"protocol"`
+		Port     int      `json:"port"`
 	}
 }
 

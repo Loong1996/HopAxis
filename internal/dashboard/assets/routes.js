@@ -1,4 +1,5 @@
 import {t} from './i18n.js'
+import {allowSwitch,stationAccess,showMapAccess} from './inbound-access.js'
 import {accessName} from './access-fields.js'
 import { themeParts } from './theme-runtime.js'
 import {serverDirectory} from './batch-directory.js'
@@ -26,6 +27,7 @@ export function watchMaps() {
   for (const el of $$('.topology')) {
     observer.observe(el)
     drawLinks(el)
+    showMapAccess(el)
   }
 }
 function drawLinks(map) {
@@ -33,14 +35,21 @@ function drawLinks(map) {
   if (!box.width) return
   const positions = $$('.station',map).map(el => el.getBoundingClientRect())
   const links = JSON.parse(map.dataset.links)
-  $('svg.traces',map).innerHTML = links.map(([from,to]) => {
+  const trace=$('svg.traces',map)
+  const shape=links.flatMap(([from,to]) => {
     const a = positions[from], b = positions[to]
     const x1 = a.right-box.left - 1, y1 = a.top-box.top + a.height/2
     const x2 = b.left-box.left-1, y2 = b.top-box.top+b.height/2
     const gap = (x2-x1)*.52
-    return html`<path d="M${x1} ${y1} C${x1+gap} ${y1} ${x2-gap} ${y2} ${x2} ${y2}"/>
-      <path d="M${x2-5} ${y2-3}l5 3-5 3"/>`
-  }).join('')
+    return [`M${x1} ${y1} C${x1+gap} ${y1} ${x2-gap} ${y2} ${x2} ${y2}`,
+      `M${x2-5} ${y2-3}l5 3-5 3`]
+  })
+  shape.forEach((d,i)=>{
+    let path=trace.children[i]
+    if(!path)path=trace.appendChild(document.createElementNS(trace.namespaceURI,'path'))
+    if(path.getAttribute('d')!==d)path.setAttribute('d',d)
+  })
+  while(trace.childElementCount>shape.length)trace.lastElementChild.remove()
 }
 function station({ address, role, label, kind, id, refs, reverse }) {
   if (role === 'pass') return html`<span class="station pass">直达</span>`
@@ -58,26 +67,35 @@ function station({ address, role, label, kind, id, refs, reverse }) {
 
 function topology(routes, service, template) {
   const reverse = template.policy?.strategy==='reverse'
-  const depth = Math.max(...routes.map(r => Math.max(r.exits?.length?1:0,r.via?.length||0)))
+  const variants=routes.flatMap(r=>[r,...(r.relay_paths||[]).map(p=>({...r,...p,relay_paths:[],standby:true}))])
+  const depth = Math.max(...variants.map(r => Math.max(r.exits?.length?1:0,r.via?.length||0,...(r.exits||[]).map(b=>b.via?.length||0))))
+  const byID = new Map((ui.state.plan.listeners||[]).map(l=>[l.id,l]))
   const lanes = Array.from({length:depth+2}, () => new Map())
   const rows = []
   const paths = new Map(template.paths.map(p => [p.entry,p]))
   // For a policy the planner keeps only the first branch in via. Side-by-side
   // alternatives must share a lane even when their addresses differ by entry.
   function addPath(r,branch) {
-    const path = paths.get(r.entry)
+    const path = paths.get(r.entry)||template.group_path
+    const ids=branch?.listener_ids?.length?branch.listener_ids:(r.listener_ids||[])
     const row = []
     const put = (level, key, info) => {
-      if (!lanes[level].has(key)) lanes[level].set(key, {...info, refs:0})
+      if (!lanes[level].has(key)) lanes[level].set(key, {...info, refs:0,listeners:new Set(),standby:!!r.standby})
       const item = lanes[level].get(key)
       item.refs++
+      if(!r.standby)item.standby=false
+      if(info.kind==='nodes'){
+        const listener=branch&&level===depth&&level!==0?branch.listener_id:ids[level]
+        if(listener)item.listeners.add(listener)
+        if(reverse&&level===0&&byID.get(listener)?.tunnel?.relay_id)item.listeners.add(byID.get(listener).tunnel.relay_id)
+      }
       row.push(item)
     }
     put(0,r.entry,{address:r.endpoint,label:name('nodes',r.entry),role:'entry',kind:'nodes',id:r.entry})
     if (branch) {
       const prefix=reverse?[]:(branch.via||r.via||[]).slice(0,-1)
       prefix.forEach((address,i)=>{
-        const id=path?.hops?.[i]
+        const id=byID.get(ids[i+1])?.node_id||path?.hops?.[i]
         put(i+1,JSON.stringify([id,address]),{role:'transit',kind:'nodes',id,label:name('nodes',id),address})
       })
       for(let i=row.length;i<depth;i++)put(i,'direct',{role:'pass'})
@@ -87,7 +105,7 @@ function topology(routes, service, template) {
       })
     } else {
       for (const [i,address] of (r.via || []).entries()) {
-        const managed = path?.hops?.[i]
+        const managed = byID.get(ids[i+1])?.node_id||path?.hops?.[i]
         const id = managed || path?.mapping
         const kind = managed ? 'nodes' : 'mappings'
         put(i+1,JSON.stringify([kind,id,address]),{
@@ -106,7 +124,7 @@ function topology(routes, service, template) {
       rows.push([...row,targets.get(address)])
     })
   }
-  for (const route of routes) {
+  for (const route of variants) {
     if (route.exits?.length) route.exits.forEach(branch=>addPath(route,branch))
     else addPath(route)
   }
@@ -124,11 +142,11 @@ function topology(routes, service, template) {
       links.push(pair)
     })
   }
-  return html`<div class="map-scroll" tabindex="0" aria-label="${template.policy ? '业务路径拓扑' : '固定路径拓扑'}">
-    <div class="topology" data-links="${JSON.stringify(links)}">
+  return html`${allowSwitch()}<div class="map-scroll" tabindex="0" aria-label="${template.policy ? '业务路径拓扑' : '固定路径拓扑'}">
+    <div class="topology" data-service="${service.id}" data-access="${String(!!ui.mapAccess&&!ui.state.staff)}" data-links="${JSON.stringify(links)}">
       <svg aria-hidden="true" class="traces"></svg>
       ${lanes.map((items,i)=>html`<div class="lane"><span>${labels[i]}</span>
-        <div class="stations">${[...items.values()].map(station)}</div>
+        <div class="stations">${[...items.values()].map(item=>stationAccess(item,station(item)))}</div>
       </div>`)}
     </div>
   </div>`
@@ -191,7 +209,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
   const warning = service.warn_bytes && stats?.total >= service.warn_bytes
   const alerts = [...new Set([...pathNodes(template),...(template?.policy?.exits||[])])]
     .filter(id => !node(id).enrolled || !node(id).online || node(id).error)
-  return html`<section class="service">
+  return html`<section class="service" data-row-key="${id}">
     <div class="service-head">
       <div class="service-heading"><h2 tabindex="-1">${service.name || service.target}</h2>${status(text,tone)}</div>
       <div class="service-actions">

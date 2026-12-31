@@ -1,3 +1,4 @@
+import { paint } from './live-dom.js'
 import { showRouteHealth } from './route-health.js'
 import { toggleMenu } from './menu-fold.js'
 import { panelWelcome } from './panel-setup.js'
@@ -37,11 +38,12 @@ const pages = {
 
 export function unavailable() {
   failed = true
-  render(true)
+  if(ui.state)render(true,document.activeElement,true)
 }
-export function update(data) {
+export function update(data,background=false) {
   if (syncStaff(data)) return
   const first=!ui.state
+  const previous=ui.state, page=currentPage()
   ui.state = data
   if (first) showSection(location.hash.slice(1))
   if (!canOpen(currentPage())) showSection('more')
@@ -50,21 +52,24 @@ export function update(data) {
   failed = false
   ui.updated = Date.now()
   syncResult()
-  render(true)
+  const live=background&&!first&&page===currentPage()&&previous.fingerprint===data.fingerprint&&
+    previous.revision===data.revision&&previous.version===data.version&&
+    JSON.stringify(previous.apps)===JSON.stringify(data.apps)&&JSON.stringify(previous.staff)===JSON.stringify(data.staff)
+  render(true,document.activeElement,live)
   if (first && !data.staff && ui.hasPanelSetup) panelWelcome()
 }
 
-export function render(keep = false, active = document.activeElement) {
+export function render(keep = false, active = document.activeElement, live = false) {
   if (!ui.state) return
-  const openSections = keep ? $$('main details').map(d=>d.open) : []
+  const openSections = keep && !live ? $$('main details').map(d=>d.open) : []
   const navTop=$('.nav-scroll')?.scrollTop
   const featureQuery=keep ? $('#feature-search')?.value : ''
-  const scroll = keep ? $$('.service-list,.map-scroll,.table-scroll').map(el=>[el.scrollLeft,el.scrollTop]) : []
+  const scroll = keep && !live ? $$('.service-list,.map-scroll,.table-scroll').map(el=>[el.scrollLeft,el.scrollTop]) : []
   const search = keep && ['search','feature-search'].includes(active?.id) && [active.selectionStart,active.selectionEnd]
   const { version, revision, nodes } = ui.state
   const online = nodes.filter(n=>n.online).length
   const [label,,view] = pages[ui.page]
-  shell.innerHTML = html`<div class="console">
+  paint(shell,html`<div class="console">
     ${navigation(themeTool(),failed)}
     <div class="content">
       <aside id="unavailable" role="alert" hidden>无法同步控制器，正在显示上次获取的数据。${button('refresh','重试','refresh','small plain')}</aside>
@@ -76,7 +81,7 @@ export function render(keep = false, active = document.activeElement) {
         <time title="${stamp(ui.updated)}">更新于 ${new Date(ui.updated).toLocaleTimeString('zh-CN',{hour12:false})}</time>
       </footer>
     </div>
-  </div>`
+  </div>`,live)
   document.title = ($('main h1')?.textContent || label) + ' · HopAxis'
   $('#unavailable').hidden = !failed
   $$('main details').forEach((d,i)=>{if(openSections[i])d.open=true})
@@ -99,7 +104,7 @@ export function render(keep = false, active = document.activeElement) {
     field.setSelectionRange(...search)
   } else if (keep && active?.dataset.filter && !ui.editing) {
     $$('select[data-filter]').find(el=>el.dataset.filter===active.dataset.filter)?.focus({preventScroll:true})
-  } else if (keep && !ui.editing) restoreAction(active,shell)
+  } else if (keep && !ui.editing && !active?.isConnected) restoreAction(active,shell)
   document.documentElement.classList.toggle('staff-mode',!!ui.state.staff)
   if(ui.state.staff) {
     for(const el of $$('main button[data-do=activity],main button[data-do=page]')){
@@ -109,7 +114,10 @@ export function render(keep = false, active = document.activeElement) {
   }
   watchMaps()
   const currentModule=moduleById.get(ui.page)
-  if (currentModule?.mount) Promise.resolve().then(()=>currentModule.mount()).catch(e=>{
+  if (currentModule?.mount && !(live && failed)) Promise.resolve().then(()=>{
+    if(live && currentModule.poll)return currentModule.poll()
+    return currentModule.mount()
+  }).catch(e=>{
     if (e.status===401) window.dispatchEvent(new Event('session-expired'))
     else if (ui.page===currentModule.id) report(e)
   })
@@ -154,6 +162,7 @@ export const actions = {
     $('.service-head h2')?.focus({preventScroll:true})
   },
   'route-health':id=>showRouteHealth(id),
+  'map-access':()=>{if(!ui.state.staff){ui.mapAccess=!ui.mapAccess;render(true)}},
   'route-view':id=>{ ui.routeView = id; ui.mobileDetail=false; render(true) },
   'route-sort':id=>{
     ui.descending = ui.sort===id ? !ui.descending : id==='usage'

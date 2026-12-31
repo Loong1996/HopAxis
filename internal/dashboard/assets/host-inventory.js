@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {html,$,options,select,check,input,stamp,notice,icon} from './ui.js'
 import {ui,request,node,nodeStatus,limitText,lastSeen,speed} from './state.js'
 import {open,close,back,notify,guarded,restoreAction} from './sheet.js'
@@ -81,11 +82,13 @@ export function hostRows(items,render,drivers,startLive){
   queueMicrotask(async()=>{
     const root=$('#host-list')
     if(!root)return
+    const token=Symbol()
+    root.hostTurn=token
     let data=initial
     root.hostData=data
     function draw(){
       root.hostData=data
-      root.innerHTML=list(data)
+      paint(root,list(data))
     }
     if(config)root.style.setProperty('--host-columns',keys(config).map(k=>(config.widths[k]||widths[k])+'px').join(' '))
     root.onchange=e=>{
@@ -100,7 +103,7 @@ export function hostRows(items,render,drivers,startLive){
       if(key==='layout')guarded(editLayout)
       if(key==='matrix')guarded(()=>editMatrix(items))
     }
-    root.addEventListener('management-live',event=>{
+    if(!root.readingBound)root.addEventListener('management-live',event=>{
       const row=event.target,v=event.detail
       if(row.dataset.liveNode!==v?.id||!root.isConnected)return
       const values=metrics({...node(v.id),...v})
@@ -108,10 +111,11 @@ export function hostRows(items,render,drivers,startLive){
         field.innerHTML=html`${values[field.dataset.hostReading]}`
       }
     })
+    root.readingBound=true
     startLive()
     try{
       const fresh=await request(path)
-      if(!root.isConnected||!prefs())return
+      if(!root.isConnected||root.hostTurn!==token||!prefs())return
       if(!compatible(fresh))throw new Error('目录已变化，请刷新主机清单。')
       if(JSON.stringify(data)!==JSON.stringify(fresh)){
         data=fresh

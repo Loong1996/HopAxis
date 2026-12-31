@@ -72,8 +72,12 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 	// A body with one unknown field reaches the decoder for authorized
 	// management writes. It cannot schedule work, download or change state.
 	const invalid = `{"unexpected":true}`
+	view, err := current(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	adminReads := []string{
-		"GET /ix-sources?node=a",
+		"GET /ix-sources?node=a", fmt.Sprintf("GET /inbound-access?node=a&revision=%d", view.Revision),
 		"GET /installation-address", "GET /installation-config", "GET /installation-stage/sample", "GET /ssh-installs", "GET /kernels", "GET /management-relays", "GET /node-packages",
 		"GET /apps", "GET /onboarding/a", "GET /external-services", "GET /target-policy",
 		"GET /member-rollouts", "GET /batch-tasks", "GET /updates", "GET /market",

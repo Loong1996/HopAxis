@@ -1,3 +1,4 @@
+import {paint} from './live-dom.js'
 import {commissionPanel,commissionActions,mountCommissions,rememberInvite,readInvite,clearInvite} from './commerce-commissions.js'
 import {installWidgets} from './plugin-widgets-host.js'
 import {menuFold,toggleMenu,revealTab} from './menu-fold.js'
@@ -231,7 +232,7 @@ function draw(previous,quiet){
  showSupport(data)
  $('#portal-balance').textContent=money(account.cents)
  $('#portal-held').innerHTML=html`${account.reserved_cents>0&&html`<small><span data-i18n>可用余额</span> ${money(spendable(account))} · <span data-i18n>按量预留</span> ${money(account.reserved_cents)}</small>`}`
- $('#portal-bulletin').innerHTML=bulletins.banner(data)
+ paint($('#portal-bulletin'),bulletins.banner(data))
  const waiting=pending(data)
  $('#portal-order').innerHTML=waiting?notice(html`<span data-i18n>订单已受理，等待节点确认。请勿重复下单。</span>`):''
  const unreadChanged=previous?.customer_notices?.unread!==data.customer_notices?.unread||previous?.bulletins?.version!==data.bulletins?.version
