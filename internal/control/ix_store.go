@@ -160,7 +160,11 @@ func ixPersist(tx *sql.Tx, updates ixBook) error {
 		if !ixBound(tx, r, keys) {
 			return problem(409, "相邻节点身份已变化，请重新核验出站来源")
 		}
-		b[key] = r
+		if len(r.DNS)+len(r.Peer) == 0 {
+			delete(b, key)
+		} else {
+			b[key] = r
+		}
 		if err = audit(tx, ixActor, "ix.confirmed", r.From+" → "+r.To); err != nil {
 			return err
 		}
@@ -248,6 +252,12 @@ func applyIX(tx *sql.Tx, receiver string, updates ixBook) error {
 			return errors.New("相邻路径或身份发生变化")
 		}
 		ips := r.sources()
+		if len(ips) == 0 && ixNumber(e.Domain) {
+			// The literal is compiled separately by the planner. Removing the last
+			// learned address must narrow this listener back to that literal.
+			delete(base.IXSources, key)
+			continue
+		}
 		if len(ips) == 0 || len(ips) > spec.MaxIXSources {
 			return errors.New("来源为空或数量超限")
 		}

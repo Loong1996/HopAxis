@@ -45,7 +45,7 @@ func TestIXIndependentTransportsAndRotatingNAT(t *testing.T) {
 func TestIXRecheckOnReconnectAndDenial(t *testing.T) {
 	var s Server
 	now := time.Now()
-	state := &ixState{edge: planner.IXLink{From: "a", To: "b"}}
+	state := &ixState{edge: planner.IXLink{From: "a", To: "b", Protocol: "tcp"}}
 	s.ix.byNode = map[string][]*ixState{"a": {state}, "b": {state}}
 	s.ix.contacts = map[string]ixContact{}
 	st := spec.NodeStatus{ID: "a", Version: "v2.8.0"}
@@ -60,11 +60,12 @@ func TestIXRecheckOnReconnectAndDenial(t *testing.T) {
 		t.Fatal("reconnect did not recheck")
 	}
 	state.probeAt = now.Add(time.Hour)
-	s.ixRecheck("a", now.Add(time.Minute), true)
+	listener := &flowListener{Node: "b", Role: "transit", from: []string{"a"}}
+	s.ixRecheck("a", now.Add(time.Minute), listener, "tcp")
 	if state.probeAt.IsZero() {
 		t.Fatal("entry denial incorrectly rechecked")
 	}
-	s.ixRecheck("b", now.Add(time.Minute), true)
+	s.ixRecheck("b", now.Add(time.Minute), listener, "tcp")
 	if !state.probeAt.IsZero() {
 		t.Fatal("receiver denial did not recheck")
 	}

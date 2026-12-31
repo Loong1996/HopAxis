@@ -96,6 +96,7 @@ func TestFlowWatchAlertsAndRecovery(t *testing.T) {
 func TestFlowLeaseRejectsStalePeerAndRevocation(t *testing.T) {
 	now := time.Now()
 	s := &Server{sessions: map[string]time.Time{"owner": now.Add(time.Hour)}}
+	s.heartbeat = &heartbeatIndex{flows: map[string]*flowListener{"one": {Node: "n", Role: "entry", Protocol: "tcp"}}}
 	r := spec.Report{Applied: 1, Status: spec.NodeStatus{ID: "n", Drivers: []string{spec.RouteHealthFeature}}}
 	s.flowExchange(r, &spec.Reply{}, "key", now)
 	n := s.flows.nodes["n"]

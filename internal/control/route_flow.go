@@ -142,6 +142,9 @@ func (s *Server) flowExchange(r spec.Report, reply *spec.Reply, peer string, now
 		f.sweep = now.Add(time.Minute)
 	}
 	n := f.nodes[id]
+	if n != nil && n.peer == peer && (r.Applied < n.generation || now.Before(n.last)) {
+		return
+	}
 	if n == nil || n.generation != r.Applied || n.peer != peer {
 		n = &flowNode{peer: peer, generation: r.Applied, rows: map[string]*flowWatch{}}
 		f.nodes[id] = n
@@ -169,7 +172,7 @@ func (s *Server) flowExchange(r spec.Report, reply *spec.Reply, peer string, now
 		}
 		n.processes = append(n.processes, timedRuntime{*p.Runtime, now.Unix()})
 	}
-	if cap, q := p.Capture, n.focus; cap != nil && q != nil && q.request.Ticket != "" && cap.Ticket == q.request.Ticket && slices.Contains(q.request.Listeners, cap.Listener) &&
+	if cap, q := p.Capture, n.focus; cap != nil && q != nil && q.request.Ticket != "" && cap.Ticket == q.request.Ticket && s.heartbeat.flowOwner(id, cap.Listener, cap.Network) != nil && (q.sample == nil || cap.At > q.sample.At) && slices.Contains(q.request.Listeners, cap.Listener) &&
 		(cap.Network == "tcp" || cap.Network == "udp") && cap.At <= now.Unix()+3 && cap.At >= now.Unix()-60 {
 		if a, err := netip.ParseAddr(cap.IP); err == nil && a.Zone() == "" && !a.IsUnspecified() && !a.IsMulticast() {
 			q.sample = cap
@@ -179,6 +182,10 @@ func (s *Server) flowExchange(r spec.Report, reply *spec.Reply, peer string, now
 	// listener IDs against the current controller assignment, never user input.
 	for _, v := range p.Rows {
 		if len(v.ID) == 0 || len(v.ID) > 128 || v.Epoch <= 0 || v.Network != "tcp" && v.Network != "udp" {
+			continue
+		}
+		binding := s.heartbeat.flowOwner(id, v.ID, v.Network)
+		if binding == nil {
 			continue
 		}
 		switch v.LastError {
@@ -195,8 +202,11 @@ func (s *Server) flowExchange(r spec.Report, reply *spec.Reply, peer string, now
 			row = &flowWatch{}
 			n.rows[k] = row
 		}
-		if row.update(v, now) {
-			s.ixRecheck(id, now, true)
+		if staleFlow(row.FlowRow, v) {
+			continue
+		}
+		if row.update(v, now) && binding.Role == "transit" {
+			s.ixRecheck(id, now, binding, v.Network)
 		}
 		if row.Issue != "" {
 			if n.issues == nil {
@@ -207,4 +217,17 @@ func (s *Server) flowExchange(r spec.Report, reply *spec.Reply, peer string, now
 			delete(n.issues, k)
 		}
 	}
+}
+
+// A retry can arrive after a newer sample. In one worker incarnation only
+// gauges and timings may decrease. Reject regressed cumulative counters so
+// the next replay cannot synthesize a recovery, failure, or extra traffic.
+func staleFlow(old, next spec.FlowRow) bool {
+	if old.Epoch != next.Epoch {
+		return old.Epoch > next.Epoch
+	}
+	return next.Up < old.Up || next.Down < old.Down || next.Opened < old.Opened || next.Ready < old.Ready ||
+		next.UpPackets < old.UpPackets || next.DownPackets < old.DownPackets || next.Dropped < old.Dropped ||
+		next.ACL < old.ACL || next.Limited < old.Limited || next.Capacity < old.Capacity || next.Protocol < old.Protocol ||
+		next.Dial < old.Dial || next.Timeouts < old.Timeouts || next.Setup < old.Setup || next.Empty < old.Empty || next.Long < old.Long
 }

@@ -229,7 +229,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 	if !r.Status.ValidGOSTWGGrants() {
 		return reply, problem(400, "GOST WireGuard 授权摘要无效")
 	}
-	var accountCacheTouched, diverged, fresh bool
+	var accountCacheTouched, diverged, fresh, flowCurrent bool
 	var relayUpdate *managementCacheEntry
 	e := s.db.Update(func(tx *sql.Tx) error {
 		if e := authorized(tx, peer); e != nil {
@@ -367,6 +367,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 				reply.Target = &a
 			}
 		}
+		flowCurrent = a.Generation == r.Applied && r.Operation == a.Operation && r.Status.Error == ""
 		reply.Features = []string{spec.ExtendedCapabilities, "limits-v1", "maint-v1", spec.UpdateStateFeature, spec.PluginFeature, spec.NICLimitFeature, spec.PluginBBRFeature}
 		for _, feature := range []string{spec.PluginBBRAdvanced, spec.EntryGateFeature, spec.SharedFeature, spec.AccountSessionFeature, spec.BonusFeature, spec.FilterFeature, spec.ResponseFilterFeature, spec.SelfTargetFeature} {
 			if slices.Contains(st.Drivers, feature) {
@@ -461,7 +462,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		s.commitQueue(r)
 		s.externalServiceExchange(r, &reply)
 		s.ixExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
-		s.flowExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
+		if flowCurrent {
+			s.flowExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
+		}
 		if s.carrier.active != nil {
 			s.carrierExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		}

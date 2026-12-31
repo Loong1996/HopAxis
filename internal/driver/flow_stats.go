@@ -28,6 +28,8 @@ type flowStats struct {
 	firstUS, dialUS                                                atomic.Uint64
 	last                                                           atomic.Int64
 	dirty                                                          atomic.Bool
+	urgent                                                         atomic.Bool
+	lastUp, lastDown                                               uint64    // Manager.mu
 	lastReport                                                     time.Time // Manager.mu
 }
 
@@ -56,6 +58,7 @@ func (m *flowStats) failure(code string) {
 	default:
 		return
 	}
+	m.urgent.Store(true)
 	m.last.Store(time.Now().Unix()<<4 | int64(slices.Index(flowErrors[:], code)))
 	m.changed()
 }
@@ -122,11 +125,15 @@ func (s *streamSample) finish() {
 	m.changed()
 }
 
+// An idle TCP peer may not send even a single byte. Do not hold one
+// streamChunk per direction until the peer writes or disconnects.
+var firstChunks = sync.Pool{New: func() any { return new([1024]byte) }}
+
 // Read the first response once to measure latency. Plain, unmetered bulk
 // streams continue through the kernel io.Copy path after that first chunk.
 func copyObserved(dst, src net.Conn, l lane) error {
 	if l.sample != nil {
-		buf := streamBuffers.Get().(*[streamChunk]byte)
+		buf := firstChunks.Get().(*[1024]byte)
 		n, err := src.Read(buf[:])
 		if n > 0 {
 			written, werr := dst.Write(buf[:n])
@@ -138,7 +145,7 @@ func copyObserved(dst, src net.Conn, l lane) error {
 			}
 		}
 		clear(buf[:n])
-		streamBuffers.Put(buf)
+		firstChunks.Put(buf)
 		if err == io.EOF {
 			return nil
 		}
@@ -157,23 +164,29 @@ func copyObserved(dst, src net.Conn, l lane) error {
 	}
 	return err
 }
+func (m *flowStats) priority() bool {
+	return m.dirty.Load() && (m.urgent.Load() || m.up.Load() > m.lastUp && m.down.Load() == m.lastDown)
+}
 func (m *flowStats) row(id, network string, epoch int64, now time.Time, force bool) (spec.FlowRow, bool) {
 	busy := m.active.Load() > 0
 	if !force && !m.dirty.Load() && (!busy || now.Sub(m.lastReport) < 15*time.Second) {
 		return spec.FlowRow{}, false
 	}
 	m.dirty.Store(false)
+	m.urgent.Store(false)
+	m.lastUp, m.lastDown = m.up.Load(), m.down.Load()
 	m.lastReport = now
 	last := m.last.Load()
-	return spec.FlowRow{ID: id, Network: network, Epoch: epoch, Active: m.active.Load(), Opened: m.opened.Load(), Ready: m.ready.Load(), Long: m.long.Load(), LongestMS: m.longest.Load(), Up: m.up.Load(), Down: m.down.Load(), UpPackets: m.upPackets.Load(), DownPackets: m.downPackets.Load(), Dropped: m.dropped.Load(), ACL: m.acl.Load(), Limited: m.limited.Load(), Capacity: m.capacity.Load(), Protocol: m.protocol.Load(), Dial: m.dial.Load(), Timeouts: m.timeouts.Load(), Setup: m.setup.Load(), Empty: m.empty.Load(), FirstUS: m.firstUS.Load(), DialUS: m.dialUS.Load(), LastError: flowErrors[last&15], ErrorAt: last >> 4}, true
+	return spec.FlowRow{ID: id, Network: network, Epoch: epoch, Active: m.active.Load(), Opened: m.opened.Load(), Ready: m.ready.Load(), Long: m.long.Load(), LongestMS: m.longest.Load(), Up: m.lastUp, Down: m.lastDown, UpPackets: m.upPackets.Load(), DownPackets: m.downPackets.Load(), Dropped: m.dropped.Load(), ACL: m.acl.Load(), Limited: m.limited.Load(), Capacity: m.capacity.Load(), Protocol: m.protocol.Load(), Dial: m.dial.Load(), Timeouts: m.timeouts.Load(), Setup: m.setup.Load(), Empty: m.empty.Load(), FirstUS: m.firstUS.Load(), DialUS: m.dialUS.Load(), LastError: flowErrors[last&15], ErrorAt: last >> 4}, true
 }
 
 type flowFocus struct {
-	enabled atomic.Bool
-	mu      sync.Mutex
-	request spec.FlowRequest
-	timer   *time.Timer
-	capture *spec.FlowCapture
+	priorityCursor int // protected by Manager.mu, independent of capture lifetime
+	enabled        atomic.Bool
+	mu             sync.Mutex
+	request        spec.FlowRequest
+	timer          *time.Timer
+	capture        *spec.FlowCapture
 }
 
 func (f *flowFocus) clear() {
@@ -246,11 +259,19 @@ func (m *Manager) FlowReport(a spec.Assignment, now time.Time) *spec.FlowReport 
 	}
 	f.mu.Unlock()
 	m.mu.Lock()
-	observe := func(id string, force bool) {
+	// Keep space for ordinary traffic even if a large number of listeners
+	// are failing. Both scans advance independently, and only a saturated
+	// first page needs the extra pass to prioritize failures.
+	seen := map[string]bool{}
+	observe := func(id string, force, priority bool) {
 		w := m.running[id]
-		if w == nil || w.cfg.Driver == "iptables" || w.cfg.Driver == "nftables" {
+		if w == nil || w.cfg.Driver == "iptables" || w.cfg.Driver == "nftables" || seen[id] {
 			return
 		}
+		if priority && !w.tcpStats.priority() && !w.udpStats.priority() {
+			return
+		}
+		count := len(out.Rows)
 		if w.cfg.tcp() {
 			if r, ok := w.tcpStats.row(id, "tcp", w.born, now, force); ok {
 				out.Rows = append(out.Rows, r)
@@ -261,17 +282,29 @@ func (m *Manager) FlowReport(a spec.Assignment, now time.Time) *spec.FlowReport 
 				out.Rows = append(out.Rows, r)
 			}
 		}
+		if len(out.Rows) > count {
+			seen[id] = true
+		}
 	}
 	for _, id := range focus {
-		observe(id, true)
+		observe(id, true, false)
 	}
-	for i := 0; i < len(a.Listeners) && len(out.Rows) < spec.MaxFlowRows-1; i++ {
-		m.flowCursor %= len(a.Listeners)
-		id := a.Listeners[m.flowCursor].ID
-		m.flowCursor++
-		if !slices.Contains(focus, id) {
-			observe(id, false)
+	const limit = spec.MaxFlowRows - 1
+	normal := len(a.Listeners)
+	scan := func(cursor *int, budget, maxRows int, priority bool) int {
+		for budget > 0 && len(out.Rows) < maxRows {
+			*cursor %= len(a.Listeners)
+			id := a.Listeners[*cursor].ID
+			(*cursor)++
+			budget--
+			observe(id, false, priority)
 		}
+		return budget
+	}
+	normal = scan(&m.flowCursor, normal, len(out.Rows)+(limit-len(out.Rows))/2, false)
+	if normal > 0 {
+		scan(&f.priorityCursor, len(a.Listeners), limit, true)
+		scan(&m.flowCursor, normal, limit, false)
 	}
 	due := !now.Before(m.flowNext)
 	if due {

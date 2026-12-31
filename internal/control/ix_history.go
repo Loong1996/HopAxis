@@ -180,18 +180,21 @@ func (s *Server) ixContactStatus(st spec.NodeStatus, now time.Time) {
 	next := ixContact{now, st.Version, addrs, slices.Contains(st.Drivers, spec.IXFeature)}
 	x.contacts[st.ID] = next
 	if prev.version != next.version || prev.capable != next.capable || prev.addresses != addrs || now.Sub(prev.last) > 20*time.Second {
-		s.ixRecheck(st.ID, now, false)
+		s.ixRecheck(st.ID, now, nil, "")
 	}
 }
-func (s *Server) ixRecheck(id string, now time.Time, receiverOnly bool) {
+func (s *Server) ixRecheck(id string, now time.Time, listener *flowListener, network string) {
 	triggered := false
 	for _, v := range s.ix.byNode[id] {
-		if receiverOnly && v.edge.To != id || now.Before(v.triggerAt) {
+		if listener != nil && (listener.Role != "transit" || v.edge.To != id || !slices.Contains(listener.from, v.edge.From) || v.edge.Protocol != "both" && v.edge.Protocol != network) {
+			continue
+		}
+		if now.Before(v.triggerAt) {
 			continue
 		}
 		v.triggerAt = now.Add(15 * time.Second)
 		v.resetChecks()
-		if !receiverOnly {
+		if listener == nil {
 			v.dnsAt = time.Time{}
 		}
 		triggered = true

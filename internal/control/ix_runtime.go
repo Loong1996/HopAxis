@@ -282,7 +282,7 @@ func (s *Server) ixSchedule(now time.Time) ixDNSWork {
 			v.issue = "offline"
 			continue
 		}
-		if !s.startIX(cur, v, a, b, now) && !v.probeAt.After(now) && v.issue != "no_port" {
+		if !s.startIX(cur, v, a, b, now) && v.issue != "no_port" {
 			v.probeAt = now.Add(time.Minute)
 		}
 	}

@@ -19,6 +19,7 @@ func init() {
 }
 
 type healthHop struct {
+	Reverse      bool           `json:"reverse,omitempty"`
 	Node         string         `json:"node"`
 	ID           string         `json:"id"`
 	Role         string         `json:"role"`
@@ -77,6 +78,14 @@ func selectedPath(cur snapshot, service, entry string) (spec.Route, []spec.Liste
 		}
 	}
 	add(route.ListenerIDs)
+	// Reverse-accept owns the inbound ACL. Its listener does not appear in
+	// the forward route and must be bound to this exact entry and carrier.
+	if len(rows) > 0 && rows[0].Strategy == "reverse" && rows[0].Tunnel != nil {
+		carrier := index[rows[0].Tunnel.RelayID]
+		if carrier != nil && carrier.Strategy == "reverse-accept" && carrier.NodeID == entry {
+			add([]string{carrier.ID})
+		}
+	}
 	exits(route.Exits)
 	for _, v := range route.RelayPaths {
 		add(v.ListenerIDs)
@@ -131,10 +140,13 @@ func (s *Server) routeHealth(r *http.Request) (any, error) {
 		ids[id] = true
 		a, st := assigned[id], states[id]
 		node, _ := getNode(cur.Catalog, id)
-		h := healthHop{ID: l.ID, Node: id, Role: l.Role, Driver: l.Driver, Port: l.Port, Protocol: l.Protocol, Explicit: node.EgressIP != "", Online: st.Online, Version: st.Version,
+		h := healthHop{Reverse: l.Strategy == "reverse-accept", ID: l.ID, Node: id, Role: l.Role, Driver: l.Driver, Port: l.Port, Protocol: l.Protocol, Explicit: node.EgressIP != "", Online: st.Online, Version: st.Version,
 			Supported: slices.Contains(st.Drivers, spec.RouteHealthFeature) && l.Driver != "nftables" && l.Driver != "iptables", Alternate: !slices.Contains(route.ListenerIDs, l.ID)}
 		// Transit counters can represent multiple routes, not an individual bill.
-		h.Shared = l.Role == "transit" && l.ServiceID == ""
+		h.Shared = l.Role == "transit" && l.ServiceID == "" && !h.Reverse && l.Strategy != "reverse-exit"
+		if h.Reverse {
+			h.Alternate = false
+		}
 		for _, v := range a.Listeners {
 			if v.ID != l.ID || v.Port != l.Port {
 				continue

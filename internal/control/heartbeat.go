@@ -16,6 +16,7 @@ import (
 // Server.mu serializes this method with commits. Assignment receipt processing
 // still reads the active deployment in the same database transaction.
 type heartbeatIndex struct {
+	flows      map[string]*flowListener
 	entries    map[string]bool
 	groups     map[string][]entryTarget
 	revision   int64
@@ -43,9 +44,11 @@ type heartbeatProjection struct {
 		}
 	}
 	Plan struct {
-		Routes []struct {
-			ListenerIDs []string `json:"listener_ids"`
-			ServiceID   string   `json:"service_id"`
+		Listeners []flowListener
+		Routes    []struct {
+			RelayPaths  []spec.RelayBranch `json:"relay_paths,omitempty"`
+			ListenerIDs []string           `json:"listener_ids"`
+			ServiceID   string             `json:"service_id"`
 			Entry       string
 			Exits       []spec.ExitBranch
 		}
@@ -73,6 +76,7 @@ func (s *Server) heartbeatCatalog(tx *sql.Tx) (*heartbeatIndex, error) {
 	// after commit. The authoritative revision above must match both the
 	// job and its proposed snapshot before any of those fields are visible.
 	if d := s.inflight; d != nil && d.Job.Revision == rev && d.Next.Revision == rev {
+		h.indexFlowPlan(d.Next.Plan)
 		h.groups = entryTopology(d.Next)
 		for _, n := range d.Next.Catalog.Nodes {
 			h.interfaces[n.ID] = n.Interfaces
@@ -113,8 +117,14 @@ func (s *Server) heartbeatCatalog(tx *sql.Tx) (*heartbeatIndex, error) {
 			}
 			owned[service.ID] = service.Owner != ""
 		}
+		h.flows = make(map[string]*flowListener, len(view.Plan.Listeners))
+		for i := range view.Plan.Listeners {
+			v := &view.Plan.Listeners[i]
+			h.flows[v.ID] = v
+		}
 		h.groups = map[string][]entryTarget{}
 		for _, r := range view.Plan.Routes {
+			h.indexFlowRoute(r.ListenerIDs, r.Exits, r.RelayPaths)
 			if row, ok := idx[refs[r.ServiceID]][r.Entry]; ok && len(r.ListenerIDs) > 0 {
 				row.Listener = r.ListenerIDs[0]
 				h.groups[r.Entry] = append(h.groups[r.Entry], row)

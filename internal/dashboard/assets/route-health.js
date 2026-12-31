@@ -66,16 +66,16 @@ function hopState(h,leg,terminal,now){
 
 function pathView(view,route,probe){
  return html`<div class="rh-path">${view.hops.map((h,i)=>{
-  const leg=probe?.steps?.find(s=>s.node===h.node)?.result
+  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node)?.result
   const terminal=i===route.listener_ids.length-1&&!h.alternate
   const [label,tone]=hopState(h,leg,terminal,view.at)
-  const dest=h.alternate?'':route.via?.[i]||route.target
+  const dest=h.alternate||h.reverse?'':route.via?.[i]||route.target
   return html`<article class="rh-step">
     <div class="between"><strong data-i18n-skip>${name('nodes',h.node)}</strong>${status(t(label),tone)}</div>
-    <small>${t(h.alternate?'备选路径':h.role==='entry'?'入口':'中转')} · ${h.driver} · ${h.protocol.toUpperCase()} / ${h.port} · ${h.version||'—'}</small>
+    <small>${t(h.reverse?'回连承载':h.alternate?'备选路径':h.role==='entry'?'入口':'中转')} · ${h.driver} · ${h.protocol.toUpperCase()} / ${h.port} · ${h.version||'—'}</small>
     ${dest&&html`<div class="rh-dest">${t(terminal?'落地':'下一跳')} → <code data-i18n-skip>${dest}</code> ${leg&&html`<b>${leg.attempts?((leg.received||0)+'/'+leg.attempts):'…'} ${leg.received?Number(leg.average_ms||0).toFixed(1)+' ms':''}</b>`}</div>`}
     ${h.applied&&html`<div class="rh-allow"><b>${t('已生效来源')}</b> <code data-i18n-skip>${h.group?name('access_groups',h.group):h.allowed?.join(' · ')||'—'}</code></div>`}
-    ${h.rejected&&notice(html`${t('最近拒绝来源')} <strong data-i18n-skip>${h.rejected}</strong> · ${stamp(h.rejected_at*1000)}`,'warn')}
+    ${h.rejected&&html`<div data-rh-private>${notice(html`${t('最近拒绝来源')} <strong data-i18n-skip>${h.rejected}</strong> · ${stamp(h.rejected_at*1000)}`,'warn')}</div>`}
     ${h.shared&&html`<small>${t('共享监听数据，不能作为单条线路账单。')}</small>`}
     ${(h.counters||[]).map(sample)}
     ${!h.supported&&html`<small>${t('该节点或驱动尚未提供逐监听统计。')}</small>`}
@@ -89,7 +89,7 @@ function pathView(view,route,probe){
 // labels, addresses, ACLs, target paths, probe text, tokens or credentials.
 export function safeRouteReport(view,probe){
  return {format:'hopaxis-route-v1',at:view.at,revision:view.revision,hops:view.hops.map((h,i)=>{
-  const leg=probe?.steps?.find(s=>s.node===h.node)?.result
+  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node)?.result
   return {step:i+1,alternate:!!h.alternate,online:!!h.online,applied:!!h.applied,limited:!!h.limit,
    allowed_count:h.allowed?.length||0,shared:!!h.shared,
    check:leg?{attempts:+leg.attempts||0,received:+leg.received||0,ms:+leg.average_ms||0}:undefined,
@@ -135,26 +135,35 @@ export async function showRouteHealth(id,preferred=''){
  let snapshot,probe,timer,purge,expires=0,busy=false
  const route=()=>routes.find(r=>r.entry===entry)
  const active=()=>host.isConnected && ui.state?.revision===revision
+ let allowCapture=false,deadline=0
+ const clearCapture=()=>{
+   allowCapture=false
+   clearTimeout(purge)
+   for(const el of $$('[data-rh-private]',box))el.remove()
+   for(const h of snapshot?.hops||[]){delete h.rejected;delete h.rejected_at;delete h.capture_until}
+   $('[name=rh-consent]',host).checked=false
+ }
  const render=()=>{
    if(!active()||!snapshot)return
-   clearTimeout(purge)
+   if(allowCapture&&Date.now()>=deadline)clearCapture()
    const opened=new Set($$('details[open]',box).map(x=>x.dataset.rhFold))
    const focus=document.activeElement?.closest('[data-rh-fold]')?.dataset.rhFold
    box.innerHTML=pathView(snapshot,route(),probe)
    for(const el of $$('details',box))if(opened.has(el.dataset.rhFold)){
      el.open=true;if(focus===el.dataset.rhFold)$('summary',el)?.focus({preventScroll:true})
    }
-   const until=Math.max(0,...snapshot.hops.map(h=>h.capture_until||0))
-   if(until){
-     purge=setTimeout(()=>{
-       for(const h of snapshot.hops){delete h.rejected;delete h.rejected_at;delete h.capture_until}
-       render()
-     },Math.max(0,until-snapshot.at)*1000)
+   if(allowCapture){
+     const ends=snapshot.hops.map(h=>h.capture_until).filter(Boolean)
+     if(ends.length) deadline=Math.min(deadline,Date.now()+(Math.min(...ends)-snapshot.at)*1000)
+     clearTimeout(purge)
+     purge=setTimeout(clearCapture,Math.max(0,deadline-Date.now()))
    }
  }
  const watch=async action=>request('/route-health/watch',{service:id,entry,revision,action,confirm:action==='capture'&&$('[name=rh-consent]',host).checked})
  async function load(action){
-  if(!active()||busy)return
+  if(action==='stop')clearCapture()
+  if(!active()){clearCapture();return}
+  if(busy)return
   if(action==='export'){if(snapshot)download(snapshot,probe);return}
   busy=choose.disabled=true
   clearTimeout(timer)
@@ -163,7 +172,13 @@ export async function showRouteHealth(id,preferred=''){
    if(action!=='poll')message.replaceChildren()
    if(action==='capture'&&!$('[name=rh-consent]',host).checked)throw new Error(t('请先确认授权。'))
    if(['run','capture','stop'].includes(action)){
+    if(action==='capture')deadline=Date.now()+60000
     await watch(action==='run'?'watch':action)
+    if(action==='capture'){
+      allowCapture=true
+      clearTimeout(purge)
+      purge=setTimeout(clearCapture,Math.max(0,deadline-Date.now()))
+    }
     if(action==='stop'){expires=0;$('[name=rh-consent]',host).checked=false}
     else expires=Date.now()+60000
    }
@@ -171,6 +186,7 @@ export async function showRouteHealth(id,preferred=''){
    if(!active())return
    if(view.revision!==revision)throw new Error(t('配置已有更新，请刷新后重新查看。'))
    snapshot=view
+   if(!allowCapture) for(const h of snapshot.hops){delete h.rejected;delete h.rejected_at;delete h.capture_until}
    if(action==='run'){
     probe=null
     render()
@@ -195,6 +211,7 @@ export async function showRouteHealth(id,preferred=''){
   }
  }
  choose.onchange=()=>{
+   clearCapture()
    entry=choose.value;probe=snapshot=null;expires=0
    clearTimeout(purge);box.replaceChildren();$('[name=rh-consent]',host).checked=false
    load('refresh')
