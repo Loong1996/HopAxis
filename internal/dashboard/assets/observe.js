@@ -52,7 +52,8 @@ function metrics(){
        ['网卡公网地址',m.public?.join('、')||'未检测到'],
        ['其他网卡地址',local.join('、')||'未检测到'],
        ['运行时间',m.uptime ? Math.floor(m.uptime/86400)+' 天 '+Math.floor(m.uptime%86400/3600)+' 小时':'—'],
-       ...(m.linux_tools?[['Linux 工具','Traceroute '+(m.linux_tools.traceroute?'已找到':'未找到')+' · MTR '+(m.linux_tools.mtr?'已找到':'未找到')+'（仅检查本机路径）']]:[]),
+       ...(!ui.state.staff?[['诊断与测速端口',m.probe_port||'未启用'],['路由诊断授权',m.linux_tools?.trace_enabled?'已启用':'未启用']]:[]),
+       ...(m.linux_tools?[['Linux 工具','Traceroute '+(m.linux_tools.traceroute?'已找到':'未找到')+' · MTR '+(m.linux_tools.mtr?'已找到':'未找到')+(m.linux_tools.builtin?' · 可用内置诊断':'（仅检查本机路径）')]]:[]),
        ['采集时间',html`<span data-live-time>${stamp(m.sampled_at)}</span>`],
       ])}
     </div>`}
@@ -104,8 +105,8 @@ function inputs(){
   const fixed=!!ui.state.plan.listeners.find(l=>l.id===ids[0])?.relay_chain?.length
   const traceIssue=hops.length<2?'此线路没有相邻的自管节点。':
     policy&&(!fixed||hop!==0)?'多出口策略仅支持固定中转链的第一跳。':
-    !tools?.trace_enabled?'发起节点尚未设置 HOPAXIS_OBSERVE_TRACE。':
-    !tools[kind]?'发起节点未检测到对应的 Linux 工具。':''
+    !tools?.trace_enabled?'节点未启用路由诊断，请确认版本和本机授权。':
+    !tools.builtin&&!tools[kind]?'发起节点未检测到对应的 Linux 工具。':''
   const invalid=wg||reverse||trace()&&traceIssue||plan?.error
   return html`<div class="observe-select">
       ${choose('线路与入口','route',routes.map(r=>[pathKey(r),name('services',r.service_id)+' · '+name('nodes',r.entry)+' ('+r.port+')']),path)}
@@ -114,7 +115,7 @@ function inputs(){
       ${(trace()||speed()&&!chain())&&hops.length>1&&choose('自管节点区段','hop',hops.slice(1).map((n,i)=>[String(i),name('nodes',hops[i])+' → '+name('nodes',n)]),String(hop))}
     </div>
     ${plan&&!wg&&!reverse&&speedControls(plan,choose)}
-    ${trace()&&!wg&&!reverse&&hops.length>1&&(!policy||(fixed&&hop===0))&&html`<div class="observe-leg"><small>核实下一跳属于自管节点后，在发起节点配置下列授权值。只允许固定 IP，每分钟最多一次。</small>
+    ${trace()&&!wg&&!reverse&&hops.length>1&&(!policy||(fixed&&hop===0))&&html`<div class="observe-leg"><small>默认允许已登记相邻节点的固定 IP。仅需缩小授权范围时才配置下列值，每分钟最多一次。</small>
       <code class="observe-grant">HOPAXIS_OBSERVE_TRACE=${ids[hop]}@${hops[hop+1]}@${route().via[hop]}</code></div>`}
     <div class="between">
       ${wg?notice('WireGuard 监听禁止通过主机网络探测。','warn'):reverse?notice('反向隧道不支持正向检测。','warn'):trace()?(traceIssue?notice(traceIssue,'warn'):html`<p>最多 12 跳，运行上限 15 秒。结果仅管理员可见。</p>`):plan?(hops.length<2?notice(plan.error,'warn'):html`<p>仅测试所选自管区段，先上传后下载。不经过业务内核、商家内部或最终落地，不切换业务路径。</p>`):

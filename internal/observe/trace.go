@@ -14,7 +14,8 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
-// A local grant names the exact listener, managed peer and applied dial address.
+// Default permission still requires the panel's single-use approval,
+// current assignment and its exact adjacent managed endpoint.
 // The command cannot supply a tool path, flags or a different destination.
 func traceTarget(c spec.ProbeCommand, node string, a spec.Assignment) (netip.Addr, error) {
 	denied := errors.New("路由诊断未授权或与本机生效配置不符")
@@ -40,11 +41,30 @@ func traceTarget(c spec.ProbeCommand, node string, a spec.Assignment) (netip.Add
 	return netip.Addr{}, denied
 }
 
+func tracePolicy() (automatic bool, entries []string) {
+	raw := strings.TrimSpace(os.Getenv("HOPAXIS_OBSERVE_TRACE"))
+	switch strings.ToLower(raw) {
+	case "", "1", "true", "auto", "on":
+		return true, nil
+	case "0", "off", "false", "disabled":
+		return false, nil
+	}
+	for s := range strings.SplitSeq(raw, ",") {
+		s = strings.TrimSpace(s)
+		if strings.Count(s, "@") == 2 {
+			entries = append(entries, s)
+		}
+	}
+	return false, entries
+}
+func traceEnabled() bool { auto, entries := tracePolicy(); return auto || len(entries) > 0 }
+
 func TraceAllowed(listener, peer, endpoint string) bool {
-	if strings.ContainsAny(listener+peer, ",@") {
+	if listener == "" || peer == "" || endpoint == "" || strings.ContainsAny(listener+peer+endpoint, ",@") {
 		return false
 	}
-	return slices.Contains(strings.Split(os.Getenv("HOPAXIS_OBSERVE_TRACE"), ","), listener+"@"+peer+"@"+endpoint)
+	auto, entries := tracePolicy()
+	return auto || slices.Contains(entries, listener+"@"+peer+"@"+endpoint)
 }
 
 func traceArgs(kind string, ip netip.Addr) []string {
@@ -89,16 +109,15 @@ func (r *TraceRunner) Run(ctx context.Context, c spec.ProbeCommand, node string,
 		return out
 	}
 	path := traceBinary(c.Kind)
-	if path == "" {
-		out.Error = "缺少受信的 Linux 系统工具或辅助程序"
-		return out
-	}
 	if !r.reserve(time.Now()) {
 		out.Error = "本机路由诊断至少间隔 60 秒"
 		return out
 	}
 	child, cancel := context.WithTimeout(ctx, min(ttl, 15*time.Second))
 	defer cancel()
+	if path == "" {
+		return managedTrace(child, c.ID, c.Kind, ip)
+	}
 	cmd := exec.CommandContext(child, path, traceArgs(c.Kind, ip)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/bin:/usr/sbin", "LC_ALL=C", "HOME=/nonexistent"}

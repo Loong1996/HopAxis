@@ -20,8 +20,14 @@ func TestTraceLocalGrants(t *testing.T) {
 			t.Fatalf("%+v %v", c, err)
 		}
 	}
-	t.Setenv("HOPAXIS_OBSERVE_TRACE", "")
-	check(false)
+	for _, v := range []string{"", "auto", "1"} {
+		t.Setenv("HOPAXIS_OBSERVE_TRACE", v)
+		check(true)
+	}
+	for _, v := range []string{"0", "off", "false", "typo", "other@ix@" + c.Endpoint} {
+		t.Setenv("HOPAXIS_OBSERVE_TRACE", v)
+		check(false)
+	}
 	t.Setenv("HOPAXIS_OBSERVE_TRACE", "src@ix@"+c.Endpoint)
 	check(true)
 	a.Generation++

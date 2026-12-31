@@ -184,7 +184,7 @@ func (s *Server) observeExchange(tx *sql.Tx, id string, r spec.Report, reply *sp
 	return s.observeExchangeCurrent(tx, id, r, reply, true)
 }
 func (s *Server) observeExchangeCurrent(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply, sampled bool) error {
-	reply.Features = append(reply.Features, spec.TraceFeature, spec.SpeedFeature)
+	reply.Features = append(reply.Features, spec.TraceFeature, spec.SpeedFeature, spec.RouteProbeFeature)
 	now := time.Now().UTC()
 	if sampled {
 		if e := sampleResources(tx, id, r.Status, now); e != nil {

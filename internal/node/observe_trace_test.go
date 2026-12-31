@@ -7,7 +7,7 @@ import (
 )
 
 func TestObserveTraceDisabledAndLegacy(t *testing.T) {
-	t.Setenv("HOPAXIS_OBSERVE_TRACE", "")
+	t.Setenv("HOPAXIS_OBSERVE_TRACE", "0")
 	var n Node
 	n.o.ID = "a"
 	n.o.Driver.DataDir = t.TempDir()

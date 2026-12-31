@@ -112,4 +112,3 @@ if __name__=='__main__':
             b=launch(p,engine)
             try:exercise(b,engine)
             finally:b.close()
-

@@ -35,6 +35,7 @@ type Resources struct {
 
 // LinuxTools reports local executable discovery only. No command is run.
 type LinuxTools struct {
+	Builtin      bool `json:"builtin,omitempty"`
 	Traceroute   bool `json:"traceroute"`
 	MTR          bool `json:"mtr"`
 	TraceEnabled bool `json:"trace_enabled,omitempty"`
@@ -50,6 +51,7 @@ type TraceBinding struct {
 
 const TraceOutputLimit = 8192
 const TraceFeature = "observe-trace-v1"
+const RouteProbeFeature = "observe-route-v1"
 
 // TraceEndpoint returns only a deterministic forward edge. A chained entry
 // can dial its first relay directly, never the selected exit behind it.

@@ -122,8 +122,31 @@ func established(text string) *uint64 {
 }
 
 func read(file string) string { data, _ := os.ReadFile("/proc/" + file); return string(data) }
-func ProbePort() int {
-	port, e := strconv.Atoi(os.Getenv("HOPAXIS_OBSERVE_PORT"))
+
+// Only reserve the temporary socket when a signed-in administrator starts a
+// test. The automatic range never replaces a configured business listener.
+const DefaultProbePort = 19001
+
+func ProbePort() int { return ProbePortFor("", nil) }
+func ProbePortFor(node string, listeners []spec.Listener) int {
+	raw := strings.TrimSpace(os.Getenv("HOPAXIS_OBSERVE_PORT"))
+	switch strings.ToLower(raw) {
+	case "", "1", "auto", "true", "on":
+		var used [16]bool
+		for _, l := range listeners {
+			i := l.Port - DefaultProbePort
+			if (l.NodeID == node || node == "") && i >= 0 && i < len(used) {
+				used[i] = true
+			}
+		}
+		for i, busy := range used {
+			if !busy {
+				return DefaultProbePort + i
+			}
+		}
+		return 0
+	}
+	port, e := strconv.Atoi(raw)
 	if e != nil || port < 1024 || port > 65535 {
 		return 0
 	}
@@ -154,7 +177,7 @@ func localTools(platform string) *spec.LinuxTools {
 	}
 	_, tracerouteErr := exec.LookPath("traceroute")
 	_, mtrErr := exec.LookPath("mtr")
-	return &spec.LinuxTools{Traceroute: tracerouteErr == nil, MTR: mtrErr == nil, TraceEnabled: os.Getenv("HOPAXIS_OBSERVE_TRACE") != ""}
+	return &spec.LinuxTools{Traceroute: tracerouteErr == nil, MTR: mtrErr == nil, TraceEnabled: traceEnabled()}
 }
 
 func (s *Sampler) Read(dir string) *spec.Resources {

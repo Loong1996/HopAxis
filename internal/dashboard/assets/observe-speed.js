@@ -53,7 +53,7 @@ export function speedPlan(route,kind,hop){
     ids.some(id=>!byID.has(id)||byID.get(id).external_profile||byID.get(id).driver==='external')?'此路径缺少有效监听或使用本机传输服务。':
     offline.length?'请确认 '+offline.map(label).join('、')+' 已连接、应用成功且已上报监控能力。':
     chain&&participants.some(id=>!node(id).resources?.chain)?'请将参与节点升级到支持整链测速的版本。':
-    missing.length?'请为 '+missing.join('、')+' 设置 HOPAXIS_OBSERVE_PORT，并放行相邻上游来源。':
+    missing.length?'请为 '+missing.join('、')+' 核对测速端口。新版默认启用，显式关闭或旧版节点需检查本机设置。':
     collisions.length?'请为 '+collisions.map(e=>label(e.to)).join('、')+' 设置与业务监听不同的专用测速端口。':
     !canSelect?'测试备用路径或出口需要升级全部参与节点。旧节点仅支持主路径和固定负载。':''
   const custom=live&&settings.load==='custom'

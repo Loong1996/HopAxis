@@ -118,7 +118,7 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 		}
 		if l.ID == src.ID {
 			tools := st.Resources.LinuxTools
-			if tools == nil || !tools.TraceEnabled || (in.Kind == "traceroute" && !tools.Traceroute) || (in.Kind == "mtr" && !tools.MTR) {
+			if tools == nil || !tools.TraceEnabled || !tools.Builtin && ((in.Kind == "traceroute" && !tools.Traceroute) || (in.Kind == "mtr" && !tools.MTR)) {
 				return pair, problem(409, "发起节点未启用路由诊断或缺少对应系统工具")
 			}
 			pair.Binding.Generation = a.Generation

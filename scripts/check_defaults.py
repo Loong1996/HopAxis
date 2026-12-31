@@ -81,10 +81,13 @@ def compose():
     node_options = {"HOPAXIS_" + suffix for suffix in (
         "ALLOW_SUPPORT", "ALLOW_STREAM", "ALLOW_MANAGED_WG", "ALLOW_FORWARDXWG", "ALLOW_MIMIC", "ALLOW_INGRESS",
         "ENABLE_NFT", "ENABLE_IPTABLES", "ALLOW_KERNELS", "ALLOW_MANAGEMENT_RELAYS")}
+    observe_options = {"HOPAXIS_OBSERVE_PORT", "HOPAXIS_OBSERVE_TRACE"}
     optional = {"HOPAXIS_ALLOW_UPDATES","HOPAXIS_KERNEL_MANIFEST","HOPAXIS_MANAGED_WG_PEERS","HOPAXIS_INGRESS_PORTS"}
-    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected | node_options | optional | package_options,
+    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected | node_options | optional | package_options | observe_options,
           "Compose 运行环境有变化，请复核附加功能与凭据来源")
     controller, sep, node = services.partition("\n  node:\n")
+    for opt in observe_options:
+        check(('      '+opt+': "${'+opt+':-auto}"') in node.splitlines() and opt not in controller, opt+' 应只在节点默认使用自动模式')
     check(sep and controller.startswith("  controller:\n"), "Compose 角色结构变化")
     for role, block in (("controller", controller), ("node", node)):
         require(block.splitlines(), role, "    <<: *runtime", f"      - {role}:/data")
@@ -213,7 +216,9 @@ def defaults():
     require(read("internal/control/apps.go"), "初始应用", 'if profile != "light" {',
             'cfg = appDefaults("full")')
     require(read("internal/observe/resources.go"), "主动诊断", 'os.Getenv("HOPAXIS_OBSERVE_PORT")',
-            'port < 1024 || port > 65535', 'os.Getenv("HOPAXIS_OBSERVE_TRACE") != ""')
+            'port < 1024 || port > 65535', 'DefaultProbePort = 19001', 'TraceEnabled: traceEnabled()')
+    require(read("internal/observe/trace.go"), "相邻节点诊断", 'os.Getenv("HOPAXIS_OBSERVE_TRACE")',
+            'l.TraceEndpoint(b.Listener) == c.Endpoint', 'b.Generation != a.Generation', 'tracePolicy()')
     require(read("internal/control/updates.go"), "更新检查",
             "return updateSettings{Revision: 1}, nil", "&& cfg.Auto &&")
     require(read("internal/control/source_stats_http.go"), "来源分析",
