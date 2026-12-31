@@ -1,8 +1,9 @@
 import {html,$,icon,button,check,input,select,stamp,notice,status} from './ui.js'
 import {ui,request,name} from './state.js'
 import {open,copyField,guarded} from './sheet.js'
-import {recipe,manualCommands,architectures,loopback,origin,validID,nodeDefaults,nodeGrants} from './install-command.js'
+import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants} from './install-command.js'
 import {t} from './i18n.js'
+import {joinTarget,addressField,bindAddress} from './join-address.js'
 
 const deployments=[['native','Linux 原生 · systemd'],['compose','新装 Docker Compose'],['docker','新装独立 Docker']]
 const steps=[['download','下载'],['verify','校验'],['install','安装'],['start','启动'],['enroll','登记'],['online','在线']]
@@ -37,7 +38,7 @@ function summary(state,hint,reporting=true,selected){
      html`<small>${reporting?'终端上报前四步的进度。登记和上线以控制器收到的有效凭据与认证心跳为准。':'下载提示与进度仅显示在终端。控制器会在登记后检查认证心跳。'}</small>`)}`
 }
 
-function planFields(data,discovery,config,manager,proxy){
+function planFields(data,discovery,config,target,proxy){
  const version=prefer((ui.state.version||'').replace(/^2\./,'v2.'),config)
  const auto=nodeDefaults(version)
  const sources=[['auto','自动 · 已核验的在线源'],['mirror','自建 HTTPS 镜像']]
@@ -53,7 +54,7 @@ function planFields(data,discovery,config,manager,proxy){
   </div>`}
   ${!discovery&&html`<div id="join-relays" hidden></div>`}
   <div class="fields">
-   ${input('Node 可达的管理地址','manager',manager,html`spellcheck="false" placeholder="https://主机:端口"`)}
+   ${addressField('manager',target)}
    ${select('部署方式','deploy',deployments,'native')}
   </div>
   <div class="join-grid">
@@ -90,7 +91,7 @@ function planFields(data,discovery,config,manager,proxy){
        ${check('允许按需安装缺失内核','joinKernelInstall',auto)}
        ${check('允许内核升级、修复和回退','joinKernelUpgrade',auto)}
        ${check('允许卸载未使用的受管内核','joinKernelRemove',auto)}
-       ${check('允许本机担任管理中继前置','joinRelayFront',auto,'仅允许转发到此控制器，具体路径仍需单独授权。')}
+       ${check('允许本机担任管理中继前置','joinRelayFront',auto,'允许本机帮其他节点连接控制器。每条中继路径仍须单独批准。')}
       </div>
   </details>
   <div class="join-actions">
@@ -98,6 +99,7 @@ function planFields(data,discovery,config,manager,proxy){
     ${!discovery&&button('node-relays','管理中继','route','small plain',data.id)}
     ${button('page','准备节点安装包','package','small plain','node-packages')}
   </div>
+  ${!discovery&&html`<small class="join-relay-help" data-i18n>能直连面板就无需管理中继。IX 连不上面板时，可由已上线的前置转送管理通信。</small>`}
   <div id="join-command" aria-live="polite"></div>
   <div class="join-fingerprint"><small>核对控制器公钥指纹</small><code data-i18n-skip>${data.fingerprint}</code></div>
   <div id="join-manual"></div>
@@ -186,14 +188,14 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   if(e.status===401||e.status===403)throw e
   return {warnings:['分发目录不可用，请检查控制器设置。']}
  })])
- const fallback=clean(ui.state.controller)||location.origin
- const manager=origin(fallback)&&!loopback(fallback)?fallback:''
- const download=clean(config.settings?.public_url)||manager
+ const target=joinTarget(launch.join_address)
+ const manager=target.value
+ const download=clean(config.settings?.public_url)||target.detected
  const initial=discovery?'批量接入新节点':name('nodes',data.id)+' · 安装与接入'
  let active=!!(oldKey?.remaining>0&&Date.parse(oldKey.expires)>Date.now())
  open({title:initial,wide:true,body:html`
   <div id="join-progress" aria-live="polite">${summary(data)}</div>
-  ${planFields(data,discovery,config,manager,proxy)}
+  ${planFields(data,discovery,config,target,proxy)}
   <div id="join-secret" class="field">${prompt(data,discovery,active)}</div>
   <div id="join-updates"></div>`,
   secondary:discovery?button('discovery-clear','撤销密钥','close','red'):
@@ -203,6 +205,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  const attached=()=>form.isConnected&&ui.state
  const relayBox=$('#join-relays',form)
  const fields=form.elements
+ const addressChanged=bindAddress(form,'manager',target)
  const revokeButton=$('[data-do=revoke],[data-do=discovery-clear]',form)
  let keyReview=oldKey?.review||'', occupied='',staleDiscovery=false
  const syncRevoke=()=>{
@@ -244,6 +247,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
     <div id="join-relay-status" aria-live="polite"></div>`
  }
  setRelays(launch.relays)
+ if(choices.length&&document.activeElement===fields.manager)fields.joinRelay.focus({preventScroll:true})
  const refresh=()=>{
   const version=fields.releaseVersion.value.trim()
   // Ignore partial input. In particular, editing the patch number must
@@ -261,10 +265,13 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   const relay=choice==='auto'?(choices.find(r=>r.ready)||choices[0]):choices.find(r=>r.id===choice)
   if(relay){
     fields.manager.value=relay.endpoint
+    const local=relay.mode==='listen'&&loopback(relay.endpoint)&&!fields.localTunnel.checked
     const message=!relay.ready?'管理中继尚未就绪，请检查前置状态和 IX 授权。':
+      local?'中继地址指向 IX 本机。跨机直连请改用前置的内网地址。仅在 IX 已有对应隧道时确认回环。':
       relay.mode==='reverse_ssh'?'已授权的 IX 回环端口只用于管理连接。':'管理连接将通过已授权前置，沿用控制器公钥指纹。'
-    $('#join-relay-status',form).innerHTML=notice(html`<span data-i18n>${message}</span>`,relay.ready?'':'warn')
+    $('#join-relay-status',form).innerHTML=notice(html`<span data-i18n>${message}</span>`,relay.ready&&!local?'':'warn')
   }
+  addressChanged()
   const p=read(form,state,discovery,download,relay)
   if(discovery){
     p.occupied=!!p.id&&(occupied===p.id||ui.state.catalog.nodes.some(n=>n.id===p.id))
@@ -279,7 +286,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   const loop=loopback(p.manager)&&relay?.mode!=='reverse_ssh'||loopback(p.override)||
     p.source==='mirror'&&p.mirrors.split(/[,，\n]/).some(v=>loopback(v.trim()))||
     p.source==='auto'&&(loopback(p.download)||config.releases?.some(r=>r.mirrors?.some(loopback)))
-  $('#join-local',form).hidden=!loop&&(manager!==''||!!relay)
+  $('#join-local',form).hidden=!loop&&!!p.manager
   const activeTrace=!!launch.trace&&!p.relay&&!p.proxy&&p.source!=='offline'
   if(lastID!==p.id||reporting!==activeTrace){
     lastID=p.id;generation++;hint=null;reporting=activeTrace

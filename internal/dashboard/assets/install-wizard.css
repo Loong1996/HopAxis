@@ -44,3 +44,17 @@
 #join-relays .field {grid-template-columns:minmax(0,1fr);max-width:100%}
 #join-relays select {min-width:0;max-width:100%;text-overflow:ellipsis}
 #join-install [name=manager][readonly] {color:var(--hint);background:var(--recess)}
+.join-address.fold{align-self:start;min-width:0;padding:0;border:0;overflow-wrap:anywhere}
+.join-address summary{display:grid;grid-template-columns:9px minmax(0,1fr);gap:0 9px;padding-block:4px;color:var(--hint);font-size:13px;line-height:1.5;cursor:pointer}
+.join-address summary strong{font-weight:600;color:var(--ink)}
+.join-address summary bdi{grid-column:2}
+.join-address summary bdi,.join-auto-address bdi{display:block;margin-top:6px;font:13px/1.5 ui-monospace,monospace;color:var(--accent-ink);overflow-wrap:anywhere}
+.join-address [data-address-editor],.join-address [data-address-locked]{margin-top:9px}
+.join-address [data-address-reset]{margin-top:6px}
+.join-address[open]:not([data-bound]) [data-address-value],.join-address [data-address-value]:empty{display:none}
+.join-address [hidden],#join-auto-info[hidden]{display:none!important}
+.join-address input,.join-address label{min-width:0;max-width:100%}
+.join-relay-help{margin-top:-9px;line-height:1.55}
+#join-auto-info .join-auto-address{margin:0 0 6px}
+#join-auto-info small{display:block;line-height:1.6}
+@media(max-width:650px){#join-install>.fields:has(.join-address),.ssh-form>.fields:has(.join-address){grid-template-columns:minmax(0,1fr)}}

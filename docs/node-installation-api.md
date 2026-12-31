@@ -9,7 +9,9 @@
 | 调用 | 返回或操作 |
 | --- | --- |
 | `GET /node-packages` | 读取固定版本与清单、镜像顺序、可用架构、缺失文件和控制器能力。准备、导入、清理、分片与重试详见[分发 API](node-packages.md#管理-api) |
-| `GET /installation-config?node=ID` | 返回控制器同版引导模板 `program`、Unix 秒 `issued`、可选进度标识 `trace`、已绑定的 `relays`，以及可用时的公开证书 `download_ca={origin,pem}`。批量发现省略 `node` |
+| `GET /installation-address` | 读取新节点直连接入偏好。`origin` 为空表示自动识别，`advertised` 为可用时的公告地址，`revision` 独立于线路目录版本。仅主管理员。 |
+| `POST /installation-address` | 提交 `{"revision":0,"origin":"https://panel.example.org:9800"}`。明确传入空字符串恢复自动识别。版本过期返回 409，非法地址返回 422。不会修改已登记节点、发起网络探测或更改监听。 |
+| `GET /installation-config?node=ID` | 返回接入偏好 `join_address`、控制器同版引导模板 `program`、Unix 秒 `issued`、可选进度标识 `trace`、已绑定的 `relays`，以及可用时的公开证书 `download_ca={origin,pem}`。批量发现省略 `node` |
 | `GET /installation-config?node=ID&relays=1` | 只刷新主备中继，不创建安装进度标识 |
 | `GET /onboarding/{id}` | 读取 `phase`、`review`、`catalog`、`fingerprint`、`online`，以及已有的 `node_key`、`expires_at`、`last_seen`、`version`、`revision`、`drivers`、`issue`。不返回明文令牌 |
 | `GET /onboarding/{id}?discovery=1` | 批量发现用的只读轮询。未知 ID 返回 `phase=new`，不会创建节点。普通查询未知 ID 返回 404 |
@@ -53,7 +55,7 @@
   "rows": [{
     "node": "entry-a",
     "target": "front-login",
-    "controller": "https://controller.example.org:9810",
+    "controller": "https://controller.example.org:9800",
     "mode": "native",
     "drivers": true,
     "kernel_actions": "install",

@@ -1,7 +1,8 @@
 import {html,$,$$,title,button,tool,icon,input,select,check,notice,status,empty,stamp,endpoint,size} from './ui.js'
 import {ui,catalog,node,name,request} from './state.js'
 import {open,close,notify,guarded} from './sheet.js'
-import {origin,loopback,nodeDefaults} from './install-command.js'
+import {nodeDefaults} from './install-command.js'
+import {joinTarget,addressField,bindAddress} from './join-address.js'
 import {sshRows} from './ssh-csv.js'
 import {t} from './console-preferences.js'
 
@@ -205,7 +206,7 @@ async function readRows(form){
     const field=key=>$('[name='+key+']',el)
     const target=field('sshTarget').value,node=field('sshNode').value
     if(!node||!target)throw new Error(t('请选择节点及该机器的本机 SSH 授权。'))
-    rows.push({node,target,mode:field('sshMode').value,controller:form.elements.sshManager.value.trim(),
+    rows.push({node,target,mode:field('sshMode').value,controller:field('sshProxy').disabled?'':form.elements.sshManager.value.trim(),
      proxy:field('sshProxy').disabled?'':field('sshProxy').value.trim(),drivers:field('sshDrivers').checked&&!field('sshDrivers').disabled,
      kernel_actions:Object.keys(permissionLabels).filter(k=>field('sshGrant-'+k)?.checked).join(','),relay_front:!!field('sshFront')?.checked,
      replace_unused:field('sshReplace').checked,credentials:{host:await credential($('[data-auth=host]',el)),jump:await credential($('[data-auth=jump]',el))}})
@@ -266,13 +267,13 @@ export async function openSSH(nodeID='',retry){
     secondary:button('page','准备节点安装包','package','primary','node-packages')})
  if(!catalog().nodes.some(n=>!node(n.id).enrolled))return open({title:'SSH 自动接入',body:notice('请先保存至少一个待接入的节点。'),
     secondary:button('new-nodes','接入节点','node','primary')})
- const manager=ui.state.controller
+ const target=joinTarget(data.join_address)
  const selected=retry?.digest||config.settings.digest||releases.find(r=>r.version===config.settings.version)?.digest||releases[0].digest
  open({title:'SSH 自动接入',wide:true,body:html`<div class="ssh-form">
    <p data-i18n>SSH 只用于本次部署。目标机需要 root 或已获授权的 sudo -n。密码和私钥仅用于本次连接，关闭窗口即清除输入。</p>
    <div class="fields">
     ${select('已核验的本机安装包','sshPackage',releases.map(r=>[r.digest,r.version+' · '+r.digest.slice(0,12)+'…']),selected)}
-    ${input('Node 可达的管理地址','sshManager',origin(manager)&&!loopback(manager)?manager:'',html`placeholder="https://主机:端口" spellcheck="false"`)}
+    ${addressField('sshManager',target)}
    </div>
    <details class="fold"><summary>批量导入 CSV</summary>
       <p data-i18n>使用已保存的节点 ID 和授权主机。每批最多 32 台。只导入非敏感列，验证凭据请逐台填写。</p>
@@ -323,6 +324,7 @@ export async function openSSH(nodeID='',retry){
    }
   }})
  const form=$('#ssh-rows').closest('form')
+ bindAddress(form,'sshManager',target)
  for(const option of form.elements.sshPackage.options)option.dataset.version=releases.find(r=>r.digest===option.value)?.version||''
  const first=add(form,data,paths,retry||{node:nodeID})
  let dirty=false

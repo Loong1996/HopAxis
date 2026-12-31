@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 ASSETS = Path(__file__).resolve().parents[1] / "internal/dashboard/assets"
 ORIGIN = "https://console.invalid"
 PAGE = """<!doctype html><html><head><meta charset=utf-8>
-<link rel=stylesheet href="/assets/style.css"><link rel=stylesheet href="/assets/ssh-installs.css">
+<link rel=stylesheet href="/assets/style.css"><link rel=stylesheet href="/assets/ssh-installs.css"><link rel=stylesheet href="/assets/install-wizard.css">
 <link rel=stylesheet href="/assets/i18n.css"></head>
 <body><dialog id="sheet"></dialog><div id="toast"></div>
 <script type=module>
@@ -60,6 +60,7 @@ def check(browser, width, language):
                     return req.fulfill(path=f, content_type="text/css" if f.suffix == ".css" else "text/javascript")
             if path == "/api/v2/ssh-installs":
                 return req.fulfill(json={"enabled":True, "parallel":2, "tasks":[],
+                    "join_address":{"origin":"https://[2001:db8::1]:9800","revision":2},
                     "targets":[{"id":"host-"+v, "node":v, "user":"root", "host":"192.0.2."+str(n),
                                 "port":22, "fingerprint":"SHA256:"+v*43} for n,v in enumerate("ab",1)]})
             if path == "/api/v2/node-packages":
@@ -76,7 +77,19 @@ def check(browser, width, language):
     page.goto(ORIGIN)
     page.wait_for_function("window.ready")
     loc = page.locator
+    origins = page.evaluate("""async()=>{
+        const {joinTarget}=await import('/assets/join-address.js')
+        return [joinTarget({}).value, joinTarget({advertised:'https://private.test:9800'}).value,
+                joinTarget({advertised:'https://127.0.0.1:9800'}).value]
+    }""")
+    assert origins == [ORIGIN, "https://private.test:9800", ORIGIN], origins
     csv = loc('[name=sshCSV]')
+    expect(loc('[name=sshManager]')).to_have_value("https://[2001:db8::1]:9800")
+    expect(loc('[name=sshManager]')).to_be_hidden()
+    loc(".join-address summary").click()
+    loc('[name=sshManager]').fill("https://temporary.invalid")
+    loc("[data-address-reset]").click()
+    expect(loc('[name=sshManager]')).to_have_value("https://[2001:db8::1]:9800")
     def load(text):
         csv.set_input_files({"name":"test.csv","mimeType":"text/csv","buffer":text.encode()})
     load("node,target,mode,drivers,password\na,host-a,native,0,forbidden\n")

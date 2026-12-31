@@ -5,6 +5,7 @@ import {open,close,back,notify,copyField,report} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
 import {relayLabels,relayErrors} from './management-relays-en.js'
+import {loopback} from './install-command.js'
 
 registerErrors('relay',relayErrors)
 Object.assign(english,relayLabels)
@@ -28,8 +29,19 @@ export async function openManagementRelay(nodeID=''){
   return create(nodeID,data,wizard)
 }
 
+function relayGuide(){
+  return html`<details class="relay-guide">
+    <summary data-i18n>什么时候需要管理中继？</summary>
+    <div class="relay-topology">${txt('无法直连的 IX')}${icon('forward')}${txt('已上线的前置')}${icon('forward')}${txt('控制器')}</div>
+    <p data-i18n>能直接访问面板的节点无需配置。中继只转送登记、心跳、用量和配置，不改变客户的业务线路。</p>
+    <p data-i18n>IX 能访问前置内网时，选「内网直连前置」。只有前置能通过 SSH 连接 IX 时，选「前置主动 SSH 到 IX」。</p>
+    <small data-i18n>IX 仍核对原控制器指纹。安装包需要单独的下载地址，也可以离线导入。</small>
+  </details>`
+}
+
 export default {id:'management-relays',label:'管理中继',group:'节点运维',icon:'route',
-  view:()=>html`${title('管理中继','控制器与 IX 保持端到端身份验证，前置只透传管理连接。',button('relay-create','添加管理中继','add','primary'))}
+  view:()=>html`${title('管理中继','IX 无法直连控制器时，通过已上线的前置收发管理消息。',button('relay-create','添加管理中继','add','primary'))}
+    ${relayGuide()}
     <div id="management-relays"><p role="status" data-i18n>正在读取管理路径…</p></div>`,
   mount:()=>refresh(),actions:{
     'relay-create':id=>create(id),'relay-path':id=>editPath(id),
@@ -81,7 +93,6 @@ function render(data){
       <div class="actions">${fronts.length?fronts.map(n=>nodeName(n.id)):status('尚未授权','warn')}</div></div>
     ${!fronts.length?warn('新版节点默认允许担任前置。请在节点详情核对授权并等待认证心跳。'):
       html`<p data-i18n>前置只能把管理连接转到自己已固定指纹的控制器。管理路径切换不改变业务线路。</p>`}
-    <p data-i18n>内网可达时，IX 连接前置的受限监听。仅前置可访问 IX 时，使用反向 SSH 和 IX 本机回环地址。</p>
   </section>
   ${nodes.map(node=>{
     const path=data.paths.find(p=>p.node===node)
@@ -140,6 +151,7 @@ async function create(nodeID='',data,wizard){
   const front=choices[0]||fronts[0]
   open({title:'添加管理中继',push:!!wizard,wide:true,apply:'预览中继',body:html`
     <div class="relay-stack relay-controls">
+      ${relayGuide()}
       <div class="fields">
         ${select('目标 IX','relayNode',nodes.map(n=>[n.id,n.name||n.id]),ix.id)}
         ${select('已授权的前置','relayFront',fronts.map(f=>[f.id,name('nodes',f.id)]),front.id)}
@@ -161,17 +173,25 @@ async function create(nodeID='',data,wizard){
     const ip=id=>/^[\d.]+$/.test(host(id))?host(id):''
     const address=id=>host(id).includes(':')?'['+host(id)+']':host(id)
     const target=fields.relayNode.value,entry=fields.relayFront.value
+    const endpoint=host(entry)?'https://'+address(entry)+':19181':''
     const attrs=html`required spellcheck="false" autocomplete="off"`
     $('#relay-fields').innerHTML=fields.relayMode.value==='listen'?html`
       ${input('前置监听 IP 与端口','relayListen',ip(entry)?ip(entry)+':19181':'',attrs,'仅绑定前置实际持有的 IP，端口须大于等于 1024。')}
       ${input('允许的单个 IX 来源 IP','relaySource',ip(target),attrs,'使用前置实际看到的源地址。拒绝其他来源。')}
-      ${input('IX 可达的 HTTPS 中继地址','relayEndpoint',host(entry)?'https://'+address(entry)+':19181':'',attrs,'如有内网映射，可与监听地址不同。请核对实际内网路由。')}
+      ${input('IX 可达的 HTTPS 中继地址','relayEndpoint',loopback(endpoint)?'':endpoint,attrs,'填写 IX 能访问的前置地址，可与监听地址不同。跨机直连请用前置的内网 IP 或域名。')}
+      <div id="relay-loop" hidden>${warn('回环地址指向 IX 本机。只有已配置对应隧道时，才能用它连接前置。')}</div>
     `:html`
       ${input('IX 的 SSH 地址与端口','relaySSH',host(target)?address(target)+':22':'',attrs)}
       ${input('SSH 主机指纹','relayFingerprint','',html`required placeholder="SHA256:…" spellcheck="false" autocomplete="off"`,
         '请从可信渠道核对 SSH 主机公钥指纹。指纹不符时会停止连接。')}
       ${input('IX 回环监听','relayListen','127.0.0.1:19183',attrs,'只允许 127.0.0.1 和单个非特权端口。')}
       ${warn('前置将持有独立密钥并持续重连。请通过获准的 SSH 安装流程在 IX 设置专用受限账号。')}`
+    if(fields.relayEndpoint){
+      const el=fields.relayEndpoint
+      const show=()=>{$('#relay-loop').hidden=!loopback(el.value.trim())}
+      el.oninput=show
+      show()
+    }
   }
   for(const control of [fields.relayNode,fields.relayFront,fields.relayMode])control.onchange=update
   update()

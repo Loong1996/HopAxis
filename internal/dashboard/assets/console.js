@@ -1,5 +1,6 @@
 import { toggleMenu } from './menu-fold.js'
 import { panelWelcome } from './panel-setup.js'
+import { configureJoinAddress } from './join-address.js'
 import {budgetDetails} from './shared-budget.js'
 import { html, $, $$, button, stamp, status } from './ui.js'
 import { ui, request, labels, find } from './state.js'
@@ -201,6 +202,7 @@ export const actions = {
       <div class="between"><strong>${Object.hasOwn(names,e.action) ? names[e.action] : e.action}</strong><small>${stamp(e.at)}</small></div>
       <p>${e.actor}　${e.object}</p></div>`) : '暂无记录'})
   },
+  'join-address':configureJoinAddress,
   'new-key':newKey,'delete-key':deleteKey,'cancel-job':cancelJob,
 }
 for (const kind in labels) {

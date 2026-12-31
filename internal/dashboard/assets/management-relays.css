@@ -12,3 +12,8 @@
 .relay-topology :is(strong,span) {min-width:0;overflow-wrap:anywhere}
 .relay-controls .field {max-width:100%;min-width:0;grid-template-columns:minmax(0,1fr)}
 .relay-controls select {min-width:0;max-width:100%;text-overflow:ellipsis}
+.relay-guide{margin:0 0 16px;color:var(--ink);overflow-wrap:anywhere}
+.relay-guide summary{color:var(--accent-ink);font-weight:600;cursor:pointer}
+.relay-guide[open] .relay-topology{margin-top:12px;font-weight:600}
+.relay-guide p{margin:8px 0;font-size:14px;line-height:1.65}
+.relay-controls .relay-guide{margin:0}

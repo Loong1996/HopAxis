@@ -98,6 +98,7 @@ func (s *Server) installationCA(host string) map[string]string {
 }
 func init() {
 	register(module{Routes: func(s *Server, mux *http.ServeMux) {
+		s.installAddressRoutes(mux)
 		s.adminRoute(mux, "GET /installation-config", func(r *http.Request) (any, error) {
 			now := time.Now().UTC()
 			choices := []installationRelay{}
@@ -113,11 +114,15 @@ func init() {
 					return map[string]any{"relays": choices}, nil
 				}
 			}
+			address, err := s.installAddressView()
+			if err != nil {
+				return nil, err
+			}
 			trace := ""
 			if len(choices) == 0 {
 				trace = s.installations.create(now)
 			}
-			return map[string]any{"program": bootstrap.Program, "issued": now.Unix(), "trace": trace, "relays": choices, "download_ca": s.installationCA(r.Host)}, nil
+			return map[string]any{"program": bootstrap.Program, "issued": now.Unix(), "trace": trace, "relays": choices, "download_ca": s.installationCA(r.Host), "join_address": address}, nil
 		})
 		s.adminRoute(mux, "GET /installation-stage/{trace}", func(r *http.Request) (any, error) {
 			return s.installations.lookup(r.PathValue("trace"), "", time.Now().UTC()), nil

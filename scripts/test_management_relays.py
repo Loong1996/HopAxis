@@ -9,7 +9,7 @@ import tempfile
 import time
 
 from playwright.sync_api import expect, sync_playwright
-from test_ui import launch, running, spare_port
+from test_ui import launch, menu_item, running, spare_port
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -72,6 +72,9 @@ def run(options, engine, pw):
             raise AssertionError((api(), errors))
 
         def click(action, key=""):
+            if action == "page":
+                menu_item(page, key).click()
+                return
             attr = f'[data-id="{key}"]' if key else ""
             loc(f'[data-do="{action}"]{attr}:visible').first.click()
 
@@ -110,9 +113,11 @@ def run(options, engine, pw):
             click("relay-create")
             loc("[name=relayNode]").select_option("ix")
             loc("[name=relayFront]").select_option("front")
+            expect(loc("[name=relayEndpoint]")).to_have_value("")
             loc("[name=relayListen]").fill(bind)
             loc("[name=relaySource]").fill("127.0.0.1")
             loc("[name=relayEndpoint]").fill(route)
+            expect(loc("#relay-loop")).to_contain_text("回环地址指向 IX 本机")
             fit()
             accept()
             return wait_for(lambda: next((r for r in api()["routes"] if r["endpoint"]==route and r["ready"]), None))
@@ -125,6 +130,12 @@ def run(options, engine, pw):
             cause = page.evaluate("""async()=>{try{await import('/assets/console.js');return 'Check linked stylesheets'}catch(e){return String(e)}}""")
             raise AssertionError((cause, errors))
         expect(loc("#management-relays")).to_contain_text("尚未授权")
+        guide = loc("main .relay-guide")
+        guide.locator("summary").click()
+        expect(guide).to_contain_text("能直接访问面板的节点无需配置")
+        expect(guide).to_contain_text("不改变客户的业务线路")
+        expect(guide).to_contain_text("SSH")
+        guide.locator("summary").click()
         catalog = {"nodes":[{"id":"front","name":"内网前置","address":"127.0.0.1"},
                             {"id":"ix","name":"独立 IX","address":"127.0.0.1"}]}
         preview = api("plans", {"revision":0, "catalog":catalog})
@@ -141,7 +152,9 @@ def run(options, engine, pw):
         loc("[name=source]").select_option("offline")
         loc("[name=manifest]").fill("c" * 64)
         loc("[name=joinOffline]").fill("/srv/approved package")
+        expect(loc("#join-relay-status")).to_contain_text("中继地址指向 IX 本机")
         loc("[name=localTunnel]").check()
+        expect(loc("#join-relay-status")).not_to_contain_text("中继地址指向 IX 本机")
         command = loc("#join-recipe").input_value()
         assert main["endpoint"] in command and "HOPAXIS_INSTALL_TRACE=''" in command
         fit()

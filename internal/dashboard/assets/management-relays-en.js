@@ -2,6 +2,16 @@ export const relayErrors={
   '管理中继地址与现有或待确认的自助目标冲突。请先更改或停用受影响的规则，等待回执后重试':'This relay address conflicts with an active or pending customer destination. Change or suspend the affected rules and wait for node confirmation.',
 }
 export const relayLabels={
+  '填写 IX 能访问的前置地址，可与监听地址不同。跨机直连请用前置的内网 IP 或域名。':'Enter the address the IX can reach. For a different host, use the front node’s private IP or hostname.',
+  '回环地址指向 IX 本机。只有已配置对应隧道时，才能用它连接前置。':'Loopback points to the IX itself. It can reach the front node only through a matching local tunnel.',
+  '中继地址指向 IX 本机。跨机直连请改用前置的内网地址。仅在 IX 已有对应隧道时确认回环。':'This relay points to the IX itself. Use the front node’s private address or confirm loopback only if the IX has a matching local tunnel.',
+  'IX 无法直连控制器时，通过已上线的前置收发管理消息。':'An online front node can relay management messages when an IX cannot reach the controller.',
+  '什么时候需要管理中继？':'When is a management relay needed?',
+  '无法直连的 IX':'IX without direct access',
+  '已上线的前置':'Online front node',
+  '能直接访问面板的节点无需配置。中继只转送登记、心跳、用量和配置，不改变客户的业务线路。':'Skip this for nodes with direct access. The relay carries registration, heartbeats, usage and configuration. Customer traffic keeps its existing routes.',
+  'IX 能访问前置内网时，选「内网直连前置」。只有前置能通过 SSH 连接 IX 时，选「前置主动 SSH 到 IX」。':'Use the private network when the IX can reach the front node. Use reverse SSH when only the front node can initiate a connection to the IX.',
+  'IX 仍核对原控制器指纹。安装包需要单独的下载地址，也可以离线导入。':'The IX still verifies the original controller fingerprint. Use a separate download source or import packages offline.',
   '不能将自助转发正在使用的目标设为管理地址。使用公网映射时，还会核对获准域名的可能解析结果。':'A live customer destination cannot become a management address. For public mappings, approval also checks potential DNS answers.',
   '管理中继':'Management relays',
   '等待 IX 确认当前管理路径。':'Waiting for the IX to confirm its current management path.',

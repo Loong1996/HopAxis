@@ -2,9 +2,11 @@
 
 Each forwarding host runs a Node. Its business address is used by clients and adjacent hops. The controller URL is for registration, configuration and reporting.
 
+In System settings, choose Node connection address to use automatic detection or set a fixed HTTPS origin. Expand the address in the wizard for a one-time override. If an IX cannot reach the panel, an online front node can relay management messages.
+
 ## Prepare a package source
 
-In the Node packages view, select the version, CPU architecture and installation type. Use a verified mirror, controller cache or offline archive. The new host must be able to reach the download URL. For isolated networks, see [local distribution](../../docs/distribution.md).
+The package cache is enabled by default. In the Node packages view, select the version, CPU architecture and installation type. Use a verified mirror, controller cache or offline archive. The new host must be able to reach the download URL. For isolated networks, see [local distribution](../../docs/distribution.md).
 
 ## Enroll from the console
 

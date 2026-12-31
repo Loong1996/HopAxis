@@ -117,7 +117,11 @@ func (s *Server) sshRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"enabled": len(p.Hosts) > 0, "targets": p.Hosts, "parallel": p.Parallel,
+		address, err := s.installAddressView()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"join_address": address, "enabled": len(p.Hosts) > 0, "targets": p.Hosts, "parallel": p.Parallel,
 			"issue": issue, "tasks": jobs.public(), "fingerprint": s.fingerprint}, nil
 	})
 	s.adminRoute(mux, "POST /ssh-installs/preview", s.previewSSH)
