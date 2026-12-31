@@ -2,7 +2,7 @@
 
 ## 开启与检查
 
-v2.6.3 Linux 节点默认允许此功能，设置 `HOPAXIS_ENABLE_IPTABLES=0` 可关闭。管理员需事先开启 IPv4 转发，提供网络管理权限、独立持久目录及配套的 `iptables` 和 `iptables-restore`。Node 只检查转发开关。监听须使用本机明确的非回环 IPv4、固定远端 IPv4 和 IPv4 来源。
+v2.7.0 Linux 节点默认允许此功能，设置 `HOPAXIS_ENABLE_IPTABLES=0` 可关闭。管理员需事先开启 IPv4 转发，提供网络管理权限、独立持久目录及配套的 `iptables` 和 `iptables-restore`。Node 只检查转发开关。监听须使用本机明确的非回环 IPv4、固定远端 IPv4 和 IPv4 来源。
 
 Node 在一条未挂接的私有链中试装 TCP 和 UDP 双向匹配规则，读取并核对逐条计数后删除探测链。通过后才上报 `ipt-meter-v1`。仅有 `iptables` 能力的节点可继续使用不计量的转发。控制器和相关 Node 都要升级后再启用计量。
 

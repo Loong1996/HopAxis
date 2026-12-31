@@ -1,6 +1,11 @@
-# HopAxis v2.6.3 功能与验证范围
+# HopAxis v2.7.0 功能与验证范围
 
-本版参阅[发布说明](releases/v2.6.3.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。主备部署须按[单写接管](ha.md)配置，禁止多个单机实例同时管理同一套数据。
+本版参阅[发布说明](releases/v2.7.0.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。主备部署须按[单写接管](ha.md)配置，禁止多个单机实例同时管理同一套数据。
+
+## v2.7.0 同端口接入
+
+- [普通 HTTPS 反代](caddy-join.md)支持自动、直连和 WSS 内双向 TLS 三种选择。单机向导一次复制即可安装，支持原生 systemd 和两种 Docker 部署，旧版保留分步模式。
+- [安装包](node-packages.md)可跟随面板或固定版本，支持 GitHub、缓存、镜像与离线导入。普通在线 Docker 新库默认启用所有内置应用和版本检查。支持[保留数据卸载和重装](install-panel.md#卸载和重装)。
 
 ## v2.6.3 节点一键接入
 

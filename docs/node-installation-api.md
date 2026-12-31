@@ -4,6 +4,52 @@
 
 业务集成继续使用[公开 SDK 和 OpenAPI](api.md)。安装接口服务于控制台，不扩大原有线路写入权限。控制器下发的软件范围取决于启动时的本机授权。数据库备份不能授予新服务器访问任意目录、主机或下载站的权限。
 
+## 一次粘贴
+
+[接入与恢复流程](caddy-join.md)使用下列接口。普通查询、预览和刷新均不签发授权。控制器和接入包从 v2.7.0 起支持这组接口。
+
+| 操作 | 接口与约束 |
+| --- | --- |
+| 读取配置 | `GET /installation-config?node=ID` 的 `one_paste` 包含首段公开引导程序的 `path`、`sha256` 和 `minimum`。`GET /node-packages` 提供分发快照和 `review`。`GET /onboarding/{id}` 提供独立的目录及身份 `review`。 |
+| 签发或撤销 | 仅主管理员会话可 `POST /onboarding/{id}/one-paste`。`issue` 用于新节点，`reissue` 作废此前未完成的接入并重签，`recover` 只恢复原机，`cancel` 撤销尚未完成登记的命令。已运行节点仍须走原有维护、撤销或换机确认。 |
+| 获取引导程序 | `GET /public/node-loader/{sha256}.sh` 只返回当前控制器内嵌的公开脚本。客户端核验完整下载内容后才会执行。 |
+| 首次认领 | `POST /node/claim` 只在验证控制器的 TLS 1.3 连接中提交，正文含单次票据、授权范围摘要、实际安装参数、架构和本机短期公钥签名请求。首次有效请求绑定该密钥。`403` 拒绝，`409` 冲突，`410` 过期。 |
+| 核发节点证书 | `POST /node/activate` 要求专用续办证书的双向 TLS 会话，提交原机签名请求、配置摘要、节点 ID、管理地址、版本和方式。响应丢失可用同一短期证书和原密钥重试。已有公钥绑定时只返回原证书。随后另建双向 TLS 连接上报心跳。 |
+| 会话承载 | `GET /node/channel` 只接受 TLS 下的 WebSocket 升级，子协议为 `hopaxis.node.v1`。二进制消息承载 TLS 1.3，内层协商 `h2`。网页 Origin、Cookie、Bearer、查询参数和额外路径均不接受。仅允许节点专用操作和已授权的组件下载。 |
+
+签发正文形状如下。实际指纹、清单、来源范围和版本由向导填充。`packages` 是当前分发设置的复核值。`cancel` 只需要 `action` 和本次 `review`。
+
+```json
+{
+  "action": "issue",
+  "review": "<onboarding review>",
+  "packages": "<node-packages review>",
+  "plan": {
+    "id": "edge-01",
+    "fingerprint": "<controller SPKI SHA-256>",
+    "controller": "https://panel.example.org:9800",
+    "mode": "auto",
+    "version": "v2.7.0",
+    "digest": "",
+    "deploy": "native",
+    "source": "official",
+    "architectures": ["amd64", "arm64", "armv7"],
+    "official": true,
+    "drivers": false,
+    "grants": "111111111111111",
+    "recovery": false
+  }
+}
+```
+
+`mode` 可选 `auto`、`direct`、`wss`。`deploy` 可选 `native`、`compose`、`docker`。`source` 包括 `official`、`local`、`cache`、`remote`、`mirror` 和 `offline`。GitHub 可留空摘要由后端解析。指定来源使用 `roots` 和已经验证的 `digest`。`other_arch` 只允许在本地缓存缺少目标架构、管理员允许官方来源且同版清单完整时转到 GitHub。`recover` 要求 `recovery=true`。已绑定的原机公钥由服务器从原记录取得。
+
+`grants` 依次表示诊断、更新、Stream、托管 WireGuard、ForwardxWG、Mimic、区域入站、nftables、iptables、BBR、BBR 持久化、中继前置，以及内核安装、升级和卸载。最后三个操作属于同一项内核权限。关闭 BBR 时同时取消持久化。
+
+签发结果包含 `state`、`scope`、`digest` 和仅在本次返回的 `ticket`。配置签名策略时还包含公开的 `release_key` 和 `signature`。不记录或缓存响应。`state.install` 只显示公开配置、`serial`、`expires`、可选的 `claimed`、`until` 和 `activated`。已认领与已登记都不等于在线。收到真实认证上报后再核对 `online`、`version` 和 `drivers`。操作后用返回的最新 `review`。遇到 `409` 重新打开原节点核对，禁止自动重签。
+
+`GET /installation-stage/{trace}` 的 `stage=failed` 可能带固定的 `reason`，例如 `ws-403`、`ws-404`、`ws-502`、`outer-tls`、`inner-pin`、`claim-expired`、`node-cert` 或 `drivers`。进度会过期，不能用来授权。诊断不接收自由文本或原始请求。
+
 ## 手动安装
 
 | 调用 | 返回或操作 |

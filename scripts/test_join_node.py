@@ -23,7 +23,7 @@ CHOOSE = ("末 8 位", "a"*8)
 SECRET = ("隐藏输入）", TOKEN)
 CONFIRM = ("容器已运行", "")
 COMPOSE = ["docker", "--compose", *PUBLIC]
-VERSION = "v2.6.3"
+VERSION = "v2.7.0"
 
 NODE = r'''
 printf 'hopaxis %s\n' "$*" >> "$ROOT/trace"
@@ -828,7 +828,7 @@ cp "$src" "$2"
         config = json.loads(file.read_text())
         self.assertEqual(list(config["services"]), ["node"])
         service = config["services"]["node"]
-        self.assertEqual(service["image"], "ghcr.io/loong1996/hopaxis:2.6.3")
+        self.assertEqual(service["image"], "ghcr.io/loong1996/hopaxis:2.7.0")
         self.assertEqual(service["pull_policy"], "never")
         self.assertEqual(service["network_mode"], "host")
         self.assertEqual(service["restart"], "unless-stopped")

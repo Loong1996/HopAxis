@@ -2,13 +2,13 @@
 
 用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[中文手册](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.6.3) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
+[中文手册](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.7.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-> **HopAxis v2.6.3** · [发布说明](docs/releases/v2.6.3.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
+> **HopAxis v2.7.0** · [发布说明](docs/releases/v2.7.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
 
-**v2.6.3**　[一键安装](#一键安装-docker-面板) · [首次设置](docs/panel-setup.md) · [177 项功能对照](docs/comparison-v24.md) · [统一访问控制](docs/access-control.md) · [转发链与主备组](docs/forward-groups.md) · [主机清单](docs/host-inventory.md) · [监控与日志](docs/monitoring-v24.md) · [Xboard 布局](docs/themes.md) · [精简控制器](docs/lite.md) · [离线文档](https://github.com/Loong1996/HopAxis/releases/download/v2.6.3/HopAxis-docs.zip)
+**v2.7.0**　[一键安装](#一键安装-docker-面板) · [首次设置](docs/panel-setup.md) · [177 项功能对照](docs/comparison-v24.md) · [统一访问控制](docs/access-control.md) · [转发链与主备组](docs/forward-groups.md) · [主机清单](docs/host-inventory.md) · [监控与日志](docs/monitoring-v24.md) · [Xboard 布局](docs/themes.md) · [精简控制器](docs/lite.md) · [离线文档](https://github.com/Loong1996/HopAxis/releases/download/v2.7.0/HopAxis-docs.zip)
 
-**本版更新**　[一键接入节点](#一键接入-linux-节点)支持原生和 Docker。节点可从 GitHub 下载同版文件，无需提前上传安装包。节点无法访问 GitHub 时，可由[面板代为缓存](docs/node-packages.md)。新装面板继续使用 HTTPS 9800。
+**本版更新**　[普通 Caddy 反代](docs/caddy-join.md)下，网站、软件下载与节点管理可共用一个域名和 HTTPS 端口。保存节点后，点一次复制，在目标机粘贴一次即可接入。v2.6.3 原机已安装但卡在登记时，可从同一入口[恢复原身份](docs/caddy-join.md#恢复原机)。
 
 **运行保障**　[面板主备接管](docs/ha.md) · [断控保护与用量补报](docs/continuity.md) · [按量离线预留](docs/metered.md#离线预留) · [控制台操作](docs/console.md) · [内置转发实测](docs/native-readiness.md)
 
@@ -63,7 +63,7 @@ Controller 只负责管理。需要在管理机上转发时，另外运行一个
 
 ## 一键安装 Docker 面板
 
-在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。本版安装脚本默认使用 v2.6.3 镜像，发布到本机 9800 端口，并打印 HTTPS 地址与首次密码文件位置。使用 v2.6.0 标签归档的旧脚本时请显式追加 `--port 9800 --node-cache`。
+在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。本版安装脚本默认使用 v2.7.0 镜像，发布到本机 9800 端口，并打印 HTTPS 地址与首次密码文件位置。使用 v2.6.0 标签归档的旧脚本时请显式追加 `--port 9800 --node-cache`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
@@ -77,9 +77,13 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 
 ## 一键接入 Linux 节点
 
-先在「节点管理 → 接入节点」保存节点。新版在线面板可直接选择原生或 Docker，复制向导生成的命令。新机能访问 GitHub 时无需准备安装包、填写版本或下载基地址。
+从可信面板打开「节点管理 → 接入节点」。保存后核对管理地址、部署方式和本机权限，点击 **复制一键安装并接入命令**。在 Linux 新机的 root 终端粘贴一次。无需手动传令牌或指纹。新机能访问 GitHub 时也无需准备安装包、填写版本或下载基地址。
 
-也可以在新机的交互式 root 终端运行下方命令。这个入口可配合已有 v2.6.1 面板使用。脚本会询问节点可达的面板 HTTPS 地址、节点 ID 和控制器公钥指纹，自动检测处理器架构。
+命令包含临时授权，10 分钟内首次认领。请当作密码保管，切勿转发。使用 Caddy 时保留「自动选择」或选「HTTPS 反代兼容」。[配置、恢复与实测记录](docs/caddy-join.md)包含反代示例、验收步骤和回滚要求。
+
+### 分步接入直连节点
+
+仅在节点能直接验证控制器证书时，在新机的交互式 root 终端运行下方命令。这个入口可配合已有 v2.6.1 面板使用。脚本会询问节点可达的面板 HTTPS 地址、节点 ID 和控制器公钥指纹，自动检测处理器架构。
 
 **Linux 原生**
 
@@ -119,7 +123,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 
 ```sh
 umask 077
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.6.3
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.7.0
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/load-image.sh" -o load-image.sh
 sh load-image.sh

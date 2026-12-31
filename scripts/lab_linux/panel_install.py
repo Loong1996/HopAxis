@@ -145,7 +145,12 @@ def run(args):
                     state = page.request.get(origin + "/api/v2/state")
                     assert state.ok and state.json()["version"] == args.version
                     cache = page.request.get(origin + "/api/v2/node-packages").json()["capabilities"].get("cache", False)
-                    assert cache == (not args.defaults)
+                    assert cache is True
+                    apps = page.request.get(origin + "/api/v2/apps").json()
+                    assert len(apps["apps"]) == 13 and all(
+                        apps["status"][app["id"]] == "enabled" for app in apps["apps"]
+                    )
+                    assert page.request.get(origin + "/portal").ok
                     page.screenshot(path=result / "controller.png")
                 finally:
                     browser.close()
@@ -162,15 +167,15 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, required=True)
-    parser.add_argument("--version", default="v2.6.3")
+    parser.add_argument("--version", default="v2.7.0")
     parser.add_argument("--defaults", action="store_true", help="verify the documented default arguments and pinned stable build")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--out", type=Path, default=lab.ROOT/"evidence/panel-install")
     parser.add_argument("--publish", type=int, default=19837)
     args = parser.parse_args()
     import re
-    if args.defaults and args.version != "v2.6.3":
-        parser.error("the default bootstrap uses v2.6.3")
+    if args.defaults and args.version != "v2.7.0":
+        parser.error("the default bootstrap uses v2.7.0")
     if (not __debug__ or not re.fullmatch("dev|v2[.][0-9]{1,4}[.][0-9]{1,4}",args.version) or
             not re.fullmatch("[0-9a-f]{64}",args.sha256)):
         parser.error("use an exact version and approved release digest")

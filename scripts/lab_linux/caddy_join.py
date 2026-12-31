@@ -917,12 +917,42 @@ PY""".replace("PORT", str(self.public)).replace("SECONDS", str(seconds))
             )
             print("PASS only the original claimant resumed with the same unextended grant")
 
+    def verify_old_guard(self, vm, command, secret):
+        # Negative cases run separately from the one-paste recovery timing.
+        # No on-disk files are changed to synthesize these conflicts.
+        unit = "systemctl show -p MainPID --value hopaxis-node.service"
+        pid = j.ssh(vm, unit)
+        assert int(pid) > 0
+        for bad in [
+            command.replace("--id '" + self.node_id + "'", "--id 'other-host'"),
+            command.replace(self.inner, "b" * 64),
+        ]:
+            assert bad != command
+            terminal = j.Terminal(vm, bad, "native")
+            try:
+                assert (
+                    terminal.read(terminal.prompt, terminal.fingerprint, terminal.token_prompt, timeout=40)
+                    == terminal.prompt
+                )
+                text = terminal.data.decode("utf-8", "replace").split("HOPAXIS_CLAIM")[-1]
+                require(secret not in text and "未更换原身份" in text, "missing original identity guard")
+            finally:
+                terminal.close()
+            assert j.ssh(vm, unit) == pid and self.key(vm) == self.old_key
+            assert j.ssh(vm, "/usr/local/bin/hopaxis version") == "v2.6.3"
+            assert not self.api("onboarding/" + self.node_id)["install"].get("claimed")
+        print(
+            "PASS old ID and SPKI conflicts rejected before claim; original process, key and binary preserved"
+        )
+
     def fresh(self, vm):
         kind = self.args.mode
         with self.server(self.args.binary, self.args.packages, self.args.version) as (pwd, digest):
             with self.page(pwd):
                 self.open(create=kind != "recovery")
                 command, secret = self.copy(vm, kind, self.args.version, digest)
+                if self.args.recovery_conflicts:
+                    self.verify_old_guard(vm, command, secret)
                 if self.args.faults:
                     assert kind == "native" and not self.args.close_browser
                     return self.contested(vm, kind, secret, command)
@@ -1012,6 +1042,29 @@ if command -v docker >/dev/null; then docker inspect hopaxis-node;docker logs ho
 
 
 def run(args):
+    if (args.lost_reply or args.recovery_conflicts) and args.mode != "recovery":
+        raise SystemExit("Use --mode recovery with a recovery fault")
+    if args.faults and (args.mode != "native" or args.close_browser):
+        raise SystemExit("Use --mode native and an open browser for --faults")
+    if args.measure and (args.measure < 5 or args.mode not in ("direct", "native")):
+        raise SystemExit("Use --mode native or direct and at least five seconds for --measure")
+    for tag, files, binary in (
+        [("v2.6.3", args.old_packages, args.old_control)] if args.mode in ("baseline", "recovery") else []
+    ) + ([(args.version, args.packages, args.binary)] if args.mode != "baseline" else []):
+        if (
+            not re.fullmatch(r"v2\.[0-9]{1,4}\.[0-9]{1,4}", tag)
+            or not files
+            or not (files / tag / "SHA256SUMS").is_file()
+        ):
+            raise SystemExit("Missing release directory and SHA256SUMS: " + tag)
+        if not args.runtime_image and (not binary or not binary.is_file()):
+            raise SystemExit("Provide a matching controller or --runtime-image")
+        if args.published:
+            pin = (j.REPO / "scripts" / "release-pins" / (tag + ".sha256")).read_text().strip()
+            require(
+                j.sha((files / tag / "SHA256SUMS").read_bytes()) == pin,
+                "published manifest does not match " + tag,
+            )
     with tempfile.TemporaryDirectory(prefix="hopaxis-caddy-") as d:
         site = Site(Path(d).resolve(), args)
         try:
@@ -1032,6 +1085,16 @@ if __name__ == "__main__":
         cli.add_argument("--" + name, type=Path, required=name == "caddy")
     cli.add_argument(
         "--mode", choices=["baseline", "native", "direct", "recovery", "docker", "compose"], required=True
+    )
+    cli.add_argument(
+        "--published",
+        action="store_true",
+        help="Require the post-publication manifest pins in scripts/release-pins",
+    )
+    cli.add_argument(
+        "--recovery-conflicts",
+        action="store_true",
+        help="Try a mismatched ID and controller key before recovering",
     )
     cli.add_argument("--resilience", action="store_true")
     cli.add_argument("--close-browser", action="store_true")
