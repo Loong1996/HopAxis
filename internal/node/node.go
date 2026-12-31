@@ -540,6 +540,12 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	n.healthReport(&report)
 	n.carrierReport(&report)
 	n.ixReport(&report)
+	if len(report.Status.Drivers) < spec.MaxNodeCapabilities {
+		report.Status.Drivers = append(report.Status.Drivers, spec.RouteHealthFeature)
+		if n.negotiated(spec.RouteHealthFeature) && st.Error == "" {
+			report.Flows = n.driver.FlowReport(n.applied, time.Now())
+		}
+	}
 	n.supportReport(&report)
 	n.powerReport(&report, time.Now().UTC())
 	n.ingressReport(&report)
@@ -555,6 +561,11 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		return false, err
 	}
 	n.local.heartbeat(st.Drivers, !reply.Diverged && st.Error == "")
+	if reply.Flows != nil && !reply.Diverged && reply.Target == nil && reply.Flows.Generation == n.applied.Generation && slices.Contains(reply.Features, spec.RouteHealthFeature) {
+		n.driver.FocusFlows(reply.Flows)
+	} else {
+		n.driver.FocusFlows(nil)
+	}
 	if reply.Diverged {
 		if !n.diverged {
 			n.support.add("diverged")

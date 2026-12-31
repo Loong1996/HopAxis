@@ -1,3 +1,4 @@
+import {showRouteHealth} from './route-health.js'
 import {openCalendar} from './health-probes-calendar.js'
 import {startNodeUsage} from './management-traffic.js'
 import {html, $, title, options, button, tabs, status, size, stamp, notice, empty, details} from './ui.js'
@@ -117,6 +118,7 @@ function inputs(){
     <div class="between">
       ${wg?notice('WireGuard 监听禁止通过主机网络探测。','warn'):reverse?notice('反向隧道不支持正向检测。','warn'):trace()?(traceIssue?notice(traceIssue,'warn'):html`<p>最多 12 跳，运行上限 15 秒。结果仅管理员可见。</p>`):plan?(hops.length<2?notice(plan.error,'warn'):html`<p>仅测试所选自管区段，先上传后下载。不经过业务内核、商家内部或最终落地，不切换业务路径。</p>`):
         html`<p>每个自管节点向自己的下一跳检测 3 次。${kind==='tcp'?'只检查 TCP 建连，未验证应用响应。':'ICMP 需要系统允许，超时不能直接认定业务不可用。'}</p>`}
+      ${!ui.state.staff&&button('observe-health','线路诊断','flow','small')}
       <button type="button" class="btn primary" data-do="observe-run" ${invalid||running?'disabled':''}>${running?'测试中…':trace()?'授权并诊断':'开始测试'}</button>
     </div>`
 }
@@ -311,7 +313,7 @@ export const observeActions={
   'observe-calendar':()=>openCalendar({node:selected}),
   'observe-path-calendar':()=>openCalendar({route:route(),kind:kind==='ping'?'ping':'tcp'}),
   'observe-mode':id=>{mode=id;redraw()},
-  'observe-run':start,
+  'observe-health':()=>showRouteHealth(route().service_id,route().entry),'observe-run':start,
   'observe-stop':id=>{
     if(ui.state.staff||!records.some(r=>r.id===id&&r.speed&&!r.finished))return
     ask('停止测速',notice('停止本次双向传输，保留已收到的曲线与结果。','warn'),'确认停止',async()=>{

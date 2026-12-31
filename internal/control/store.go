@@ -70,6 +70,7 @@ type Server struct {
 	database         databaseRuntime
 	access           accessState
 	ix               ixRuntime
+	flows            flowRuntime
 	carrier          carrierRuntime
 	widgetAssets     widgetAssets
 	site             siteRuntime
@@ -565,7 +566,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Update = nil
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
 				switch d {
-				case spec.IXFeature, spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
+				case spec.RouteHealthFeature, spec.IXFeature, spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
 					spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
 					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature, spec.PluginBBRAdvanced, spec.IngressManaged,
 					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,

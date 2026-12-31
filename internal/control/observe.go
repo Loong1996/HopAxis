@@ -356,7 +356,7 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		return nil, err
 	}
 	in := req.probeInput
-	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") || (!isSpeed(in.Kind) && (req.speedInput != (speedInput{}) || req.Revision != nil)) {
+	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") || (!isSpeed(in.Kind) && (req.speedInput != (speedInput{}) || req.Revision != nil && in.Kind != "tcp")) {
 		return nil, problem(400, "不支持额外的测试参数")
 	}
 	var run probeRun
@@ -391,6 +391,9 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		}
 		if isSpeed(in.Kind) && s.carrier.active != nil {
 			return problem(409, "请等待现有承载任务完成")
+		}
+		if in.Kind == "tcp" && req.Revision != nil && *req.Revision != cur.Revision {
+			return problem(409, "线路已变化，请重新诊断")
 		}
 		if isSpeed(in.Kind) && ((req.Revision != nil && cur.Revision != *req.Revision) || req.Revision == nil && req.speedInput != (speedInput{})) {
 			return problem(409, "请刷新后确认当前配置版本与测速路径")

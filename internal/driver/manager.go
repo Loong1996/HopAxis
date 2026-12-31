@@ -32,6 +32,8 @@ type Options struct {
 }
 
 type Manager struct {
+	flowCursor     int
+	flowNext       time.Time
 	selfPeers      managementPeers
 	managementHost string
 	kernels        kernelManager
@@ -544,6 +546,7 @@ func (m *Manager) Stats() []spec.Counter {
 
 // Close drains all workers and waits for child processes to exit.
 func (m *Manager) Close() error {
+	m.FocusFlows(nil)
 	m.stop()
 	m.mu.Lock()
 	var err error

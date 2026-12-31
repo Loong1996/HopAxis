@@ -26,6 +26,7 @@ func (d *udpExpiry) update(set func(time.Time) error) {
 }
 
 type udpSession struct {
+	sample *streamSample
 	// Only published under sessionsMu when no queued write is in flight.
 	trySend func([]byte) bool
 	ctx     context.Context
@@ -60,7 +61,15 @@ func (w *worker) receive() {
 		if w.ctx.Err() != nil {
 			return
 		}
-		if !w.policy.Load().accepts(peer.Addr()) || w.answerRoute(peer, buf[:n]) || !w.flow.up.packet(n) {
+		if !w.policy.Load().accepts(peer.Addr()) {
+			w.reject(peer.Addr(), "udp")
+			continue
+		}
+		if w.answerRoute(peer, buf[:n]) {
+			continue
+		}
+		if !w.flow.up.packet(n) {
+			w.udpStats.failure("limit")
 			continue
 		}
 		w.enqueue(peer, buf[:n])
@@ -85,6 +94,7 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 	}
 	size := int64(max(len(b), 2048))
 	if w.slots.queued.Add(size) > udpQueuedBytes {
+		w.udpStats.failure("queue")
 		w.slots.queued.Add(-size)
 		return
 	}
@@ -93,15 +103,17 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 		case w.slots.udp <- struct{}{}:
 			ctx, permit, ok := w.admit(peer.Addr())
 			if !ok {
+				w.udpStats.failure("limit")
 				w.slots.queued.Add(-size)
 				<-w.slots.udp
 				return
 			}
 			w.slots.opened.Add(1)
-			s = &udpSession{peer: peer, send: make(chan *datagram, 64), ctx: ctx, permit: permit}
+			s = &udpSession{sample: w.udpStats.begin(), peer: peer, send: make(chan *datagram, 64), ctx: ctx, permit: permit}
 			w.sessions[peer] = s
 			w.wg.Go(func() { w.runSession(s) })
 		default:
+			w.udpStats.failure("capacity")
 			w.slots.queued.Add(-size)
 			return
 		}
@@ -117,6 +129,7 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 	select {
 	case s.send <- p:
 	default:
+		w.udpStats.failure("queue")
 		w.release(p)
 	}
 }
@@ -130,12 +143,19 @@ func (w *worker) udpPeerActive(s *udpSession) bool {
 }
 
 func (w *worker) wroteUDP(s *udpSession, l lane, n int) {
+	s.sample.add(l.down, n)
+	if l.down {
+		w.udpStats.downPackets.Add(1)
+	} else {
+		w.udpStats.upPackets.Add(1)
+	}
 	l.permit = s.permit
 	l.add(n)
 	w.recordSource(s.peer.Addr(), l.down, n)
 }
 
 func (w *worker) runSession(s *udpSession) {
+	defer s.sample.finish()
 	defer s.permit.close()
 	defer func() {
 		w.sessionsMu.Lock()
@@ -149,8 +169,10 @@ func (w *worker) runSession(s *udpSession) {
 	}()
 	remote, err := w.dialTarget(s.ctx, "udp", s.peer.Addr())
 	if err != nil {
+		w.udpStats.failedDial(err)
 		return
 	}
+	s.sample.connected()
 	stop := context.AfterFunc(s.ctx, func() { remote.Close() })
 	defer stop()
 	done := make(chan struct{})
@@ -167,10 +189,12 @@ func (w *worker) runSession(s *udpSession) {
 				return
 			}
 			if !w.flow.down.packet(n) {
+				w.udpStats.failure("limit")
 				continue
 			}
 			allowed, reservation := w.flow.down.guard.authorize(time.Now(), true, true, n)
 			if allowed != n {
+				w.udpStats.failure("limit")
 				reservation.finish(0)
 				continue
 			}
@@ -202,12 +226,14 @@ func (w *worker) runSession(s *udpSession) {
 				return
 			}
 			if w.flow.up.account.paused() {
+				w.udpStats.failure("limit")
 				w.release(p)
 				continue
 			}
 			writeExpiry.update(remote.SetDeadline)
 			allowed, reservation := w.flow.up.guard.authorize(time.Now(), false, true, len(p.b))
 			if allowed != len(p.b) {
+				w.udpStats.failure("limit")
 				reservation.finish(0)
 				w.release(p)
 				continue

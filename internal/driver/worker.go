@@ -16,6 +16,7 @@ import (
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
+	focus        flowFocus
 	offline      offlineGuard
 	entries      entryBlocks
 	protocols    protocolCounts
@@ -35,34 +36,36 @@ func newSlots() *slots {
 }
 
 type worker struct {
-	paths        []*routeProcess
-	reverseState atomic.Uint32
-	paused       bool // only the monitor accesses this field
-	ingress      ingressSessions
-	private      net.Listener
-	exits        *exitSet
-	cursor       targetCursor
-	targets      targetHealth
-	cfg          *config
-	policy       atomic.Pointer[config]
-	flow         flow
-	slots        *slots
-	ctx          context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
-	publicTCP    *net.TCPListener
-	publicUDP    datagramListener
-	tcp          *net.TCPListener
-	udp          datagramListener
-	child        *child
-	udpChild     *child
-	fault        atomic.Pointer[error]
-	sessionsMu   sync.Mutex
-	sessions     map[netip.AddrPort]*udpSession
+	tcpStats, udpStats flowStats
+	born               int64
+	paths              []*routeProcess
+	reverseState       atomic.Uint32
+	paused             bool // only the monitor accesses this field
+	ingress            ingressSessions
+	private            net.Listener
+	exits              *exitSet
+	cursor             targetCursor
+	targets            targetHealth
+	cfg                *config
+	policy             atomic.Pointer[config]
+	flow               flow
+	slots              *slots
+	ctx                context.Context
+	cancel             context.CancelFunc
+	wg                 sync.WaitGroup
+	publicTCP          *net.TCPListener
+	publicUDP          datagramListener
+	tcp                *net.TCPListener
+	udp                datagramListener
+	child              *child
+	udpChild           *child
+	fault              atomic.Pointer[error]
+	sessionsMu         sync.Mutex
+	sessions           map[netip.AddrPort]*udpSession
 }
 
 func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
-	w := &worker{cfg: c, flow: f, slots: s}
+	w := &worker{cfg: c, flow: f, slots: s, born: time.Now().UnixMilli()}
 	w.policy.Store(c)
 	w.exits = newExitSet(c)
 	if w.exits != nil {
@@ -255,7 +258,11 @@ func (w *worker) accept() {
 			w.serveError(err)
 			return
 		}
-		if w.ctx.Err() != nil || !w.policy.Load().trustedPeer(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()) {
+		peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()
+		if w.ctx.Err() != nil || !w.policy.Load().trustedPeer(peer) {
+			if w.ctx.Err() == nil {
+				w.reject(peer, "tcp")
+			}
 			conn.Close()
 			continue
 		}
@@ -264,6 +271,7 @@ func (w *worker) accept() {
 			w.slots.opened.Add(1)
 			w.wg.Go(func() { w.forwardClient(conn) })
 		default:
+			w.tcpStats.failure("capacity")
 			conn.Close()
 		}
 	}

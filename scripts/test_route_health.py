@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Loopback-only route diagnosis on two real Nodes. No credentials are exported."""
+import argparse
+import json
+import secrets
+import socket
+import socketserver
+import tempfile
+import threading
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_modules import check_layout
+from test_ui import Echo, launch, running, spare_port
+
+
+def run(args):
+    with ExitStack() as stack:
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="health-path-")))
+        echo = stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1", 0), Echo))
+        threading.Thread(target=echo.serve_forever, daemon=True).start()
+        stack.callback(echo.shutdown)
+        target = "127.0.0.1:" + str(echo.server_address[1])
+        pw = stack.enter_context(sync_playwright())
+        ports = set()
+        while len(ports) < 4:
+            ports.add(spare_port(socket.AF_INET))
+        control, edge, relay, probe = ports
+        address = f"127.0.0.1:{control}"
+        password = secrets.token_urlsafe(24)
+        origin = "https://" + address
+        base = origin + "/api/v2/"
+        stack.enter_context(running(args.binary, ["controller", "--listen", address, "--data", root/"controller"],
+                                    HOPAXIS_ADMIN_PASSWORD=password, HOPAXIS_ALLOW_OFFICIAL_PACKAGES="0"))
+        for _ in range(120):
+            try:
+                with socket.create_connection(("127.0.0.1", control), timeout=.2):
+                    break
+            except OSError:
+                time.sleep(.1)
+        api = pw.request.new_context(ignore_https_errors=True)
+        stack.callback(api.dispose)
+
+        def call(path="state", data=None):
+            reply = api.fetch(base+path, data=data, method="GET" if data is None else "POST")
+            assert reply.ok, (reply.status, path, reply.text()[:160])
+            return reply.json()
+
+        def apply(catalog):
+            plan = call("plans", dict(catalog=catalog, revision=call()["revision"]))
+            call("plans/"+plan["id"]+"/apply", {})
+
+        call("login", {"password": password})
+        nodes = [dict(id="a", name="本地入口", address="127.0.0.1", bind="127.0.0.1", pool=str(edge)),
+                 dict(id="b", name="测试中转", address="127.0.0.1", bind="127.0.0.1",
+                      pool=f"{relay},{probe}", ix_probe_port=probe)]
+        apply({"nodes": nodes})
+        for item in nodes:
+            key = item["id"]
+            reg = call("nodes/"+key+"/enroll", {})
+            token = root / (key+".token")
+            token.write_text(reg["token"])
+            token.chmod(0o600)
+            stack.enter_context(running(args.binary, ["node", "--id", key, "--data", root/key,
+                      "--controller", origin, "--fingerprint", reg["fingerprint"], "--token-file", token]))
+
+        def wait(cond):
+            for _ in range(210):
+                if cond():
+                    return
+                time.sleep(.15)
+            raise AssertionError("timeout on protected local fixture")
+
+        wait(lambda: all(v["online"] for v in call()["nodes"]))
+        tpl = dict(id="test", name="回环", driver="native", protocol="both", allow=["127.0.0.1"],
+                   paths=[dict(entry="a", hops=["b"])], meter=True)
+        apply(dict(nodes=nodes, templates=[tpl], services=[dict(id="web", name="仅供测试", template_id="test",
+                                                               port=edge, target=target)]))
+        wait(lambda: len(call()["plan"]["routes"]) == 1)
+
+        def data():
+            with socket.create_connection(("127.0.0.1", edge), timeout=3) as sock:
+                sock.sendall(b"hopaxis-check")
+                assert sock.recv(13) == b"hopaxis-check"
+
+        def checked():
+            response = call("route-health?service=web&entry=a")
+            return any(len(row.get("checks", [])) == 2 and all(v.get("samples") for v in row["checks"])
+                       for row in response.get("sources", []))
+
+        wait(checked)
+        data()
+        wait(lambda: all(any(row.get("down") for row in h.get("counters", []))
+                         for h in call("route-health?service=web&entry=a")["hops"]))
+        print("PASS real dual protocol IX, authenticated TCP reply and pinned port")
+        for engine in ("chromium", "webkit") if args.browser == "both" else (args.browser,):
+            browser = launch(pw, engine)
+            stack.callback(browser.close)
+            page = browser.new_page(ignore_https_errors=True, reduced_motion="reduce", locale="zh-CN",
+                                    viewport={"width": 1280, "height": 800}, service_workers="block")
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
+            page.set_default_timeout(10000)
+            assert page.request.post(base+"login", data={"password": password}).ok
+            page.goto(origin+"/#routes", wait_until="networkidle")
+            loc = page.locator
+            if not loc('[data-do=route-health]:visible').count():
+                loc('[data-do=select-service][data-id=web]').first.click()
+            loc('[data-do=route-health]').first.click()
+            expect(loc(".rh-step")).to_have_count(2)
+            expect(loc("#route-health")).to_contain_text("127.0.0.1/32")
+            if engine != "webkit" or args.browser == "webkit":
+                loc('[data-rh=run]').click()
+                expect(loc('.rh-alert')).to_contain_text("分段检查已完成", timeout=35000)
+            loc('.rh-consent summary').click()
+            loc('[data-rh=capture]').click()
+            expect(loc('.rh-alert')).to_contain_text("授权")
+            loc('[name=rh-consent]').check()
+            loc('[data-rh=capture]').click()
+            expect(loc('.rh-alert')).to_contain_text("已申请")
+            loc('[data-rh=stop]').click()
+            expect(loc('[name=rh-consent]')).not_to_be_checked()
+            with page.expect_download() as download:
+                loc('[data-rh=export]').click()
+            raw = download.value.path().read_text()
+            assert not any(s in raw for s in [target, "127.", "本地入口", "仅供测试", "ticket", "fingerprint", "token", password])
+            assert len(json.loads(raw)["hops"]) == 2
+            for width in [1280, 360, 320]:
+                page.set_viewport_size({"width": width, "height": 810})
+                check_layout(page)
+                assert loc('.sheet-body').evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+                if args.shots:
+                    args.shots.mkdir(exist_ok=True, parents=True)
+                    page.screenshot(path=args.shots/f"health-{engine}-{width}.png")
+            assert not errors, errors
+            print("PASS", engine, "route, watch permission, report, desktop, mobile")
+            page.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--browser", choices=["both", "chromium", "webkit"], default="both")
+    parser.add_argument("--shots", type=Path)
+    run(parser.parse_args())

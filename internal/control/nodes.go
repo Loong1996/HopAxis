@@ -461,6 +461,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		s.commitQueue(r)
 		s.externalServiceExchange(r, &reply)
 		s.ixExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
+		s.flowExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		if s.carrier.active != nil {
 			s.carrierExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		}

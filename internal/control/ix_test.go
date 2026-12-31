@@ -242,6 +242,7 @@ func TestIXAuthenticatedSourceFlow(t *testing.T) {
 		return err == nil && string(buf[:]) == "echo"
 	}
 	accessAwait(t, "business echo", func() bool { return ixSnapshot(t, s).Revision == job.Revision && check() })
+	checkRouteTelemetry(t, s, job.Revision)
 	before := ixSnapshot(t, s)
 	r.phase.Store(2)
 	ixUse(s, r)

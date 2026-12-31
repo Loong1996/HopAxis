@@ -92,6 +92,11 @@ export function routeHealth(service, template = find('templates',service.templat
   if (ids.some(id => getNode(id).error)) return ['有异常','bad','attention']
   if (ids.some(id => !getNode(id).enrolled)) return ['待接入','muted','attention']
   if (ids.some(id => !getNode(id).online)) return ['节点离线','warn','attention']
+  const issues=ui.state?.flow_issues
+  if(issues){
+    const affected=(routes||currentRoutes(service.id)).flatMap(r=>r.listener_ids||[]).map(id=>issues[id]).find(Boolean)
+    if(affected)return [affected==='oneway'?'持续无回传':affected==='acl'?'来源未放行':'转发异常','warn','attention']
+  }
   if (exits.length) {
     // Management reachability is independent from any particular user session.
     const issues = exits.map(getNode).filter(n=>!n.online || !n.enrolled || n.error || n.diverged)

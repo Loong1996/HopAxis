@@ -157,12 +157,13 @@ func (c sourceWriter) CloseWrite() error {
 	return nil
 }
 
-func (w *worker) pipeSourceTCP(ctx context.Context, client, remote net.Conn, ip netip.Addr, permit *lease) {
+func (w *worker) pipeSourceTCP(ctx context.Context, client, remote net.Conn, ip netip.Addr, permit *lease, sample *streamSample) {
 	if w.slots.sources.active.Load() && w.cfg.Role == "entry" {
 		client = sourceWriter{client, w, ip, true}
 		remote = sourceWriter{remote, w, ip, false}
 	}
 	f := w.flow
+	f.up.sample, f.down.sample = sample, sample
 	f.up.permit = permit
 	f.down.permit = permit
 	pipeTCP(ctx, client, remote, f)

@@ -195,6 +195,7 @@ function serviceDetails({item:service,template,paths:routes,stats,text,tone}) {
     <div class="service-head">
       <div class="service-heading"><h2 tabindex="-1">${service.name || service.target}</h2>${status(text,tone)}</div>
       <div class="service-actions">
+        ${!ui.state.staff && routes.length>0 && button('route-health','线路诊断','flow','small',id)}
         ${isSubscription(service) ? managementAction(service) : html`
           ${button('edit-services','编辑','edit','small',id)}
           ${tool('duplicate','复制为新线路','copy',id)}

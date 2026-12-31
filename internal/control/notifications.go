@@ -29,6 +29,7 @@ type noticeChannel struct {
 }
 
 type noticeSettings struct {
+	RouteAlerts bool            `json:"route_alerts,omitempty"`
 	Version     uint64          `json:"version,omitempty"`
 	Channels    []noticeChannel `json:"channels,omitempty"`
 	Enabled     bool            `json:"enabled"`
@@ -210,6 +211,24 @@ func (s *Server) saveNotices(c noticeSettings) error {
 				if err := d.Validate(); err != nil {
 					return problem(422, noticeNames[d.Kind]+" · "+err.Error())
 				}
+			}
+			if old.RouteAlerts && !c.RouteAlerts {
+				v := states[d.Kind]
+				for key := range v.Open {
+					if strings.HasPrefix(key, "flow/") {
+						delete(v.Open, key)
+						v.Pending = nil
+					}
+				}
+				if v.Pending != nil {
+					for key := range v.Pending.Open {
+						if strings.HasPrefix(key, "flow/") {
+							v.Pending = nil
+							break
+						}
+					}
+				}
+				states[d.Kind] = v
 			}
 			if !ch.Enabled || *ch != prior {
 				delete(states, d.Kind)
@@ -536,6 +555,9 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 	states, err := loadNoticeLedger(s.db, c)
 	if err != nil {
 		return err
+	}
+	if c.RouteAlerts && c.Enabled {
+		s.flowAlerts(st, next, states)
 	}
 	muted, err := s.evaluateNoticeRules(st, now, next, states)
 	if err != nil {

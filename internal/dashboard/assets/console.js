@@ -1,3 +1,4 @@
+import { showRouteHealth } from './route-health.js'
 import { toggleMenu } from './menu-fold.js'
 import { panelWelcome } from './panel-setup.js'
 import { configureJoinAddress } from './join-address.js'
@@ -152,6 +153,7 @@ export const actions = {
     window.scrollTo(0,0)
     $('.service-head h2')?.focus({preventScroll:true})
   },
+  'route-health':id=>showRouteHealth(id),
   'route-view':id=>{ ui.routeView = id; ui.mobileDetail=false; render(true) },
   'route-sort':id=>{
     ui.descending = ui.sort===id ? !ui.descending : id==='usage'

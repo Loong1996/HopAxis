@@ -199,7 +199,12 @@ func (w *worker) forwardClient(conn net.Conn) {
 		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		var e error
 		p, e = readProxy(r)
-		if e != nil || !w.policy.Load().accepts(p.from.Addr()) {
+		if e != nil {
+			w.tcpStats.failure("protocol")
+			return
+		}
+		if !w.policy.Load().accepts(p.from.Addr()) {
+			w.reject(p.from.Addr(), "tcp")
 			return
 		}
 		_ = conn.SetReadDeadline(time.Time{})
@@ -207,6 +212,7 @@ func (w *worker) forwardClient(conn net.Conn) {
 	}
 	ctx, permit, accepted := w.admit(p.from.Addr())
 	if !accepted {
+		w.tcpStats.failure("limit")
 		return
 	}
 	defer permit.close()
@@ -216,17 +222,22 @@ func (w *worker) forwardClient(conn net.Conn) {
 		var allowed bool
 		client, allowed = w.slots.protocols.screen(client, filter)
 		if !allowed {
+			w.tcpStats.failure("protocol")
 			return
 		}
 	}
+	sample := w.tcpStats.begin()
+	defer sample.finish()
 	remote, err := w.dialTarget(ctx, "tcp", p.from.Addr())
 	if err != nil {
+		w.tcpStats.failedDial(err)
 		return
 	}
 	defer remote.Close()
 	if w.cfg.fxpHTTPHost != "" {
 		r := bufio.NewReaderSize(conn, 32<<10)
 		if err := fxpRequestHost(conn, r, remote, w.cfg.fxpHTTPHost); err != nil {
+			w.tcpStats.failure("setup")
 			return
 		}
 		client = &bufferedClient{conn, r}
@@ -235,6 +246,7 @@ func (w *worker) forwardClient(conn net.Conn) {
 		if t.TLSServerName != "" {
 			stream, e := wrapStream(ctx, remote, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: t.TLSServerName}, t.WebSocketPath)
 			if e != nil {
+				w.tcpStats.failure("setup")
 				return
 			}
 			remote = stream
@@ -243,6 +255,7 @@ func (w *worker) forwardClient(conn net.Conn) {
 		if t.ProxySend != "" {
 			_ = remote.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if _, err = remote.Write(p.marshal(t.ProxySend)); err != nil {
+				w.tcpStats.failure("setup")
 				return
 			}
 			_ = remote.SetWriteDeadline(time.Time{})
@@ -251,7 +264,8 @@ func (w *worker) forwardClient(conn net.Conn) {
 	if filter != nil && filter.InspectReply {
 		remote = &responseStream{Conn: remote, counts: &w.slots.protocols, policy: filter}
 	}
-	w.pipeSourceTCP(ctx, client, remote, p.from.Addr(), permit)
+	sample.connected()
+	w.pipeSourceTCP(ctx, client, remote, p.from.Addr(), permit, sample)
 }
 
 // Upgrade the *existing* routed connection. Redirects and additional dials

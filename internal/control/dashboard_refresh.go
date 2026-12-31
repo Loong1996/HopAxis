@@ -21,7 +21,8 @@ type dashboardCursor struct {
 }
 type dashboardResponse struct {
 	spec.State
-	Refresh dashboardCursor `json:"refresh"`
+	Refresh dashboardCursor   `json:"refresh"`
+	Alerts  map[string]string `json:"flow_issues,omitempty"`
 }
 
 // Protected by Server.mu, like version commits and usage batch acceptance.
@@ -30,6 +31,7 @@ type dashboardIndex struct {
 	revision               int64
 	day, generation, usage string
 	nodes                  []spec.Node
+	bindings               map[string]string
 }
 
 func (d *dashboardIndex) changed(rows []spec.Usage) {
@@ -50,6 +52,10 @@ func (d *dashboardIndex) changed(rows []spec.Usage) {
 func (d *dashboardIndex) init(cur snapshot, day string) {
 	d.day, d.revision = day, cur.Revision
 	d.generation, d.usage = identity.Random(), identity.Random()
+	d.bindings = make(map[string]string, len(cur.Plan.Listeners))
+	for _, l := range cur.Plan.Listeners {
+		d.bindings[l.ID] = l.NodeID
+	}
 	d.nodes = make([]spec.Node, len(cur.Catalog.Nodes))
 	for i, n := range cur.Catalog.Nodes {
 		d.nodes[i] = spec.Node{ID: n.ID, PrimaryIPv4: n.PrimaryIPv4, PrimaryIPv6: n.PrimaryIPv6}
@@ -98,6 +104,19 @@ func (s *Server) dashboardState(controller, session, known string) (dashboardRes
 	out.State, err = s.readState(controller, true, cur, read)
 	if err != nil {
 		return dashboardResponse{}, err
+	}
+	for _, st := range out.Nodes {
+		if n := s.flows.nodes[st.ID]; n != nil && st.Online && !st.Diverged {
+			for k, v := range n.issues {
+				listener := k[:len(k)-4]
+				if index.bindings[listener] == st.ID {
+					if out.Alerts == nil {
+						out.Alerts = map[string]string{}
+					}
+					out.Alerts[listener] = v
+				}
+			}
+		}
 	}
 	out.Refresh = dashboardCursor{Token: binding() + "." + index.usage, Mode: mode, Day: day}
 	return out, nil

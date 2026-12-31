@@ -322,6 +322,7 @@ func (w *worker) serveRelay(raw net.Conn) {
 	}
 	client, err := w.cfg.serverCarrier(w.ctx, raw)
 	if err != nil {
+		w.tcpStats.failure("setup")
 		return
 	}
 	defer client.Close()
@@ -344,18 +345,29 @@ func (w *worker) serveRequest(client net.Conn, f flow) {
 		return err
 	}
 	if status != relay.StatusOK {
+		w.tcpStats.failure("protocol")
 		_ = reply(status)
 		return
 	}
+	m := &w.tcpStats
+	if network == "udp" {
+		m = &w.udpStats
+	}
+	sample := m.begin()
+	defer sample.finish()
 	remote, err := w.dial(network, target)
 	if err != nil {
+		m.failedDial(err)
 		_ = reply(relay.StatusHostUnreachable)
 		return
 	}
 	defer remote.Close()
 	if err := reply(relay.StatusOK); err != nil {
+		m.failure("setup")
 		return
 	}
+	sample.connected()
+	f.up.sample, f.down.sample = sample, sample
 	_ = client.SetDeadline(time.Time{})
 	if network == "udp" {
 		w.pipeDatagrams(&framedUDP{client}, remote, f)
@@ -418,6 +430,7 @@ func (w *worker) pipeDatagrams(client, server net.Conn, f flow) {
 			writeExpiry.update(dst.SetDeadline)
 			written, err := dst.Write(b[:n])
 			l.add(written)
+			l.sample.add(l.down, written)
 			if err != nil {
 				return
 			}

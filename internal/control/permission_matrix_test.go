@@ -73,6 +73,7 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 	// management writes. It cannot schedule work, download or change state.
 	const invalid = `{"unexpected":true}`
 	adminReads := []string{
+		"GET /ix-sources?node=a",
 		"GET /installation-address", "GET /installation-config", "GET /installation-stage/sample", "GET /ssh-installs", "GET /kernels", "GET /management-relays", "GET /node-packages",
 		"GET /apps", "GET /onboarding/a", "GET /external-services", "GET /target-policy",
 		"GET /member-rollouts", "GET /batch-tasks", "GET /updates", "GET /market",
@@ -80,6 +81,7 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 		"GET /releases", "GET /maintenance", "GET /dispatch-quota", "GET /discovery", "GET /handoff", "GET /admin/factor",
 	}
 	adminWrites := []string{
+		"POST /route-health/watch", "POST /ix-sources/check",
 		"POST /installation-address", "POST /ssh-installs/preview", "POST /ssh-installs/apply", "POST /ssh-installs/missing/cancel",
 		"POST /management-relays/preview", "POST /management-relays/apply",
 		"POST /kernels/preview", "POST /kernels/apply", "POST /kernels/missing/cancel",
@@ -166,7 +168,7 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 			check(slices.Concat(adminReads, appReads), 200, "admin")
 			check([]string{"GET /selfservice?account=" + account}, 200, "admin")
 			check(slices.Concat(adminWrites, appWrites), 400, "admin")
-			check([]string{"GET /batch-tasks/missing", "GET /market/export/missing", "GET /market/records/missing", "GET /themes/media/missing",
+			check([]string{"GET /route-health?service=absent&entry=a", "GET /batch-tasks/missing", "GET /market/export/missing", "GET /market/records/missing", "GET /themes/media/missing",
 				"GET /commerce/ticket?id=missing"}, 404, "admin")
 			// The optional encrypted vault may have zero profiles. An unknown
 			// record therefore fails independently of a filesystem credential file.

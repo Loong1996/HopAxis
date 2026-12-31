@@ -39,6 +39,7 @@ func bucket(mbps int) *rate.Limiter {
 }
 
 type lane struct {
+	sample         *streamSample
 	offline        *offlineGuard
 	permit         *lease
 	account        *accountGate
@@ -144,6 +145,7 @@ func (w streamWriter) Write(b []byte) (int, error) {
 	n, err := w.dst.Write(b[:allowed])
 	reservation.finish(n)
 	w.lane.add(n)
+	w.lane.sample.add(w.lane.down, n)
 	return n, err
 }
 
@@ -167,10 +169,12 @@ func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
 		_, fromTLS := src.(*tls.Conn)
 		_, toTLS := dst.(*tls.Conn)
 		if fromTLS || toTLS {
+			if l.sample != nil {
+				return copyBufferedStream(streamWriter{ctx, dst, l}, src, streamChunk)
+			}
 			return copyBufferedStream(struct{ io.Writer }{dst}, src, streamChunk)
 		}
-		_, err := io.Copy(dst, src)
-		return err
+		return copyObserved(dst, src, l)
 	}
 	size := streamChunk
 	if l.dynamic != nil && l.dynamic.nic != nil {
