@@ -1,6 +1,6 @@
 # OpenWrt Node 和 LuCI
 
-HopAxis v2.8.0 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页。适用于使用 `opkg`、`procd`、`uci` 的设备，管理面板可以运行在其他 Linux 主机上。采用 `apk` 的固件不能安装本页的 IPK。精简版仅有控制器，请使用标准版 Node。
+HopAxis v2.9.0 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页。适用于使用 `opkg`、`procd`、`uci` 的设备，管理面板可以运行在其他 Linux 主机上。采用 `apk` 的固件不能安装本页的 IPK。精简版仅有控制器，请使用标准版 Node。
 
 ## 确认架构和存储
 
@@ -21,8 +21,8 @@ HopAxis v2.8.0 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页�
 
 ```sh
 cd /tmp
-opkg install './hopaxis-node_2.8.0-1_aarch64_generic.ipk'
-opkg install './luci-app-hopaxis_2.8.0-1_all.ipk'
+opkg install './hopaxis-node_2.9.0-1_aarch64_generic.ipk'
+opkg install './luci-app-hopaxis_2.9.0-1_all.ipk'
 /etc/init.d/rpcd reload
 ```
 
@@ -112,11 +112,11 @@ printf '%s\n' '{"day":"2026-12-30"}' | /usr/bin/hopaxis openwrt read
 
 ## 自行构建和验证
 
-在 v2.8.0 源码根目录执行，需 Go、Python 3 和 Node.js。可以只提供一个 `--arch`。`--bin` 指定 Linux 程序目录，`--out` 指定包目录。相同程序、许可文件、源码、`SOURCE_DATE_EPOCH` 和打包工具版本生成相同内容。
+在 v2.9.0 源码根目录执行，需 Go、Python 3 和 Node.js。可以只提供一个 `--arch`。`--bin` 指定 Linux 程序目录，`--out` 指定包目录。相同程序、许可文件、源码、`SOURCE_DATE_EPOCH` 和打包工具版本生成相同内容。
 
 ```sh
-make -j3 VERSION=v2.8.0 linux
-python3 -B scripts/openwrt.py --version '2.8.0-1' \
+make -j3 VERSION=v2.9.0 linux
+python3 -B scripts/openwrt.py --version '2.9.0-1' \
   --arch amd64=x86_64 --arch arm64=aarch64_generic \
   --arch armv7=arm_cortex-a9_vfpv3-d16
 (cd bin/openwrt && shasum -a 256 -c SHA256SUMS)

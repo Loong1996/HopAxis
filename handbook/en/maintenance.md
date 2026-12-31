@@ -1,6 +1,10 @@
 # Upgrade and roll back
 
-The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.8.0 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
+In v2.9.0, an online Node checks its verified local cache first. The controller serves the requested version and architecture and retrieves missing packages from authorized sources. Direct GitHub fallback requires both policies to allow it. Explicit mirrors and offline directories take priority. Older Nodes still use their previous download policy for the first upgrade. Compose image delivery requires an updated host service. Open Node maintenance to view progress or generate a single-use command for the original host.
+
+After upgrading, open Route diagnostics from the selected forwarding route. Check each applied source list and compare the bytes sent and returned while a client makes a real request. You can enable route incidents and recovery messages in Notifications. See the [delivery policy](../../docs/node-mirrors.md) and [diagnostics reference](../../docs/route-health.md).
+
+The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.9.0 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
 
 ## Grant local permission
 
