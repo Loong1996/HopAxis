@@ -343,16 +343,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.3.0 ]]; then pin=de52ef54317b0ba1785a9cb72ac30bc181ba21f7364f5dee622f471389dc4b5e; fi
     if [[ -z $pin && $version == v2.4.0 ]]; then pin=ae58c70f8ce81c101383dd3ea32e756d1319ed51782945c35027d98ddeaf33cb; fi
     if [[ -z $pin && $version == v2.5.1 ]]; then pin=0867b52c0fc3e5d99a162529a2c5ea8514504cd172fc8fed3d71ae56d2f87322; fi
-    # SHA256SUMS includes this script. The tag cannot embed its own
-    # manifest digest. The release is pinned in the source repository
-    # after publication. Offline and mirror installs never request it.
-    if [[ -z $pin && $version == v2.6.0 && $action == install && $check == 0 &&
-          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
-        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
-            --max-filesize 128 --retry 2 \
-            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
-            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
-    fi
+    if [[ -z $pin && $version == v2.6.0 ]]; then pin=44d780a4c43071e9a334c330d385a3caf160256ec3c0b0b9fa3cc50c8eeb272e; fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action == install && $check == 0 ) ]]; then
