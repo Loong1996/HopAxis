@@ -40,7 +40,8 @@ def stage(target, release, digest):
     expected["SHA256SUMS"] = digest
     target.run(["mkdir", "-m", "0700", BUNDLE])
     transferred = []
-    for name in FILES:
+    runtime = ("setup-bbr.sh", "hopaxis-tools-linux-arm64.tar.gz")
+    for name in (*FILES, *(n for n in runtime if n in expected)):
         source = release / name
         j.require(not source.is_symlink() and source.is_file(), "nonregular deployment file")
         raw = source.read_bytes()
@@ -79,7 +80,12 @@ pid=$(systemctl show hopaxis-node.service -p MainPID --value)
 test "$pid" -gt 1
 test "$(stat -c %a /etc/hopaxis/node.env)" = 600
 grep -Fxq 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' /etc/hopaxis/node.env
-grep -Fxq 'allow-management-relays=1' /etc/hopaxis/.node-install/request
+if test -f /etc/hopaxis/.node-install/features; then
+    grep -Fxq 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' /etc/hopaxis/.node-install/features
+    grep -Fxq 'HOPAXIS_ALLOW_KERNELS=0' /etc/hopaxis/.node-install/features
+else
+    grep -Fxq 'allow-management-relays=1' /etc/hopaxis/.node-install/request
+fi
 tr '\000' '\n' <"/proc/$pid/environ" | grep -Fxq 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1'
 if tr '\000' '\n' <"/proc/$pid/environ" | grep -Eq '^HOPAXIS_(KERNEL_ACTIONS=.+|ALLOW_KERNELS=1)$'; then exit 1; fi
 printf '%s\n' "$pid"
@@ -93,19 +99,39 @@ sha256sum /etc/hopaxis/node.env | cut -d' ' -f1""").splitlines()
     return output[0], output[1], state["node_key"]
 
 
+def scope_permissions(page, install=False):
+    modern = page.locator("#join-grants").count() == 1
+    page.locator(("#join-grants" if modern else "#join-advanced") + " > summary").click()
+    for name in ("joinKernelInstall", "joinKernelUpgrade", "joinKernelRemove", "joinRelayFront"):
+        field = page.locator(f"[name={name}]")
+        j.expect(field).to_be_enabled()
+        if modern:
+            j.expect(field).to_be_checked()
+        else:
+            j.expect(field).not_to_be_checked()
+        field.set_checked(name == "joinRelayFront" or install and name == "joinKernelInstall")
+    return modern
+
+
+def verify_front_command(command, modern):
+    if modern:
+        j.require("HOPAXIS_ALLOW_KERNELS=0 " in command and "HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0" not in command,
+                  "front clipboard command lost the local opt-out or disabled the relay")
+    else:
+        j.require("--allow-management-relays" in command, "front clipboard grant missing")
+    j.require("--kernel-actions" not in command, "relay permission unexpectedly allowed kernel actions")
+
+
 def install_front(test, tmp, release, download):
     panel, front = test.panel, test.hosts.front
     field = panel.page.locator("[name=joinRelayFront]")
     offered = field.count() == 1
     if offered:
-        panel.page.locator("#join-advanced > summary").click()
-        j.expect(field).not_to_be_checked()
-        field.check()
+        modern = scope_permissions(panel.page)
         panel.shot("relay-permission")
     command = panel.copy("front", download, "")
     if offered:
-        j.require("--allow-management-relays" in command and "--kernel-actions" not in command,
-                  "front clipboard grant is missing or exceeded the intended scope")
+        verify_front_command(command, modern)
     key, test.report["front"] = install(panel, front, command, tmp)
     if offered:
         old_pid, old_hash, old_key = front_permissions(front, panel)
@@ -482,6 +508,7 @@ def main():
     parser.add_argument("--port", type=int, default=19460)
     parser.add_argument("--publish", type=int, default=33119)
     parser.add_argument("--mode", choices=("listen", "reverse_ssh"), action="append")
+    parser.add_argument("--out", type=Path, default=lab.ROOT / "evidence", help="root for isolated test evidence")
     args = parser.parse_args()
     j.require(1024 <= args.port <= 65534 and 1024 <= args.publish <= 65535, "invalid loopback ports")
     j.guest_task("prepare")
@@ -490,7 +517,7 @@ def main():
     with verified_release(args) as (binary, releases):
         for mode in args.mode or ("listen", "reverse_ssh"):
             print("Testing " + mode, flush=True)
-            evidence = lab.ROOT / "evidence" / ("relay-" + mode)
+            evidence = args.out.resolve() / ("relay-" + mode)
             evidence.mkdir(parents=True, exist_ok=True)
             report = dict(case="relay-" + mode, started=now(), passed=False, controller_port=args.port,
                           manifest=args.sha256, events=[], downloads=[])

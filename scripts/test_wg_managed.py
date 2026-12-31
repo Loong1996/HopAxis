@@ -5,7 +5,8 @@ from isolated_next import run, eventually, LOOP, port, roundtrip
 
 
 def exercise(lab):
-    env = {"HOPAXIS_ALLOW_MANAGED_WG": "1", "HOPAXIS_MANAGED_WG_PEERS": LOOP}
+    # Use the default grant and restrict the two peers to the lab address.
+    env = {"HOPAXIS_MANAGED_WG_PEERS": LOOP}
     endpoint = lab.echo()
     front, outer, relay = port(), port(), port()
     cat = {"nodes": [dict(id=id, address=LOOP, bind=LOOP, pool=str(p))

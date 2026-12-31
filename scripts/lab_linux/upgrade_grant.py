@@ -109,7 +109,7 @@ def exercise(args, host, panel, tmp, old, new, result):
     j.require(old_files["hopaxis-linux-arm64"] != new_files["hopaxis-linux-arm64"],
               "choose two dev packages containing different ARM64 binaries")
     page = panel.page
-    page.locator("#join-advanced > summary").click()
+    relay.scope_permissions(page, install=True)
     command = front_grant.copy_permissions(panel, installer=True, front=True)
     panel.shot("original-grant")
     relay.install(panel, host, command, tmp)

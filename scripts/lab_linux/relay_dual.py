@@ -110,13 +110,9 @@ def install_front(test, target, node, source, tmp, evidence):
     panel.evidence = evidence / node
     panel.evidence.mkdir(exist_ok=True)
     page.locator(f'[data-do=enroll][data-id="{node}"]:visible').first.click()
-    page.locator("#join-advanced > summary").click()
-    field = page.locator("[name=joinRelayFront]")
-    j.expect(field).not_to_be_checked()
-    field.check()
+    modern = relay.scope_permissions(page)
     cmd = panel.copy("front", source, "")
-    j.require("--allow-management-relays" in cmd and "--kernel-actions" not in cmd,
-              "wrong local management permissions")
+    relay.verify_front_command(cmd, modern)
     try:
         key, heartbeat = relay.install(panel, target, cmd, tmp)
     except Exception:

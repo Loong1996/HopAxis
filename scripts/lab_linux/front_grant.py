@@ -34,10 +34,18 @@ def copy_permissions(panel, *, installer, front):
               panel.manager in command and "HOPAXIS_MIRROR_ONLY=1" in command, "untrusted grant command")
     # Inspect the actual command to detect an unexpected implicit grant.
     # Never execute the parsed arguments. The PTY gets the original clipboard.
-    lines = [line for line in command.splitlines() if line.startswith("sh ./join-node.sh ")]
+    lines = [line for line in command.splitlines() if "sh ./join-node.sh " in line]
     j.require(len(lines) == 1, "ambiguous launcher")
     args = shlex.split(lines[0])
-    j.require(args.count("--allow-management-relays") == int(front)
+    modern = page.locator("#join-grants").count() == 1
+    if modern:
+        expected = set()
+        if not installer:
+            expected.add("HOPAXIS_ALLOW_KERNELS=0")
+        if not front:
+            expected.add("HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0")
+        j.require(set(args[:args.index("sh")]) == expected, "unexpected grant opt-outs")
+    j.require(args.count("--allow-management-relays") == int(front and not modern)
               and args.count("--kernel-actions") == int(installer)
               and "--drivers" not in args, "command grants differ from selected checkboxes")
     if installer:
@@ -78,9 +86,16 @@ def incorrect_repeat(vm, panel, command, pid, key, config):
     term = j.Terminal(vm, command, "front-grant")
     try:
         j.require(term.confirm(panel.pin) == term.prompt, "changed grants requested a new credential")
-        j.require(term.finish() != 0, "a command with different host authorization was accepted")
-        j.require(any("不符" in line or "不一致" in line or "授权" in line for line in term.safe_tail()),
-                  "missing explanation for the mismatched grants")
+        # Environment defaults only apply at first installation. A repeat
+        # with the same locked action list opens the original journal and
+        # cannot change permissions. Different action lists must be refused.
+        if "HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0 " in command and "--kernel-actions" in command:
+            j.require(term.finish() == 0 and "识别到本脚本的原机安装".encode() in term.data,
+                      "existing installation was not recognized")
+        else:
+            j.require(term.finish() != 0, "a command with a different action list was accepted")
+            j.require(any("不符" in line or "不一致" in line or "授权" in line for line in term.safe_tail()),
+                      "missing explanation for the mismatched grants")
     finally:
         term.close()
     j.require(binding(vm) == config, "reissuing a different command modified the local configuration")
@@ -127,17 +142,13 @@ def install_realm(panel, result):
 
 def exercise(vm, panel, tmp, published, result):
     page = panel.page
-    page.locator("#join-advanced > summary").click()
-    for name in ("joinKernelInstall", "joinKernelUpgrade", "joinKernelRemove", "joinRelayFront"):
-        field = page.locator(f"[name={name}]")
-        j.expect(field).to_be_enabled()
-        j.expect(field).not_to_be_checked()
-    result["default_off"] = True
+    modern = relay.scope_permissions(page, install=True)
+    result["default_off"] = not modern
     other = [copy_permissions(panel, installer=i, front=f)
              for i, f in ((False, False), (True, False), (False, True))]
     chosen = copy_permissions(panel, installer=True, front=True)
     j.require(len(set(other + [chosen])) == 4, "wizard did not regenerate each distinct grant combination")
-    page.locator("#join-advanced").scroll_into_view_if_needed()
+    page.locator("#join-grants" if modern else "#join-advanced").scroll_into_view_if_needed()
     panel.shot("install-and-front-only")
     result["clipboard_sha256"] = j.sha(chosen.encode())
     # No service drop-in, config upload or guest-side change outside this
@@ -152,8 +163,9 @@ def exercise(vm, panel, tmp, published, result):
     print("Approved manifest, install-only action and management front reported", flush=True)
     for changed in other:
         incorrect_repeat(vm, panel, changed, pid, key, config)
-    result["rejected_grant_changes"] = len(other)
-    print("All three different permission selections rejected without changing identity", flush=True)
+    result["unchanged_grant_retries"] = len(other)
+    result["rejected_action_list_changes"] = 2 if modern else len(other)
+    print("All three repeated selections left the original grants and identity unchanged", flush=True)
     install_realm(panel, result)
     j.require(binding(vm) == config and j.local_status(vm, False, False)[0] == pid,
               "kernel install overwrote policy or restarted the Node")
@@ -199,7 +211,7 @@ def main():
     j.require(1024 <= args.port <= 65534 and 1024 <= args.publish <= 65535, "invalid loopback ports")
     j.guest_task("prepare")
     os.environ["TMPDIR"] = str(lab.TOOL / "tmp")
-    evidence = lab.ROOT / "evidence/front-grant"
+    evidence = lab.ROOT / "evidence/front-grant-current"
     evidence.mkdir(parents=True, exist_ok=True)
     result = dict(case="front-grant", started=relay.now(), manifest=args.sha256, downloads=[], passed=False)
     try:
