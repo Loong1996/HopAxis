@@ -1,0 +1,29 @@
+{
+  "amd64": {
+    "lib/ld-musl-x86_64.so.1": "095b047c631447e4fa50401fa7ffce01f678587040d65ba18c574981dc630de5",
+    "usr/lib/libcrypto.so.3": "aafc347fdec4462d6162b962b30d82f07f84ecd1e771bac783be8d89a940b11d",
+    "usr/lib/libpcre2-8.so.0": "496ce2b43e3910e8c232105fa04cf1b47df8860f9ec90e75dde05303c2fc69be",
+    "usr/lib/libssl.so.3": "8209a47c8a56c45ff5499e34b4e4a583520eb920ed3da76650bd3185ffe1b31c",
+    "usr/lib/libz.so.1": "ecc8b9dfc45eb7fa29b410ffaca6257873890de53b80fe91735737b49067c5f2",
+    "usr/sbin/nginx": "38def96541864f39bb345f5485c318e5a12254a21c914496d674a81d38742895",
+    "usr/share/licenses/nginx/COPYRIGHT": "4f72e2bccf0bcd839dd447ab6f359336f428caa1987a9afec2bc9ade5711658a"
+  },
+  "arm64": {
+    "lib/ld-musl-aarch64.so.1": "53282acc2be8a08a9fdcf880334bf35bbfd0a13862b7f3616be3919fcda11793",
+    "usr/lib/libcrypto.so.3": "73665c2991da3d1c731e3b3d90416d469deb7366d1e52ab8af350f498721bd8b",
+    "usr/lib/libpcre2-8.so.0": "d6a64c6aa72386c7334aaef33ae46a978f6e4b1626740f94e3d74bb4a734bfdd",
+    "usr/lib/libssl.so.3": "57dd4c130e3b490ecb8c282beda1e45acc1ad07e7fa831a0823dc7a4f2b546a6",
+    "usr/lib/libz.so.1": "afe41fdd58868461eae3b04068f334bfad2d4ecd0e11c7e30f9afafe06f28528",
+    "usr/sbin/nginx": "9b1155656c2012ef3894b88e840f632600d0a7fc00182949ab47d903f9d19c52",
+    "usr/share/licenses/nginx/COPYRIGHT": "4f72e2bccf0bcd839dd447ab6f359336f428caa1987a9afec2bc9ade5711658a"
+  },
+  "armv7": {
+    "lib/ld-musl-armhf.so.1": "2acf3c82bc97b496c40e1d5007d4258570c8df0edc45793d6651a352fb778990",
+    "usr/lib/libcrypto.so.3": "f6e6f60dc0e6bbb89645e1becbe22cdbfc24198c72dc5851a3de049b26c1d83d",
+    "usr/lib/libpcre2-8.so.0": "d451a86d1ce4568b003dda395667601e36757f2bf8a7503e0e3e5245f9b9c742",
+    "usr/lib/libssl.so.3": "273ead5983bb0b2f2ec9f957b3971c6fee74b9407d391b38d9ceb99d13b57ece",
+    "usr/lib/libz.so.1": "da5dd062f7bb2334452e6da0fffccdd691a4a478a502c4bdadbb3c29bca0bca1",
+    "usr/sbin/nginx": "3df9b1dcf86d767a8a2f8f44eb8084249f8a74ee8e82db2a08e2aced41ae756d",
+    "usr/share/licenses/nginx/COPYRIGHT": "4f72e2bccf0bcd839dd447ab6f359336f428caa1987a9afec2bc9ade5711658a"
+  }
+}

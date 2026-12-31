@@ -168,7 +168,7 @@ jobs:
           docker buildx create --use --driver docker-container
           python3 -m venv "$RUNNER_TEMP/handbook"
           "$RUNNER_TEMP/handbook/bin/python" -m pip install --only-binary=:all: --require-hashes -r handbook/requirements.txt
-          PATH="$RUNNER_TEMP/handbook/bin:$PATH" HOPAXIS_PACKAGE_FORWARDXWG=1 HOPAXIS_PACKAGE_LITE=1 \
+          PATH="$RUNNER_TEMP/handbook/bin:$PATH" HOPAXIS_PACKAGE_FORWARDXWG=1 HOPAXIS_PACKAGE_NODE_TOOLS=1 HOPAXIS_PACKAGE_LITE=1 \
             HOPAXIS_PACKAGE_DOCS=1 sh scripts/package.sh "$GITHUB_REF_NAME"
           unzip -tq dist/HopAxis-docs.zip
           HOPAXIS_TEST_COMPONENT_DIR="$PWD/dist" HOPAXIS_TEST_COMPONENT_VERSION="$GITHUB_REF_NAME" \
@@ -181,6 +181,11 @@ jobs:
             for file in "$dir"/hopaxis-lite-linux-* "$dir"/hopaxis-module-*.gz; do
               cmp "$file" "dist/${file##*/}"
             done
+          done
+          for arch in amd64 arm64 armv7; do
+            dir=$(mktemp -d)
+            tar -xzf "dist/hopaxis-tools-linux-$arch.tar.gz" -C "$dir"
+            (cd "$dir" && sha256sum -c runtime.sha256 --quiet)
           done
           tar -xzf dist/hopaxis-forwardxwg-linux.tar.gz -C "$RUNNER_TEMP"
           (cd "$RUNNER_TEMP/forwardxwg" && sha256sum -c SHA256SUMS --quiet)
@@ -263,5 +268,5 @@ jobs:
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
             hopaxis-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
             hopaxis-lite-linux-* hopaxis-lite-bundle-linux-*.tar.gz hopaxis-module-*.gz \
-            hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
+            hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-tools-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
             HopAxis-market.zip HopAxis-market.tgz HopAxis-docs.zip hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-bbr.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

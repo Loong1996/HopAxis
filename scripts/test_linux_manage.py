@@ -556,7 +556,7 @@ class Lifecycle(unittest.TestCase):
         h.bbr_service(True)
         name, args, env, pidfile, user, role = h.start_child.call_args.args
         self.assertEqual((name, pidfile, user.pw_uid, role), ("hopaxis-bbr", h.RUN / "hopaxis-bbr.pid", 0, "bbr-host"))
-        self.assertEqual(args, [h.PROGRAM, "bbr-host", "--mode", "native", "--from-config"])
+        self.assertEqual(args, [h.PROGRAM, "bbr-host", "--mode", "native", "--from-config", "--network"])
         self.assertEqual(set(env), {"PATH", "LC_ALL"})
 
     def docker_setup(self, role, compose=True):

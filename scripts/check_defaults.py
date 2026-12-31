@@ -76,7 +76,11 @@ def compose():
     expected = {"HOPAXIS_PROFILE", "HOPAXIS_ADVERTISE", "HOPAXIS_CONTROLLER",
                 "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_TOKEN_FILE",
                 "HOPAXIS_BBR_HOST", "HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST"}
-    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected,
+    node_options = {"HOPAXIS_" + suffix for suffix in (
+        "ALLOW_SUPPORT", "ALLOW_STREAM", "ALLOW_MANAGED_WG", "ALLOW_FORWARDXWG", "ALLOW_MIMIC", "ALLOW_INGRESS",
+        "ENABLE_NFT", "ENABLE_IPTABLES", "ALLOW_KERNELS", "ALLOW_MANAGEMENT_RELAYS")}
+    optional = {"HOPAXIS_ALLOW_UPDATES","HOPAXIS_KERNEL_MANIFEST","HOPAXIS_MANAGED_WG_PEERS","HOPAXIS_INGRESS_PORTS"}
+    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected | node_options | optional,
           "Compose 运行环境有变化，请复核附加功能与凭据来源")
     controller, sep, node = services.partition("\n  node:\n")
     check(sep and controller.startswith("  controller:\n"), "Compose 角色结构变化")
@@ -91,7 +95,12 @@ def compose():
             "HOPAXIS_TOKEN_FILE: /data/enrollment-token", 'HOPAXIS_BBR_HOST: "1"',
             'HOPAXIS_ALLOW_BBR: "${HOPAXIS_ALLOW_BBR-1}"',
             'HOPAXIS_ALLOW_BBR_PERSIST: "${HOPAXIS_ALLOW_BBR_PERSIST-1}"')
-    check("BBR" not in controller, "控制器不能继承节点的 BBR 授权")
+    for key in node_options:
+        require(node, "node", key + ': "${' + key + '-1}"')
+    for key in optional:
+        require(node.splitlines(), "node", "      " + key + ":")
+    check("BBR" not in controller and all(k not in controller for k in node_options | optional),
+          "控制器不能继承节点授权")
     release = re.search(r"hopaxis:(\d+\.\d+\.\d+)\}", shared)
     check(release, "Compose 缺少固定镜像版本")
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/fetch-drivers.sh", "scripts/join-node.sh",
@@ -182,14 +191,18 @@ def defaults():
     cli = read("internal/cli/cli.go") + "\n" + read("internal/cli/worker.go")
     require(cli, "CLI", f'env("LISTEN", "{LOCAL}")', 'env("PROFILE", "light")',
             'env("RELEASE_DIR", "")', 'env("ALLOW_UPDATES", "") == "1"',
-            'env("ENABLE_IPTABLES", "") == "1"', 'env("ENABLE_NFT", "") == "1"',
+            "nodegrant.Enabled(nodegrant.IPTables)", "nodegrant.Enabled(nodegrant.NFT)",
             "os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)")
     require(read("internal/persist/store.go"), "存储", "os.MkdirAll(dir, 0700)",
             'os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)',
             "os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)")
     require(read("internal/control/store.go"), "控制器", "MinVersion: tls.VersionTLS13",
             "os.WriteFile(path, []byte(s.auth.Root.Cert), 0600)")
-    check(cli.count('env("ALLOW_UPDATES", "") == "1"') == 2, "两个角色的更新授权须分别检查")
+    check(cli.count('env("ALLOW_UPDATES", "") == "1"') == 1 and
+          'nodegrant.Enabled(nodegrant.Updates)' in cli, "控制器保持显式授权，Linux 正式版节点默认允许按需更新")
+    require(read("internal/node/power_linux.go"), "主机关机", 'os.Getenv("HOPAXIS_ALLOW_POWER_OFF") != "1"')
+    require(read("internal/driver/fxp.go"), "FXP 明文", 'os.Getenv("HOPAXIS_FXP_V3_PLAINTEXT") == "yes"')
+    require(read("internal/nodegrant/grants.go"), "授权", 'os.LookupEnv(key)', 'return !defined || value == "1"')
     require(read("internal/control/apps.go"), "初始应用", 'if profile != "light" {',
             'cfg = appDefaults("full")')
     require(read("internal/observe/resources.go"), "主动诊断", 'os.Getenv("HOPAXIS_OBSERVE_PORT")',

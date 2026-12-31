@@ -94,6 +94,10 @@ def linux_bundle(path, outer):
                              "internal/geodata/labels.json"} |
             {f"internal/plugins/catalog/{n}.json" for n in ("operations", "ingress", "crisp", "live2d")} |
             {f"drivers/{a}/{f}" for a in ARCH for f in DRIVERS}, "内层清单")
+    for arch in ARCH:
+        runtime = "hopaxis-tools-linux-" + arch + ".tar.gz"
+        if runtime in outer or runtime in files:
+            check(inner.get(runtime) is not None and inner[runtime] == outer.get(runtime), "节点运行组件缺失或摘要不符")
     adapter = "hopaxis-forwardxwg-linux.tar.gz"
     if adapter in outer or adapter in files:
         check(inner.get(adapter) is not None and inner[adapter] == outer.get(adapter), "独立适配器缺失或内外层不符")

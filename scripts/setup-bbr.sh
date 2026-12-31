@@ -34,24 +34,25 @@ EOF
 
 [Service]
 Type=exec
-ExecStart=$binary bbr-host --mode $mode --from-config$socket
+ExecStart=$binary bbr-host --mode $mode --from-config --network$socket
+ExecStartPost=$binary bbr-host --mode $mode --from-config --network$socket --check
 Restart=on-failure
 RestartSec=5s
 UMask=0077
 StateDirectory=hopaxis-bbr
 StateDirectoryMode=0700
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 PrivateDevices=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictSUIDSGID=yes
 LockPersonality=yes
 ReadOnlyPaths=/proc/sys
-ReadWritePaths=/var/lib/hopaxis-bbr -/etc/sysctl.d
+ReadWritePaths=/var/lib/hopaxis-bbr -/etc/sysctl.d -/run/xtables.lock
 ReadWritePaths=-/proc/sys/net/core/default_qdisc -/proc/sys/net/ipv4/tcp_congestion_control
 ReadWritePaths=-/proc/sys/net/ipv4/tcp_rmem -/proc/sys/net/ipv4/tcp_wmem -/proc/sys/net/ipv4/tcp_mtu_probing -/proc/sys/net/ipv4/tcp_fastopen
 ReadWritePaths=-/proc/sys/net/ipv4/tcp_keepalive_time -/proc/sys/net/ipv4/tcp_keepalive_intvl -/proc/sys/net/ipv4/tcp_keepalive_probes -/proc/sys/net/ipv4/tcp_slow_start_after_idle
@@ -67,7 +68,7 @@ render_init() {
 #!/sbin/openrc-run
 # HopAxis BBR host
 command=$binary
-command_args="bbr-host --mode docker --from-config$socket"
+command_args="bbr-host --mode docker --from-config --network$socket"
 command_background=yes
 pidfile=/run/hopaxis-bbr-docker.pid
 depend() { need localmount; }
@@ -88,7 +89,7 @@ umask 077
 binary=$binary
 pid=/run/hopaxis-bbr-docker.pid
 case "\$1" in
-    start) start-stop-daemon --start --oknodo --background --make-pidfile --pidfile "\$pid" --exec "\$binary" -- bbr-host --mode docker --from-config$socket ;;
+    start) start-stop-daemon --start --oknodo --background --make-pidfile --pidfile "\$pid" --exec "\$binary" -- bbr-host --mode docker --from-config --network$socket ;;
     stop) start-stop-daemon --stop --oknodo --retry TERM/15 --pidfile "\$pid" --exec "\$binary" --remove-pidfile ;;
     restart) "\$0" stop; "\$0" start ;;
     status) start-stop-daemon --status --pidfile "\$pid" --exec "\$binary" ;;
@@ -195,7 +196,8 @@ if [ "$op" = install ]; then
         END {exit !(n==20 && b[1]==127 && b[2]==69 && b[3]==76 && b[4]==70 &&
             b[5]==c && b[6]==1 && b[7]==1 && (b[17]==2 || b[17]==3) && b[18]==0 && b[19]==m && b[20]==0)}' ||
         fail '宿主机程序与本机 Linux 架构不符。'
-    [ "${HOPAXIS_ALLOW_BBR-1}" = 1 ] || fail '本机已禁止 BBR 授权。'
+    bbr=0
+    if [ "${HOPAXIS_ALLOW_BBR-1}" = 1 ]; then bbr=1; fi
     persist=0
     if [ "${HOPAXIS_ALLOW_BBR_PERSIST-1}" = 1 ]; then persist=1; fi
     if absent "$config"; then install -d -m 0700 "$config"; fi
@@ -229,7 +231,7 @@ start() {
         openrc) rc-update add "$name" default; rc-service "$name" start 9>&- ;;
         sysv) update-rc.d "$name" defaults; "$service" start 9>&- ;;
     esac
-    set -- bbr-host --mode docker --from-config --check
+    set -- bbr-host --mode docker --from-config --network --check
     if grep -q -e '--share-socket' "$service"; then set -- "$@" --share-socket; fi
     "$binary" "$@" </dev/null
 }
@@ -259,7 +261,27 @@ staged=
 cleanup() { if [ -n "$staged" ]; then rm -f -- "$staged"; fi; rm -rf -- "$work"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_FINGERPRINT=%s\nHOPAXIS_ALLOW_BBR=1\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$node" "$pin" "$persist" >"$work/binding"
+{
+    printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_FINGERPRINT=%s\nHOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$node" "$pin" "$bbr" "$persist"
+    case ${HOPAXIS_CONTROLLER:-} in
+        https://*) printf '%s\n' "$HOPAXIS_CONTROLLER" | grep -Eq '^https://[][a-zA-Z0-9.:-]+$' && [ "$(printf %s "$HOPAXIS_CONTROLLER" | wc -l)" -eq 0 ] || fail '控制器地址无效。'
+            printf 'HOPAXIS_CONTROLLER=%s\n' "$HOPAXIS_CONTROLLER" ;;
+    esac
+    if [ "${HOPAXIS_INGRESS_PORTS+x}" = x ]; then
+        case $HOPAXIS_INGRESS_PORTS in *[!tcpud0-9/,]*) fail '请核对本机入站端口范围。' ;; esac
+        [ "${#HOPAXIS_INGRESS_PORTS}" -le 4096 ] || fail '本机入站端口范围过长。'
+        printf 'HOPAXIS_INGRESS_PORTS=%s\n' "$HOPAXIS_INGRESS_PORTS"
+    fi
+    for flag in HOPAXIS_ENABLE_NFT HOPAXIS_ENABLE_IPTABLES HOPAXIS_ALLOW_INGRESS; do
+        case "$flag" in
+            HOPAXIS_ENABLE_NFT) value=${HOPAXIS_ENABLE_NFT-1} ;;
+            HOPAXIS_ENABLE_IPTABLES) value=${HOPAXIS_ENABLE_IPTABLES-1} ;;
+            HOPAXIS_ALLOW_INGRESS) value=${HOPAXIS_ALLOW_INGRESS-1} ;;
+        esac
+        if [ "$value" != 1 ]; then value=0; fi
+        printf '%s=%s\n' "$flag" "$value"
+    done
+} >"$work/binding"
 if [ "$manager" = systemd ]; then render_unit >"$work/unit"; perms=0644
 else render_init >"$work/unit"; perms=0755; fi
 put() {
@@ -280,4 +302,4 @@ put "$source" "$binary" 0755 "$expected"
 put "$work/binding" "$binding" 0600 "$(digest "$work/binding")"
 put "$work/unit" "$service" "$perms" "$(digest "$work/unit")"
 start
-printf '%s\n' 'Docker 宿主机 BBR 服务已安装，等待主管理员确认，当前网络参数未修改。'
+printf '%s\n' 'Docker 宿主机网络服务已安装。BBR、入站和转发规则等待管理员操作。'

@@ -7,6 +7,10 @@ umask 077
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 LC_ALL=C
 export PATH LC_ALL
+# A caller may narrow the defaults. Never inherit an action list or digest.
+kernel_grant=0 relay_grant=0
+if [ "${HOPAXIS_ALLOW_KERNELS-1}" = 1 ]; then kernel_grant=1; fi
+if [ "${HOPAXIS_ALLOW_MANAGEMENT_RELAYS-1}" = 1 ]; then relay_grant=1; fi
 unset CDPATH ENV BASH_ENV DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY DOCKER_TLS \
     DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM DOCKER_AUTH_CONFIG \
     DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE \
@@ -27,7 +31,7 @@ usage() {
         '      --drivers（原生安装 Realm 和 GOST）、--offline 发布目录' \
         '      --announce-address 业务地址 [--name 名称]（仅批量发现）' \
         '      --kernel-actions install,upgrade,remove（只授予所列操作，绑定本次可信清单）' \
-        '      --allow-management-relays（授权本机成为管理中继，默认关闭）' \
+        '      --allow-management-relays（授权本机可担任管理中继前置，另需面板批准具体路径）' \
         '      --automated（仅经授权的专用 SSH 管道，禁用交互终端）' \
         '在线指定 HOPAXIS_VERSION、HOPAXIS_SUMS_SHA256、HOPAXIS_MIRRORS（逗号分隔的 HTTPS 根目录）。' \
         '默认仅用指定来源。正式版经授权设置 HOPAXIS_MIRROR_ONLY=0 可回源。' \
@@ -41,7 +45,7 @@ case "$mode" in
 esac
 id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0 automated=0 announce= name=
 kernel_actions= allow_relays=0 init=auto tools= manage=0 panel_first=0
-allow_bbr=0 persist_bbr=0 bbr_env=0
+allow_bbr=0 persist_bbr=0 bbr_env=0 node_defaults=0 image_bridge=0
 if [ "${HOPAXIS_ALLOW_BBR-1}" = 1 ]; then allow_bbr=1; fi
 if [ "${HOPAXIS_ALLOW_BBR_PERSIST-1}" = 1 ]; then persist_bbr=1; fi
 normalize_actions() {
@@ -92,6 +96,56 @@ hex() { [ "${#1}" -eq 64 ] || return 1; case "$1" in *[!0-9a-fA-F]*) return 1 ;;
 valid_id() {
     case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
     [ "${#1}" -le 64 ]
+}
+feature() {
+    if [ "$2" = 1 ]; then printf '%s=1\n' "$1"; else printf '%s=0\n' "$1"; fi
+}
+# The generated file has a fixed grammar and contains no credentials. An
+# interrupted join always reuses the original root-owned permission snapshot.
+write_features() {
+    if [ "${HOPAXIS_INGRESS_PORTS+x}" = x ]; then
+        case $HOPAXIS_INGRESS_PORTS in *[!tcpud0-9/,]*) fail '请按 tcp/端口,udp/端口 填写入站范围。' ;; esac
+        [ "${#HOPAXIS_INGRESS_PORTS}" -le 4096 ] || fail '本机入站端口范围过长。'
+        printf 'HOPAXIS_INGRESS_PORTS=%s\n' "$HOPAXIS_INGRESS_PORTS"
+    fi
+    if [ "${HOPAXIS_MANAGED_WG_PEERS+x}" = x ]; then
+        case $HOPAXIS_MANAGED_WG_PEERS in *[!0-9a-fA-F.:/,]*) fail '请用逗号分隔 WireGuard 对端的 IP 或 CIDR。' ;; esac
+        [ "${#HOPAXIS_MANAGED_WG_PEERS}" -le 4096 ] || fail '本机专网对端范围过长。'
+        printf 'HOPAXIS_MANAGED_WG_PEERS=%s\n' "$HOPAXIS_MANAGED_WG_PEERS"
+    fi
+    feature HOPAXIS_ALLOW_SUPPORT "${HOPAXIS_ALLOW_SUPPORT-1}"
+    feature HOPAXIS_ALLOW_STREAM "${HOPAXIS_ALLOW_STREAM-1}"
+    feature HOPAXIS_ALLOW_MANAGED_WG "${HOPAXIS_ALLOW_MANAGED_WG-1}"
+    feature HOPAXIS_ALLOW_FORWARDXWG "${HOPAXIS_ALLOW_FORWARDXWG-1}"
+    feature HOPAXIS_ALLOW_MIMIC "${HOPAXIS_ALLOW_MIMIC-1}"
+    feature HOPAXIS_ALLOW_INGRESS "${HOPAXIS_ALLOW_INGRESS-1}"
+    feature HOPAXIS_ENABLE_NFT "${HOPAXIS_ENABLE_NFT-1}"
+    feature HOPAXIS_ENABLE_IPTABLES "${HOPAXIS_ENABLE_IPTABLES-1}"
+    feature HOPAXIS_ALLOW_KERNELS "$kernel_grant"
+    feature HOPAXIS_ALLOW_MANAGEMENT_RELAYS "$relay_grant"
+    if [ "${HOPAXIS_ALLOW_UPDATES-1}" != 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_UPDATES=0'; fi
+    if [ "$image_bridge" = 1 ]; then printf '%s\n' 'HOPAXIS_UPDATE_BRIDGE=/run/hopaxis-update'; fi
+    if [ "$kernel_grant" = 1 ]; then printf 'HOPAXIS_KERNEL_MANIFEST=%s\n' "$HOPAXIS_SUMS_SHA256"; fi
+}
+verify_features() {
+    regular "$journal/features"
+    awk -F= -v pin="$(cat "$journal/manifest")" '
+      NF!=2 || seen[$1]++ {exit 1}
+      /^HOPAXIS_(ALLOW_(SUPPORT|STREAM|MANAGED_WG|FORWARDXWG|MIMIC|INGRESS|KERNELS|MANAGEMENT_RELAYS)|ENABLE_(NFT|IPTABLES))=[01]$/ {
+          n++; if($1=="HOPAXIS_ALLOW_KERNELS") k=$2; next}
+      $1=="HOPAXIS_INGRESS_PORTS" && length($2)<=4096 && $2~/^[tcpud0-9\/,]*$/ {next}
+      $1=="HOPAXIS_MANAGED_WG_PEERS" && length($2)<=4096 && $2~/^[0-9a-fA-F.:\/,]*$/ {next}
+      /^HOPAXIS_ALLOW_UPDATES=0$/ {disabled=1;next}
+      $0=="HOPAXIS_UPDATE_BRIDGE=/run/hopaxis-update" {bridge=1;next}
+      $1=="HOPAXIS_KERNEL_MANIFEST" && $2==pin && length(pin)==64 && pin~/^[0-9a-f]+$/ {digest=1;next}
+      {exit 1}
+      END{if(n!=10 || digest+0!=k+0 || (bridge && disabled))exit 1}
+    ' "$journal/features" || fail '节点本机授权记录不完整或与清单不符。'
+    node_defaults=1
+    if grep -Fxq 'HOPAXIS_UPDATE_BRIDGE=/run/hopaxis-update' "$journal/features"; then
+        [ "$mode" = docker ] && [ "$compose" = 1 ] && [ "$version" != dev ] || fail '更新服务与安装角色不符。'
+        image_bridge=1
+    fi
 }
 # Business addresses have no brackets or ports. Management IPv6 hosts use
 # brackets. Reject malformed literals and shell / config delimiters locally.
@@ -198,7 +252,7 @@ else
 fi
 export HOPAXIS_MIRROR_ONLY
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.4.0}
+version=${HOPAXIS_VERSION:-v2.5.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -449,6 +503,8 @@ project=hopaxis-node
 folder=$config/compose-node
 file=$folder/compose.yaml
 volume=$project-data
+update_root=/var/lib/hopaxis-updates/$project/node
+update_unit=hopaxis-update-$project-node.service
 unit=hopaxis-node.service
 drop=/etc/systemd/system/$unit.d
 unit_file=/etc/systemd/system/$unit
@@ -547,6 +603,7 @@ confirm() {
 }
 confirm_fingerprint() {
     printf '接入 %s · %s · Linux %s · %s · %s\n控制器公钥指纹 %s\n' "$mode" "$version" "$arch" "$id" "$controller" "$fingerprint" >&2
+    printf '%s\n' '新版节点默认允许面板按需管理组件、专网、诊断、更新和宿主机网络。安装不会自动创建业务、修改防火墙或开机参数。' >&2
     printf 'BBR 宿主机授权 %s · 启动配置 %s。实际写入仍需在面板确认。\n' "$allow_bbr" "$persist_bbr" >&2
     if [ -n "$kernel_actions" ]; then printf '本机内核授权 %s · 清单 %s\n' "$kernel_actions" "$HOPAXIS_SUMS_SHA256" >&2; fi
     if [ "$allow_relays" = 1 ]; then printf '%s\n' '本次授权本机成为管理中继。' >&2; fi
@@ -610,14 +667,23 @@ install_release() {
     HOPAXIS_SUMS_FILE=$sums
     HOPAXIS_SUMS_SHA256=$(hash "$sums")
     export HOPAXIS_SUMS_FILE HOPAXIS_SUMS_SHA256
+    helper_sha=$(checksum setup-bbr.sh) || exit 1
+    if [ -n "$helper_sha" ] && { [ "$mode" = docker ] || [ "$mode" = native ]; }; then
+        node_defaults=1
+        if [ "$kernel_grant" != 1 ] && [ -n "$kernel_actions" ]; then fail '本地禁止了内核维护，不能同时申请维护操作。'; fi
+        if [ "$relay_grant" != 1 ] && [ "$allow_relays" = 1 ]; then fail '本地禁止了管理中继，不能同时申请前置。'; fi
+        if [ "$mode" = docker ] && [ "$compose" = 1 ] && [ "$version" != dev ] && [ -d /run/systemd/system ] && [ "${HOPAXIS_ALLOW_UPDATES-1}" = 1 ]; then
+            guard_unit update-hopaxis-node-node
+            image_bridge=1
+        fi
+        write_features >"$work/features"
+    fi
     if [ "$mode" = docker ]; then
         script=load-image.sh
-        if [ -n "$(checksum setup-bbr.sh)" ]; then
+        if [ "$node_defaults" = 1 ]; then
             bbr_env=1
-            if [ "$allow_bbr" = 1 ]; then
-                checked setup-bbr.sh 262144
-                checked "hopaxis-linux-$arch" 134217728
-            fi
+            checked setup-bbr.sh 262144
+            checked "hopaxis-linux-$arch" 134217728
         fi
         set --
     else
@@ -799,6 +865,7 @@ begin_install() {
     printf '%s\n' "${work##*.}" >"$pending_dir/marker"
     if [ "$mode" = docker ]; then printf '%s\n' "$image" >"$pending_dir/image"; fi
     if [ "$mode" = native ]; then bbr_env=1; fi
+    if [ "$node_defaults" = 1 ]; then cp "$work/features" "$pending_dir/features"; fi
     if [ "$bbr_env" = 1 ]; then printf '%s:%s\n' "$allow_bbr" "$persist_bbr" >"$pending_dir/bbr"; fi
     mv "$pending_dir" "$journal"
     pending_dir=
@@ -821,6 +888,7 @@ resume_install() {
         allow_bbr=$(cut -c1 "$journal/bbr")
         persist_bbr=$(cut -c3 "$journal/bbr")
     fi
+    if [ -e "$journal/features" ] || [ -L "$journal/features" ]; then verify_features; fi
     resume=1
     printf '%s\n' '识别到本脚本的原机安装，核对身份和实际运行状态。'
 }
@@ -850,6 +918,12 @@ check_volume() {
 }
 check_defaults() {
     defaults=$(docker "$1" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$2")
+    if [ "$1" = container ] && [ "$node_defaults" = 1 ]; then
+        printf '%s\n' "$defaults" | awk 'NR==FNR{need[$0]=1; next} ($0 in need) && need[$0]==1{need[$0]=0;next} {print}
+           END{for(k in need)if(need[k])exit 1}' "$journal/features" - >"$work/container.env" ||
+            fail '容器的节点授权与接入记录不符。'
+        defaults=$(cat "$work/container.env")
+    fi
     with_bbr=0
     if [ "$1" = container ]; then with_bbr=$bbr_env; fi
     printf '%s\n' "$defaults" | awk -v b="$with_bbr" -v write="$allow_bbr" -v persist="$persist_bbr" '
@@ -887,11 +961,17 @@ check_container() {
 {{len .Mounts}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}} {{.RW}}{{end}}{{end}}
 {{range .Mounts}}{{if eq .Destination "/run/secrets/token"}}{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}
 {{range .Mounts}}{{if eq .Destination "/run/secrets/proxy"}}{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}' "$cid")
+    mounts=3
+    if [ "$image_bridge" = 1 ]; then
+        mounts=4
+        mailbox=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/run/hopaxis-update"}}{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}' "$cid")
+        [ "$mailbox" = "bind $update_root/mailbox true" ] || fail '节点更新通信目录未正确挂载。'
+    fi
     [ "$found" = "$cid $1 $image 65532:65532
 $owner
 false true host unless-stopped
 1 /usr/local/bin/hopaxis $cmd_count $node_cmd
-3 volume $volume true
+$mounts volume $volume true
 bind $token false
 bind $secrets/proxy false" ] || fail '容器状态、来源、镜像、角色或挂载与本机安装记录不符。'
     check_defaults container "$cid"
@@ -927,6 +1007,17 @@ EOF
       "environment": {"HOPAXIS_BBR_HOST": "1", "HOPAXIS_ALLOW_BBR": "'"$allow_bbr"'", "HOPAXIS_ALLOW_BBR_PERSIST": "'"$persist_bbr"'"},' "$file" >"$work/with-bbr"
         mv "$work/with-bbr" "$file"
     fi
+    if [ "$node_defaults" = 1 ]; then
+        awk -F= 'NR==FNR {settings=settings ", \""$1"\": \""$2"\""; next}
+            /"environment":/ {sub(/},$/,settings "},")} {print}' "$journal/features" "$file" >"$work/with-grants"
+        mv "$work/with-grants" "$file"
+    fi
+    if [ "$image_bridge" = 1 ]; then
+        awk -v src="$update_root/mailbox" '{print}
+          /"volumes": \[/ {print "        {\"type\":\"bind\",\"source\":\"" src "\",\"target\":\"/run/hopaxis-update\",\"bind\":{\"create_host_path\":false}},"}' \
+            "$file" >"$work/with-bridge"
+        mv "$work/with-bridge" "$file"
+    fi
     extra=
     if [ -n "$announce" ]; then
         # JSON-escape quotes and backslashes. Compose treats $$ as a literal $.
@@ -946,6 +1037,56 @@ EOF
             {print}' "$file" >"$work/batch"
         mv "$work/batch" "$file"
     fi
+)
+# The mailbox contains data, never arguments to Docker. The host program,
+# project, files and image-selection journal stay in root-only locations.
+prepare_image_host() (
+    for dir in /var/lib/hopaxis-updates /var/lib/hopaxis-updates/hopaxis-node "$update_root" "$update_root/private"; do
+        if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then install -d -m 0700 "$dir"; fi
+        [ ! -L "$dir" ] && [ -d "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] &&
+          [ $((0$(stat -c %a "$dir") & 022)) = 0 ] || fail '更新程序目录须由 root 管理。'
+    done
+    private_dir "$update_root"
+    private_dir "$update_root/private"
+    if [ ! -e "$update_root/mailbox" ] && [ ! -e "$journal/ready" ]; then
+        absent "$update_root/mailbox"
+        install -d -m 0700 -o 65532 -g 65532 "$update_root/mailbox"
+    fi
+    [ -d "$update_root/mailbox" ] && [ ! -L "$update_root/mailbox" ] &&
+        [ "$(stat -c '%u:%a' "$update_root/mailbox")" = 65532:700 ] || fail '更新通信目录权限异常。'
+    program=/usr/local/lib/hopaxis/hopaxis-bbr-host
+    managed "$program"
+    if [ -e "$work/hopaxis-linux-$arch" ]; then
+        [ "$(hash "$program")" = "$(hash "$work/hopaxis-linux-$arch")" ] || fail '更新程序与同版宿主机程序不符。'
+    fi
+    owned_file "$program" "$update_root/supervisor" 0755
+    hash "$program" >"$work/supervisor.digest"
+    owned_file "$work/supervisor.digest" "$config/.installed-hopaxis-update-node-supervisor" 0600
+    [ "$("$update_root/supervisor" version)" = "$version" ] || fail '请先核对更新程序版本。'
+    unit_path=/etc/systemd/system/$update_unit
+    record=$config/.installed-$update_unit
+    guard_unit update-hopaxis-node-node
+    absent "$unit_path.d"
+    printf '%s\n' '[Unit]' 'Description=HopAxis managed node image updates' 'After=docker.service' 'Requires=docker.service' \
+        '[Service]' 'Type=exec' 'UMask=0077' 'Environment=DOCKER_HOST=unix:///var/run/docker.sock' \
+        'Environment=COMPOSE_DISABLE_ENV_FILE=1' "Environment=DOCKER_CONFIG=$update_root/private" \
+        "EnvironmentFile=-$update_root/source.env" "WorkingDirectory=$folder" \
+        "ExecStart=$update_root/supervisor update-host --project $project --service node --file $file --state $update_root/private --bridge $update_root/mailbox" \
+        'Restart=on-failure' 'RestartSec=10s' 'PrivateTmp=true' 'NoNewPrivileges=true' \
+        '[Install]' 'WantedBy=multi-user.target' >"$work/unit"
+    hash "$work/unit" >"$work/unit.digest"
+    owned_file "$work/unit.digest" "$record" 0600
+    owned_file "$work/unit" "$unit_path" 0644
+)
+start_image_host() (
+    guard_unit update-hopaxis-node-node
+    [ -z "$(systemctl --system show "$update_unit" --property=DropInPaths --value)" ] || fail '检测到额外的更新服务覆盖文件。'
+    "$update_root/supervisor" update-host --check-setup --project "$project" --service node --file "$file" \
+        --state "$update_root/private" --bridge "$update_root/mailbox" || fail '镜像更新服务预检失败，请核对启动参数和挂载。'
+    systemctl --system daemon-reload
+    guard_unit update-hopaxis-node-node
+    systemctl --system enable --now "$update_unit"
+    systemctl --system is-active --quiet "$update_unit" || fail '宿主机镜像更新服务启动失败。'
 )
 start_docker() {
     marker=$(cat "$journal/marker")
@@ -974,6 +1115,7 @@ start_docker() {
         fi
         [ "$(cat "$journal/compose.sha256")" = "$original" ] || fail 'Compose 摘要记录不符。'
         dc config -q
+        if [ "$image_bridge" = 1 ]; then prepare_image_host; fi
     fi
     if [ ! -e "$journal/ready" ]; then
         created=$(docker volume create --driver local --label "io.hopaxis.install=$marker" "$volume")
@@ -996,6 +1138,7 @@ start_docker() {
             else
                 set -- "$image" "$@"
             fi
+            if [ "$node_defaults" = 1 ]; then set -- --env-file "$journal/features" "$@"; fi
             cid=$(docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host \
                 --read-only --cap-drop ALL --security-opt no-new-privileges --mount "type=volume,dst=/data,src=$volume" \
                 --mount "type=bind,src=$token,dst=/run/secrets/token,readonly" \
@@ -1018,9 +1161,20 @@ start_docker() {
         [ "$(dc ps -q node)" = "$cid" ] || fail '未找到唯一运行的新建 Node 容器。'
     fi
     check_container running
+    if [ "$image_bridge" = 1 ]; then start_image_host; fi
     printf '%s\n' '容器已运行，正在验证登记和认证心跳。' >&2
 }
 update_hint() {
+    if [ "$image_bridge" = 1 ]; then
+        printf '%s\n' '已接入本机 Compose 镜像更新服务。升级与回滚仅在主管理员发起时执行。'
+        return
+    fi
+    if [ "$node_defaults" = 1 ] && [ "$version" != dev ]; then
+        if grep -Fxq 'HOPAXIS_ALLOW_UPDATES=0' "$journal/features"; then
+            printf '%s\n' '节点更新已在本机关闭。'
+        else printf '%s\n' '允许面板按需更新和回滚数据卷内的 Node 程序，保留基础镜像。'; fi
+        return
+    fi
     printf '项目 %s，服务 node，数据卷 %s，配置 %s。默认未授权更新。\n' "$project" "$volume" "$file"
     if [ "$version" = dev ]; then
         printf '%s\n' '开发版仅用于测试。换到支持更新中心的正式版后再授权。'
@@ -1055,16 +1209,17 @@ start_native() {
         if [ "$bbr_env" = 1 ]; then
             printf 'HOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$allow_bbr" "$persist_bbr" >>"$work/node.env"
         fi
+        if [ "$node_defaults" = 1 ]; then cat "$journal/features" >>"$work/node.env"; fi
         if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
         if [ -n "$name" ]; then
             escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g')
             printf 'HOPAXIS_NODE_NAME="%s"\n' "$escaped" >>"$work/node.env"
         fi
         if [ -n "$kernel_actions" ]; then
-            printf 'HOPAXIS_KERNEL_ACTIONS=%s\nHOPAXIS_KERNEL_MANIFEST=%s\n' \
-                "$kernel_actions" "$HOPAXIS_SUMS_SHA256" >>"$work/node.env"
+            printf 'HOPAXIS_KERNEL_ACTIONS=%s\n' "$kernel_actions" >>"$work/node.env"
+            if [ "$node_defaults" = 0 ]; then printf 'HOPAXIS_KERNEL_MANIFEST=%s\n' "$HOPAXIS_SUMS_SHA256" >>"$work/node.env"; fi
         fi
-        if [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
+        if [ "$node_defaults" = 0 ] && [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
         printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
             'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
         if [ "$init" = systemd ]; then owned_file "$work/proxy.conf" "$drop/30-onboarding.conf" 0644; fi
@@ -1233,7 +1388,7 @@ if [ "$resume" = 0 ]; then
     if [ "$proxy" = 1 ]; then read_proxy; fi
     if [ "$mode" = docker ] && [ -f "$work/setup-bbr.sh" ]; then
         if [ -d /run/systemd/system ] || command -v rc-update >/dev/null || command -v update-rc.d >/dev/null; then
-            HOPAXIS_ALLOW_BBR_PERSIST=$persist_bbr sh "$work/setup-bbr.sh" install --id "$id" \
+            HOPAXIS_ALLOW_BBR=$allow_bbr HOPAXIS_ALLOW_BBR_PERSIST=$persist_bbr HOPAXIS_CONTROLLER=$controller sh "$work/setup-bbr.sh" install --id "$id" \
                 --fingerprint "$fingerprint" --program "$work/hopaxis-linux-$arch" \
                 --sha256 "$(checksum "hopaxis-linux-$arch")" </dev/null
         else

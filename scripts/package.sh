@@ -1,13 +1,13 @@
 #!/bin/sh
 # Produce the exact same offline inputs locally or in CI. No private host files.
 set -eu
-version=${1:?expected version such as v2.4.0}
+version=${1:?expected version such as v2.5.0}
 export COPYFILE_DISABLE=1
 if [ "$version" = dev ]; then
   out=${HOPAXIS_DEV_DIST:-bin/hopaxis-cn}
   tag=hopaxis:dev
   archive=hopaxis-dev-linux.tar.gz
-  opkg=2.4.0~dev-1
+  opkg=2.5.0~dev-1
 else
   printf '%s\n' "$version" | grep -Eq '^v2\.[0-9]+\.[0-9]+$' || exit 2
   out=dist
@@ -95,6 +95,11 @@ for arch in amd64 arm64 armv7; do
   tar -czf "$out/hopaxis-drivers-linux-$arch.tar.gz" -C "$work/$arch" realm gost LICENSE.realm LICENSE.gost
   cp "bin/hopaxis-linux-$arch" "$out/hopaxis-linux-$arch"
   cp "$out/hopaxis-linux-$arch" "$work/$arch/hopaxis"
+  if [ "${HOPAXIS_PACKAGE_NODE_TOOLS:-0}" = 1 ]; then
+    set -- --arch "$arch" --version "$version" --out "$out" --directory "$work/$arch/hopaxis-runtime"
+    if [ -n "${HOPAXIS_NGINX_EXPORTS:-}" ]; then set -- "$@" --images "$HOPAXIS_NGINX_EXPORTS"; fi
+    python3 -B scripts/package_node_tools.py "$@"
+  fi
   # Docker exports include their repository tag so Compose can run offline.
   platform=linux/$arch
   if [ "$arch" = armv7 ]; then platform=linux/arm/v7; fi
@@ -108,6 +113,11 @@ mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
 cp -R "$work/licenses" "$out/HopAxis-market.zip" "$out/HopAxis-market.tgz" "$out/"*.service "$out/"hopaxis-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-bbr.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
 if [ -s "$out/$wg_asset" ]; then cp "$out/$wg_asset" "$bundle/"; else wg_asset=; fi
+runtime_files=
+if [ "${HOPAXIS_PACKAGE_NODE_TOOLS:-0}" = 1 ]; then
+    cp "$out/"hopaxis-tools-linux-*.tar.gz "$bundle/"
+    runtime_files='hopaxis-tools-linux-*.tar.gz'
+fi
 mkdir -p "$bundle/scripts" "$bundle/integrations/forwardxwg"
 cp scripts/build-forwardxwg.sh scripts/package_forwardxwg.py scripts/package_live2d.py scripts/live2d_bridge.js "$bundle/scripts/"
 cp integrations/forwardxwg/adapter.go.in "$bundle/integrations/forwardxwg/"
@@ -122,9 +132,9 @@ for arch in amd64 arm64 armv7; do
   cp "$work/$arch/realm" "$work/$arch/gost" "$work/$arch/"LICENSE.* "$bundle/drivers/$arch/"
 done
 (cd "$bundle" && if command -v sha256sum >/dev/null; then
-  sha256sum *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  sha256sum *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* $runtime_files drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 else
-  shasum -a 256 *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
+  shasum -a 256 *.service *.sh hopaxis-manage-linux.py HopAxis-market.zip HopAxis-market.tgz ${wg_asset:+"$wg_asset"} internal/geodata/labels.json hopaxis-linux-* $runtime_files drivers/*/* scripts/* integrations/forwardxwg/* internal/plugins/catalog/*.json go.mod go.sum > SHA256SUMS
 fi)
 tar -czf "$out/$archive" -C "$work/archive" hopaxis
 python3 - "$out" <<'PY'

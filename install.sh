@@ -55,7 +55,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || fail 'Run this installer as root on Linux.'
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.4.0}
+version=${HOPAXIS_VERSION:-v2.5.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -449,8 +449,23 @@ fi
 case "$roles" in
     both) roles='controller node' ;;
 esac
-bbr_unit=0
+bbr_unit=0 runtime_files=
 for role in $roles; do
+    if [ "$role" = node ]; then
+        runtime=hopaxis-tools-linux-$arch.tar.gz
+        runtime_sum=$(checksum "$runtime") || exit 1
+        if [ -n "$runtime_sum" ]; then
+            checked "$runtime" 33554432
+            runtime_files='ha-musl ha-nginx ha-forwardxwg libcrypto.so.3 libpcre2-8.so.0 libssl.so.3 libz.so.1 NOTICE-runtime'
+            tar -xzOf "$work/$runtime" runtime.sha256 >"$work/runtime.sha256"
+            for tool in $runtime_files; do
+                tar -xzOf "$work/$runtime" "$tool" >"$work/$tool"
+                want=$(awk -v n="$tool" '$2==n {if(++i>1 || NF!=2)exit 1;print $1}' "$work/runtime.sha256")
+                [ "$(hash "$work/$tool")" = "$want" ] || fail "节点运行组件校验失败 $tool"
+                case "$tool" in ha-*) check_elf "$work/$tool" ;; esac
+            done
+        fi
+    fi
     if [ "$init" = systemd ]; then
         if [ "$role" = node ] && [ -n "$(checksum setup-bbr.sh)" ]; then
             checked setup-bbr.sh 262144
@@ -658,6 +673,13 @@ components() {
         component hopaxis-manage /usr/local/bin 0755
         for file in hopaxis-manage-linux.py join-node.sh install.sh install-panel-docker.sh; do
             component "$file" /usr/local/lib/hopaxis 0755
+        done
+    fi
+    if [ -n "$runtime_files" ]; then
+        [ ! -L /usr/local/lib/hopaxis ] && [ ! -L /usr/local/lib ] || fail '运行组件父目录不能为符号链接。'
+        for tool in $runtime_files runtime.sha256; do
+            case "$tool" in ha-*) perm=0755 ;; *) perm=0644 ;; esac
+            component "$tool" /usr/local/lib/hopaxis/runtime "$perm"
         done
     fi
     if [ "$bbr_unit" = 1 ]; then component hopaxis-bbr.service /etc/systemd/system 0644; fi

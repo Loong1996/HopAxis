@@ -3,6 +3,7 @@
 import ctypes
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import pwd
@@ -240,7 +241,7 @@ def pid_status(pidfile, user, role):
     fields = (proc / "stat").read_text().split()
     if fields[2] == "Z" or fields[21] != start:
         return None
-    expected = ([b"bbr-host", b"--mode", b"native", b"--from-config"] if role == "bbr-host" else
+    expected = ([b"bbr-host", b"--mode", b"native", b"--from-config", b"--network"] if role == "bbr-host" else
                 [role.encode(), b"--data", os.fsencode(STATE / role)])
     cmd = (proc / "cmdline").read_bytes().split(b"\0")
     require(proc.stat().st_uid == user.pw_uid and (proc / "exe").samefile(PROGRAM)
@@ -288,7 +289,7 @@ def bbr_service(start):
         stop_child(pid, pidfile, root, role)
     if not pid and start:
         managed(PROGRAM)
-        args = [PROGRAM, role, "--mode", "native", "--from-config"]
+        args = [PROGRAM, role, "--mode", "native", "--from-config", "--network"]
         start_child("hopaxis-bbr", args, ENV, pidfile, root, role)
 
 
@@ -334,7 +335,7 @@ def init_service(role, action):
                 args += ["--token-file", dst]
             else:
                 env["HOPAXIS_PROXY_FILE"] = str(dst)
-    if role == "node" and env.get("HOPAXIS_FINGERPRINT") and env.get("HOPAXIS_ALLOW_BBR", "1") == "1":
+    if role == "node" and env.get("HOPAXIS_FINGERPRINT"):
         try:
             bbr_service(True)
         except (OSError, SystemExit) as error:
@@ -389,7 +390,7 @@ def journal_files(mode):
         return []
     safe_dir(JOURNAL, True)
     require(read(JOURNAL / "request").splitlines()[0] == mode, "其他部署方式的 Node 记录，拒绝清理。")
-    allowed = {"request", "manifest", "proxy", "marker", "ready", "online", "bbr"}
+    allowed = {"request", "manifest", "proxy", "marker", "ready", "online", "bbr","features"}
     if mode == "docker":
         allowed |= {"cid", "image", "compose.sha256", "removed"}
     files = sorted(JOURNAL.iterdir())
@@ -537,6 +538,9 @@ class DockerInstall:
         self.compose = True
         self.files = []
         self.yaml = folder / "compose.yaml"
+        self.compose_args = ["-f", self.yaml]
+        self.update_root = None
+        self.updated_cid = ""
         if role == "controller":
             require(project == "hopaxis-panel", "仅维护安装器创建的 hopaxis-panel 项目。")
             safe_dir(folder, True)
@@ -563,6 +567,24 @@ class DockerInstall:
                 require(re.fullmatch("[01]:[01]", grants), "BBR 安装记录无效。")
                 self.bbr_env = ["HOPAXIS_BBR_HOST=1", "HOPAXIS_ALLOW_BBR=" + grants[0],
                                 "HOPAXIS_ALLOW_BBR_PERSIST=" + grants[2]]
+            if exists(JOURNAL / "features"):
+                features = read(JOURNAL / "features").splitlines()
+                allowed = {"HOPAXIS_ALLOW_"+name for name in ("SUPPORT","STREAM","MANAGED_WG","FORWARDXWG","MIMIC",
+                            "INGRESS","KERNELS","MANAGEMENT_RELAYS")} | {"HOPAXIS_ENABLE_IPTABLES","HOPAXIS_ENABLE_NFT"}
+                known = {}
+                for entry in features:
+                    key, eq, value = entry.partition("=")
+                    require(eq and key not in known and (
+                        key in allowed and value in ("0","1") or key=="HOPAXIS_ALLOW_UPDATES" and value=="0" or
+                        key=="HOPAXIS_INGRESS_PORTS" and re.fullmatch("[tcpud0-9/,]{0,4096}",value) or
+                        key=="HOPAXIS_MANAGED_WG_PEERS" and re.fullmatch("[0-9a-fA-F.:/,]{0,4096}",value) or
+                        key=="HOPAXIS_UPDATE_BRIDGE" and value=="/run/hopaxis-update" or
+                        key=="HOPAXIS_KERNEL_MANIFEST" and re.fullmatch(HEX,value) and value==read(JOURNAL / "manifest")),
+                        "节点授权记录无效。")
+                    known[key] = value
+                require(allowed <= known.keys() and ("HOPAXIS_KERNEL_MANIFEST" in known)==(known["HOPAXIS_ALLOW_KERNELS"]=="1"),
+                        "节点授权记录不完整。")
+                self.bbr_env += features
             self.journal = JOURNAL / "request"
             self.removed = JOURNAL / "removed"
             req = read(self.journal).splitlines()
@@ -607,7 +629,82 @@ class DockerInstall:
             if self.removed not in self.files:
                 self.files.append(self.removed)
         self.record_digest = digest(self.journal)
-        require(not exists(Path("/var/lib/hopaxis-updates") / project), "受管更新项目请先核实宿主更新服务。")
+        if role=="node" and "HOPAXIS_UPDATE_BRIDGE=/run/hopaxis-update" in self.bbr_env:
+            require(self.compose and "HOPAXIS_ALLOW_UPDATES=0" not in self.bbr_env, "更新授权与部署方式不符。")
+            self.update_root = UPDATE_DIR / project / "node"
+            self.verify_updater()
+        else:
+            require(not exists(UPDATE_DIR / project), "受管更新项目请先核实宿主更新服务。")
+
+    def verify_updater(self):
+        root = self.update_root
+        private, mailbox = root / "private", root / "mailbox"
+        self.update_unit = SYSTEM / "hopaxis-update-hopaxis-node-node.service"
+        safe_dir(root, True)
+        safe_dir(private, True)
+        require(not mailbox.is_symlink() and mailbox.is_dir() and mailbox.stat().st_uid == 65532 and
+                stat.S_IMODE(mailbox.stat().st_mode) == 0o700, "更新通信目录异常。")
+        unit_record = managed(self.update_unit)
+        program_record = CONFIG / ".installed-hopaxis-update-node-supervisor"
+        require(digest(root / "supervisor") == read(program_record) and
+                not exists(self.update_unit.with_name(self.update_unit.name + ".d")), "宿主更新服务已改变。")
+        self.update_files = [self.update_unit, unit_record, root / "supervisor", program_record]
+        self.update_hashes = [digest(p) for p in self.update_files]
+        record = json.loads(read(private / "journal.json"))
+        require(record.get("Identity") == f"docker/{self.project}/node/node/{self.yaml}/{mailbox}"
+                and record.get("DataMount") == "volume:" + self.volumes["/data"]
+                and not record.get("Pending"), "更新项目、数据卷或当前任务不允许维护。")
+        active = record["Active"]
+        overlay = private / "image.override.json"
+        if exists(overlay):
+            self.version, self.image = active["Version"], active["Digest"]
+            self.updated_cid = record.get("Container", "")
+            require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(HEX, self.updated_cid)
+                    and re.fullmatch(r"v2\.\d+\.\d+", self.version), "无法核实更新后的容器身份。")
+            self.tag = "hopaxis-local-update:" + self.image.split(":")[1]
+            require(json.loads(read(overlay)) == {"services":{"node":{"image":self.tag,"pull_policy":"never"}}},
+                    "受管镜像覆盖文件不符。")
+            self.compose_args += ["-f", overlay]
+        else:
+            require(active == {"Version":self.version,"Digest":self.image} and not record.get("Container"),
+                    "更新历史与安装镜像不符。")
+
+    def updater(self, action):
+        if not self.update_root:
+            return
+        unit = self.update_unit
+        root = self.update_root
+        ctl = ["systemctl","--system","--no-pager","--no-ask-password"]
+        require(run(*ctl, "show", unit.name, "--property=FragmentPath", "--value") == str(unit)
+                and not run(*ctl,"show",unit.name,"--property=DropInPaths","--value"),
+                "更新服务被覆盖，请先核实。")
+        if action == "start":
+            run(*ctl, "enable", "--now", unit.name)
+            return
+        if action == "enable":
+            run(*ctl, "enable", unit.name)
+            return
+        run(*ctl, "disable", "--now", unit.name)
+        # Do not follow, open or recursively remove files in the node-writable
+        # mailbox. Unlink known regular records only after stopping the owner.
+        with lock(root / "private" / "lock"):
+            require(not json.loads(read(root / "private" / "journal.json")).get("Pending"),
+                    "存在未结束的更新任务，已暂停宿主更新服务。")
+            if action != "remove":
+                return
+            for directory, names in [(root / "private", {"lock","journal.json","image.override.json"}),
+                                     (root / "mailbox", {"status.json","request.json","proof.json"})]:
+                for path in directory.iterdir():
+                    if path.name in names:
+                        self.update_files.append(regular(path))
+            for path in self.update_files:
+                path.unlink()
+        run(*ctl, "daemon-reload")
+        for path in [root / "private",root / "mailbox",root,root.parent,UPDATE_DIR]:
+            if not any(path.iterdir()):
+                path.rmdir()
+        if exists(root):
+            print("保留了自定义更新源或未识别的更新文件，请自行核实。", root)
 
     def docker(self, *args, **kw):
         return run("docker", *args, env=self.env, **kw)
@@ -637,7 +734,7 @@ class DockerInstall:
         if removed:
             return "", "removed", volumes
         if self.role == "node" and not new:
-            require(cid == read(JOURNAL / "cid"), "Node 容器 ID 已变化。")
+            require(cid in (read(JOURNAL / "cid"), self.updated_cid), "Node 容器 ID 已变化。")
         data = self.inspect("container", cid)
         config, host = data["Config"], data["HostConfig"]
         labels = config.get("Labels") or {}
@@ -652,15 +749,17 @@ class DockerInstall:
                 "容器身份、入口、授权或隔离选项发生变化。")
         if self.compose:
             for key, value in (("project", self.project), ("project.working_dir", str(self.folder)),
-                               ("project.config_files", str(self.yaml)), ("service", self.role), ("oneoff", "False")):
+                               ("project.config_files", ",".join(map(str,self.compose_args[1::2]))), ("service", self.role), ("oneoff", "False")):
                 require(labels.get("com.docker.compose." + key) == value, f"Compose 标签不符 {key}")
         if self.role == "node":
-            flags = [v for v in config.get("Env", []) if v.startswith(("HOPAXIS_BBR_HOST=", "HOPAXIS_ALLOW_BBR"))]
+            flags = [v for v in config.get("Env", []) if v.startswith("HOPAXIS_") and v != "HOPAXIS_DATA=/data"]
             require(sorted(flags) == sorted(self.bbr_env), "容器 BBR 授权与安装记录不符。")
         if self.role == "controller" or not self.compose:
             require(labels.get("io.hopaxis.install") == self.marker, "容器归属标记不符。")
         expected = {dest: ("volume", name, True) for dest, name in self.volumes.items()}
         expected.update({dest: ("bind", src, False) for dest, src in self.binds.items()})
+        if self.update_root:
+            expected["/run/hopaxis-update"] = ("bind", str(self.update_root / "mailbox"), True)
         actual = {m["Destination"]: (m["Type"], m.get("Name") if m["Type"] == "volume" else m["Source"], m["RW"])
                   for m in data["Mounts"]}
         require(len(data["Mounts"]) == len(expected) and actual == expected, "实际挂载、读写模式或绑定路径不符。")
@@ -687,7 +786,7 @@ class DockerInstall:
 
     def recreate(self):
         if self.compose:
-            self.docker("compose", "--project-directory", self.folder, "-p", self.project, "-f", self.yaml,
+            self.docker("compose", "--project-directory", self.folder, "-p", self.project, *self.compose_args,
                         "create", "--pull", "never", "--no-build", "--no-recreate", self.role)
         else:
             args = ["container", "create", "--pull", "never", "--name", self.project, "--restart", "unless-stopped",
@@ -705,7 +804,7 @@ class DockerInstall:
         print("原镜像、容器和数据挂载已重建并核对。请显式启动，再检查 HTTPS 或节点心跳。")
 
     def bbr_service(self, operation):
-        if self.role != "node" or "HOPAXIS_ALLOW_BBR=1" not in self.bbr_env:
+        if self.role != "node" or not self.bbr_env:
             return
         script, binding = LIB / "setup-bbr.sh", CONFIG / "bbr-docker.env"
         if not exists(binding) and not exists(script):
@@ -719,8 +818,12 @@ class DockerInstall:
         run("sh", str(script), operation)
 
     def operate(self, action):
-        plan = self.check(stopped=action != "identify")
+        plan = self.check(stopped=action not in ("identify","resume-updates"))
         cid, state, volumes = plan
+        if action == "resume-updates":
+            require(self.update_root and cid and state == "running","请先核对受管节点容器。")
+            self.updater("start")
+            return
         if action == "identify":
             require(cid, "容器已卸载。")
             print(cid)
@@ -755,8 +858,10 @@ class DockerInstall:
             require(self.inspect("image", self.tag if self.compose else self.image)["Id"] == self.image,
                     "已安装的镜像身份不符，拒绝重建。")
             if self.compose:
-                self.docker("compose", "--project-directory", self.folder, "-p", self.project, "-f", self.yaml,
+                self.docker("compose", "--project-directory", self.folder, "-p", self.project, *self.compose_args,
                             "config", "--quiet")
+        if action in ("uninstall","purge","reinstall"):
+            self.updater("pause")
         if action in ("uninstall", "purge"):
             self.bbr_service("remove" if action == "purge" else "pause")
         if cid:
@@ -767,7 +872,9 @@ class DockerInstall:
         if action == "reinstall":
             self.recreate()
             self.bbr_service("resume")
+            self.updater("enable")
         elif action == "purge":
+            self.updater("remove")
             self.remove_empty_network()
             for name, stamp in zip(self.volumes.values(), volumes):
                 require(self.volume(name, "") == stamp, "卷身份已更换。")
@@ -790,6 +897,8 @@ def cleanup_shared():
     """Remove only individually recorded shared assets after all roles have gone."""
     safe_dir(CONFIG, True)
     paths = [PROGRAM, PROGRAM.with_name("hopaxis-manage")]
+    paths += [LIB / "runtime" / name for name in ("ha-musl", "ha-nginx", "ha-forwardxwg", "libcrypto.so.3",
+        "libpcre2-8.so.0", "libssl.so.3", "libz.so.1", "NOTICE-runtime", "runtime.sha256")]
     paths += [LIB / name for name in ("realm", "gost", "LICENSE.realm", "LICENSE.gost", "fxp",
                                        "forwardxwg", "hopaxis-forwardxwg-linux.tar.gz",
                                        "hopaxis-manage-linux.py", "join-node.sh", "install.sh", "install-panel-docker.sh")]
@@ -857,7 +966,7 @@ def main(args):
         safe_dir(CONFIG, True)
         with lock(RUN / "hopaxis-join.lock"), lock(RUN / ("hopaxis-" + role + ".lock")):
             native(role, action)
-    elif task == "docker" and action in ("uninstall", "purge", "reinstall", "passwd", "identify"):
+    elif task == "docker" and action in ("uninstall", "purge", "reinstall", "passwd", "identify", "resume-updates"):
         folder, project = params
         base = Path(folder)
         safe_dir(base, True)

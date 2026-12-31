@@ -43,6 +43,28 @@ trusted(){
         check=$(dirname -- "$check")
     done
 }
+# The v2.5 official Node wizard already installed an image supervisor.
+# Never overwrite that unit or add a second bridge to the same service.
+if [ "$mode" = docker ] && [ "$role" = node ] && [ "$project" = hopaxis-node ] &&
+   [ "$file" = /etc/hopaxis/compose-node/compose.yaml ] &&
+   [ -f /etc/hopaxis/.installed-hopaxis-update-node-supervisor ]; then
+    unset SYSTEMD_UNIT_PATH SYSTEMD_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE
+    unit=hopaxis-update-hopaxis-node-node.service
+    recorded() {
+        trusted "$1"
+        trusted "$2"
+        [ -f "$1" ] && [ -f "$2" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$(cat "$2")" ] ||
+            fail '已接入的更新程序或配置已变化，请核对原安装记录。'
+    }
+    recorded "$file" /etc/hopaxis/.node-install/compose.sha256
+    recorded "/etc/systemd/system/$unit" "/etc/hopaxis/.installed-$unit"
+    recorded /var/lib/hopaxis-updates/hopaxis-node/node/supervisor /etc/hopaxis/.installed-hopaxis-update-node-supervisor
+    [ "$(systemctl --system show "$unit" --property=FragmentPath --value)" = "/etc/systemd/system/$unit" ] &&
+        [ -z "$(systemctl --system show "$unit" --property=DropInPaths --value)" ] &&
+        systemctl --system is-active --quiet "$unit" || fail '已存在向导接入的更新服务，请先核对本机状态。'
+    printf '%s\n' '同版接入向导已配置 Compose 节点更新。无需再次授权或重建容器。'
+    exit 0
+fi
 [ -f "$bin" ] && [ -x "$bin" ] || fail '请先用同一发布包的 install.sh 安装宿主机程序。'
 trusted "$bin"
 probe(){

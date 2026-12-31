@@ -528,6 +528,10 @@ resolve
 [ "$id:$state" = "$original" ] || fail '服务或状态已变更，请重新核对。'
 if [ -n "$directory" ]; then
     local_docker container "$action" "$id" >/dev/null 2>&1 || fail '容器操作失败，请查看本机日志。'
+    if [ "$action" = start ] && [ "$role" = node ] && [ "$project" = hopaxis-node ] &&
+       [ "$directory" = /etc/hopaxis/compose-node ] && [ -f /etc/hopaxis/.installed-hopaxis-update-node-supervisor ]; then
+        linux_helper docker node resume-updates "$directory" "$project"
+    fi
 else
     if [ "$init" = openrc ]; then rc-service "hopaxis-$role" "$action"
     elif [ "$init" = sysv ]; then "$init_file" "$action"

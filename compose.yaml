@@ -1,6 +1,6 @@
 name: hopaxis
 x-runtime: &runtime
-  image: ${HOPAXIS_IMAGE:-ghcr.io/loong1996/hopaxis:2.4.0}
+  image: ${HOPAXIS_IMAGE:-ghcr.io/loong1996/hopaxis:2.5.0}
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]
@@ -28,6 +28,22 @@ services:
       HOPAXIS_NODE_ID: ${HOPAXIS_NODE_ID:-}
       HOPAXIS_FINGERPRINT: ${HOPAXIS_FINGERPRINT:-}
       HOPAXIS_TOKEN_FILE: /data/enrollment-token
+      # Only the node inherits these permissions. Unset optional fields stay
+      # absent so scoped opt-outs are distinct from default authorization.
+      HOPAXIS_ALLOW_SUPPORT: "${HOPAXIS_ALLOW_SUPPORT-1}"
+      HOPAXIS_ALLOW_STREAM: "${HOPAXIS_ALLOW_STREAM-1}"
+      HOPAXIS_ALLOW_MANAGED_WG: "${HOPAXIS_ALLOW_MANAGED_WG-1}"
+      HOPAXIS_ALLOW_FORWARDXWG: "${HOPAXIS_ALLOW_FORWARDXWG-1}"
+      HOPAXIS_ALLOW_MIMIC: "${HOPAXIS_ALLOW_MIMIC-1}"
+      HOPAXIS_ALLOW_INGRESS: "${HOPAXIS_ALLOW_INGRESS-1}"
+      HOPAXIS_ENABLE_NFT: "${HOPAXIS_ENABLE_NFT-1}"
+      HOPAXIS_ENABLE_IPTABLES: "${HOPAXIS_ENABLE_IPTABLES-1}"
+      HOPAXIS_ALLOW_KERNELS: "${HOPAXIS_ALLOW_KERNELS-1}"
+      HOPAXIS_ALLOW_MANAGEMENT_RELAYS: "${HOPAXIS_ALLOW_MANAGEMENT_RELAYS-1}"
+      HOPAXIS_ALLOW_UPDATES:
+      HOPAXIS_KERNEL_MANIFEST:
+      HOPAXIS_MANAGED_WG_PEERS:
+      HOPAXIS_INGRESS_PORTS:
       HOPAXIS_BBR_HOST: "1"
       HOPAXIS_ALLOW_BBR: "${HOPAXIS_ALLOW_BBR-1}"
       HOPAXIS_ALLOW_BBR_PERSIST: "${HOPAXIS_ALLOW_BBR_PERSIST-1}"
