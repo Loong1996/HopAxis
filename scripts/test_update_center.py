@@ -414,8 +414,9 @@ class Trial:
                 job = wait(done, 120, "Compose environment mismatch")
                 assert job["status"] == "failed", job["status"]
                 report = json.loads((self.root / "mailbox-node/status.json").read_text())
-                item = next(r for r in report["history"] if r["id"] == job["id"])
-                assert ".env" in item["detail"] and not item.get("backup")
+                item = next((r for r in report.get("history", []) if r["id"] == job["id"]), None)
+                assert item, ("missing host receipt", job["result"], report["phase"])
+                assert ".env" in item["detail"] and not item.get("backup"), item["detail"]
                 assert self.compose("ps", "-q", "node") == original
                 assert self.request("state")["nodes"][0]["version"] == before
                 self.ping(conn)

@@ -257,7 +257,7 @@ esac""")
         self.extend_stub("docker", """
 case "$*" in
     'load -i '*) cp "$3" "$ROOT/loaded"; exit ;;
-    'compose -p hopaxis -f '"$ROOT"'/opt/hopaxis/compose.yaml ps -q controller')
+    'compose -p hopaxis-panel -f '"$ROOT"'/opt/hopaxis/compose.yaml ps -q controller')
         echo "$cid"; exit ;;
     'inspect --format '*com.docker.compose.project.config_files*)
         if [ -f "$ROOT/loaded-controller" ]; then echo "$ROOT/opt/hopaxis/compose.yaml"; exit; fi ;;
@@ -728,6 +728,19 @@ esac""")
                 self.assertEqual(ids.evaluate_all("els=>els.map(e=>e.value)"), choices)
                 if action == "rollback":
                     expect(self.loc("#sheet")).to_contain_text("v2.0.0")
+                else:
+                    version = self.loc("#sheet [name=version]")
+                    expect(version).to_have_value(VERSION)
+                    expect(ids.first).to_be_disabled()
+                    expect(self.loc("#version-choices")).to_contain_text("已是此版本")
+                    version.fill("2.6.3")
+                    ids.first.check()
+                    version.fill("v2.1.0")
+                    expect(ids.first).not_to_be_checked()
+                    expect(ids.first).to_be_disabled()
+                    expect(self.loc("#version-choices")).to_contain_text("节点版本更高")
+                    self.loc(f'[data-target-version="{VERSION}"]').click()
+                    expect(version).to_have_value(VERSION)
                 self.page.evaluate("demo.close()")
         self.loc('[data-do=maintain][data-id=proxy]').click()
         self.assertEqual(ids.evaluate_all("els=>els.map(e=>e.value)"), ["edge", "fresh", "old", "proxyOnly"])

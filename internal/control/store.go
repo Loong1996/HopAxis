@@ -264,6 +264,9 @@ func (s *Server) init(host string) error {
 			if err := persist.Save(tx, appKey, appDefaults(s.options.Profile)); err != nil {
 				return err
 			}
+			if err := s.initUpdateSettings(tx); err != nil {
+				return err
+			}
 			if e := persist.Save(tx, communicationKey, defaultCommunication("adaptive")); e != nil {
 				return e
 			}

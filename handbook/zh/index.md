@@ -10,7 +10,7 @@
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
 ```
 
-默认只在本机开放 HTTPS 9800。新安装要直接启用客户门户和完整应用，可在命令末尾加 `--profile full`。节点安装包缓存默认开启。无需缓存时可加 `--no-node-cache`。
+默认只在本机开放 HTTPS 9800。标准版新装默认启用客户门户和 13 个内置应用，只需转发可加 `--profile light`。普通在线新装默认检查正式版，升级需管理员确认。节点安装包缓存默认开启。无需缓存时可加 `--no-node-cache`。
 
 > 已有控制器请使用[升级与回滚](maintenance.md)。重复安装前先确定原项目和数据卷，不要创建第二份正在运行的控制器身份。
 

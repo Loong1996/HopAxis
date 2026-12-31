@@ -102,6 +102,9 @@ def acceptance(image, work):
         api = connect(origin())
         # Release controllers offer GitHub on demand. Merely opening the
         # page must not queue downloads or populate a fresh cache.
+        apps = api("apps")
+        assert apps["apps"] and all(apps["status"].get(item["id"]) == "enabled" for item in apps["apps"])
+        print("PASS all built-in applications enabled on fresh Compose installations", flush=True)
         packages = api("node-packages")
         caps, settings = packages["capabilities"], packages["settings"]
         version = api("state")["version"]

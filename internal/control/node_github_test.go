@@ -145,3 +145,92 @@ func TestNodePackageGitHubPinAndRetry(t *testing.T) {
 	}
 	admin.call(t, "POST /node-packages"+retry, "{}", 409)
 }
+
+func TestNodePackageChoiceFollowsPanelOrFixed(t *testing.T) {
+	clearPackageSettings(t)
+	opts := Options{DataDir: t.TempDir(), Version: "2.6.3", Password: "testing-credential-2026"}
+	var server *Server
+	var admin webClient
+	start := func(version string) packageView {
+		t.Helper()
+		if server != nil {
+			server.Close()
+			server = nil
+		}
+		opts.Version = version
+		s, err := Open(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server = s
+		s.stop()
+		s.workers.Wait()
+		admin = testConsole(t, s).login(t)
+		return packageResponse[packageView](t, admin, "", nil)
+	}
+	defer func() {
+		if server != nil {
+			server.Close()
+		}
+	}()
+	v := start(opts.Version)
+	if !v.Following || v.PanelVersion != "v2.6.3" || !v.Settings.githubOnly() || !distribution.ValidDigest(v.KnownPins[v.PanelVersion]) {
+		t.Fatalf("wrong default: %+v", v)
+	}
+	change := func(c packageChoice) {
+		t.Helper()
+		req := map[string]any{"review": v.Review, "choice": c}
+		packageResponse[map[string]string](t, admin, "/settings", req)
+		admin.call(t, "POST /node-packages/settings", packageBody(t, req), 409)
+		v = packageResponse[packageView](t, admin, "", nil)
+		if v.Job != nil || len(v.Releases) > 0 {
+			t.Fatal("settings started a download")
+		}
+	}
+	change(packageChoice{Source: "github", Version: "2.6.1"})
+	if v.Following || v.Settings.Version != "v2.6.1" || v.Settings.Digest != v.KnownPins["v2.6.1"] {
+		t.Fatal(v.Settings)
+	}
+	v = start("v2.7.0")
+	if v.Settings.Version != "v2.6.1" || v.Following {
+		t.Fatal("unexpected retargeting", v.Settings)
+	}
+	change(packageChoice{Source: "github", FollowPanel: true})
+	if v.Settings.Version != "v2.7.0" || !v.Following || v.Settings.Digest != v.KnownPins["v2.7.0"] {
+		t.Fatal(v.Settings)
+	}
+	v = start("v2.6.3")
+	if v.Settings.Version != "v2.6.3" || !v.Following || v.Settings.Digest != "" {
+		t.Fatal(v.Settings)
+	}
+	imp := packageRequest{Action: "import", Selection: distribution.Selection{Native: true, Architectures: []string{"amd64"}}, Review: v.Review, Files: []distribution.Upload{{Name: "bundle.zip", Size: 48}}}
+	j, err := server.nodePackages.validateJob(&imp)
+	if err != nil || j.Digest != v.KnownPins["v2.6.3"] {
+		t.Fatal(j, err)
+	}
+	imp.Digest = strings.Repeat("c", 64)
+	admin.call(t, "POST /node-packages/preview", packageBody(t, imp), 422)
+	change(packageChoice{Source: "offline", FollowPanel: true})
+	if !v.Settings.MirrorOnly || v.Settings.AllowOfficial || v.Settings.Digest != v.KnownPins["v2.6.3"] {
+		t.Fatal(v.Settings)
+	}
+	v = start("v2.9999.9999")
+	if !v.Following || !v.Settings.MirrorOnly || v.Settings.Digest != "" || v.Settings.Version != "v2.9999.9999" {
+		t.Fatal(v.Settings)
+	}
+	imp.Review, imp.Digest = v.Review, ""
+	admin.call(t, "POST /node-packages/preview", packageBody(t, imp), 422)
+	imp.Digest = strings.Repeat("d", 64)
+	if j, err := server.nodePackages.validateJob(&imp); err != nil || j.Digest != imp.Digest {
+		t.Fatal(j, err)
+	}
+	for _, choice := range []packageChoice{{Source: "github", Version: "dev"}, {Source: "github", Version: "latest"}, {Source: "https://untrusted.example", FollowPanel: true}, {Source: "offline", Version: "v2.05.01"}} {
+		admin.call(t, "POST /node-packages/settings", packageBody(t, map[string]any{"review": v.Review, "choice": choice}), 422)
+	}
+	t.Setenv("HOPAXIS_MIRROR_ONLY", "1")
+	v = start("v2.6.3")
+	admin.call(t, "POST /node-packages/settings", packageBody(t, map[string]any{"review": v.Review, "choice": packageChoice{Source: "github", FollowPanel: true}}), 422)
+	if v.Capabilities["official"] || !server.packageView().Settings.MirrorOnly {
+		t.Fatal("overrode the host policy")
+	}
+}

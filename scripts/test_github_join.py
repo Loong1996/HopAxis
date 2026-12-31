@@ -53,7 +53,11 @@ def exercise(lab, real_download):
             command = loc("#join-recipe").input_value()
             assert "sh ./join-node.sh " + args + " --controller '" + MANAGER + "'" in command
             assert " --id 'edge'" in command and "--token" not in command
-            assert "/scripts/release-pins/" + version + ".sha256" in command
+            embedded = view.get("known_pins", {}).get(version)
+            if embedded:
+                assert "HOPAXIS_SUMS_SHA256='" + embedded + "'" in command
+            else:
+                assert "/scripts/release-pins/" + version + ".sha256" in command
             assert "HOPAXIS_MIRROR_ONLY=0" in command and "sha256sum -c" in command
             assert "archs='amd64,arm64,armv7'" in command and not loc("#join-token").count()
             subprocess.run(["sh", "-n"], input=command, text=True, check=True)
@@ -114,6 +118,50 @@ def exercise(lab, real_download):
         assert "github" not in loc("#join-recipe").input_value()
         lab.field("joinArch").select_option("arm64")
         expect(loc("#join-command")).to_contain_text("节点直连 GitHub")
+        dismiss()
+    if not real_download:
+        # Saving a policy is local. No cache job or third-party request is needed.
+        source, versions = loc('[name=pkgSource]'), loc('[name=pkgVersion]')
+        expect(versions).to_have_value("panel")
+        expect(source).to_have_value("github")
+        pick = "v2.6.0" if version != "v2.6.0" else "v2.6.1"
+        versions.select_option("manual")
+        loc('[name=pkgManual]').fill(pick[1:])
+        expect(loc("#pkg-choice-actions")).to_be_hidden()
+        lab.button("pkg-save")
+        expect(versions).to_have_value(pick)
+        current = lab.call("node-packages")
+        known = current["known_pins"][pick]
+        assert not current["following"] and current["settings"]["digest"] == known
+        assert not current.get("job") and not current["settings"]["public_url"]
+        source.select_option("offline")
+        lab.button("pkg-save")
+        expect(loc("#pkg-prepare")).to_have_count(0)
+        lab.button("pkg-action", "import")
+        expect(lab.field("importDigest")).to_have_count(0)
+        expect(loc("#sheet")).to_contain_text("核验并导入")
+        width()
+        dismiss()
+        source.select_option("github")
+        versions.select_option("panel")
+        lab.button("pkg-save")
+        expect(versions).to_have_value("panel")
+        expect(source).to_have_value("github")
+        assert lab.call("node-packages")["following"]
+        lab.button("pkg-settings")
+        expect(lab.field("digest")).to_be_hidden()
+        expect(lab.field("public_url")).to_have_value("")
+        dismiss()
+        wizard()
+        loc("#join-files summary").click()
+        lab.field("source").select_option("official")
+        lab.field("releaseVersion").fill(pick)
+        expect(lab.field("manifest")).to_be_hidden()
+        assert known in loc("#join-recipe").input_value()
+        lab.field("releaseVersion").fill("v2.9999.9001")
+        command = loc("#join-recipe").input_value()
+        assert known not in command and "release-pins/v2.9999.9001.sha256" in command
+        width()
         dismiss()
     assert not lab.errors, lab.errors
     print(lab.engine, version, "direct + cache" if real_download else "direct", "OK")

@@ -184,11 +184,23 @@ func readJSON(dir, name string, value any) error {
 }
 
 func Read(dir, role string) (Status, error) {
-	var s Status
-	if !filepath.IsAbs(dir) || readJSON(dir, stateFile, &s) != nil || s.Role != role || !(s.Mode == Docker || s.Mode == Native) || !idFormat.MatchString(s.Generation) {
+	if !filepath.IsAbs(dir) {
 		return Status{}, ErrUnavailable
 	}
-	return s, nil
+	// A heartbeat can rotate the regular file between Lstat and Open.
+	// Repeat the complete validation once with a fresh value, never
+	// accepting a partial read, mismatched inode or link.
+	for attempt := 0; attempt < 2; attempt++ {
+		var s Status
+		if readJSON(dir, stateFile, &s) != nil {
+			continue
+		}
+		if s.Role != role || !(s.Mode == Docker || s.Mode == Native) || !idFormat.MatchString(s.Generation) {
+			break
+		}
+		return s, nil
+	}
+	return Status{}, ErrUnavailable
 }
 func (s Status) Find(id string) (Record, bool) {
 	for _, r := range s.History {

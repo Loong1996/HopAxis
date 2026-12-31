@@ -10,7 +10,7 @@
 | Compose 项目 / 镜像 | `hopaxis-dev` / `hopaxis:dev` | `hopaxis` / `ghcr.io/loong1996/hopaxis:2.6.3` |
 | 原生整包 | `hopaxis-dev-linux.tar.gz` | `hopaxis-offline-linux.tar.gz` |
 
-开发版应使用交付目录中的 `compose.yaml`。源码根目录的同名文件默认指向正式版。新建控制器默认 `light`，下文用 `HOPAXIS_PROFILE=full` 演练完整组件，手动运行时等价于 `controller --profile full`。恢复或重启后沿用数据库中保存的应用设置，到「应用中心」查看、启停应用。Compose 的 `--profile node` 只控制 Node 服务是否参与启动。
+开发版应使用交付目录中的 `compose.yaml`。源码根目录的同名文件默认指向正式版。标准版新建控制器默认 `full`，下文显式设置 `HOPAXIS_PROFILE=full` 演练完整组件，手动运行时等价于 `controller --profile full`。恢复或重启后沿用数据库中保存的应用设置，到「应用中心」查看、启停应用。Compose 的 `--profile node` 只控制 Node 服务是否参与启动。
 
 ## 交付、验收与国内分发
 

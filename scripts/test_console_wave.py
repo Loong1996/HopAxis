@@ -218,11 +218,11 @@ def run(binary, engine, playwright):
         password = secrets.token_urlsafe(24)
         port = spare_port(socket.AF_INET)
         origin = f"https://127.0.0.1:{port}"
-        # An empty value cancels test_ui's full override. The CLI then uses
-        # its own default, so a change to that default will fail this test.
+        # Start in explicit light mode to exercise activation and dependencies.
+        # test_portal_journey covers the standard CLI's full default.
         ctl = stack.enter_context(running(
             binary, ["controller", "--data", root, "--listen", f"127.0.0.1:{port}"],
-            HOPAXIS_PROFILE="", HOPAXIS_ADMIN_PASSWORD=password,
+            HOPAXIS_PROFILE="light", HOPAXIS_ADMIN_PASSWORD=password,
         ))
         browser = launch(playwright, engine)
         stack.callback(browser.close)

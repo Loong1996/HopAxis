@@ -49,7 +49,7 @@
 
 ## 功能清单
 
-新版 CLI 全新控制器默认[轻量模式](apps.md)。下表涵盖核心与按需启用的应用。国内机器可选择[多源下载](china-install.md)、[自建镜像](distribution.md)或[完全离线部署](china-install.md)。
+标准版新控制器默认[完整模式](apps.md)。下表涵盖核心与内置应用。国内机器可选择[多源下载](china-install.md)、[自建镜像](distribution.md)或[完全离线部署](china-install.md)。
 
 | 适用场景 | 当前实现与范围 |
 | --- | --- |

@@ -71,6 +71,15 @@ func init() {
 	}})
 }
 
+// Only a new online installation can choose this default. Never turn a
+// previously disabled check back on during an upgrade, restart or restore.
+func (s *Server) initUpdateSettings(tx persist.DB) error {
+	if os.Getenv("HOPAXIS_AUTO_CHECK") != "1" || s.indexMode() == "manual" || !updatecenter.ValidVersion(s.options.Version) {
+		return nil
+	}
+	return persist.Save(tx, updatePreferencesKey, updateSettings{Revision: 1, Auto: true, Source: s.indexID()})
+}
+
 func loadUpdateSettings(db persist.DB) (updateSettings, error) {
 	var c updateSettings
 	e := persist.Load(db, updatePreferencesKey, &c)

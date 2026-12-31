@@ -6,6 +6,7 @@
 !scripts/
 scripts/*
 !scripts/fetch-drivers.sh
+!scripts/release-pins/
 !licenses/
 **/*.db
 **/*.key

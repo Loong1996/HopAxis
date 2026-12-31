@@ -326,6 +326,8 @@ esac''')
         self.assertIn('["controller", "--listen", ":9800"]', config)
         self.assertEqual("hopaxis-panel-packages" in config, cache)
         self.assertEqual("packages:/node-packages" in config, cache)
+        self.assertIn('HOPAXIS_PROFILE: "full"', config)
+        self.assertEqual('HOPAXIS_AUTO_CHECK: "1"' in config, online)
         self.assertEqual('HOPAXIS_MIRROR_ONLY: "1"' in config, not online)
         self.assertIn('HOPAXIS_SUMS_VERSION: "' + version + '"', config)
         self.assertIn('HOPAXIS_SUMS_SHA256: "' + china.digest(manifest) + '"', config)
@@ -672,6 +674,10 @@ class Lifecycle(unittest.TestCase):
                                                Env=getattr(self, "bbr_flags", [])),
                                    HostConfig=dict(Privileged=False, ReadonlyRootfs=True, CapDrop=["ALL"],
                                                    RestartPolicy={"Name": "unless-stopped"}, SecurityOpt=["no-new-privileges:true"], NetworkMode="host")))
+        if args[1:3] in (("container", "stop"), ("container", "start")):
+            self.assertEqual(args[-1], self.cid)
+            self.state = "running" if args[2] == "start" else "exited"
+            return ""
         if args[1:3] == ("container", "rm"):
             self.assertEqual(args[-1], self.cid)
             self.cid = ""
@@ -721,6 +727,34 @@ class Lifecycle(unittest.TestCase):
         self.site.yaml.write_text("tamper")
         with self.assertRaises(SystemExit):
             self.target().operate("purge")
+
+    def test_running_panel_one_action_preserves_volume_and_resumes(self):
+        self.docker_setup("controller")
+        self.state = "running"
+        self.target().operate("status", panel=True)
+        self.assertEqual(self.state, "running")
+        self.assertFalse(any(isinstance(cmd, str) for cmd in self.calls))
+        self.target().operate("uninstall", panel=True)
+        self.assertIn("uninstall hopaxis-panel controller", self.calls)
+        self.assertIn(("docker", "container", "stop", "--time", "35", CID), self.calls)
+        self.assertFalse(self.deleted or self.cid)
+        self.target().operate("reinstall", panel=True)
+        self.assertNotEqual(self.cid, CID)
+        self.assertEqual(self.state, "running")
+        self.assertFalse(self.deleted)
+        self.target().operate("purge", panel=True)
+        self.assertIn("DELETE hopaxis-panel hopaxis-panel-data hopaxis-panel-packages BACKUP-VERIFIED", self.calls)
+        self.assertEqual(self.deleted, ["hopaxis-panel-data", "hopaxis-panel-packages"])
+
+    def test_panel_must_be_unchanged_between_confirmation_and_stop(self):
+        self.docker_setup("controller")
+        self.state = "running"
+        self.h.confirm = lambda msg: setattr(self, "changed", "owner")
+        with self.assertRaises(SystemExit):
+            self.target().operate("purge", panel=True)
+        self.assertEqual(self.state, "running")
+        self.assertEqual(self.cid, CID)
+        self.assertFalse(self.deleted)
 
     def test_compose_controller_keep_reinstall_purge(self):
         self.docker_setup("controller")

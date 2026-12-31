@@ -34,3 +34,12 @@
  .pkg-source-row {gap:3px}
  #node-packages .actions {gap:7px}
 }
+
+#pkg-policy [hidden]{display:none}
+#pkg-policy .pkg-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr))}
+#pkg-policy .field{min-width:0;margin:0}
+#pkg-policy select,#pkg-policy input{min-width:0;width:100%;max-width:100%}
+#pkg-help{font-size:14px;color:var(--hint);line-height:1.65}
+#pkg-policy #pkg-choice-actions{gap:10px}
+#pkg-policy .btn{min-height:38px}
+@media(max-width:480px){#pkg-policy .pkg-fields{grid-template-columns:minmax(0,1fr)}#pkg-policy #pkg-choice-actions .btn.primary{flex:1 1 100%}}

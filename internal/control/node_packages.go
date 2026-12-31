@@ -17,6 +17,8 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
+	releasepins "github.com/Loong1996/HopAxis/v2/scripts/release-pins"
 	"golang.org/x/mod/semver"
 )
 
@@ -26,6 +28,8 @@ type nodePackageRuntime struct {
 	mu           sync.Mutex
 	allowed      []string
 	official     bool
+	panelVersion string
+	pins         map[string]string
 	cache        *distribution.Cache
 	cacheWarning string
 	inventory    distribution.Inventory
@@ -36,6 +40,7 @@ type nodePackageRuntime struct {
 }
 
 type packageSettings struct {
+	FollowPanel   bool     `json:"follow_panel,omitempty"`
 	Version       string   `json:"version"`
 	Digest        string   `json:"digest"`
 	Mirrors       []string `json:"mirrors"`
@@ -68,6 +73,9 @@ type packageRelease struct {
 }
 
 type packageView struct {
+	PanelVersion string                   `json:"panel_version"`
+	Following    bool                     `json:"following"`
+	KnownPins    map[string]string        `json:"known_pins"`
 	Settings     packageSettings          `json:"settings"`
 	Review       string                   `json:"review"`
 	Sources      []packageSource          `json:"sources"`
@@ -88,7 +96,7 @@ func packageHash(v any) string {
 }
 
 func (p *nodePackageRuntime) review() string {
-	return packageHash([]any{p.state.Revision, p.state.Settings, p.allowed, p.official, p.cache != nil})
+	return packageHash([]any{p.state.Revision, p.state.Settings, p.allowed, p.official, p.cache != nil, p.panelVersion, p.pins[p.state.Settings.Version]})
 }
 
 func (s *Server) savePackageState(state packageState, action, object string) error {
@@ -169,6 +177,16 @@ func (s *Server) initNodePackages() error {
 		pin, direct = "", false
 		p.cacheWarning = "本机指定的清单摘要无效。请核对 HOPAXIS_SUMS_SHA256。"
 	}
+	p.panelVersion = version
+	p.pins = releasepins.Known()
+	for v, hash := range p.pins {
+		if !distribution.ValidDigest(hash) || !updatecenter.ValidVersion(v) {
+			return errors.New("内置发布摘要无效")
+		}
+	}
+	if pin != "" {
+		p.pins[version] = pin
+	}
 	err = persist.Load(s.db, nodePackagesKey, &p.state)
 	if errors.Is(err, sql.ErrNoRows) {
 		p.state.Settings = packageSettings{Version: version, Digest: pin, Mirrors: slices.Clone(p.allowed), MirrorOnly: !direct, AllowOfficial: direct}
@@ -180,9 +198,9 @@ func (s *Server) initNodePackages() error {
 	// Restores and setting changes must never grant network access or
 	// automatically resume a transfer with a previous host's permissions.
 	cfg := p.state.Settings
-	// Jobs persist the initial settings too. Only an administrator's save
-	// increments Revision and turns the implicit release into a fixed one.
-	if direct && p.state.Revision == 0 && cfg.githubOnly() && cfg.Version != version {
+	// A follow choice tracks this controller, never "latest". Earlier
+	// saved settings remain fixed unless an administrator opts in.
+	if cfg.Version != version && p.followsPanel(cfg) {
 		cfg.Version, cfg.Digest = version, pin
 		p.state.Checks = nil
 	}
@@ -224,6 +242,10 @@ func (s *Server) completedNodePackage(j *packageJob) bool {
 	return false
 }
 
+func (p *nodePackageRuntime) followsPanel(cfg packageSettings) bool {
+	return cfg.FollowPanel || p.state.Revision == 0 && len(cfg.Mirrors) == 0 && (cfg.githubOnly() || cfg.Digest == "")
+}
+
 func (cfg packageSettings) githubOnly() bool {
 	return cfg.AllowOfficial && !cfg.MirrorOnly && len(cfg.Mirrors) == 0 && cfg.Version != "dev"
 }
@@ -254,10 +276,51 @@ func (p *nodePackageRuntime) validate(cfg *packageSettings) error {
 	return nil
 }
 
+type packageChoice struct {
+	Source      string `json:"source"`
+	Version     string `json:"version,omitempty"`
+	FollowPanel bool   `json:"follow_panel"`
+}
+
+// A simple choice changes neither the public base address nor host grants.
+// Recompute trust for the selected version; never carry a hash across versions.
+func (p *nodePackageRuntime) choose(c packageChoice) (packageSettings, error) {
+	version := strings.TrimSpace(c.Version)
+	if c.FollowPanel {
+		version = p.panelVersion
+	} else if strings.HasPrefix(version, "2.") {
+		version = "v" + version
+	}
+	if version != "dev" && !updatecenter.ValidVersion(version) {
+		return packageSettings{}, problem(422, "请选择面板版本或填写 v2.x.y 正式版")
+	}
+	cfg := packageSettings{FollowPanel: c.FollowPanel, Version: version, PublicURL: p.state.Settings.PublicURL,
+		Mirrors: []string{}, Digest: p.pins[version]}
+	switch c.Source {
+	case "github":
+		if version == "dev" || !p.official {
+			return packageSettings{}, problem(422, "本机未允许 GitHub 下载或版本不适用")
+		}
+		cfg.AllowOfficial = true
+		if cfg.Digest == "" && version == p.state.Settings.Version && p.state.Settings.githubOnly() {
+			cfg.Digest = p.state.Settings.Digest
+		}
+	case "offline":
+		cfg.MirrorOnly = true
+		if version == p.state.Settings.Version && p.state.Settings.Digest != "" {
+			cfg.Digest = p.state.Settings.Digest
+		}
+	default:
+		return packageSettings{}, problem(422, "未知的安装包来源")
+	}
+	return cfg, nil
+}
+
 func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
 	var req struct {
-		Review   string          `json:"review"`
-		Settings packageSettings `json:"settings"`
+		Review   string           `json:"review"`
+		Settings *packageSettings `json:"settings"`
+		Choice   *packageChoice   `json:"choice"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -265,7 +328,20 @@ func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
 	p := &s.nodePackages
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.validate(&req.Settings); err != nil {
+	if (req.Settings == nil) == (req.Choice == nil) {
+		return nil, problem(422, "请选择一种安装包设置方式")
+	}
+	if req.Choice != nil {
+		cfg, err := p.choose(*req.Choice)
+		if err != nil {
+			return nil, err
+		}
+		req.Settings = &cfg
+	}
+	if req.Settings.FollowPanel && req.Settings.Version != p.panelVersion {
+		return nil, problem(409, "面板版本已改变，请刷新后重试")
+	}
+	if err := p.validate(req.Settings); err != nil {
 		return nil, err
 	}
 	if req.Review != p.review() {
@@ -276,7 +352,7 @@ func (s *Server) packageSettingsRoute(r *http.Request) (any, error) {
 	}
 	next := p.state
 	next.Revision++
-	next.Settings = req.Settings
+	next.Settings = *req.Settings
 	if req.Settings.Version != p.state.Settings.Version || req.Settings.Digest != p.state.Settings.Digest {
 		next.Checks = nil
 	}
@@ -327,6 +403,7 @@ func (s *Server) packageView() packageView {
 	p.mu.Lock()
 	cfg := p.state.Settings
 	view := packageView{Settings: cfg, Review: p.review(), Sources: p.packageSources(),
+		PanelVersion: p.panelVersion, KnownPins: p.pins, Following: p.followsPanel(cfg),
 		Releases: []packageRelease{}, Cache: []distribution.CacheItem{}, Warnings: []string{}, Job: p.state.Job.copy(),
 		Capabilities: map[string]bool{"cache": p.cache != nil, "official": p.official, "local": s.options.ReleaseDir != ""}}
 	if p.cacheWarning != "" {

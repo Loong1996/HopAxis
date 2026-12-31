@@ -27,7 +27,7 @@ docker compose -f compose.yaml -f docs/examples/compose.packages.yaml up -d --pu
 
 ## 选择可选组件
 
-v2.6.3 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
+新版标准控制器首次建库默认开启全部内置应用，需要精简时设置 `HOPAXIS_PROFILE=light`。已有部署保留应用状态，后续在「应用中心」管理。仅使用仓库 Compose 文件时，宿主机更新服务请按[更新中心](update-center.md)单独接入。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
 
 ```yaml
 services:

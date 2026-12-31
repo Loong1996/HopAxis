@@ -33,7 +33,7 @@ case "$name" in
             *) exit 40 ;;
         esac ;;
     chown) [ "$1" = 65532:65532 ] ;;
-    hopaxis)
+    hopaxis|supervisor)
         case "$*" in
             'update-host --help') echo '-bridge' ;;
             version)
@@ -303,6 +303,27 @@ class TestUpdateSetup(unittest.TestCase):
                 "volumes": [str(base / "mailbox") + ":/run/hopaxis-update"]}}})
             existing = f"{self.base},{overlay},{base}/private/image.override.json"
             self.assertNotIn(" up ", self.docker(role, "--apply", EXISTING=existing))
+
+    def test_private_panel_supervisor_does_not_replace_shared_cli(self):
+        base = self.state.parent / "hopaxis-panel/controller"
+        base.mkdir(parents=True)
+        program = base / "supervisor"
+        shutil.copy2(self.host, program)
+        (base / "supervisor.sha256").write_text(hashlib.sha256(program.read_bytes()).hexdigest() + "\n")
+        self.host.unlink()
+        args = ("docker", "controller", "--project", "hopaxis-panel", "--file", self.base)
+        existing = f"{self.base},{base}/bridge.json"
+        dry = self.invoke(*args, EXISTING=existing)
+        self.assertIn("supervisor update-host --help", dry)
+        self.assertIn(f"exec {CID} {self.host} controller --help", dry)
+        self.assertFalse(self.host.exists())
+        self.invoke(*args, "--apply", EXISTING=existing)
+        unit = self.units / "hopaxis-update-hopaxis-panel-controller.service"
+        self.assertIn(f"ExecStart={program} update-host --project hopaxis-panel ", unit.read_text())
+        program.write_bytes(b"modified")
+        log = self.invoke(*args, "--apply", EXISTING=existing, success=False)
+        self.assertNotIn("supervisor update-host", log)
+        self.assertNotIn("systemctl enable", log)
 
     def test_docker_preserves_opt_in_only_with_original_backup(self):
         # With custom files, neither an enrollment nor a repeated invocation

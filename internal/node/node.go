@@ -60,6 +60,7 @@ type Node struct {
 	communication    communication
 	kernels          kernelRuntime
 	managementRelay  managementRelayState
+	dockerWait       dockerHostWait
 	local            *localStatus
 	externalServices externalServiceReporter
 	accountLimits    []spec.AccountLimit

@@ -15,6 +15,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/migration"
+	"github.com/Loong1996/HopAxis/v2/internal/nativepack"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/persist/backends"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
@@ -78,7 +79,11 @@ func Run(ctx context.Context, version string, args []string) error {
 		fs.StringVar(&o.NodePackageSources, "node-package-sources", env("NODE_PACKAGE_SOURCES", env("MIRRORS", "")), "允许控制器获取节点安装包的 HTTPS 镜像根目录")
 		fs.BoolVar(&o.AllowOfficialPackages, "allow-official-packages", env("ALLOW_OFFICIAL_PACKAGES", "") == "1", "授权官方包来源，设为 false 禁用正式版的 GitHub 接入与缓存")
 		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
-		fs.StringVar(&o.Profile, "profile", env("PROFILE", "light"), "全新控制器的初始模式 light 或 full，已有数据库保持已保存的应用设置")
+		profile := "full"
+		if nativepack.Split {
+			profile = "light"
+		}
+		fs.StringVar(&o.Profile, "profile", env("PROFILE", profile), "新库默认启用全部内置应用，精简程序默认 light。已有数据库保留应用设置")
 		o.Version = version
 		fs.StringVar(&o.DataDir, "data", env("DATA", "data/controller"), "控制器持久目录")
 		fs.StringVar(&o.Advertise, "advertise", env("ADVERTISE", ""), "对外管理地址 https://域名:端口，默认使用当前访问地址")

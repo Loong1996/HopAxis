@@ -20,7 +20,7 @@
 
 **维护与使用**　[更新中心](docs/update-center.md)支持已授权的 Linux 原生服务和 Docker Compose 升级、回滚。可在本机[演练升级与回滚](docs/update-center.md#在本地试用升级与回滚)。[客户门户](docs/portal.md)提供订阅概览、账单导出和自助转发。
 
-**只做转发时，保持默认轻量模式即可。** 新控制器可从应用中心按需启用监控、通知、DNS、客户与计费等模块。已有数据库保留原来的应用设置。外部插件可独立安装、更新和停用。选择 [Linux 精简版](docs/lite.md)时可在应用中心按需安装 DNS、通知和模型连接组件。
+**标准版新装默认启用全部 13 个内置应用。** 只做转发可选 `--profile light`。已有数据库保留原来的应用设置，主管理员可在「应用中心 → 内置应用 → 启用全部」切换。外部插件可独立安装、更新和停用。选择 [Linux 精简版](docs/lite.md)时可在应用中心按需安装 DNS、通知和模型连接组件。
 
 [管理功能验证](docs/next-validation.md) · [v2.1.0 交付与限制](docs/review-wave.md) · [国内离线部署](docs/china-install.md#无公网环境) · [国内镜像安装](docs/china-install.md) · [自建分发与签名](docs/distribution.md) · [开发包离线试用](docs/try-dev.md) · [应用中心](docs/apps.md) · [入口与出口组](docs/groups.md) · [逐台扩容](docs/member-rollout.md) · [网卡反馈](docs/limits.md) · [客户共享额度](docs/account-limits.md)
 
@@ -69,9 +69,10 @@ Controller 只负责管理。需要在管理机上转发时，另外运行一个
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
 ```
 
-- 新库需要完整功能时追加 `--profile full`，节点安装包缓存默认开启，可用 `--no-node-cache` 关闭。管理机参与转发时单独接入 Node。
+- 普通在线新装默认检查正式版，符合条件的 Linux root + systemd 主机自动接入更新服务，升级或回滚须确认。节点默认可从 GitHub 接入，安装包缓存可用 `--no-node-cache` 关闭。管理机参与转发时单独接入 Node。
 - 使用更新后的控制器时，在「系统设置 → 节点接入地址」可统一指定新节点使用的 HTTPS 地址。默认优先采用控制器对外地址，再尝试当前面板地址。不能直连的 IX 可使用[管理中继](docs/management-relay.md)。已有节点和原先明确指定的端口不会随此设置改变。
 - 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，核对证书后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
+- 一键部署的面板可[保留数据卸载或重建](docs/install-panel.md#卸载和重装)。需要重置数据时，先确认备份可以恢复。
 - 管道会执行下载的脚本。可先审阅源码或核验发布页的脚本与清单，再执行。已有部署使用[更新中心](docs/update-center.md)。[国内镜像、离线包和远程安装](docs/install-panel.md)另有完整示例。
 
 ## 一键接入 Linux 节点

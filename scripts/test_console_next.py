@@ -84,10 +84,10 @@ def controller(binary):
     with tempfile.TemporaryDirectory(dir=OUT) as folder:
         home = Path(folder)
         (home / "empty").mkdir()
-        # test_ui.running strips inherited HOPAXIS_* settings. Keep the CLI's
-        # default profile and force version lookups to an empty local directory.
+        # Start explicitly in light mode for the light-to-full transition.
+        # Keep version lookups on an empty local directory.
         with running(binary, ["controller", "--data", home / "ctl", "--listen", f"127.0.0.1:{port}",
-                              "--package-dir", home / "empty"], HOPAXIS_PROFILE="",
+                              "--package-dir", home / "empty"], HOPAXIS_PROFILE="light",
                      HOPAXIS_MIRROR_ONLY="1", HOPAXIS_ADMIN_PASSWORD=password) as process:
             for _ in range(150):
                 assert process.poll() is None, "临时控制器退出"

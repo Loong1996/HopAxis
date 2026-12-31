@@ -1,7 +1,7 @@
 import {html,$,icon,button,check,input,select,stamp,notice,status} from './ui.js'
 import {ui,request,name} from './state.js'
 import {open,copyField,guarded} from './sheet.js'
-import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub,githubAllowed,mirror} from './install-command.js'
+import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub,githubAllowed,githubPin,mirror} from './install-command.js'
 import {t} from './i18n.js'
 import {joinTarget,addressField,bindAddress} from './join-address.js'
 
@@ -16,7 +16,7 @@ const trusted=(cfg,r)=>!cfg.digest||r.version!==cfg.version||r.digest===cfg.dige
 const prefer=(controller,config)=>{
  const cfg=config.settings||{}
  const releases=(config.releases||[]).filter(r=>trusted(cfg,r)&&r.files?.['join-node.sh']&&(r.native?.length||r.docker?.length))
- if(directGitHub(config,cfg.version))return cfg.version
+ if(cfg.version&&(config.panel_version||directGitHub(config,cfg.version)))return cfg.version
  const fixed=cfg.version&&cfg.digest?cfg.version:controller
  return releases.some(r=>r.version===fixed) || cfg.digest ?fixed:
     releases.find(r=>r.native?.length)?.version || releases[0]?.version || fixed || 'dev'
@@ -46,7 +46,7 @@ function planFields(data,discovery,config,target,proxy,active){
  const sources=[['auto',direct?'自动 · 优先面板缓存，其次 GitHub':'自动 · 已核验的在线源'],['mirror','自建 HTTPS 镜像']]
  if(config.capabilities?.official&&config.settings?.allow_official)sources.push(['official','节点直连 GitHub'])
  sources.push(['offline','离线 · 使用已准备的目录'])
- const pin=config.settings?.digest||config.releases?.find(r=>r.version===version)?.digest||''
+ const pin=githubPin(config,version)||config.releases?.find(r=>r.version===version)?.digest||''
  return html`<div id="join-install">
   ${discovery&&html`<div class="fields">
     ${input('本机节点 ID','discoverID','',html`spellcheck="false" maxlength="64" placeholder="edge-01"`)}
@@ -144,9 +144,8 @@ function renderCommand(form,p,config,launch){
  const f=form.elements,manual=$('#join-manual',form),box=$('#join-command',form)
  const show=(el,enabled)=>{el.closest('label').hidden=!enabled;el.disabled=!enabled}
  const native=p.mode==='native',online=p.source!=='offline'
- const direct=directGitHub(config,p.version)
  show(f.mirrorRoot,p.source==='mirror')
- show(f.manifest,p.source!=='auto'&&!(p.source==='official'&&direct))
+ show(f.manifest,p.source==='mirror'||p.source==='offline')
  show(f.joinOffline,!online)
  show(f.joinCA,online)
  show(f.joinSystemCA,p.source==='auto'&&!!launch.download_ca&&!p.ca)
@@ -280,9 +279,8 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   const version=fields.releaseVersion.value.trim()
   if(version!==previousVersion){
     previousVersion=version
-    fields.manifest.value=(version===config.settings?.version&&config.settings.digest)||config.releases?.find(r=>r.version===version)?.digest||''
+    fields.manifest.value=githubPin(config,version)||config.releases?.find(r=>r.version===version)?.digest||''
   }
-  if(fields.source.value==='official'&&directGitHub(config,version))fields.manifest.value=config.settings.digest||''
   // Ignore partial input. In particular, editing the patch number must
   // not discard explicit local opt-outs.
   if((/^v2\.\d+\.\d+$/.test(version)||version==='dev')&&modern!==nodeDefaults(version)){

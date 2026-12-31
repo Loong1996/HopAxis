@@ -469,8 +469,8 @@ def exercise(pw, engine, binary, screenshots):
         errors = []
         password = secrets.token_urlsafe(22)
         with contextlib.ExitStack() as light:
-            # Override test_ui.running's full preset and use the controller's default.
-            url = controller(light, binary, home, "", password)
+            # The light opt-out must hide all customer entry points.
+            url = controller(light, binary, home, "light", password)
             guest = new_page(light, browser, url, errors)
             guest.goto("/", wait_until="networkidle")
             expect(guest.locator("#login")).to_be_visible()
@@ -478,7 +478,8 @@ def exercise(pw, engine, binary, screenshots):
             assert guest.request.get("/portal").status == 404
         print("PASS", engine, "轻量模式隐藏未启用入口", flush=True)
 
-        url = controller(stack, binary, home, "full", password)
+        # Remove the harness preset and exercise the actual fresh CLI default.
+        url = controller(stack, binary, home, "", password)
         admin = new_page(stack, browser, url, errors)
         api(admin, "login", {"password": password})
         target = install_node(stack, admin, home, binary, url)

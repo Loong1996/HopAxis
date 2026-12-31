@@ -133,6 +133,11 @@ export function directGitHub(config,version){
   const cfg=config.settings
   return githubAllowed(config,version)&&!cfg.mirrors?.length&&cfg.version===version
 }
+// An explicit GitHub choice must never inherit a hash typed for a
+// mirror, an offline directory or a different release.
+export function githubPin(config,version){
+  return (config.settings?.version===version&&config.settings.digest)||config.known_pins?.[version]||''
+}
 function selectRelease(p,config){
   const options=config.releases||[]
   const version=p.version
@@ -169,7 +174,7 @@ function selectRelease(p,config){
   // With a stock online release there may be no cache at all, or a
   // different deployment type in it. The node can fetch this same release.
   if(directGitHub(config,version)&&!p.override){
-    return {digest:config.settings.digest||'',version,roots:[],archs:supported,allow:true,kind:'official'}
+    return {digest:githubPin(config,version),version,roots:[],archs:supported,allow:true,kind:'official'}
   }
   if(needsBase){
     if(p.relay)throw sourceError('panel','管理中继只转送管理通信。请单独填写新节点能访问的面板 HTTPS 下载地址。')
@@ -223,9 +228,9 @@ export function recipe(p,config,launch) {
       if(roots.length>16 || roots.some(r=>!r))throw new Error('请填写有效且可达的 HTTPS 镜像根目录，无账号、参数或片段。')
     }
     if(local&&!absolute(p.offline))throw new Error('请填写目标机上已核验的离线目录绝对路径。')
-    sel={roots,digest:p.digest,archs:p.arch==='auto'?architectures:[p.arch],allow:explicit,version:p.version,kind:p.source}
+    sel={roots,digest:explicit?githubPin(config,p.version):p.digest,archs:p.arch==='auto'?architectures:[p.arch],allow:explicit,version:p.version,kind:p.source}
   }
-  const resolvePin=sel.kind==='official'&&sel.digest===''&&directGitHub(config,sel.version)&&!config.settings.digest&&launch?.program?.includes('pin_url=')
+  const resolvePin=sel.kind==='official'&&sel.digest===''&&githubAllowed(config,sel.version)&&launch?.program?.includes('pin_url=')
   if(!resolvePin&&!sha(sel.digest))throw new Error('缺少可信清单的 64 位 SHA-256 摘要，请通过独立渠道核对。')
   if(!local && p.ca && !absolute(p.ca))throw new Error('请填写下载站 CA 在目标机上的绝对路径。')
   if(!launch?.program?.includes('#HA_JOIN')||!launch.program.includes('#HA_PARAMS')||!Number.isSafeInteger(launch.issued))

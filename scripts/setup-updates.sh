@@ -43,6 +43,19 @@ trusted(){
         check=$(dirname -- "$check")
     done
 }
+# A standard panel installation keeps a private, independently verified
+# supervisor. It never replaces a native Node or the shared host CLI.
+container_bin=$bin
+panel_root=/var/lib/hopaxis-updates/hopaxis-panel/controller
+if [ "$mode" = docker ] && [ "$role" = controller ] && [ "$project" = hopaxis-panel ] &&
+   { [ -e "$panel_root/supervisor" ] || [ -e "$panel_root/supervisor.sha256" ]; }; then
+    bin=$panel_root/supervisor
+    trusted "$panel_root/supervisor.sha256"
+    trusted "$bin"
+    [ -f "$panel_root/supervisor.sha256" ] && [ -f "$bin" ] &&
+        [ "$(sha256sum "$bin" | awk '{print $1}')" = "$(cat "$panel_root/supervisor.sha256")" ] ||
+        fail '面板专用更新程序摘要不符。'
+fi
 # The v2.5 official Node wizard already installed an image supervisor.
 # Never overwrite that unit or add a second bridge to the same service.
 if [ "$mode" = docker ] && [ "$role" = node ] && [ "$project" = hopaxis-node ] &&
@@ -276,7 +289,7 @@ unit=hopaxis-update-$project-$role.service
 overlay=$base/bridge.json
 existing=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$cid")
 case "$existing" in "$file"|"$file,$overlay"|"$file,$overlay,$base/private/image.override.json") ;; *) fail '检测到不同的 Compose 来源或额外叠加文件。请使用手工接入步骤。';; esac
-docker exec "$cid" "$bin" "$role" --help 2>&1 | grep -q -- '-update-bridge' || fail '该容器版本尚无更新中心，请先手工换到新镜像。'
+docker exec "$cid" "$container_bin" "$role" --help 2>&1 | grep -q -- '-update-bridge' || fail '该容器版本尚无更新中心，请先手工换到新镜像。'
 printf '将为项目 %s 的 %s 接入宿主机更新服务。仅首次接入需重建该容器。\n' "$project" "$role"
 [ "$apply" = yes ] || exit 0
 mkdir -p "$base"

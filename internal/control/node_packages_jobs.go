@@ -84,7 +84,18 @@ func (p *nodePackageRuntime) validateJob(req *packageRequest) (*packageJob, erro
 	case "verify":
 	case "prepare", "test", "import":
 		autoPin := req.Action != "import" && p.official && cfg.githubOnly() && cfg.Digest == ""
-		if !autoPin && !distribution.ValidDigest(cfg.Digest) {
+		if req.Action == "import" {
+			if j.Digest == "" {
+				j.Digest = p.pins[j.Version]
+			}
+			if req.Digest != "" && req.Digest != j.Digest && j.Digest != "" {
+				return nil, problem(422, "离线包摘要与已核验的版本不一致")
+			}
+			if j.Digest == "" {
+				j.Digest = req.Digest
+			}
+		}
+		if !autoPin && !distribution.ValidDigest(j.Digest) {
 			return nil, problem(422, "请先保存独立核对的清单 SHA-256")
 		}
 		if err := req.Selection.Validate(); err != nil {
@@ -430,7 +441,8 @@ func (s *Server) packageWorker(ctx context.Context) {
 			j.Error = packageError(err)
 		default:
 			j.Status = "succeeded"
-			if (j.Action == "prepare" || j.Action == "test") && next.Settings.Digest == "" && next.Settings.githubOnly() {
+			if next.Settings.Digest == "" && ((j.Action == "prepare" || j.Action == "test") && next.Settings.githubOnly() ||
+				j.Action == "import" && next.Settings.MirrorOnly) {
 				next.Settings.Digest = j.Digest
 			}
 		}

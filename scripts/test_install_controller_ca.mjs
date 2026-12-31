@@ -191,3 +191,17 @@ test('a one-time controller override cannot be ignored by a preferred remote mir
   assert.throws(()=>check(false,[rows[0]],{override:alternative}),{sourceIssue:'mirror'})
   assert.throws(()=>recipe({...direct,override:alternative},github,loader),{sourceIssue:'unavailable'})
 })
+
+test('explicit GitHub releases never reuse a pasted hash for another version',()=>{
+  const first={...github,settings:{...github.settings,digest:pin},known_pins:{'v2.6.0':'a'.repeat(64)}}
+  const request={...direct,source:'official',digest:'e'.repeat(64)}
+  const pick=version=>recipe({...request,version},first,loader)
+  assert.equal(pick('v2.6.1').digest,pin)
+  assert.equal(pick('v2.6.0').digest,'a'.repeat(64))
+  const remote=pick('v2.8.0')
+  assert.equal(remote.digest,'')
+  assert.match(remote.command,/release-pins\/v2\.8\.0\.sha256/)
+  assert.doesNotMatch(remote.command,/eeeeeeee/)
+  assert.throws(()=>recipe(request,{...first,capabilities:{official:false}},loader))
+  assert.throws(()=>recipe(request,{...first,settings:{...first.settings,mirror_only:true}},loader))
+})

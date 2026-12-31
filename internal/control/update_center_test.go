@@ -215,3 +215,51 @@ func TestUpdateIndexPolicyChange(t *testing.T) {
 		t.Fatal("returned settings from wrong update source")
 	}
 }
+
+func TestUpdateCenterFirstCheckPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name, version, allow, strict string
+		enabled                      bool
+	}{
+		{"online", "v2.6.3", "1", "", true},
+		{"explicit-off", "v2.6.3", "0", "", false},
+		{"old", "v2.6.3", "", "", false},
+		{"no-upstream", "v2.6.3", "1", "1", false},
+		{"dev", "dev", "1", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearPackageSettings(t)
+			t.Setenv("HOPAXIS_AUTO_CHECK", tt.allow)
+			t.Setenv("HOPAXIS_MIRROR_ONLY", tt.strict)
+			o := Options{DataDir: t.TempDir(), Version: tt.version, Password: "testing-credential-2026"}
+			start := func() *Server {
+				t.Helper()
+				s, err := Open(o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.stop()
+				s.workers.Wait()
+				return s
+			}
+			s := start()
+			cfg, err := s.visibleUpdateSettings()
+			if err != nil || cfg.Auto != tt.enabled || !cfg.Checked.IsZero() || cfg.Revision != 1 {
+				t.Fatal(cfg, err)
+			}
+			if tt.enabled {
+				admin := testConsole(t, s).login(t)
+				admin.call(t, "POST /updates/settings", `{"revision":1,"automatic":false}`, 200)
+			}
+			s.Close()
+			t.Setenv("HOPAXIS_AUTO_CHECK", "1")
+			t.Setenv("HOPAXIS_MIRROR_ONLY", "")
+			o.Version = "v2.7.0"
+			s = start()
+			defer s.Close()
+			if cfg, err = s.visibleUpdateSettings(); err != nil || cfg.Auto {
+				t.Fatal("re-enabled check when reopening an existing database", cfg, err)
+			}
+		})
+	}
+}

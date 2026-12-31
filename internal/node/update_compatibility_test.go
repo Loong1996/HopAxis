@@ -144,3 +144,56 @@ func TestLocalUpdateNativeAndDockerFence(t *testing.T) {
 		t.Fatal("Docker ignored late gate", err)
 	}
 }
+
+func TestDockerUpdateWaitsForAuthoritativeReceipt(t *testing.T) {
+	var n Node
+	n.o.Version = "v2.6.3"
+	n.o.UpdateBridge = t.TempDir()
+	task := spec.Maintenance{ID: "docker_update_01", Action: "upgrade", Version: "v2.6.3"}
+	var r spec.MaintenanceReceipt
+	check := func(complete bool, detail string) {
+		t.Helper()
+		r = spec.MaintenanceReceipt{ID: task.ID, Version: n.o.Version}
+		if got := n.dockerUpdate(&task, &r); got != complete || r.Error != detail {
+			t.Fatalf("completion=%v receipt=%+v expected %v %q", got, r, complete, detail)
+		}
+	}
+	check(false, "")
+	// A stale or invalid status must not cause a request or a positive ack.
+	file := filepath.Join(n.o.UpdateBridge, "status.json")
+	state := updatecenter.Status{Role: updatecenter.Node, Mode: updatecenter.Docker, Version: n.o.Version, Phase: updatecenter.Idle, Generation: "valid_generation", Updated: time.Now().Add(-time.Minute)}
+	state.History = []updatecenter.Record{{ID: task.ID, Status: "succeeded", Target: n.o.Version}}
+	publish := func() {
+		t.Helper()
+		v, err := json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(file, v, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish()
+	check(false, "")
+	if _, err := os.Stat(filepath.Join(n.o.UpdateBridge, "request.json")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	state.Updated = time.Now()
+	publish()
+	check(true, "")
+	if n.dockerWait.task != "" {
+		t.Fatal("outage did not reset")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	task.ID = "docker_update_02"
+	check(false, "")
+	n.dockerWait.since = time.Now().Add(-time.Minute)
+	check(true, "本机 Docker 更新程序未连接")
+	task.ID = "docker_update_03"
+	check(false, "")
+	state.History = []updatecenter.Record{{ID: task.ID, Status: "failed", Detail: "请核对 .env"}}
+	publish()
+	check(true, "请核对 .env")
+}

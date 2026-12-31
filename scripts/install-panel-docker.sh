@@ -13,10 +13,13 @@ help_panel() {
 HopAxis Controller · Linux + Docker Engine + Compose
   bash install-panel-docker.sh install --language zh-CN
   bash install-panel-docker.sh status [--dir /opt/hopaxis] [--language en-US]
+  bash install-panel-docker.sh uninstall   Stop and remove panel, keep settings and volumes
+  bash install-panel-docker.sh reinstall   Recreate the same version with retained data
+  bash install-panel-docker.sh purge       Delete this panel and its own volumes after confirmation
   --bind IPv4 | [IPv6]   Default 127.0.0.1
   --port PORT            Default 9800
   --advertise https://panel.example.org:9800   Required for remote access
-  --profile light|full   Initial applications, default light
+  --profile light|full   Initial applications, default full
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
   --version v2.x.y       Default v2.6.3. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
@@ -28,6 +31,10 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --mirror-only          Never fall back to the official source
   --node-cache           Use a separate volume for verified Node packages (default)
   --no-node-cache        Disable the writable Node package cache
+  --no-auto-check        Skip automatic release checks on a new online install
+  --no-updates           Do not enable the host update service for this installation
+  在线新装默认启用全部内置应用和版本检查。标准 Linux root + systemd 自动接入专用更新服务。
+  uninstall 保留配置和卷。reinstall 用原版本重建。purge 会永久删除本面板专属数据，必须核实备份并手动确认。
   --check                Validate inputs and Docker environment only
   安装 --manage 后使用 hopaxis-manage menu 查看状态、持续日志、离线改密、保留重装或卸载。
   仅显式 --time-sync 会启用可用的宿主校时服务。已有策略保持原样。
@@ -223,9 +230,11 @@ EOF
         printf '      HOPAXIS_NODE_PACKAGE_DIR: ""\n'
     fi
     # Keep offline and mirror installations isolated even without a cache.
-    # Only the ordinary online install offers GitHub directly on user action.
+    # Only the ordinary online installation checks public release metadata.
     if [[ -n $offline || $version == dev || ${#mirrors[@]} != 0 || $mode == 1 ]]; then
         printf '      HOPAXIS_MIRROR_ONLY: "1"\n'
+    elif ((auto_check)); then
+        printf '      HOPAXIS_AUTO_CHECK: "1"\n'
     fi
     if [[ -n ${HOPAXIS_ALLOW_OFFICIAL_PACKAGES:-} && ${HOPAXIS_ALLOW_OFFICIAL_PACKAGES:-} != 1 ]]; then
         printf '      HOPAXIS_ALLOW_OFFICIAL_PACKAGES: "0"\n'
@@ -281,13 +290,86 @@ health() {
     done
     fail "HTTPS 健康检查未通过。保留数据卷，检查 docker logs --tail 20 $cid 后重试。" "HTTPS check failed. Data retained. Check docker logs --tail 20 $cid."
 }
+# Use only a unique asset from the manifest already pinned by the installer.
+panel_digest() {
+    local value
+    value=$(awk -v n="$1" '$2==n {if(++i!=1||NF!=2)exit 1;print $1}' "${2:-$stage/SHA256SUMS}") || return 1
+    [[ $value =~ ^[a-f0-9]{64}$ ]] || return 1
+    printf '%s' "$value"
+}
+panel_action() {
+    local task=$1 helper=hopaxis-manage-linux.py digest original
+    ((EUID==0)) && command -v python3 >/dev/null || fail '请在面板宿主机使用 root，需 Python 3。' 'Linux root and Python 3 required.'
+    [[ -f $dir/.install && ! -L $dir/.install ]] || fail '没有此面板的安装记录，未执行。' 'Installation record missing.'
+    if [[ -e $dir/hopaxis-panel.py || -L $dir/hopaxis-panel.py ]]; then
+        original=$(awk 'NF==10 {print $7}' "$dir/.install")
+        [[ $original =~ ^[a-f0-9]{64}$ ]] && file_ok "$dir/.panel-sums" 1048576 "$original" &&
+            digest=$(panel_digest "$helper" "$dir/.panel-sums") && file_ok "$dir/hopaxis-panel.py" 4194304 "$digest" ||
+            fail '本机维护程序或校验记录已改变。' 'Local maintenance tool or manifest changed.'
+        cp -- "$dir/hopaxis-panel.py" "$stage/$helper"
+        file_ok "$stage/$helper" 4194304 "$digest" || fail '维护程序校验失败。'
+    else
+        [[ $task != status ]] || fail '缺少本机维护程序。' 'Local maintenance tool missing.'
+        fetch SHA256SUMS 1048576 "$pin"
+        digest=$(panel_digest "$helper") || fail '此版没有面板维护程序。' 'Panel maintenance tool missing.'
+        fetch "$helper" 4194304 "$digest"
+    fi
+    grep -Fq 'task == "panel"' "$stage/$helper" || fail '所选旧版本不支持该维护命令，请使用新版安装脚本。' 'Select a release with panel maintenance support.'
+    env -i PATH="$PATH" python3 -I -B "$stage/$helper" panel controller "$task" "$dir" "$project"
+}
+prepare_panel_tools() {
+    local digest helper=hopaxis-manage-linux.py
+    # Keep offline installs self-contained, including minimal image-only media.
+    if ((EUID==0)) && { ((manage)) || [[ -z $offline && ${#mirrors[@]} == 0 ]] || [[ -n $offline && -f $offline/$helper ]]; } &&
+            digest=$(panel_digest "$helper"); then
+        if ! file_ok "$stage/$helper" 4194304 "$digest"; then fetch "$helper" 4194304 "$digest"; fi
+    fi
+    if (( !updates || EUID!=0 )) || [[ -n $offline || $version == dev || ${#mirrors[@]} != 0 || $mode == 1 ||
+            ! -d /run/systemd/system || $socket != /var/run/docker.sock ]] ||
+            ! command -v systemctl >/dev/null || ! systemctl is-active --quiet docker.service ||
+            ! digest=$(panel_digest setup-updates.sh) || ! supervisor_pin=$(panel_digest "hopaxis-linux-$arch"); then
+        updates=0
+        return
+    fi
+    if [[ -e $update_base || -L $update_base || -e /etc/systemd/system/$unit || -L /etc/systemd/system/$unit ||
+          -e /etc/systemd/system/$unit.d || -L /etc/systemd/system/$unit.d ]] ||
+          [[ $(systemctl show "$unit" --property=LoadState --value) != not-found ]] ||
+          [[ -n $(systemctl show "$unit" --property=DropInPaths --value) ]]; then
+        fail '已有更新服务或专用目录，请核实现有部署，未覆盖。' 'Existing update service or state, nothing overwritten.'
+    fi
+    check_dir "$update_base"
+    fetch setup-updates.sh 4194304 "$digest"
+    if ! grep -Fq 'panel_root/supervisor.sha256' "$stage/setup-updates.sh"; then
+        updates=0  # Older enrollment tools require a shared host installation.
+    fi
+}
+enroll_panel_updates() {
+    # Copy only the verified release binary. Do not overwrite the shared CLI
+    # or expose the host Docker socket to the application container.
+    show '正在接入本面板专用的宿主更新服务。升级或回滚前须在面板确认。' 'Enrolling the dedicated host service. Upgrades and rollbacks require approval.'
+    engine cp "$cid:/usr/local/bin/hopaxis" "$stage/supervisor"
+    file_ok "$stage/supervisor" 536870912 "$supervisor_pin" || fail '宿主程序与发行清单不符。' 'Supervisor checksum mismatch.'
+    mkdir -p -- "${update_base%/*}"
+    check_dir "$update_base"
+    mkdir -m 700 -- "$update_base"
+    install -m 700 "$stage/supervisor" "$update_base/supervisor"
+    printf '%s\n' "$supervisor_pin" >"$update_base/supervisor.sha256"
+    env -i PATH="$PATH" HOME="$stage" sh "$stage/setup-updates.sh" docker controller \
+        --project "$project" --file "$dir/compose.yaml" --apply </dev/null
+    cid=$(container_id)
+    [[ $cid =~ ^[a-f0-9]{64}$ ]] || fail '接入更新服务后未找到唯一容器。' 'Missing controller after enrollment.'
+    health
+}
 panel_main() {
     action=${1:-help}; if (($#)); then shift; fi
-    case $action in install|status) ;; help|--help|-h) help_panel;return;; *) help_panel >&2;exit 2;; esac
+    case $action in install|status|uninstall|reinstall|purge) ;; help|--help|-h) help_panel;return;; *) help_panel >&2;exit 2;; esac
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
-    bind=127.0.0.1 port=9800 advertise= profile=light cache=1 allow_docker=0 check=0 offline=
-    local port_set=0 cache_set=0
+    bind=127.0.0.1 port=9800 advertise= profile=${HOPAXIS_PROFILE:-full} cache=1 allow_docker=0 check=0 offline=
+    local port_set=0 cache_set=0 profile_set=0 auto_check=${HOPAXIS_AUTO_CHECK:-1}
+    if [[ -n ${HOPAXIS_PROFILE:-} ]]; then profile_set=1; fi
     project=hopaxis-panel sync_time=0 manage=0
+    local updates=1 unit=hopaxis-update-hopaxis-panel-controller.service update_base=/var/lib/hopaxis-updates/hopaxis-panel/controller
+    if [[ ${HOPAXIS_ALLOW_UPDATES-1} != 1 ]]; then updates=0; fi
     version=${HOPAXIS_VERSION:-v2.6.3}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
@@ -304,6 +386,8 @@ panel_main() {
             --check) check=1;shift;continue;;
             --time-sync) sync_time=1;shift;continue;;
             --manage) manage=1;shift;continue;;
+            --no-updates) updates=0;shift;continue;;
+            --no-auto-check) auto_check=0;shift;continue;;
             --mirror-only) HOPAXIS_MIRROR_ONLY=1;shift;continue;;
             --node-cache) cache=1;cache_set=1;shift;continue;;
             --no-node-cache) cache=0;cache_set=1;shift;continue;;
@@ -311,7 +395,7 @@ panel_main() {
         (($#>=2)) || fail "缺少参数 $1" "Missing argument for $1"
         case $1 in
             --language) language=$2;;
-            --bind) bind=$2;; --port) port=$2; port_set=1;; --profile) profile=$2;;
+            --bind) bind=$2;; --port) port=$2; port_set=1;; --profile) profile=$2; profile_set=1;;
             --advertise) advertise=${2%/};; --dir) dir=${2%/};;
             --version) version=$2;; --sha256) pin=${2,,};;
             --offline) [[ -n $2 ]] || fail '离线目录不能为空。' 'Offline directory cannot be empty.'; offline=$2;;
@@ -325,6 +409,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.2.0 ]]; then pin=2dbae5106962dc7d7e854239e0b5e4a6e9ba31803e61f6c841be926f59539d39; fi
     valid_ip "$bind" || fail '监听地址需为 IPv4 或带方括号的 IPv6。' 'Expected IPv4 or bracketed IPv6.'
     [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port<=65535)) || fail '端口范围 1–65535。' 'Port must be 1–65535.'
+    [[ $auto_check == 0 || $auto_check == 1 ]] || fail 'HOPAXIS_AUTO_CHECK 参数无效。' 'Invalid update check policy.'
     [[ $profile == light || $profile == full ]] || fail '可选模式 light、full。' 'Use light or full.'
     if [[ -n $advertise ]]; then
         valid_https "$advertise" && [[ ${advertise#https://} != */* ]] || fail '公告地址仅支持 HTTPS 主机及可选端口。' 'Expected an HTTPS origin.'
@@ -334,9 +419,11 @@ panel_main() {
     [[ -z $ca || ( $ca == /* && -s $ca && -f $ca ) ]] || fail '私有 CA 文件无效。' 'Invalid CA file.'
     local mode=${HOPAXIS_MIRROR_ONLY:-} root host
     [[ -z $mode || $mode == 1 || $mode == 0 ]] || fail 'HOPAXIS_MIRROR_ONLY 参数无效。' 'Invalid mirror policy.'
-    if [[ $action == status ]]; then
-        ((sync_time==0 && manage==0)) || fail '状态查询不能启用校时或安装管理命令。'
-        : # Inspect only the recorded deployment, no source is required.
+    if [[ $action != install ]]; then
+        ((sync_time==0 && manage==0 && allow_docker==0)) || fail '维护命令不能安装依赖或修改校时。'
+    fi
+    if [[ $action == status || ( $action != install && -f $dir/hopaxis-panel.py ) ]]; then
+        : # Inspect or maintain this recorded deployment without a network source.
     elif [[ -n $offline ]]; then
         [[ -d $offline && ${#mirrors[@]} == 0 ]] || fail '离线目录无效或同时设置了镜像。' 'Choose either a valid offline directory or a mirror.'
         offline=$(cd -P -- "$offline" && pwd -P)
@@ -363,7 +450,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.6.3 ]]; then pin=b3124571597b9e18ec6fb557613d6bf00dbea74635265b7c6eb612bb663b10e5; fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
-    if [[ $pin || ( $action == install && $check == 0 ) ]]; then
+    if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then
         [[ $pin =~ ^[a-f0-9]{64}$ ]] || fail '请指定可信的 SHA256SUMS 文件摘要 --sha256。' 'Specify a trusted SHA256SUMS digest with --sha256.'
     fi
     if ((manage || sync_time)); then ((EUID==0)) || fail '安装全局管理命令或配置校时需要 root。'; fi
@@ -382,12 +469,23 @@ panel_main() {
     esac
     tag="ghcr.io/loong1996/hopaxis:${version#v}"
     if [[ $version == dev ]]; then tag=hopaxis:dev; fi
-    if ((check)); then show "环境检查通过 $arch $tag" "Preflight passed $arch $tag"; return; fi
+    if ((check)); then
+        if [[ $action == uninstall || $action == purge || $action == reinstall ]]; then
+            [[ -f $dir/hopaxis-panel.py ]] || fail '预检不下载工具，请先检查本机项目或使用同版维护工具。'
+            panel_action status
+        fi
+        show "环境检查通过 $arch $tag" "Preflight passed $arch $tag"
+        return
+    fi
     if [[ ! -d $dir ]]; then
         [[ $action == install ]] || fail '未找到本机安装。' 'Installation not found.'
         mkdir -m 700 -p -- "$dir"
     fi
     [[ $(stat -c '%u:%a' "$dir") == "$EUID:700" ]] || fail '安装目录须由当前用户持有且权限为 0700。' 'Expected a private 0700 directory owned by the caller.'
+    if [[ $action == uninstall || $action == reinstall || $action == purge ]]; then
+        panel_action "$action"
+        return
+    fi
     exec 7<"$dir"
     flock -n 7 || fail '已有安装正在进行。' 'Another installation is active.'
     if ((manage)); then
@@ -413,8 +511,17 @@ panel_main() {
         # A re-run with defaults must respect the original port and cache choice.
         if (( !port_set )); then port=$port0; fi
         if (( !cache_set )); then cache=$cache0; fi
+        if (( !profile_set )); then profile=$profile0; fi
         if [[ $action == install && "$version $profile $bind $port ${advertise:--} $pin $cache" != "$installed $profile0 $addr0 $port0 $url0 $pin0 $cache0" ]]; then
             fail '本机已有其他安装参数，未改动。请用原参数或按升级指南维护。' 'Existing deployment differs. Use original arguments or the upgrade guide.'
+        fi
+        if [[ -f $dir/hopaxis-panel.py && ( -e $update_base/bridge.json || -f $dir/.removed ) ]]; then
+            # Revalidate the full binding including any pinned update overlay
+            # under the tool's own installation lock, without a network fetch.
+            exec 7<&-
+            panel_action status
+            show '已有安装，未改动。请通过更新中心切换版本，保留卸载后使用 reinstall。' 'Existing deployment unchanged. Use Update Center or reinstall after removal.'
+            return
         fi
         cache=$cache0;version=$installed;bind=$addr0;port=$port0;advertise=$url0;pin=$pin0
         [[ $advertise != - ]] || advertise=
@@ -453,12 +560,17 @@ panel_main() {
         actual=$(engine image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{.Config.Entrypoint}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$tag")
         [[ ( $image == "$expected" || $image == "$manifest" ) && $actual == "linux/${arch%v7} 65532:65532 [/usr/local/bin/hopaxis] $version" ]] ||
             fail '镜像身份或运行用户不符。' 'Image identity or user mismatch.'
+        prepare_panel_tools
         marker=$(tr -d - </proc/sys/kernel/random/uuid)
         generate >"$stage/compose.yaml"
         install -m 600 "$stage/compose.yaml" "$dir/compose.yaml"
         compose config --quiet
         printf '%s %s %s %s %s %s %s %s %s %s\n' "$marker" "$version" "$profile" "$bind" "$port" "${advertise:--}" "$pin" "$cache" "$image" "$(sha "$dir/compose.yaml")" >"$dir/.pending"
         mv "$dir/.pending" "$journal"
+        if [[ -f $stage/hopaxis-manage-linux.py ]] && grep -Fq 'task == "panel"' "$stage/hopaxis-manage-linux.py"; then
+            install -m 600 "$stage/SHA256SUMS" "$dir/.panel-sums"
+            install -m 700 "$stage/hopaxis-manage-linux.py" "$dir/hopaxis-panel.py"
+        fi
         fresh=1
     fi
     cid=$(container_id)
@@ -489,6 +601,16 @@ panel_main() {
         [[ -s $stage/admin-password && ! -L $stage/admin-password ]] || fail '缺少初始密码。' 'Initial password is not available.'
         install -m 600 "$stage/admin-password" "$dir/admin-password"
         : >"$dir/.ready"
+    fi
+    if ((fresh)); then
+        if ((updates)); then
+            enroll_panel_updates
+        else
+            show '未接入宿主更新服务。可在更新中心查看本机启用条件。' 'Host update service not enrolled. See Update Center for prerequisites.'
+        fi
+        if [[ -f $dir/hopaxis-panel.py ]]; then
+            show "保留数据卸载  python3 -I $dir/hopaxis-panel.py uninstall" "Remove panel and keep data  python3 -I $dir/hopaxis-panel.py uninstall"
+        fi
     fi
     show "HopAxis $version 控制器已就绪，HTTPS 检查通过。" "HopAxis $version controller ready. HTTPS check passed."
     printf 'HTTPS   %s\n' "${advertise:-https://$bind:$port}"

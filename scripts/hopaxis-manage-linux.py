@@ -564,6 +564,15 @@ class DockerInstall:
             for name in (".ready", "controller-ca.pem", "admin-password"):
                 if exists(folder / name):
                     self.files.append(regular(folder / name))
+            tool, sums = folder / "hopaxis-panel.py", folder / ".panel-sums"
+            if exists(tool) or exists(sums):
+                require(exists(sums) and digest(sums) == pin, "本机维护工具的原始清单不符。")
+                self.files.append(sums)
+                if exists(tool):
+                    names = [row.split() for row in read(sums).splitlines()]
+                    require([row for row in names if len(row) > 1 and row[1] == "hopaxis-manage-linux.py"] ==
+                            [[digest(tool), "hopaxis-manage-linux.py"]], "本机维护工具内容已改变。")
+                    self.files.append(tool)
         else:
             safe_dir(CONFIG, True)
             self.files = journal_files("docker")
@@ -639,25 +648,100 @@ class DockerInstall:
             require(self.compose and "HOPAXIS_ALLOW_UPDATES=0" not in self.bbr_env, "更新授权与部署方式不符。")
             self.update_root = UPDATE_DIR / project / "node"
             self.verify_updater()
+        elif role == "controller" and exists(UPDATE_DIR / project / role):
+            self.update_root = UPDATE_DIR / project / role
+            self.verify_updater()
         else:
-            require(not exists(UPDATE_DIR / project), "受管更新项目请先核实宿主更新服务。")
+            require(not exists(UPDATE_DIR / project) and
+                    (role != "controller" or not exists(SYSTEM / f"hopaxis-update-{project}-controller.service")),
+                    "受管更新项目请先核实宿主更新服务。")
+
+    def verify_panel_updater(self):
+        # A setup-updates installation adds an exact bridge and, after
+        # the first upgrade, a separate immutable-image override. Never
+        # feed an arbitrary Compose overlay to the Docker daemon.
+        root = self.update_root
+        private, mailbox = root / "private", root / "mailbox"
+        bridge = root / "bridge.json"
+        unit = SYSTEM / f"hopaxis-update-{self.project}-controller.service"
+        safe_dir(SYSTEM)
+        safe_dir(root)
+        safe_dir(private, True)
+
+        def owned(path):
+            info = regular(path).stat()
+            require(info.st_uid == 0 and not info.st_mode & 0o022, f"文件所有者或权限异常 {path}")
+            return path
+
+        self.update_files = [owned(unit), owned(bridge)]
+        self.update_unit = unit
+        program = PROGRAM
+        if exists(root / "supervisor") or exists(root / "supervisor.sha256"):
+            program = owned(root / "supervisor")
+            stamp = owned(root / "supervisor.sha256")
+            require(read(stamp) == digest(program), "面板更新程序的安装记录不一致。")
+            self.update_files.extend([program, stamp])
+        require(os.access(owned(program), os.X_OK), "宿主更新程序不可用。")
+        safe_dir(program.parent)
+        require(not exists(unit.with_name(unit.name + ".d")), "更新服务存在额外配置。")
+        expected = "\n".join([
+            "[Unit]", "Description=HopAxis local image update service", "After=docker.service", "Requires=docker.service",
+            "[Service]", "Type=exec", "UMask=0077", "Environment=DOCKER_HOST=unix:///var/run/docker.sock",
+            f"EnvironmentFile=-{root}/source.env", f"WorkingDirectory={self.folder}",
+            f"ExecStart={program} update-host --project {self.project} --service controller --file {self.yaml} "
+            f"--file {bridge} --state {private} --bridge {mailbox}",
+            "Restart=on-failure", "RestartSec=10s", "PrivateTmp=true", "NoNewPrivileges=true",
+            "[Install]", "WantedBy=multi-user.target"])
+        require(read(unit) == expected, "更新服务不是此安装器创建的标准面板任务。")
+        self.updater_unit()
+        if exists(root / "source.env"):
+            owned(root / "source.env")  # Local permissions, never evaluated or removed here.
+
+        environment = {"HOPAXIS_UPDATE_BRIDGE": "/run/hopaxis-update"}
+        def bridge_file():
+            return json.dumps({"services":{"controller":{"environment":environment,
+                               "volumes":[str(mailbox) + ":/run/hopaxis-update"]}}}, separators=(",", ":"))
+        saved = private / "bridge.before-github.json"
+        if exists(saved):
+            require(self.version == "v2.6.1" and read(owned(saved)) == bridge_file(), "原始更新配置备份不符。")
+            self.update_files.append(saved)
+            if read(bridge) != bridge_file():
+                environment.update(HOPAXIS_MIRROR_ONLY="0", HOPAXIS_SUMS_VERSION="v2.6.1")
+        require(read(bridge) == bridge_file(), "通信目录、回源策略或 Compose 叠加配置已修改。")
+        self.compose_args += ["-f", bridge]
+        owned(private / "journal.json")
+        owned(private / "lock")
+        if exists(private / "image.override.json"):
+            owned(private / "image.override.json")
+
+    def updater_unit(self):
+        ctl = ["systemctl","--system","--no-pager","--no-ask-password"]
+        unit = self.update_unit
+        require(run(*ctl, "show", unit.name, "--property=FragmentPath", "--value") == str(unit)
+                and not run(*ctl,"show",unit.name,"--property=DropInPaths","--value"),
+                "更新服务被覆盖，请先核实。")
+        return ctl
 
     def verify_updater(self):
         root = self.update_root
         private, mailbox = root / "private", root / "mailbox"
-        self.update_unit = SYSTEM / "hopaxis-update-hopaxis-node-node.service"
-        safe_dir(root, True)
-        safe_dir(private, True)
+        if self.role == "controller":
+            self.verify_panel_updater()
+        else:
+            self.update_unit = SYSTEM / "hopaxis-update-hopaxis-node-node.service"
+            safe_dir(root, True)
+            safe_dir(private, True)
+            unit_record = managed(self.update_unit)
+            program_record = CONFIG / ".installed-hopaxis-update-node-supervisor"
+            require(digest(root / "supervisor") == read(program_record) and
+                    not exists(self.update_unit.with_name(self.update_unit.name + ".d")), "宿主更新服务已改变。")
+            self.update_files = [self.update_unit, unit_record, root / "supervisor", program_record]
         require(not mailbox.is_symlink() and mailbox.is_dir() and mailbox.stat().st_uid == 65532 and
                 stat.S_IMODE(mailbox.stat().st_mode) == 0o700, "更新通信目录异常。")
-        unit_record = managed(self.update_unit)
-        program_record = CONFIG / ".installed-hopaxis-update-node-supervisor"
-        require(digest(root / "supervisor") == read(program_record) and
-                not exists(self.update_unit.with_name(self.update_unit.name + ".d")), "宿主更新服务已改变。")
-        self.update_files = [self.update_unit, unit_record, root / "supervisor", program_record]
         self.update_hashes = [digest(p) for p in self.update_files]
         record = json.loads(read(private / "journal.json"))
-        require(record.get("Identity") == f"docker/{self.project}/node/node/{self.yaml}/{mailbox}"
+        sources = "|".join(map(str, self.compose_args[1::2]))
+        require(record.get("Identity") == f"docker/{self.project}/{self.role}/{self.role}/{sources}/{mailbox}"
                 and record.get("DataMount") == "volume:" + self.volumes["/data"]
                 and not record.get("Pending"), "更新项目、数据卷或当前任务不允许维护。")
         active = record["Active"]
@@ -668,7 +752,7 @@ class DockerInstall:
             require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(HEX, self.updated_cid)
                     and re.fullmatch(r"v2\.\d+\.\d+", self.version), "无法核实更新后的容器身份。")
             self.tag = "hopaxis-local-update:" + self.image.split(":")[1]
-            require(json.loads(read(overlay)) == {"services":{"node":{"image":self.tag,"pull_policy":"never"}}},
+            require(json.loads(read(overlay)) == {"services":{self.role:{"image":self.tag,"pull_policy":"never"}}},
                     "受管镜像覆盖文件不符。")
             self.compose_args += ["-f", overlay]
         else:
@@ -680,10 +764,7 @@ class DockerInstall:
             return
         unit = self.update_unit
         root = self.update_root
-        ctl = ["systemctl","--system","--no-pager","--no-ask-password"]
-        require(run(*ctl, "show", unit.name, "--property=FragmentPath", "--value") == str(unit)
-                and not run(*ctl,"show",unit.name,"--property=DropInPaths","--value"),
-                "更新服务被覆盖，请先核实。")
+        ctl = self.updater_unit()
         if action == "start":
             run(*ctl, "enable", "--now", unit.name)
             return
@@ -703,6 +784,8 @@ class DockerInstall:
                 for path in directory.iterdir():
                     if path.name in names:
                         self.update_files.append(regular(path))
+            for path, stamp in zip(self.update_files, self.update_hashes):
+                require(digest(path) == stamp, "更新服务配置在操作期间发生变化。")
             for path in self.update_files:
                 path.unlink()
         run(*ctl, "daemon-reload")
@@ -790,7 +873,7 @@ class DockerInstall:
                 and labels.get("com.docker.compose.network") == "default", "项目网络仍在使用或归属不符，保留数据。")
         self.docker("network", "rm", network)
 
-    def recreate(self):
+    def recreate(self, announce=True):
         if self.compose:
             self.docker("compose", "--project-directory", self.folder, "-p", self.project, *self.compose_args,
                         "create", "--pull", "never", "--no-build", "--no-recreate", self.role)
@@ -807,7 +890,8 @@ class DockerInstall:
         if self.role == "node":
             write(JOURNAL / "cid", cid)
         self.removed.unlink()
-        print("原镜像、容器和数据挂载已重建并核对。请显式启动，再检查 HTTPS 或节点心跳。")
+        if announce:
+            print("原镜像、容器和数据挂载已重建并核对。请显式启动，再检查 HTTPS 或节点心跳。")
 
     def bbr_service(self, operation):
         if self.role != "node" or not self.bbr_env:
@@ -823,9 +907,16 @@ class DockerInstall:
                 "BBR 宿主机绑定已改变，请先人工核对。")
         run("sh", str(script), operation)
 
-    def operate(self, action):
-        plan = self.check(stopped=action not in ("identify","resume-updates"))
+    def operate(self, action, panel=False):
+        # The dedicated panel command confirms one plan, including any stop,
+        # and re-reads the installation binding before making a change.
+        require(not panel or self.role == "controller", "一键维护只支持面板。")
+        stopped = not panel and action not in ("identify", "resume-updates")
+        plan = self.check(stopped=stopped)
         cid, state, volumes = plan
+        if panel:
+            require(state in ("running", "exited", "created", "removed"), "容器状态正在变化，请稍后再试。")
+            print("面板", self.version, "宿主更新服务" if self.update_root else "独立容器", flush=True)
         if action == "resume-updates":
             require(self.update_root and cid and state == "running","请先核对受管节点容器。")
             self.updater("start")
@@ -837,8 +928,14 @@ class DockerInstall:
         print("目标", self.project, self.role, self.folder, cid, state)
         print("已核对实际挂载", *self.volumes.values(), *self.binds.values())
         print("建议先停写并验证备份可恢复。保留镜像、共享工具和外部主库。", flush=True)
+        if action == "status":
+            return
+        if panel and state == "running":
+            print("确认后将停止此面板，已接入的节点继续独立运行。", flush=True)
         secret = None
         if action == "purge":
+            if self.role == "controller" and self.update_root:
+                print("同时移除本项目的更新服务和版本记录，保留共享程序和自定义更新源。", flush=True)
             print("永久删除上述专属卷、面板空项目网络及以下安装文件", *self.files, sep="\n", flush=True)
             confirm("DELETE " + self.project + " " + " ".join(self.volumes.values()) + " BACKUP-VERIFIED")
         elif action == "passwd":
@@ -852,7 +949,7 @@ class DockerInstall:
                   "使用已核验的原有本地镜像和数据卷重建服务。", flush=True)
             confirm(action + " " + self.project + " " + self.role)
         other = DockerInstall(self.role, self.folder, self.project, self.env["HOME"])
-        require(self.__dict__ == other.__dict__ and other.check() == plan, "安装绑定或目标已变更。")
+        require(self.__dict__ == other.__dict__ and other.check(stopped=stopped) == plan, "安装绑定或目标已变更。")
         if action == "passwd":
             self.docker("run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount",
@@ -868,6 +965,16 @@ class DockerInstall:
                             "config", "--quiet")
         if action in ("uninstall","purge","reinstall"):
             self.updater("pause")
+        if panel:
+            # An update can finish between the review and the systemd stop.
+            if self.update_root:
+                paused = DockerInstall(self.role, self.folder, self.project, self.env["HOME"])
+                require(self.__dict__ == paused.__dict__, "停更期间版本或部署已变动，请复核。")
+            if cid and state == "running":
+                require(self.check(stopped=False) == plan, "待停止的容器或挂载已变更。")
+                self.docker("container", "stop", "--time", "35", cid)
+                plan = self.check()
+                require((plan[0], plan[2]) == (cid, volumes), "停机期间容器或卷已变更。")
         if action in ("uninstall", "purge"):
             self.bbr_service("remove" if action == "purge" else "pause")
         if cid:
@@ -876,9 +983,17 @@ class DockerInstall:
             write(self.removed, self.marker)
         require(self.check() == ("", "removed", volumes), "容器移除后卷绑定发生变化。")
         if action == "reinstall":
-            self.recreate()
+            self.recreate(announce=not panel)
             self.bbr_service("resume")
-            self.updater("enable")
+            if panel:
+                replacement, _, attached = self.check()
+                require(replacement and attached == volumes, "新容器挂载的卷已变更。")
+                self.docker("container", "start", replacement)
+                require(self.check(stopped=False) == (replacement, "running", volumes), "重建后容器未启动。")
+                self.updater("start")
+                print("已使用原版本和原数据启动，请检查面板 HTTPS 与更新中心。")
+            else:
+                self.updater("enable")
         elif action == "purge":
             self.updater("remove")
             self.remove_empty_network()
@@ -890,7 +1005,8 @@ class DockerInstall:
             for path in ([self.folder] if self.role == "controller" else [self.secrets, JOURNAL]):
                 if not list(path.iterdir()):
                     path.rmdir()
-            print("数据卷及安装文件已删除。Node 身份还需在控制器撤销。")
+            print("面板专属卷和安装文件已删除。共享镜像、外部数据库和节点均保留。" if self.role == "controller"
+                  else "数据卷及安装文件已删除。Node 身份还需在控制器撤销。")
         else:
             print("已保留配置和卷卸载，使用 reinstall 重建。")
 
@@ -958,6 +1074,9 @@ def main(args):
         with lock(RUN / "hopaxis-join.lock"):
             cleanup_shared()
         return
+    # The installer also saves this verified tool next to its own journal.
+    if len(args) == 1 and args[0] in ("uninstall", "reinstall", "purge", "status"):
+        args = ["panel", "controller", args[0], str(Path(__file__).resolve().parent), "hopaxis-panel"]
     task, role, action, *params = args
     require(role in ("controller", "node"), "无效角色。")
     if task == "render":
@@ -972,15 +1091,20 @@ def main(args):
         safe_dir(CONFIG, True)
         with lock(RUN / "hopaxis-join.lock"), lock(RUN / ("hopaxis-" + role + ".lock")):
             native(role, action)
-    elif task == "docker" and action in ("uninstall", "purge", "reinstall", "passwd", "identify", "resume-updates"):
+    elif task in ("docker", "panel") and action in ("status", "uninstall", "purge", "reinstall", "passwd", "identify", "resume-updates"):
         folder, project = params
+        if task == "panel":
+            require(role == "controller" and action in ("status", "uninstall", "purge", "reinstall"), "无效面板操作。")
+            if action != "status" and not sys.stdin.isatty():
+                require(sys.stderr.isatty(), "请在交互式 SSH 终端操作。")
+                sys.stdin = open("/dev/tty", encoding="utf-8")
         base = Path(folder)
         safe_dir(base, True)
         with lock(RUN / "hopaxis-join.lock"), tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
             fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                DockerInstall(role, base, project, tmp).operate(action)
+                DockerInstall(role, base, project, tmp).operate(action, panel=task == "panel")
             finally:
                 os.close(fd)
     else:

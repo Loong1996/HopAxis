@@ -10,6 +10,22 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
+// The supervisor replaces its status file atomically, but a bind mount can
+// momentarily expose different files to Lstat and Open. A single unreadable
+// heartbeat must not close a maintenance task the host may already be running.
+type dockerHostWait struct {
+	task  string
+	since time.Time
+}
+
+func (w *dockerHostWait) expired(id string, now time.Time) bool {
+	if w.task != id || w.since.IsZero() {
+		w.task, w.since = id, now
+		return false
+	}
+	return now.Sub(w.since) >= 25*time.Second
+}
+
 func (n *Node) updateService() (updatecenter.Status, bool) {
 	dir := n.o.UpdateBridge
 	if dir == "" {
@@ -54,10 +70,23 @@ func (n *Node) dockerHealth(ctx context.Context, reply spec.Reply) {
 
 func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceReceipt) bool {
 	h, ok := n.updateService()
-	if !ok {
+	// Re-evaluate on the next authenticated heartbeat. Never reuse an old
+	// status file for authorization or treat a stale host as a success.
+	unavailable := func() bool {
+		if !n.dockerWait.expired(task.ID, time.Now()) {
+			return false
+		}
 		result.Error = "本机 Docker 更新程序未连接"
 		return true
 	}
+	if !ok {
+		return unavailable()
+	}
+	defer func() {
+		if ok {
+			n.dockerWait = dockerHostWait{}
+		}
+	}()
 	if r, found := h.Find(task.ID); found {
 		if r.Status != "succeeded" {
 			result.Error = r.Detail
@@ -83,6 +112,10 @@ func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceRece
 		return true
 	}
 	if err := updatecenter.Submit(n.o.UpdateBridge, updatecenter.Node, n.o.Version, task.Action, task.Version, task.ID, h.Generation); err != nil {
+		if errors.Is(err, updatecenter.ErrUnavailable) {
+			ok = false
+			return unavailable()
+		}
 		// Submit rechecks the mailbox atomically. A heartbeat can race the
 		// supervisor accepting this exact request or finishing a restart.
 		if errors.Is(err, updatecenter.ErrBusy) || errors.Is(err, updatecenter.ErrStale) {

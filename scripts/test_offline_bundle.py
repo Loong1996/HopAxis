@@ -177,7 +177,7 @@ def verify(root, pin=None, complete=False):
     print(f"PASS 外层文件 {len(outer)} 项，SHA256SUMS 摘要 {actual}")
     compose = paths["compose.yaml"].read_text()
     for item in ("name: hopaxis-dev", "image: ${HOPAXIS_IMAGE:-hopaxis:dev}",
-                 "HOPAXIS_PROFILE: ${HOPAXIS_PROFILE:-light}", "controller:/data", "node:/data"):
+                 "HOPAXIS_PROFILE: ${HOPAXIS_PROFILE:-full}", "controller:/data", "node:/data"):
         check(item in compose, f"开发版 compose.yaml 缺少 {item}")
     files = linux_bundle(paths[LINUX], outer)
     versions = json.loads(paths["hopaxis-drivers.json"].read_bytes())

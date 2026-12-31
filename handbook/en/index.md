@@ -10,7 +10,7 @@ Use a clean host with Bash 4.4 or later, curl, tar, sha256sum, flock, Docker Eng
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language en-US
 ```
 
-The default HTTPS listener is local to the host on port 9800. Append `--profile full` to enable the customer portal and optional apps on first installation. A separate volume for Node packages is enabled by default. Append `--no-node-cache` to disable it.
+The default HTTPS listener is local to the host on port 9800. A fresh standard installation enables all 13 built-in apps, including the customer portal. Add `--profile light` for a forwarding-only setup. The online installer enables release checks. Upgrades require administrator approval. A separate volume for Node packages is enabled by default. Append `--no-node-cache` to disable it.
 
 > For a running controller, see [Upgrades and rollback](maintenance.md). Identify the existing Compose project and persistent volume before reinstalling. Keep only one active controller for each identity.
 

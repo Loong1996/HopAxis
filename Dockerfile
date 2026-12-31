@@ -7,6 +7,7 @@ ARG GOPROXY=https://proxy.golang.org,direct
 RUN --mount=type=cache,target=/go/pkg/mod for n in 1 2 3; do go mod download && go mod verify && exit 0; sleep 3; done; exit 1
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+COPY scripts/release-pins/ ./scripts/release-pins/
 ARG TARGETARCH
 ARG TARGETVARIANT
 ARG VERSION=dev

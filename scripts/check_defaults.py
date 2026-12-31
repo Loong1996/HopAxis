@@ -91,7 +91,7 @@ def compose():
     check(re.findall(r"^      - (.+)$", controller, re.M) ==
           ['"${HOPAXIS_PUBLISH:-' + LOCAL + '}:9800"', "controller:/data", "packages:/node-packages"] and
           "network_mode:" not in controller, "控制器默认发布地址或挂载有变化")
-    require(controller, "controller", '${HOPAXIS_PROFILE:-light}', '${HOPAXIS_NODE_PACKAGE_DIR-/node-packages}',
+    require(controller, "controller", '${HOPAXIS_PROFILE:-full}', '${HOPAXIS_NODE_PACKAGE_DIR-/node-packages}',
             'command: ["controller", "--listen", ":9800"]')
     check(all(k in controller and k not in node for k in package_options),
           "安装包缓存及下载来源只能传入控制器")
@@ -117,7 +117,7 @@ def installation():
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/hopaxis-manage.sh",
                  "scripts/join-node.sh", "scripts/setup-bbr.sh", "scripts/setup-updates.sh"):
         require(read(file).splitlines(), file, "umask 077")
-    require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9800", "profile=light cache=1", "--no-node-cache",
+    require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9800", "profile=${HOPAXIS_PROFILE:-full} cache=1", "--no-node-cache",
             "umask 077", "read_only: true", "cap_drop: [ALL]", "no-new-privileges:true",
             "--pull never", "--no-recreate", "--cacert", "HOPAXIS_SUMS_SHA256")
     bootstrap = read("scripts/install-node.sh")
@@ -196,7 +196,7 @@ def browser():
 
 def defaults():
     cli = read("internal/cli/cli.go") + "\n" + read("internal/cli/worker.go")
-    require(cli, "CLI", f'env("LISTEN", "{LOCAL}")', 'env("PROFILE", "light")',
+    require(cli, "CLI", f'env("LISTEN", "{LOCAL}")', 'profile := "full"', 'if nativepack.Split {', 'env("PROFILE", profile)',
             'env("RELEASE_DIR", "")', 'env("ALLOW_UPDATES", "") == "1"',
             "nodegrant.Enabled(nodegrant.IPTables)", "nodegrant.Enabled(nodegrant.NFT)",
             "os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)")
