@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/plugins"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
@@ -25,8 +26,7 @@ const (
 // Unset means enabled. An explicit 0, blank or malformed value always
 // disables the grant. No write occurs unless an approved task arrives.
 func bbrEnabled(key string) bool {
-	v, set := os.LookupEnv(key)
-	return !set || v == "1"
+	return nodegrant.Enabled(key)
 }
 
 func bbrAuthorized() bool {

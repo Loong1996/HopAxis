@@ -585,7 +585,7 @@ final class Client
             if (isset($node['drivers'])) {
                 $state['nodes'][$index]['drivers'] = array_values(
                     array_filter($node['drivers'], static fn ($d) =>
-                        !str_starts_with($d, 'bbr-') && !str_starts_with($d, 'mimic-needs-') && !str_starts_with($d, 'forwardxwg-needs-') &&
+                        !str_starts_with($d, 'bbr-') && !str_starts_with($d, 'host-net-') && !str_starts_with($d, 'node-auth-') && !str_starts_with($d, 'mimic-needs-') && !str_starts_with($d, 'forwardxwg-needs-') &&
                         !in_array($d, ['plugins-v1',
                                        'self-target-v1', 'management-relay-v1', 'management-relay-front-v1',
                                        'kernels-v1', 'power-off-v1', 'support-pack-v1',

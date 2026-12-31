@@ -48,6 +48,7 @@ type Manager struct {
 	wallets        map[string]*sharedWallet
 	nodePolicy     *nodePolicy
 	binaries       map[string]string
+	remote         linkedNAT
 	nft            *natTable
 	ipt            *iptTable
 	desired        map[string]*config
@@ -83,19 +84,10 @@ func New(opt Options) (*Manager, error) {
 		done:           make(chan struct{}),
 	}
 	m.initKernels(opt)
-	if opt.EnableNFT {
-		nt, err := openNAT(opt.DataDir)
-		if err != nil {
-			return nil, err
-		}
-		m.nft = nt
-	}
-	if opt.EnableIPTables {
-		table, e := openIPTables(opt.DataDir)
-		if e != nil {
-			return nil, e
-		}
-		m.ipt = table
+	// Only reclaim previously owned tables. A fresh node (even as root)
+	// must not open either backend or install probe rules on startup.
+	if err := m.recoverNAT(opt); err != nil {
+		return nil, err
 	}
 	wire, e := wgtunnel.Load(os.Getenv("HOPAXIS_WG_FILE"))
 	if e != nil {
@@ -164,15 +156,15 @@ func (m *Manager) Capabilities() []string {
 			result = append(result, name)
 		}
 	}
-	if m.nft != nil {
+	if m.natReady("nftables") {
 		result = append(result, "nftables", "nftables-managed")
-		if m.nft.meterSupported {
+		if m.nft == nil || m.nft.meterSupported {
 			result = append(result, "nft-meter-v1")
 		}
 	}
-	if m.ipt != nil {
+	if m.natReady("iptables") {
 		result = append(result, "iptables", "iptables-managed")
-		if m.ipt.meterSupported {
+		if m.ipt == nil || m.ipt.meterSupported {
 			result = append(result, "ipt-meter-v1")
 		}
 	}
@@ -230,6 +222,17 @@ func (m *Manager) health() error {
 		} else if err := w.health(); err != nil {
 			return fmt.Errorf("listener %s: %w", id, err)
 		}
+	}
+	if m.remote.active {
+		err := m.remote.link.Health()
+		if errors.Is(err, ErrFirewallDisconnected) && m.remote.permit != nil {
+			// The host removes rules on disconnect. Re-establish only the
+			// authenticated set whose listeners are still held by this node.
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			err = m.syncFirewall(ctx, m.desired, m.counters)
+		}
+		return errors.Join(m.remote.err, err)
 	}
 	if m.ipt != nil {
 		if e := m.ipt.health(); e != nil {
@@ -436,6 +439,9 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 	if err := ctx.Err(); err != nil {
 		return rollback(err)
 	}
+	if err := m.syncFirewall(ctx, next, counters); err != nil {
+		return rollback(err)
+	}
 	if m.nft != nil {
 		if err := m.nft.replace(ctx, next, counters); err != nil {
 			return rollback(err)
@@ -513,6 +519,9 @@ func (m *Manager) Stats() []spec.Counter {
 	now := time.Now()
 	m.expire(now)
 	day := now.UTC().Format(time.DateOnly)
+	if !m.closed {
+		m.sampleFirewall()
+	}
 	if m.nft != nil && !m.closed {
 		m.nft.sampleErr = m.nft.sample(m.nft.meters)
 	}

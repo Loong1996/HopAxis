@@ -249,6 +249,10 @@ func MergeResourceInventory(out, inventory *Resources) {
 // It includes the exact assignment that was persisted on both ends, never
 // credentials in clear text or the contents of a different Node's catalog.
 func ConfigurationDigest(a Assignment) string {
+	// The per-delivery host signature is minted after reading the controller
+	// snapshot. A restart or a renewed signature must not change its identity.
+	// Every listener field remains covered, including all network rules.
+	a.Host = nil
 	b, err := json.Marshal(a)
 	if err != nil {
 		return ""

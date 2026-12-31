@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/Loong1996/HopAxis/v2/internal/nodetools"
 	"net"
 	"net/netip"
 	"os"
@@ -15,10 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
-func streamAllowed() bool { return os.Getenv("HOPAXIS_ALLOW_STREAM") == "1" }
+func streamAllowed() bool { return nodegrant.Enabled(nodegrant.Stream) }
 
 func (m *Manager) prepareStream(c *config) (*config, error) {
 	bad := errors.New("Nginx Stream 端点、授权或协议与本机配置不符")
@@ -122,7 +124,8 @@ func streamFiles(ctx context.Context, c *config, addr, dir string) ([]string, er
 	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(call, c.binary, append(slices.Clone(args), "-t")...)
+	program, arguments := nodetools.Command(c.binary, append(slices.Clone(args), "-t"))
+	cmd := exec.CommandContext(call, program, arguments...)
 	sandbox(cmd)
 	if cmd.Run() != nil {
 		return nil, errors.New("独立 Nginx 配置预检失败，请检查 Stream、TLS 模块、证书及目录权限")

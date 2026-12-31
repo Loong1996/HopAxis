@@ -32,7 +32,7 @@ type natTable struct {
 func validateNAT(c *config) error {
 	dst, err := netip.ParseAddrPort(c.Target)
 	bind := c.address.Addr()
-	if !bind.Is4() || !bind.IsGlobalUnicast() || !isLocal(bind) || err != nil || !dst.Addr().Is4() || !dst.Addr().IsGlobalUnicast() || isLocal(dst.Addr()) {
+	if !bind.Is4() || !bind.IsGlobalUnicast() || !isLocal(bind) || err != nil || dst.Port() == 0 || !dst.Addr().Is4() || !dst.Addr().IsGlobalUnicast() || isLocal(dst.Addr()) {
 		return errors.New("NAT requires a specific local IPv4 and a remote fixed unicast IPv4")
 	}
 	if c.NodeLimits != nil || c.Limits != nil || c.NodeDownMbps != 0 || c.NodeUpMbps != 0 || c.DownMbps != 0 || c.UpMbps != 0 {

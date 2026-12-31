@@ -2,12 +2,6 @@ package plugins
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -61,20 +55,7 @@ func SignBBRHost(c *spec.PluginCommand, instance string, key crypto.Signer) erro
 	if err != nil || key == nil {
 		return errHostProof
 	}
-	pub, err := x509.MarshalPKIXPublicKey(key.Public())
-	if err != nil {
-		return errHostProof
-	}
-	sum := sha256.Sum256(msg)
-	var sig []byte
-	switch key.Public().(type) {
-	case *ecdsa.PublicKey, *rsa.PublicKey:
-		sig, err = key.Sign(rand.Reader, sum[:], crypto.SHA256)
-	case ed25519.PublicKey:
-		sig, err = key.Sign(rand.Reader, msg, crypto.Hash(0))
-	default:
-		return errHostProof
-	}
+	pub, sig, err := identity.SignProof(key, msg)
 	if err != nil {
 		return errHostProof
 	}
@@ -89,32 +70,15 @@ func VerifyBBRHost(c spec.PluginCommand, node, pin, instance string, now time.Ti
 		lifetime = time.Minute
 	}
 	if p == nil || c.Node != node || p.Instance != instance || !now.Before(c.Expires) ||
-		c.Expires.After(now.Add(lifetime+10*time.Second)) || len(p.PublicKey) > 4096 || len(p.Signature) > 2048 ||
-		!identity.Matches(pin, identity.Hash(string(p.PublicKey))) {
+		c.Expires.After(now.Add(lifetime+10*time.Second)) {
 		return errHostProof
 	}
 	msg, err := hostMessage(c, instance)
 	if err != nil {
 		return errHostProof
 	}
-	pub, err := x509.ParsePKIXPublicKey(p.PublicKey)
-	if err != nil {
+	if !identity.VerifyProof(pin, p.PublicKey, p.Signature, msg) {
 		return errHostProof
 	}
-	sum := sha256.Sum256(msg)
-	switch key := pub.(type) {
-	case *ecdsa.PublicKey:
-		if ecdsa.VerifyASN1(key, sum[:], p.Signature) {
-			return nil
-		}
-	case *rsa.PublicKey:
-		if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], p.Signature) == nil {
-			return nil
-		}
-	case ed25519.PublicKey:
-		if ed25519.Verify(key, msg, p.Signature) {
-			return nil
-		}
-	}
-	return errHostProof
+	return nil
 }

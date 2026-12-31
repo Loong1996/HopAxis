@@ -69,6 +69,11 @@ func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceRece
 	if h.Task != nil && h.Task.ID == task.ID {
 		return false
 	}
+	// A healthy supervisor may still be validating the running identity.
+	// Keep the controller task pending until it publishes an idle generation.
+	if h.Phase == "starting" && h.Task == nil {
+		return false
+	}
 	target := task.Version
 	if task.Action == "rollback" && target == "" {
 		target = h.Previous
@@ -78,6 +83,16 @@ func (n *Node) dockerUpdate(task *spec.Maintenance, result *spec.MaintenanceRece
 		return true
 	}
 	if err := updatecenter.Submit(n.o.UpdateBridge, updatecenter.Node, n.o.Version, task.Action, task.Version, task.ID, h.Generation); err != nil {
+		// Submit rechecks the mailbox atomically. A heartbeat can race the
+		// supervisor accepting this exact request or finishing a restart.
+		if errors.Is(err, updatecenter.ErrBusy) || errors.Is(err, updatecenter.ErrStale) {
+			if latest, alive := n.updateService(); alive {
+				_, done := latest.Find(task.ID)
+				if done || latest.Task != nil && latest.Task.ID == task.ID || latest.Phase == "starting" && latest.Task == nil {
+					return false
+				}
+			}
+		}
 		result.Error = err.Error()
 		return true
 	}

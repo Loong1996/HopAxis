@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"github.com/Loong1996/HopAxis/v2/internal/nodetools"
 	"io"
 	"net"
 	"net/netip"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
 )
@@ -76,10 +78,15 @@ func programVersion(f *os.File) string {
 	return strings.TrimSpace(string(b))
 }
 func inspectFXWG() (*os.File, string) {
-	if os.Getenv("HOPAXIS_ALLOW_FORWARDXWG") != "1" {
+	if !nodegrant.Enabled(nodegrant.ForwardxWG) {
 		return nil, "disabled"
 	}
-	f, e := pinned(os.Getenv("HOPAXIS_FORWARDXWG"), os.Getenv("HOPAXIS_FORWARDXWG_SHA256"))
+	path, custom := os.LookupEnv("HOPAXIS_FORWARDXWG")
+	pin := os.Getenv("HOPAXIS_FORWARDXWG_SHA256")
+	if !custom && pin == "" {
+		path, pin = nodetools.Find(nodetools.ForwardxWG)
+	}
+	f, e := pinned(path, pin)
 	if e != nil {
 		return nil, "binary"
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Loong1996/HopAxis/v2/internal/nodetools"
 	"net"
 	"os"
 	"os/exec"
@@ -149,7 +150,8 @@ func launch(ctx context.Context, c *config, limits *slots) (*child, error) {
 		return nil, errors.New("unknown external driver")
 	}
 	if cmd == nil {
-		cmd = exec.Command(c.binary, args...)
+		program, arguments := nodetools.Command(c.binary, args)
+		cmd = exec.Command(program, arguments...)
 	}
 	sandbox(cmd)
 	parentDeathSignal(cmd)
@@ -254,7 +256,7 @@ func streamModule() string {
 }
 func nginxRules(c *config, addr string) string {
 	var b strings.Builder
-	if p := streamModule(); p != "" {
+	if p := streamModule(); p != "" && !nodetools.IsNginx(c.binary) {
 		fmt.Fprintf(&b, "load_module %s;\n", p)
 	}
 	b.WriteString("master_process off; daemon off; pid nginx.pid; error_log stderr error;\nevents {worker_connections 8192;}\nstream {\n")

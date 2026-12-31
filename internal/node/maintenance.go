@@ -123,7 +123,7 @@ func (n *Node) changeProxy(ctx context.Context, addr string) error {
 func (n *Node) maintenanceReport(r *spec.Report) {
 	r.Status.Drivers = append(r.Status.Drivers, "maint-v1", spec.LifecycleFeature)
 	showVersions := slices.Contains(n.features, spec.UpdateStateFeature)
-	if h, ok := n.updateService(); ok {
+	if h, ok := n.updateService(); ok && h.Phase != "starting" {
 		r.Status.Drivers = append(r.Status.Drivers, "updates-v1", "docker-updates-v1")
 		if showVersions {
 			r.Status.Update = &spec.UpdateState{Previous: h.Previous, Busy: h.Phase != "idle" || h.Version != n.o.Version}

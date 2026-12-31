@@ -325,7 +325,7 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 			return nil, fmt.Errorf("%s unavailable or unsupported version", c.Driver)
 		}
 	case "nftables-managed", "iptables-managed":
-		if c.Driver == "nftables-managed" && m.nft == nil || c.Driver == "iptables-managed" && m.ipt == nil {
+		if !m.natReady(strings.TrimSuffix(c.Driver, "-managed")) {
 			return nil, errors.New("managed NAT needs local netfilter authorization")
 		}
 		addr := c.address.Addr()
@@ -333,20 +333,20 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 			return nil, errors.New("managed NAT requires a specific local IPv4 entry")
 		}
 	case "iptables":
-		if m.ipt == nil {
+		if !m.natReady("iptables") {
 			return nil, errors.New("iptables NAT is disabled")
 		}
-		if c.Meter && !m.ipt.meterSupported {
+		if c.Meter && m.ipt != nil && !m.ipt.meterSupported {
 			return nil, errors.New("iptables metering requires ipt-meter-v1")
 		}
 		if err := validateNAT(c); err != nil {
 			return nil, err
 		}
 	case "nftables":
-		if m.nft == nil {
+		if !m.natReady("nftables") {
 			return nil, errors.New("nftables NAT is disabled")
 		}
-		if c.Meter && !m.nft.meterSupported {
+		if c.Meter && m.nft != nil && !m.nft.meterSupported {
 			return nil, errors.New("nftables metering requires nft-meter-v1")
 		}
 		if err := validateNAT(c); err != nil {

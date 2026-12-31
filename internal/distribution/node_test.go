@@ -508,6 +508,8 @@ func TestMirrorFailures(t *testing.T) {
 
 func TestNodeBBRHostAssets(t *testing.T) {
 	a := testAssets()
+	const tools = "hopaxis-tools-linux-arm64.tar.gz"
+	a[tools] = []byte("pinned tools")
 	a["setup-bbr.sh"] = []byte("#!/bin/sh\n# fixed helper installer\n")
 	raw := sums(a)
 	s, err := ParseManifest("dev", hash(raw), raw)
@@ -534,6 +536,17 @@ func TestNodeBBRHostAssets(t *testing.T) {
 	if err != nil || !slices.Contains(files, "hopaxis-linux-arm64") || !slices.Contains(files, "setup-bbr.sh") ||
 		!slices.Contains(release.Docker, "arm64") {
 		t.Fatal(files, err)
+	}
+	native := Selection{Architectures: []string{"arm64"}, Native: true}
+	if assets, e := release.Required(native); e != nil || !slices.Contains(assets, tools) || slices.Contains(files, tools) {
+		t.Fatal("native must fetch the runtime, Docker already embeds it", e)
+	}
+	if err = root.Remove("dev/" + tools); err != nil {
+		t.Fatal(err)
+	}
+	release = inv.Inspect(root, s)
+	if _, e := release.Required(native); e == nil || slices.Contains(release.Native, "arm64") || !slices.Contains(release.Docker, "arm64") {
+		t.Fatal("missing runtime confused native and Docker readiness")
 	}
 	if err = root.Remove("dev/hopaxis-linux-arm64"); err != nil {
 		t.Fatal(err)

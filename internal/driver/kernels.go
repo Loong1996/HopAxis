@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/Loong1996/HopAxis/v2/internal/nodetools"
 	"io"
 	"os"
 	"os/exec"
@@ -90,7 +91,8 @@ var kernelVersionPattern = regexp.MustCompile(`^[0-9]{1,5}([.][0-9]{1,5}){1,3}$`
 func readKernelVersion(ctx context.Context, path, flag string) (string, error) {
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(call, path, flag)
+	program, args := nodetools.Command(path, []string{flag})
+	cmd := exec.CommandContext(call, program, args...)
 	sandbox(cmd)
 	var b probeBuffer
 	cmd.Stdout, cmd.Stderr = &b, &b
@@ -285,6 +287,11 @@ func (k *kernelManager) scan(ctx context.Context, state kernelIndex) (map[string
 				}
 			}
 			row = probeBinaryFeatures(ctx, name, path, managed, found)
+			if name == "nginx" && path == "" && row.State != "ready" {
+				if standalone, _ := nodetools.Find(nodetools.Nginx); standalone != "" {
+					row = probeBinaryFeatures(ctx, name, standalone, managed, found)
+				}
+			}
 			row.Previous = state.Previous[name].Version
 			if row.State == "ready" {
 				found[name] = row.Path
@@ -322,6 +329,11 @@ func (m *Manager) kernelItemsLocked(version string) []spec.KernelStatus {
 	byName := make(map[string]*spec.KernelStatus, len(items))
 	for i := range items {
 		row := &items[i]
+		if m.remote.link != nil && (row.Driver == "nftables" || row.Driver == "iptables") {
+			if status, ok := m.remote.link.Status(row.Driver); ok {
+				*row = status
+			}
+		}
 		byName[row.Driver] = row
 		if row.Driver == "native" || row.Driver == "gost-relay" {
 			row.Version, row.Latest = version, version

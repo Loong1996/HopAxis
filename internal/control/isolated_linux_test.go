@@ -4,6 +4,7 @@ package control
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -33,6 +35,39 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 	handler := s.Handler()
 	const iface = "qa-missing0"
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A negotiated pulse may replace the original inventory before
+		// preview. Model the same missing NIC on both initial transports.
+		if r.URL.Path == "/api/v2/node/pulse" {
+			var body io.Reader = r.Body
+			if r.Header.Get("Content-Encoding") == "gzip" {
+				reader, err := gzip.NewReader(body)
+				if err != nil {
+					t.Error(err)
+					http.Error(w, "invalid gzip", 400)
+					return
+				}
+				defer reader.Close()
+				body = reader
+				r.Header.Del("Content-Encoding")
+			}
+			var pulse spec.Pulse
+			if err := json.NewDecoder(io.LimitReader(body, 16<<20)).Decode(&pulse); err != nil {
+				t.Error(err)
+				http.Error(w, "invalid pulse", 400)
+				return
+			}
+			if pulse.Applied == 0 && pulse.Base != nil {
+				pulse.Base.Status.Interfaces = append(pulse.Base.Status.Interfaces, iface)
+			}
+			raw, err := json.Marshal(pulse)
+			if err != nil {
+				t.Error(err)
+				http.Error(w, "invalid pulse", 500)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
+		}
 		if r.URL.Path == "/api/v2/node/exchange" {
 			var report spec.Report
 			if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
@@ -106,9 +141,9 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 	}
 	stop := start(opts)
 	defer func() { stop() }()
-	wait := func(label string, ready func(spec.State) bool) {
+	wait := func(label string, timeout time.Duration, ready func(spec.State) bool) {
 		t.Helper()
-		for deadline := time.Now().Add(22 * time.Second); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
 			raw, _ := admin.call(t, "GET /state", "", 200)
 			var st spec.State
 			if err := json.Unmarshal(raw, &st); err != nil {
@@ -121,7 +156,7 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 		}
 		t.Fatalf("timeout waiting for %s", label)
 	}
-	wait("enrollment", func(st spec.State) bool { return st.Nodes[0].Online })
+	wait("enrollment with initial NIC", 22*time.Second, func(st spec.State) bool { return st.Nodes[0].Online && slices.Contains(st.Nodes[0].Interfaces, iface) })
 	catalog.Nodes[0].Limits = &spec.NodeLimits{MaxConnections: 1, Dynamic: &spec.DynamicLimit{
 		Interface: iface, Direction: "max", BurstMS: 4, StepMbps: 2, TriggerMbps: 8, LimitMbps: 4,
 		ReleaseMbps: 2, TriggerSeconds: 1, ReleaseSeconds: 2,
@@ -144,11 +179,14 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 	if err := json.Unmarshal(raw, &resp); err != nil || resp.Job.Revision <= base.Revision {
 		t.Fatalf("invalid job: %v", err)
 	}
-	wait("NIC protection report", func(st spec.State) bool {
+	wait("NIC protection report", 22*time.Second, func(st spec.State) bool {
 		r := st.Nodes[0].Limits
 		return st.Revision == resp.Job.Revision && r != nil && r.NIC != nil && r.NIC.Interface == iface &&
 			r.NIC.State == "degraded" && r.NIC.Direction == "max" && r.NIC.CapMbps == 4 && r.NIC.BurstBytes == 2000
 	})
+	// Simulate an abrupt outage, including the long-lived notification
+	// stream. httptest.Close alone waits indefinitely for active clients.
+	_ = server.Config.Close()
 	server.Close()
 	if err := os.Remove(opts.TokenFile); err != nil {
 		t.Fatal(err)
@@ -211,14 +249,26 @@ func TestIsolatedLinuxOffline(t *testing.T) {
 	recovered.TLS = testTLSConfig(t, s)
 	recovered.StartTLS()
 	defer recovered.Close()
+	defer recovered.Config.Close()
 	admin.http = recovered.Client()
-	wait("offline usage upload", func(st spec.State) bool {
+	// The first sealed batch is replayed immediately. The second can wait
+	// for the normal meter interval, currently 30 seconds on adaptive.
+	policy, err := (spec.CommunicationPolicy{Mode: "adaptive"}).Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lastRX, lastTX uint64
+	wait("offline usage upload", time.Duration(policy.Meter+20)*time.Second, func(st spec.State) bool {
 		var rx, tx uint64
 		for _, u := range st.Usage {
 			if u.NodeID == "edge" && u.Role == "entry" && u.ServiceID == "echo" {
 				rx += u.RX
 				tx += u.TX
 			}
+		}
+		if rx != lastRX || tx != lastTX {
+			t.Logf("reconnect usage RX=%d TX=%d", rx, tx)
+			lastRX, lastTX = rx, tx
 		}
 		return st.Nodes[0].Online && st.Nodes[0].Revision == resp.Job.Revision && rx == 500000 && tx == 500000
 	})

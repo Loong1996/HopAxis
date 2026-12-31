@@ -538,7 +538,7 @@ export class Client {
       retain(node, ['id', 'enrolled', 'online', 'last_seen', 'version', 'drivers', 'revision', 'error',
         'diverged', 'meter_error', 'limits', 'exits', 'interfaces', 'rx_rate', 'tx_rate'])
       if (node.drivers) node.drivers = node.drivers.filter(d =>
-        !d.startsWith('bbr-') && !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
+        !d.startsWith('bbr-') && !d.startsWith('host-net-') && !d.startsWith('node-auth-') && !d.startsWith('mimic-needs-') && !d.startsWith('forwardxwg-needs-') &&
         !['plugins-v1', 'self-target-v1',
           'management-relay-v1', 'management-relay-front-v1', 'kernels-v1', 'power-off-v1',
           'support-pack-v1', 'ingress-v1', 'ingress-nft-v1', 'ingress-iptables-v1', 'ingress-managed-v1',

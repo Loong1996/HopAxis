@@ -8,7 +8,9 @@ const (
 	LegacyCapabilityLimit = 64
 	MaxNodeCapabilities   = 128
 	ExtendedCapabilities  = "extended-capabilities-v1"
-	RestartFeature        = "restart-v1"
+	// Administrative display only. This string never authorizes commands.
+	NodePermissions = "node-auth-v1-"
+	RestartFeature  = "restart-v1"
 )
 
 type State struct {

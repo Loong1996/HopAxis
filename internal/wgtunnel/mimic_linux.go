@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"golang.zx2c4.com/wireguard/conn"
 )
 
@@ -36,7 +37,7 @@ type mimicPermit struct {
 var mimicDevName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
 
 func mimicFile() (*os.File, error) {
-	if os.Getenv("HOPAXIS_ALLOW_MIMIC") != "1" {
+	if !nodegrant.Enabled(nodegrant.Mimic) {
 		return nil, errAdapter
 	}
 	f, e := pinned(os.Getenv("HOPAXIS_MIMIC"), mimicRelease[runtime.GOARCH])
@@ -88,7 +89,7 @@ func (p mimicPermit) args(check bool) []string {
 	return append(args, p.device)
 }
 func mimicPreflight() (*os.File, mimicPermit, string) {
-	if os.Getenv("HOPAXIS_ALLOW_MIMIC") != "1" {
+	if !nodegrant.Enabled(nodegrant.Mimic) {
 		return nil, mimicPermit{}, "disabled"
 	}
 	f, e := mimicFile()

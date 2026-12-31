@@ -41,6 +41,8 @@ func NodeLimit(name string) int64 {
 		switch name {
 		case "hopaxis-linux-" + arch, "hopaxis-drivers-linux-" + arch + ".tar.gz":
 			return 128 << 20
+		case "hopaxis-tools-linux-" + arch + ".tar.gz":
+			return 32 << 20
 		case "hopaxis-docker-linux-" + arch + ".tar.gz":
 			return MaxArchive
 		}
@@ -108,6 +110,9 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 		names = append(names, DriverVersionsName)
 	}
 	for _, arch := range sel.Architectures {
+		if runtime := "hopaxis-tools-linux-" + arch + ".tar.gz"; sel.Native && s.Files[runtime] != "" {
+			names = append(names, runtime)
+		}
 		if sel.Native || (bbr && sel.Docker) {
 			names = append(names, "hopaxis-linux-"+arch)
 		}
@@ -143,6 +148,13 @@ type NodeRelease struct {
 func (r NodeRelease) Required(sel Selection) ([]string, error) {
 	if slices.Contains(r.Missing, "setup-bbr.sh") {
 		return nil, errors.New("请先补齐同版 BBR 安装脚本 setup-bbr.sh")
+	}
+	if sel.Native {
+		for _, arch := range sel.Architectures {
+			if slices.Contains(r.Missing, "hopaxis-tools-linux-"+arch+".tar.gz") {
+				return nil, errors.New("请补齐同版节点运行组件")
+			}
+		}
 	}
 	return r.Snapshot.Required(sel)
 }
@@ -330,6 +342,12 @@ func (i *Inventory) Inspect(root *os.Root, manifest Snapshot) NodeRelease {
 	r := Describe(checked, versions)
 	if manifest.Files["setup-bbr.sh"] != "" && checked.Files["setup-bbr.sh"] == "" {
 		r.Native, r.Docker, r.Drivers = []string{}, []string{}, []string{}
+	}
+	for _, arch := range architectures {
+		if slices.Contains(skipped, "hopaxis-tools-linux-"+arch+".tar.gz") {
+			r.Native = slices.DeleteFunc(r.Native, func(name string) bool { return name == arch })
+			r.Drivers = slices.DeleteFunc(r.Drivers, func(name string) bool { return name == arch })
+		}
 	}
 	r.Missing = append(r.Missing, skipped...)
 	if len(r.Native) == 0 && len(r.Docker) == 0 {

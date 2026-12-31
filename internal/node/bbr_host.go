@@ -22,8 +22,9 @@ import (
 )
 
 type BBRHostOptions struct {
-	ID, Fingerprint, Mode string
-	ShareSocket           bool
+	ID, Fingerprint, Mode, Controller string
+	Network                           bool
+	ShareSocket                       bool
 }
 
 // Read only the binding and grants. Never source an environment file as root.
@@ -57,7 +58,13 @@ func (o *BBRHostOptions) LoadBinding() error {
 	}
 	o.ID = values["HOPAXIS_NODE_ID"]
 	o.Fingerprint = values["HOPAXIS_FINGERPRINT"]
-	for _, name := range []string{"HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST"} {
+	o.Controller = values["HOPAXIS_CONTROLLER"]
+	if scope, ok := values["HOPAXIS_INGRESS_PORTS"]; ok {
+		if e := os.Setenv("HOPAXIS_INGRESS_PORTS", scope); e != nil {
+			return e
+		}
+	}
+	for _, name := range []string{"HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST", "HOPAXIS_ENABLE_NFT", "HOPAXIS_ENABLE_IPTABLES", "HOPAXIS_ALLOW_INGRESS"} {
 		if grant, ok := values[name]; ok && grant != "1" {
 			if err := os.Setenv(name, "0"); err != nil {
 				return err
@@ -76,7 +83,7 @@ func parseBBRBinding(text string) (map[string]string, error) {
 		}
 		key = strings.TrimSpace(key)
 		switch key {
-		case "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST":
+		case "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST", "HOPAXIS_ENABLE_NFT", "HOPAXIS_ENABLE_IPTABLES", "HOPAXIS_ALLOW_INGRESS", "HOPAXIS_INGRESS_PORTS", "HOPAXIS_CONTROLLER":
 			if _, exists := values[key]; exists {
 				return nil, errors.New("BBR 绑定文件中的授权或标识重复")
 			}
@@ -227,7 +234,7 @@ func (h *bbrHostServer) serve(ctx context.Context, l net.Listener) error {
 func WaitBBRHost(ctx context.Context, o BBRHostOptions) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if runtime.GOOS != "linux" || !bbrAuthorized() || (o.Mode != "native" && o.Mode != "docker") {
+	if runtime.GOOS != "linux" || (!o.Network && !bbrAuthorized()) || (o.Mode != "native" && o.Mode != "docker") {
 		return errors.New("本机未启用 BBR 宿主机服务")
 	}
 	ticker := time.NewTicker(150 * time.Millisecond)
@@ -235,6 +242,18 @@ func WaitBBRHost(ctx context.Context, o BBRHostOptions) error {
 	for {
 		local, err := callBBRHost(bbrAddress(o.ID, strings.ToLower(o.Fingerprint)), hostBBRRequest{})
 		if err == nil && strings.HasPrefix(local.Instance, spec.PluginBBRHost+o.Mode+"-") {
+			if o.Network {
+				conn, _, e := dialNetwork(networkAddress(o.ID, strings.ToLower(o.Fingerprint)))
+				if e != nil {
+					select {
+					case <-ctx.Done():
+						return errNetworkHost
+					case <-ticker.C:
+						continue
+					}
+				}
+				conn.Close()
+			}
 			if !o.ShareSocket {
 				return nil
 			}
@@ -256,7 +275,7 @@ func RunBBRHost(ctx context.Context, o BBRHostOptions) error {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return errors.New("BBR 宿主机服务仅供 Linux 宿主机的 root 使用")
 	}
-	if !bbrAuthorized() {
+	if !bbrAuthorized() && !o.Network {
 		return nil
 	}
 	if err := os.MkdirAll(bbrHostData, 0700); err != nil {
@@ -293,6 +312,21 @@ func RunBBRHost(ctx context.Context, o BBRHostOptions) error {
 		return fmt.Errorf("无法开启本机 BBR 通道: %w", err)
 	}
 	defer l.Close()
+	if o.Network {
+		network, e := newNetworkHost(o, h)
+		if e != nil {
+			return fmt.Errorf("检查宿主机网络归属失败: %w", e)
+		}
+		socket, e := net.Listen("unix", networkAddress(o.ID, h.binding.Pin))
+		if e != nil {
+			return e
+		}
+		networkCtx, stop := context.WithCancel(ctx)
+		wait := make(chan error, 1)
+		go func() { wait <- network.serve(networkCtx, socket); stop() }()
+		defer func() { stop(); <-wait }()
+		ctx = networkCtx
+	}
 	if !o.ShareSocket {
 		return h.serve(ctx, l)
 	}

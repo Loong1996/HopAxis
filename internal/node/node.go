@@ -35,7 +35,7 @@ type Options struct {
 	LocalStatus                                     bool
 	UpdateBridge                                    string
 	Announce, DisplayName                           string
-	Updates                                         bool
+	Updates, UpdateAllowed                          bool
 	ProxyFile, PackageDir                           string
 	ID, Controller, Fingerprint, TokenFile, Version string
 	Driver                                          driver.Options
@@ -45,6 +45,8 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	network          *networkClient
+	networkChecked   time.Time
 	bbrBridge        bbrConnection
 	access           entryAccess
 	carrier          nodeCarrier
@@ -102,6 +104,7 @@ func Run(ctx context.Context, o Options) error {
 	defer m.Close()
 	n := Node{db: db, driver: m, o: o}
 	n.initManagedWG()
+	defer func() { n.network.close() }()
 	n.initIngress()
 	defer n.stopIngress()
 	n.support.init()
@@ -166,6 +169,7 @@ func (n *Node) start() error {
 	if e := n.transport(); e != nil {
 		return e
 	}
+	n.discoverNetwork(true)
 	if err = persist.Load(n.db, "assignment", &n.applied); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -197,12 +201,16 @@ func (n *Node) start() error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if err := n.awaitFirewall(ctx, n.applied); err != nil {
+			return err
+		}
 		if err := n.restoreAccess(); err != nil {
 			return fmt.Errorf("恢复入口访问策略失败: %w", err)
 		}
-		if e := n.driver.ApplyAccess(ctx, n.applied.Listeners, n.access.runtime); e != nil {
+		if e := n.driver.ApplyAccess(n.firewallContext(ctx, n.applied), n.applied.Listeners, n.access.runtime); e != nil {
 			return fmt.Errorf("恢复已确认配置失败: %w", e)
 		}
+		n.network.finish(n.applied.Host)
 	}
 	return nil
 }
@@ -352,6 +360,11 @@ func (n *Node) register(ctx context.Context) error {
 		return e
 	}
 	n.auth = auth
+	if n.network != nil {
+		if err := n.network.setIdentity(n.auth.Pair); err != nil {
+			return err
+		}
+	}
 	n.local.registered()
 	return n.transport()
 }
@@ -384,14 +397,15 @@ func (n *Node) update(ctx context.Context, a spec.Assignment, dns *spec.AccessDN
 	}
 	apply, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := n.driver.ApplyAccess(apply, a.Listeners, nextAccess.runtime); err != nil {
+	if err := n.driver.ApplyAccess(n.firewallContext(apply, a), a.Listeners, nextAccess.runtime); err != nil {
 		return err
 	}
 	if e := n.saveWithAccess(disk, dns); e != nil {
 		undo, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		return errors.Join(e, n.driver.ApplyAccess(undo, n.applied.Listeners, n.access.runtime))
+		return errors.Join(e, n.driver.ApplyAccess(n.firewallContext(undo, n.applied), n.applied.Listeners, n.access.runtime))
 	}
+	n.network.finish(a.Host)
 	n.access = nextAccess
 	n.applied = a
 	return nil
@@ -407,7 +421,8 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 			log.Printf("证书续期失败 %v", e)
 		}
 	}
-	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: append(n.driver.Capabilities(), spec.RestartFeature), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
+	n.discoverNetwork(false)
+	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: n.networkDrivers(append(n.driver.Capabilities(), spec.RestartFeature)), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
 	if slices.Contains(n.features, spec.GOSTWireGuardFeature) {
 		st.GOSTWGGrants = n.driver.GOSTWGGrants()
 	}
@@ -418,6 +433,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if e := n.driver.Health(); e != nil {
 		st.Error = e.Error()
 	}
+	n.network.finish(n.applied.Host)
 	// Meter failures are diagnostic only. They must not reject a valid listener.
 	st.MeterError = metricError
 	report := spec.Report{Status: st, Operation: n.applied.Operation, Applied: n.applied.Generation, Rejected: n.rejected}
@@ -459,6 +475,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	n.supportReport(&report)
 	n.powerReport(&report, time.Now().UTC())
 	n.ingressReport(&report)
+	if len(report.Status.Drivers) < spec.MaxNodeCapabilities {
+		report.Status.Drivers = append(report.Status.Drivers, n.localPermissions())
+	}
 	n.communication.urgent = n.quotaUrgent(report.Status.Limits, time.Now())
 	var reply spec.Reply
 	if err := n.sendReport(ctx, report, &reply); err != nil {

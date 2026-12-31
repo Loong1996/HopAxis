@@ -30,6 +30,7 @@ type transaction struct {
 type journal struct {
 	Identity  string
 	DataMount string
+	Container string `json:",omitempty"`
 	Active    artifact
 	Previous  artifact
 	Pending   *transaction
@@ -168,6 +169,11 @@ func (h *Host) finish(outcome, msg string) error {
 	item := Record{ID: req.ID, Action: req.Action, From: req.From, Target: req.Target, Started: req.Created, Finished: time.Now().UTC(), Status: outcome, Detail: msg, Backup: p.Backup}
 	history := append([]Record{item}, h.record.History...)
 	h.record.History = history[:min(len(history), 20)]
+	if d, ok := h.platform.(*composePlatform); ok && p.Switching && d.containerID != "" {
+		// Only a validated image transition may replace the original
+		// installer container ID used by local maintenance.
+		h.record.Container = d.containerID
+	}
 	h.record.Pending = nil
 	if err := h.persist(); err != nil {
 		return err

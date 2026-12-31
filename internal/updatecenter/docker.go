@@ -33,6 +33,7 @@ type composePlatform struct {
 	docker       string
 	dataMount    string
 	launchDigest string
+	containerID  string
 }
 
 const bridgeMount = "/run/hopaxis-update"
@@ -279,6 +280,7 @@ func (d *composePlatform) current(ctx context.Context) (artifact, error) {
 	if err != nil {
 		return artifact{}, err
 	}
+	d.containerID = id
 	d.dataMount = dataVolume
 	d.launchDigest = digest
 	return image, nil

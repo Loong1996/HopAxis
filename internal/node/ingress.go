@@ -7,13 +7,13 @@ import (
 	"log"
 	"net"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/geodata"
 	"github.com/Loong1996/HopAxis/v2/internal/ingress"
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -31,6 +31,7 @@ type ingressResult struct {
 	receipt spec.IngressReceipt
 }
 type ingressRuntime struct {
+	remote     *networkClient
 	available  []string
 	ports      map[string]bool
 	current    *ingressActivation
@@ -70,10 +71,10 @@ func (n *Node) initIngress() {
 		log.Print("入站插件上次清理未完成，已停用，等待内核租约超时并请管理员检查")
 		return
 	}
-	if os.Getenv("HOPAXIS_ALLOW_INGRESS") != "1" {
+	if !nodegrant.Enabled(nodegrant.Ingress) {
 		return
 	}
-	ports, e := ingress.PortScope(os.Getenv("HOPAXIS_INGRESS_PORTS"))
+	ports, e := localIngressScope()
 	if e != nil {
 		log.Print("入站插件已停用，核对 HOPAXIS_INGRESS_PORTS")
 		return
@@ -81,6 +82,22 @@ func (n *Node) initIngress() {
 	n.ingress.ports = ports
 	n.ingress.available = ingress.Available()
 }
+func (n *Node) configureHostIngress() {
+	x := &n.ingress
+	if n.network == nil || x.current != nil || x.done != nil || !nodegrant.Enabled(nodegrant.Ingress) {
+		return
+	}
+	scope, e := localIngressScope()
+	if e != nil {
+		return
+	}
+	x.ports = scope
+	x.remote = n.network
+	n.network.mu.Lock()
+	x.available = slices.Clone(n.network.info.Ingress)
+	n.network.mu.Unlock()
+}
+
 func (n *Node) ingressReport(r *spec.Report) {
 	x := &n.ingress
 	if len(x.available) == 0 || len(r.Status.Drivers) > spec.MaxNodeCapabilities-4 {
@@ -130,7 +147,7 @@ func (n *Node) ingressAuthorized(p spec.IngressPolicy, listeners []spec.Listener
 		protect(v.Endpoint)
 		protect(v.SSHAddress)
 	}
-	return ingress.WithinScope(n.ingress.ports, protected, p)
+	return withinIngress(n.ingress.ports, protected, p)
 }
 func (x *ingressRuntime) accept(result ingressResult) {
 	x.cancel()
@@ -153,7 +170,11 @@ func (n *Node) stopIngress() error {
 	if x.current == nil && len(x.available) == 0 {
 		return nil
 	}
-	if e := reclaimIngress(n.db); e != nil {
+	if x.remote != nil && x.current != nil {
+		if _, e := x.remote.call(context.Background(), networkRequest{Operation: "release"}); e != nil {
+			return e
+		}
+	} else if e := reclaimIngress(n.db); e != nil {
 		return e
 	}
 	x.current = nil
@@ -228,17 +249,41 @@ func (n *Node) ingressReply(reply spec.Reply) {
 			return
 		}
 	}
-	n.beginIngress(*cmd)
+	n.beginIngress(*cmd, reply.IngressHost)
 }
 
-func (n *Node) beginIngress(command spec.IngressCommand) {
+func (n *Node) beginIngress(command spec.IngressCommand, grant ...*spec.HostPermit) {
 	x := &n.ingress
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	done := make(chan ingressResult, 1)
 	x.done, x.cancel, x.installing = done, cancel, command.Policy
-	previous, db := x.current, n.db
+	previous, db, remote := x.current, n.db, x.remote
 	go func() {
-		after, e := runIngress(ctx, db, previous, command)
+		var after *ingressActivation
+		var e error
+		if remote != nil {
+			op := networkRequest{Operation: "ingress", Ingress: &command}
+			if len(grant) > 0 {
+				op.Permit = grant[0]
+			} else if command.Policy == nil && !command.Lease {
+				op = networkRequest{Operation: "release"}
+			}
+			var result networkResult
+			result, e = remote.call(ctx, op)
+			if result.Active != "" {
+				if result.Active == command.ID && command.Policy != nil {
+					after = &ingressActivation{id: command.ID, policy: *command.Policy, refreshed: time.Now()}
+				} else if previous != nil && previous.id == result.Active {
+					current := *previous
+					after = &current
+					if e == nil && command.Lease {
+						after.refreshed = time.Now()
+					}
+				}
+			}
+		} else {
+			after, e = runIngress(ctx, db, previous, command)
+		}
 		receipt := spec.IngressReceipt{ID: command.ID}
 		if after != nil {
 			receipt.Active = after.id

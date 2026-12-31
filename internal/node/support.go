@@ -1,10 +1,11 @@
 package node
 
 import (
-	"github.com/Loong1996/HopAxis/v2/internal/spec"
-	"os"
 	"slices"
 	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 type supportRuntime struct {
@@ -17,7 +18,7 @@ type supportRuntime struct {
 }
 
 func (x *supportRuntime) init() {
-	x.enabled = os.Getenv("HOPAXIS_ALLOW_SUPPORT") == "1"
+	x.enabled = nodegrant.Enabled(nodegrant.Support)
 }
 func (x *supportRuntime) add(code string) {
 	if !x.enabled {

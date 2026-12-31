@@ -8,18 +8,26 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"github.com/Loong1996/HopAxis/v2/internal/wgtunnel"
 )
 
 func ManagedWGAllowed() bool {
-	return os.Getenv("HOPAXIS_ALLOW_MANAGED_WG") == "1"
+	return nodegrant.Enabled(nodegrant.ManagedWG)
 }
 
 func trustedWGPeer(addr netip.Addr) bool {
 	if addr.Is4In6() || addr.Zone() != "" || (!addr.IsLoopback() && !addr.IsGlobalUnicast()) {
 		return false
 	}
-	for _, part := range strings.Split(os.Getenv("HOPAXIS_MANAGED_WG_PEERS"), ",") {
+	scope, configured := os.LookupEnv("HOPAXIS_MANAGED_WG_PEERS")
+	// Managed endpoints come from the controller's explicit member and edge
+	// approval. The controller binds the outer IP and port to that member.
+	// An existing local allowlist (including a blank one) only narrows it.
+	if !configured {
+		return addr.IsGlobalUnicast()
+	}
+	for _, part := range strings.Split(scope, ",") {
 		part = strings.TrimSpace(part)
 		if p, e := netip.ParsePrefix(part); e == nil && p.Bits() > 0 && p.Contains(addr) {
 			return true

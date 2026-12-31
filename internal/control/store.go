@@ -526,7 +526,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 					spec.ManagedWGFeature, spec.ForwardxWGFeature, spec.MimicFeature, spec.HealthFeature, spec.CarrierFeature:
 					return true
 				}
-				return d == spec.PluginBBRUnavailable || strings.HasPrefix(d, spec.PluginBBRHost) || strings.HasPrefix(d, "mimic-needs-") || strings.HasPrefix(d, "forwardxwg-needs-")
+				return strings.HasPrefix(d, spec.NodePermissions) || strings.HasPrefix(d, spec.FirewallFeature) || d == spec.PluginBBRUnavailable || strings.HasPrefix(d, spec.PluginBBRHost) || strings.HasPrefix(d, "mimic-needs-") || strings.HasPrefix(d, "forwardxwg-needs-")
 			})
 		}
 	}

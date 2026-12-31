@@ -128,6 +128,14 @@ offline="$stage"`, quote(in.Version), quote(in.Digest), quote(arch), quote(in.Co
 	if in.RelayFront {
 		run += " --allow-management-relays"
 	}
+	// SSH target policies are an outer ceiling. A fresh Node must not
+	// gain maintenance or relay permissions absent from this approval.
+	if in.KernelActions == "" {
+		params += "\nexport HOPAXIS_ALLOW_KERNELS=0"
+	}
+	if !in.RelayFront {
+		params += "\nexport HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0"
+	}
 	b.WriteString(strings.NewReplacer("#HA_PARAMS", params, "#HA_JOIN", run).Replace(bootstrap.Program))
 	return b.String(), nil
 }

@@ -425,6 +425,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		if err := s.ingressExchange(tx, r, &reply); err != nil {
 			return err
 		}
+		if err := s.permitFirewall(id, identity.Fingerprint(peer), r, &reply, now); err != nil {
+			return err
+		}
 		if err := managedWGExchange(tx, r, &reply); err != nil {
 			return err
 		}
