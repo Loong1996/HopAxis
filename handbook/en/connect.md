@@ -15,6 +15,10 @@ In the Node packages view, select the version, CPU architecture and installation
 
 ## Verify the connection
 
+On v2.5.0, native Linux and Docker nodes accept on-demand management by default. Clear any permissions you do not need in the installation wizard. Installing a node does not enable BBR or create forwarding rules. Shutdown and plaintext FXP require separate approval.
+
+Primary administrators can open **Node permissions** in node details. Yellow indicates a dependency to check. Gray indicates a local opt-out. Set unwanted options to `0` before upgrading an existing node. See the [permission list](../../docs/node-permissions.md).
+
 Check the authenticated heartbeat, version, node identity and advertised drivers. You will test the data path separately in the next chapter.
 
 Keep existing keys and data during a temporary outage. For a replacement machine, use the [replacement workflow](../../docs/onboarding.md) and verify the new heartbeat before retiring the original.

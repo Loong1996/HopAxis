@@ -143,3 +143,19 @@ python3 -B scripts/lab_linux/lab.py clear-cache
 ```
 
 不要提交或转发整个实验目录。虚拟机运行期间其中包含 SSH 私钥、控制器数据及其他测试秘密。异常中断后只对本轮创建且已核对名称的实例执行清理。若独占测试客机已无响应，可使用 `destroy 实例名 --force`。它先尝试正常关机，失败后仅终止与该实例的 PID、启动路径和参数匹配的进程，并销毁实例私有文件。
+
+## v2.5.0 节点权限、宿主机恢复和升级
+
+下列脚本只在上文的隔离 Debian arm64 虚拟机运行。准备实验室缓存、同版已核对的 Realm 与 GOST 目录和包含 Nginx Stream、ForwardxWG 的 `hopaxis-tools-linux-arm64.tar.gz`。脚本使用本地构建程序，升级测试中的两版仅为同一份源码的演练标记。先停止占用同一实验环境的其他任务。
+
+```sh
+for mode in native docker compose; do
+  python3 -B scripts/lab_linux/node_defaults.py --mode "$mode" --drivers "$DRIVERS" --tools "$TOOLS"
+  python3 -B scripts/lab_linux/node_defaults.py --mode "$mode" --drivers "$DRIVERS" --tools "$TOOLS" --disabled
+done
+python3 -B scripts/lab_linux/automatic_updates.py --mode all --drivers "$DRIVERS"
+```
+
+- 默认组在客机的测试网段中准备独立的客户端和回显端，验证启用前不产生业务表、nftables、iptables、两种托管模式、内置转发与 Nginx 的 TCP 和 UDP 回显。分别重启宿主机服务和 Node，检查已确认规则恢复、下一次下发和无关规则保留。插件另测入站拦截与撤销。
+- 关闭组将 13 个开关显式设为 `0`，检查授权摘要、升级与网络能力、重启前后的普通转发。程序升级组验证身份不变，Compose 还检查镜像切换、回滚、保留数据卸载与重装。
+- 这组测试不覆盖物理网卡、断电、第三方内核模块、真实运营商网络或公网更新源。

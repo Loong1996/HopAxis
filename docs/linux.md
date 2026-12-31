@@ -1,6 +1,6 @@
 # Linux 原生部署
 
-**使用 v2.4.0 的新节点**，请先读[新机一次粘贴接入](onboarding.md)。无需在目标机提前下载下方安装器，已有生产服务仍按匹配版本的维护步骤处理。
+**使用 v2.5.0 的新节点**，请先读[新机一次粘贴接入](onboarding.md)。无需在目标机提前下载下方安装器，已有生产服务仍按匹配版本的维护步骤处理。
 
 每台机器使用同一个 `hopaxis` 程序。只装管理面板就选 `controller`，只负责转发就选 `node`，管理机也参与转发就选 `both`。即使在同一台机器上，Node 仍然单独登记、独立运行。控制器停止后，Node 继续处理最后一次成功下发的配置。
 
@@ -10,15 +10,15 @@
 
 ## 选择更新方式
 
-下方下载命令针对已发布的 v2.4.0。首次迁到含[更新中心](update-center.md)的版本时，先保留原程序和数据备份。管理机与本机 Node 分别接入，部署者对每个角色单独授权。启用后日常操作请在面板执行，手工替换引导程序前先核对[受管版本记录](node-update-recovery.md)。
+下方下载命令针对已发布的 v2.5.0。首次迁到含[更新中心](update-center.md)的版本时，先保留原程序和数据备份。控制器单独授权，Linux 正式版 Node 默认允许按需升级。参阅[节点默认授权](node-permissions.md)。启用后日常操作请在面板执行，手工替换引导程序前先核对[受管版本记录](node-update-recovery.md)。
 
 ## 安装文件
 
 支持 Linux amd64、arm64、armv7。需要 `curl`、系统 CA 证书、`sha256sum`、`install` 和常用 shell 工具。示例服务使用 systemd 247 及以上版本。先在新目录下载目标版本，再核对安装脚本。
 
 ```sh
-mkdir -m 700 hopaxis-v2.4.0 && cd hopaxis-v2.4.0
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.4.0
+mkdir -m 700 hopaxis-v2.5.0 && cd hopaxis-v2.5.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.5.0
 curl -q -fsSL --proto '=https' --proto-redir '=https' "$base/install.sh" -o install.sh
 curl -q -fsSL --proto '=https' --proto-redir '=https' "$base/SHA256SUMS" -o SHA256SUMS
 awk '$2=="install.sh"||$2=="*install.sh"' SHA256SUMS | sha256sum -c -

@@ -2,6 +2,8 @@
 
 原生 Linux 节点先在「节点运维 → 转发内核管理 → 可选传输组件」查看命令，或使用 `hopaxis-manage node tools`。首次安装可将 `--tools-only` 换成 `node`，与 Node 一起安装。已安装节点要先核对本版 `install.sh` 和安装记录。完成后由本机管理员重启 Node，等待新能力回执，最后在面板预览线路。组件安装不会自动开通业务、重启主机或修改防火墙。
 
+v2.5.0 正式版节点镜像和原生安装包已经提供校验过的 Nginx Stream 与独立 ForwardxWG 组件。使用默认组件无需单独安装。下文的 ForwardxWG 步骤适用于手工指定独立程序或没有随包组件的安装。组件存在不会创建任何专网或线路，授权范围见[节点功能授权](node-permissions.md)。
+
 ## FXP
 
 仅在本机隔离、全部参与节点受信且出口限制已核对时启用。阅读 [FXP 风险及部署条件](fxp.md)。指定 `--fxp-release` 将从[上游正式版本](https://github.com/poouo/Forwardx/releases/tag/v2.3.314)取当前架构的独立程序，核验固定 SHA-256 及 ELF 架构。HopAxis 不重新分发该二进制。上游许可见[对应提交](https://github.com/poouo/Forwardx/blob/379e6280278dbf686fe39f28cacbdb06767b091e/LICENSE)。

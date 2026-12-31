@@ -20,7 +20,7 @@
 
 - 使用同版 `join-node.sh native`、`docker` 或 `docker --compose` 接入时，两个值都默认为 `1`。原生模式写入 `/etc/hopaxis/node.env`，Docker 模式记录在容器环境和安装记录里。可在首次运行接入命令时设置以上变量。授权独立于更新、外置内核管理、主机防护和管理中继。
 - 原生 systemd 服务保留动态用户和只读内核目录，由 `hopaxis-bbr.service` 读取 root 管理的 `/etc/hopaxis/node.env`，跟随节点启动和停止。OpenRC、SysV 由原生服务管理助手启动对应辅助进程。调整 `node.env` 后重启节点。手工以前台运行的节点若直接拥有系统写权限，也可以管理其所在网络命名空间的参数。
-- Docker 的官方接入脚本会在 Linux **宿主机** 安装 `hopaxis-bbr-docker` 服务，前提是存在支持的 systemd、OpenRC 或 SysV 管理器且未关闭 BBR。绑定文件是 `/etc/hopaxis/bbr-docker.env`，由安装脚本维护。容器保留非 root 用户、只读根目录、`cap_drop: ALL`。无需特权容器、Docker 套接字或宿主机的 `/proc` 挂载。
+- Docker 的官方接入脚本会在 Linux **宿主机** 安装 `hopaxis-bbr-docker` 服务，前提是存在支持的 systemd、OpenRC 或 SysV 管理器。绑定文件是 `/etc/hopaxis/bbr-docker.env`，由安装脚本维护。容器保留非 root 用户、只读根目录、`cap_drop: ALL`。无需特权容器、Docker 套接字或宿主机的 `/proc` 挂载。
 - 若只使用原始 Compose 模板或自己执行 `docker run`，需在宿主机上完成下面的一次性安装。默认使用 host 网络。辅助服务保留独立的宿主机程序，更换容器镜像时保留该程序。升级该程序时，从已核验的新版目录用原节点 ID 和指纹重新执行安装命令。
 - 宿主机服务只接受指定节点、控制器公钥指纹、本机实例和时限均匹配的签名指令。每台 Linux 宿主机用一个节点管理 BBR。重复接收同一指令不会重复改变参数。远程请求不包含可执行命令、内核模块名或配置路径。
 

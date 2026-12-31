@@ -7,7 +7,7 @@
 下面以两个镜像和一份本机可信清单为例。先从独立可信渠道取得目标版本的 `SHA256SUMS`，放到 Node 可读、仅管理员可写的位置。替换示例域名、目录和版本号。使用项目的 systemd 单元时，在节点的 `/etc/hopaxis/node.env` 中加入以下配置，保留原有接入参数。
 
 ```ini
-HOPAXIS_ALLOW_UPDATES=1
+# v2.5.0 正式版默认允许节点程序更新。不要与 Compose 宿主机更新目录重复配置。
 HOPAXIS_MIRRORS=https://east.example.cn/hopaxis,https://south.example.cn/releases
 HOPAXIS_MIRROR_ONLY=1
 HOPAXIS_SUMS_FILE=/srv/hopaxis-trust/v2.3.4/SHA256SUMS
@@ -54,4 +54,4 @@ HOPAXIS_SUMS_FILE=/srv/hopaxis-trust/v2.3.4/SHA256SUMS
 
 设置 `--package-dir` 或 `HOPAXIS_PACKAGE_DIR` 后，节点只读该受信目录下的 `<版本>/SHA256SUMS` 和本机架构的程序，不读在线镜像配置、在线信任变量或下载缓存。离线目录缺文件或校验失败时不会联网。请单独保证离线文件来源和目录写权限可信。
 
-仅显式授权的 Linux 正式版可以升级到更高的 `v2.x.y` 正式版。清单上限为 1 MiB，目标架构需有唯一的 SHA-256 记录，程序小于 128 MiB。清单签名本身不保证版本新旧，节点还会核对已通过摘要检查的程序执行 `version` 的输出。候选程序启动失败或 90 秒内未完成回连，监管进程会尝试恢复旧程序。面板的「版本回退」只切换本地程序，不重新下载，也不恢复数据。参见[升级和回退](automation.md#升级和回退)。
+允许升级的 Linux 正式版可以升级到更高的 `v2.x.y` 正式版。清单上限为 1 MiB，目标架构需有唯一的 SHA-256 记录，程序小于 128 MiB。清单签名本身不保证版本新旧，节点还会核对已通过摘要检查的程序执行 `version` 的输出。候选程序启动失败或 90 秒内未完成回连，监管进程会尝试恢复旧程序。面板的「版本回退」只切换本地程序，不重新下载，也不恢复数据。参见[升级和回退](automation.md#升级和回退)。

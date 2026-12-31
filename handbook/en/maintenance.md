@@ -1,6 +1,6 @@
 # Upgrade and roll back
 
-Authorize the local supervisor once for each role. The primary administrator can then choose a version and a target in the Update Center. The commands below only run preflight checks.
+Authorize the controller separately. Native Linux nodes and standalone Docker nodes on v2.5.0 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
 
 ## Grant local permission
 

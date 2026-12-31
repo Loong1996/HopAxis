@@ -6,7 +6,7 @@
 
 ## 在 Linux 宿主机开启 BBR
 
-使用含 `setup-bbr.sh` 的新包和接入向导安装 Linux 节点时，`join-node.sh docker` 及 `docker --compose` 会在支持的宿主机上配置 BBR 辅助服务。两项授权默认开启，修改参数需在面板确认。自己使用 Compose 模板或已有容器时，请先按[已有节点接入说明](bbr.md)在宿主机上安装同版辅助服务。不要给容器添加特权、网络管理能力、Docker 套接字或可写的系统参数目录。
+使用含 `setup-bbr.sh` 的新包和接入向导安装 Linux 节点时，`join-node.sh docker` 及 `docker --compose` 会在支持的宿主机上配置 BBR 辅助服务。两项授权默认开启，修改参数需在面板确认。自己使用 Compose 模板或已有容器时，请先按[已有节点接入说明](bbr.md)在宿主机上安装同版辅助服务。不要给容器添加特权、网络管理能力、Docker 套接字或可写的系统参数目录。 新版向导也会设置受限的宿主机转发和区域入站通道，见[默认权限](node-permissions.md)。
 
 ## 节点分发
 
@@ -23,11 +23,11 @@ docker compose -f compose.yaml -f docs/examples/compose.packages.yaml up -d --pu
 
 ## 受管更新
 
-下方 v2.4.0 示例适用于手工部署。使用[更新中心](update-center.md)时，在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
+下方 v2.5.0 示例适用于手工部署。需要在[更新中心](update-center.md)更新整套镜像时，在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
 
 ## 选择可选组件
 
-v2.4.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
+v2.5.0 的新控制器默认使用轻量模式。首次启动时设置 `HOPAXIS_PROFILE=full` 可启用完整模式，后续在「应用中心」管理。可以用 Compose 叠加文件挂载可选配置，例如为控制器配置动态 DNS 与支付，为 Node 提供首次接入的代理设置。按实际需要删去不使用的变量和挂载，确保文件对容器服务用户 UID 65532 可读。
 
 ```yaml
 services:
@@ -54,12 +54,12 @@ services:
 ```bash
 mkdir -p ~/hopaxis
 cd ~/hopaxis
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.4.0/compose.yaml -o compose.yaml
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.4.0/load-image.sh -o load-image.sh
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.5.0/compose.yaml -o compose.yaml
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.5.0/load-image.sh -o load-image.sh
 sh load-image.sh
 ```
 
-控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.4.0`。如果访问镜像仓库受限，在联网环境从 [v2.4.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.4.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
+控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.5.0`。如果访问镜像仓库受限，在联网环境从 [v2.5.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.5.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
 
 ```bash
 arch=amd64
