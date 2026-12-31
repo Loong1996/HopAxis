@@ -23,7 +23,7 @@ func TestCommunicationAdministrativeBoundaries(t *testing.T) {
 		restricted = append(restricted, api)
 	}
 	for _, endpoint := range []string{
-		"GET /management-traffic", "POST /management-traffic",
+		"GET /management-traffic", "POST /management-traffic", "POST /management-traffic/offline",
 		"GET /plugins/market", "POST /plugins/permissions", "POST /plugins/permissions/change",
 		"POST /plugins/operations/read", "POST /plugins/operations/preview", "POST /plugins/operations/apply",
 		"POST /plugins/widgets/status", "POST /plugins/widgets/save",

@@ -213,6 +213,15 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			return nil, err
 		}
 	}
+	var comm communicationConfig
+	if len(after.Listeners) > 0 {
+		if e := tgLoad(tx, communicationKey, &comm); e != nil {
+			return nil, e
+		}
+		if e := guardOfflineRoutes(comm, after); e != nil {
+			return nil, e
+		}
+	}
 	var ids []string
 	for _, id := range order {
 		next, previous := listeners(after, id), listeners(before, id)
@@ -223,6 +232,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 		n, e := status(tx, id)
 		if e != nil {
 			return nil, e
+		}
+		if len(next) > 0 && comm.offline(id).Restricted() && !slices.Contains(n.Drivers, spec.ContinuityFeature) {
+			return nil, problem(409, "节点 "+id+" 尚未支持已配置的失联策略")
 		}
 		if maintaining[id] || n.Update != nil && n.Update.Busy {
 			return nil, problem(409, fmt.Sprintf("节点 %s 正在维护，请等任务结束后再下发", id))

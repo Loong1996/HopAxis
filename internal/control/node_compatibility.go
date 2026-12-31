@@ -105,13 +105,26 @@ func legacyNodeBlocks(db persist.DB) (map[string]string, error) {
 }
 
 type maintenanceChecks struct {
-	legacy map[string]string
-	access map[string]bool
+	communication *communicationConfig
+	legacy        map[string]string
+	access        map[string]bool
 }
 
 // New admission groups have a different version boundary from 2.2 limits.
 // Check the affected node only, at both enqueue and actual dispatch.
 func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanceChecks) error {
+	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		if cache.communication == nil {
+			var c communicationConfig
+			if err := tgLoad(db, communicationKey, &c); err != nil {
+				return err
+			}
+			cache.communication = &c
+		}
+		if _, ok := cache.communication.Offline[id]; ok {
+			return problem(409, "节点 "+id+" 需要先恢复默认失联策略和落盘周期")
+		}
+	}
 	if target == "v2.4.0" || updatecenter.Newer(target, "v2.4.0") {
 		return nil
 	}

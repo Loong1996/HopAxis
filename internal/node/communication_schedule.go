@@ -175,10 +175,7 @@ func (n *Node) loop(ctx context.Context) error {
 				metricError = err.Error()
 				log.Printf("用量采样失败 %v", err)
 			}
-			nextSample = now.Add(5 * time.Second)
-			if c.urgent || c.enabled() && c.hint.Priority && !c.idle {
-				nextSample = now.Add(time.Second)
-			}
+			nextSample = now.Add(n.sampleInterval())
 			if beforeSample != metricError && delay == time.Second {
 				nextSync = time.Time{}
 			}
@@ -307,9 +304,10 @@ func (n *Node) sampleDuringRequest() func() {
 	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	t := time.AfterFunc(time.Until(n.meter.when.Add(5*time.Second)), func() {
+	interval := n.sampleInterval()
+	t := time.AfterFunc(time.Until(n.meter.when.Add(interval)), func() {
 		defer close(done)
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			if err := n.sample(); err != nil {

@@ -39,6 +39,7 @@ func bucket(mbps int) *rate.Limiter {
 }
 
 type lane struct {
+	offline        *offlineGuard
 	permit         *lease
 	account        *accountGate
 	listener, node *rate.Limiter
@@ -49,6 +50,9 @@ type lane struct {
 }
 
 func (l lane) wait(ctx context.Context, n int) error {
+	if err := l.offline.wait(ctx, n); err != nil {
+		return err
+	}
 	if err := l.account.wait(ctx, n); err != nil {
 		return err
 	}
@@ -76,6 +80,9 @@ func (l lane) wait(ctx context.Context, n int) error {
 }
 
 func (l lane) packet(n int) bool {
+	if !l.offline.packet(n) {
+		return false
+	}
 	if l.account == nil && l.listener == nil && l.node == nil && l.dynamic == nil {
 		return true
 	}
@@ -153,7 +160,7 @@ func copyBufferedStream(dst io.Writer, src net.Conn, size int) error {
 }
 
 func copyStream(ctx context.Context, dst, src net.Conn, l lane) error {
-	if l.account == nil && l.dynamic == nil && (l.guard == nil || (l.guard.book == nil && len(l.guard.wallets) == 0)) && l.node == nil && l.listener == nil && l.count == nil {
+	if l.offline.current() == nil && l.account == nil && l.dynamic == nil && (l.guard == nil || (l.guard.book == nil && len(l.guard.wallets) == 0)) && l.node == nil && l.listener == nil && l.count == nil {
 		// TLS needs a userspace buffer. Hide TCP's ReaderFrom and WriterTo
 		// so they don't fall back to allocating another buffer per direction.
 		// Keep io.Copy's kernel fast path for plain TCP pairs.

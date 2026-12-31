@@ -169,6 +169,7 @@ func (n *Node) buildPulse(r spec.Report, now time.Time) spec.Pulse {
 		p.ExternalChecked = true
 		r.ExternalServices = nil
 	}
+	p.Queue, r.Queue = r.Queue, nil
 	p.Usage = spec.CompactUsage(r.Batch)
 	r.Batch = nil
 	r.Status = spec.NodeStatus{}

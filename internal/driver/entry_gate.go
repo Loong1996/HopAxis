@@ -32,6 +32,9 @@ func (w *worker) admissionContext() (context.Context, bool) {
 	s := &w.ingress
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if w.slots.offline.stopped() {
+		return nil, false
+	}
 	if state := w.slots.entries.state.Load(); state != nil && (*state)[w.cfg.ID] != 0 {
 		return nil, false
 	}

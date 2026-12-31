@@ -14,6 +14,9 @@ import (
 )
 
 type trafficNode struct {
+	Offline        spec.OfflinePolicy       `json:"offline_policy"`
+	OfflineCapable bool                     `json:"offline_capable,omitempty"`
+	Queue          *spec.UsageQueue         `json:"usage_queue,omitempty"`
 	CPUModel       string                   `json:"cpu_model,omitempty"`
 	ID             string                   `json:"id"`
 	Policy         spec.CommunicationPolicy `json:"policy"`
@@ -40,9 +43,17 @@ type trafficOverview struct {
 	Presets      map[string]spec.CommunicationPolicy `json:"presets"`
 }
 
-func (s *Server) trafficNode(st spec.NodeStatus, history bool) (trafficNode, error) {
+func (s *Server) trafficNode(db persist.DB, st spec.NodeStatus, history bool) (trafficNode, error) {
 	t := &s.traffic
 	row := trafficNode{ID: st.ID, Online: st.Online, Enrolled: st.Enrolled, LastSeen: st.LastSeen, Policy: t.config.effective(st.ID), Capable: slices.Contains(st.Drivers, spec.CommunicationFeature), Mode: "legacy", Stale: true}
+	row.Offline = t.config.offline(st.ID)
+	row.OfflineCapable = slices.Contains(st.Drivers, spec.ContinuityFeature)
+	if row.OfflineCapable && st.Enrolled {
+		var err error
+		if row.Queue, err = s.readQueue(db, st.ID); err != nil {
+			return row, err
+		}
+	}
 	_, row.Override = t.config.Nodes[st.ID]
 	if !st.Enrolled {
 		return row, nil
@@ -115,7 +126,7 @@ func (s *Server) communicationOverview(r *http.Request) (any, error) {
 			return e
 		}
 		for _, n := range rows {
-			v, e := s.trafficNode(n, false)
+			v, e := s.trafficNode(tx, n, false)
 			if e != nil {
 				return e
 			}
@@ -133,7 +144,7 @@ func (s *Server) communicationOverview(r *http.Request) (any, error) {
 		}
 		for _, v := range data.Nodes {
 			if v.ID == selected {
-				return s.trafficNode(n, true)
+				return s.trafficNode(s.db, n, true)
 			}
 		}
 		return nil, problem(404, "节点不存在")
@@ -237,7 +248,7 @@ func (s *Server) liveNodes(r *http.Request) (any, error) {
 			}
 		}
 		if p.scope == "admin" && p.staff == nil {
-			info, err := s.trafficNode(st, false)
+			info, err := s.trafficNode(s.db, st, false)
 			if err != nil {
 				return nil, err
 			}

@@ -19,6 +19,7 @@ const communicationKey = "communication/policy-v1"
 const communicationMeter = "communication/meter-v1/"
 
 type communicationConfig struct {
+	Offline  map[string]spec.OfflinePolicy       `json:"offline,omitempty"`
 	Revision int64                               `json:"revision"`
 	Default  spec.CommunicationPolicy            `json:"default"`
 	Nodes    map[string]spec.CommunicationPolicy `json:"nodes"`
@@ -60,6 +61,7 @@ type communicationRuntime struct {
 	events eventHub
 	reload atomic.Bool
 	// The remaining fields are protected by Server.mu, like exchange.
+	queues  map[string]*spec.UsageQueue
 	config  communicationConfig
 	nodes   map[string]*communicationBaseline
 	viewers map[string]map[string]time.Time
@@ -93,6 +95,12 @@ func (s *Server) ensureCommunication() error {
 	if cfg.Nodes == nil {
 		cfg.Nodes = map[string]spec.CommunicationPolicy{}
 	}
+	for _, p := range cfg.Offline {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+	}
+	t.queues = nil
 	t.config = cfg
 	return nil
 }
@@ -234,6 +242,13 @@ func pruneCommunication(tx *sql.Tx, removed []string) error {
 	changed := false
 	for _, id := range removed {
 		persist.Notify(tx, "identity", id)
+		if _, ok := cfg.Offline[id]; ok {
+			delete(cfg.Offline, id)
+			changed = true
+		}
+		if _, e := tx.Exec("DELETE FROM kv WHERE k=?", queuePrefix+id); e != nil {
+			return e
+		}
 		if _, ok := cfg.Nodes[id]; ok {
 			delete(cfg.Nodes, id)
 			changed = true
@@ -277,5 +292,6 @@ func init() {
 	register(module{Routes: func(s *Server, mux *http.ServeMux) {
 		mux.HandleFunc("POST /api/v2/node/pulse", s.nodePulse)
 		s.adminRoute(mux, "POST /management-traffic", s.changeCommunication)
+		s.adminRoute(mux, "POST /management-traffic/offline", s.changeOffline)
 	}})
 }

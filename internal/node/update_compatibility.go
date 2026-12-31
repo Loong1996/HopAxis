@@ -12,6 +12,12 @@ import (
 // this machine. Check local state as well as the current exchange. Docker
 // checks twice, before submission and before acknowledging the backup.
 func (n *Node) allowUpdate(target string, reply spec.Reply) error {
+	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		p := n.continuity.policy
+		if p.Restricted() || p.CheckpointSeconds != 0 || reply.OfflinePolicy != nil {
+			return errors.New("请先恢复默认失联策略和落盘周期并等待节点确认")
+		}
+	}
 	advanced := func(v spec.AccountLimit) bool { return v.AccountThresholds != (spec.AccountThresholds{}) }
 	if target != "v2.4.0" && !updatecenter.Newer(target, "v2.4.0") && (slices.ContainsFunc(n.accountLimits, advanced) || slices.ContainsFunc(reply.AccountLimits, advanced)) {
 		return errors.New("请先解除账户截止日与活跃来源门槛并等待节点确认")

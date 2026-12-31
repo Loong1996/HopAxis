@@ -137,13 +137,14 @@ func (s *Server) processPulse(peer *x509.Certificate, p spec.Pulse) (spec.PulseR
 	var r spec.Report
 	if p.Delta != nil {
 		r = *p.Delta
-		if r.Applied != 0 || r.Batch != nil || r.Operation != "" || !reflect.DeepEqual(r.Status, spec.NodeStatus{}) {
+		if r.Applied != 0 || r.Batch != nil || r.Queue != nil || r.Operation != "" || !reflect.DeepEqual(r.Status, spec.NodeStatus{}) {
 			return response, problem(400, "增量字段冲突")
 		}
 	}
 	r.Operation = next.base.Operation
 	r.Status = next.base.Status
 	r.Applied = p.Applied
+	r.Queue = p.Queue
 	r.Batch = p.Usage.Expand(id)
 	if p.KernelChecked != nil {
 		if next.kernel == nil || r.Kernels != nil {

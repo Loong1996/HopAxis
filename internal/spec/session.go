@@ -27,6 +27,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	Queue            *UsageQueue            `json:"usage_queue,omitempty"`
 	PublicExit       *PublicExitSample      `json:"public_exit,omitempty"`
 	AccessDigest     string                 `json:"access_digest,omitempty"`
 	Carrier          *CarrierResult         `json:"carrier_check,omitempty"`
@@ -52,6 +53,7 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	OfflinePolicy   *OfflinePolicy         `json:"offline_policy,omitempty"`
 	IngressHost     *HostPermit            `json:"ingress_host,omitempty"`
 	AccessDNS       *AccessDNS             `json:"access_dns,omitempty"`
 	Carrier         *CarrierCommand        `json:"carrier_check,omitempty"`

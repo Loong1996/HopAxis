@@ -352,7 +352,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			if err != nil {
 				return err
 			}
-			if ok && canReplay24(a, st.Drivers) {
+			if ok && canReplay24(a, st.Drivers) && (!s.traffic.config.offline(id).Restricted() || slices.Contains(st.Drivers, spec.ContinuityFeature) || len(a.Listeners) == 0) {
 				if slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool { return l.Stream != nil }) {
 					if !slices.Contains(st.Drivers, spec.StreamFeature) {
 						return problem(409, "请核对授权的 Nginx 运行时")
@@ -434,6 +434,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		if err := s.entryExchange(tx, r, &reply, now, d, catalog); err != nil {
 			return err
 		}
+		if err = s.reportContinuity(tx, r, &reply); err != nil {
+			return err
+		}
 		if err = s.sharedExchange(tx, r, &reply, st.Diverged, now, d); err != nil {
 			return err
 		}
@@ -452,6 +455,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		s.dashboard.changed(r.Batch.Usage)
 	}
 	if e == nil && !diverged {
+		s.commitQueue(r)
 		s.externalServiceExchange(r, &reply)
 		if s.carrier.active != nil {
 			s.carrierExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())

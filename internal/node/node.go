@@ -45,6 +45,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	continuity       continuity
 	network          *networkClient
 	networkChecked   time.Time
 	bbrBridge        bbrConnection
@@ -118,6 +119,9 @@ func Run(ctx context.Context, o Options) error {
 	defer n.observer.close()
 	defer n.health.close()
 	defer n.carrier.close()
+	if err := n.restoreContinuity(); err != nil {
+		return err
+	}
 	if err := n.start(); err != nil {
 		return err
 	}
@@ -475,6 +479,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	n.supportReport(&report)
 	n.powerReport(&report, time.Now().UTC())
 	n.ingressReport(&report)
+	n.queueReport(&report, time.Now())
 	if len(report.Status.Drivers) < spec.MaxNodeCapabilities {
 		report.Status.Drivers = append(report.Status.Drivers, n.localPermissions())
 	}
@@ -498,6 +503,9 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		return false, nil
 	}
 	n.diverged = false
+	if err := n.acceptContinuity(reply, report.Queue); err != nil {
+		return false, err
+	}
 	if n.o.UpdateBridge != "" {
 		n.dockerHealth(ctx, reply)
 	}
@@ -543,8 +551,8 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		log.Printf("插件任务处理失败 %v", e)
 	}
 	if reply.Ack != "" && report.Batch != nil && reply.Ack == report.Batch.ID {
-		n.backlog = len(report.Batch.Usage) >= 2000
-		if _, err := n.db.Exec("DELETE FROM outbox WHERE seq=1"); err != nil {
+		n.backlog = len(report.Batch.Usage) >= batchSize
+		if err := n.confirmUsage(reply.Ack, time.Now()); err != nil {
 			return false, err
 		}
 		var pending int

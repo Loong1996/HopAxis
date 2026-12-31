@@ -422,6 +422,7 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 		f.up.dynamic = policy.up
 		f.down.dynamic = policy.down
 		if c.Role == "entry" {
+			f.up.offline, f.down.offline = &m.slots.offline, &m.slots.offline
 			m.attachAccountLimit(&f, c)
 			f.clients = policy.clients
 			g, e := m.guardFor(c)
@@ -548,6 +549,9 @@ func (m *Manager) Close() error {
 	var err error
 	if !m.closed {
 		m.closed = true
+		if m.slots.offline.timer != nil {
+			m.slots.offline.timer.Stop()
+		}
 		for id, w := range m.running {
 			w.close()
 			delete(m.running, id)

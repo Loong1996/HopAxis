@@ -25,6 +25,8 @@ def exercise(lab):
     expect(lab.loc("main")).not_to_contain_text("host-net-v1-")
     for key in ("default", "limited"):
         lab.button("inspect-nodes", key)
+        traffic = lab.loc("#sheet [data-traffic-card]")
+        expect(traffic.locator(".mt-queue")).to_be_visible()
         header = lab.loc("#node-permissions summary")
         header.click()
         expect(lab.loc("#node-permissions dt")).to_have_count(15)
@@ -34,13 +36,16 @@ def exercise(lab):
             expect(header).to_have_text("Node permissions" if en else "节点功能授权")
             expect(lab.loc("#node-permissions .muted")).to_have_count(7 if key=="limited" else 0)
             expect(lab.loc("#node-permissions dt").first).to_have_text("Redacted diagnostics" if en else "脱敏诊断包")
-            for width in (1360, 320):
+            for width in (1360, 390, 320):
                 page.set_viewport_size(dict(width=width,height=800))
                 overflow = lab.loc("#sheet .sheet-body").evaluate("el=>el.scrollWidth-el.clientWidth")
                 assert overflow <= 2, (width, overflow)
+                fit = traffic.evaluate("""el=>[el.scrollHeight-el.clientHeight,
+                  el.getBoundingClientRect().bottom-document.querySelector('#node-permissions').getBoundingClientRect().top]""")
+                assert max(fit) <= 2, (key, locale, width, fit)
         lab.shot("permissions-"+key)
         lab.button("close")
-    lab.evidence("permissions", dict(default=15, limited=8, widths=[1360,320]))
+    lab.evidence("permissions", dict(default=15, limited=8, widths=[1360,390,320]))
 
 
 if __name__=="__main__":

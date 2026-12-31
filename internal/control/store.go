@@ -519,7 +519,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Update = nil
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
 				switch d {
-				case spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
+				case spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
 					spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
 					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature, spec.PluginBBRAdvanced, spec.IngressManaged,
 					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,

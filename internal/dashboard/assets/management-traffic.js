@@ -3,6 +3,7 @@ import {ui,request,name,usageSum} from './state.js'
 import {open,close,notify} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
+import {editOffline,queueTag,queueDetails} from './continuity.js'
 import {trafficLabels} from './management-traffic-en.js'
 
 Object.assign(english,trafficLabels)
@@ -62,7 +63,7 @@ function readout(row){
    [t('管理请求重试'),totals?.retries],[t('最近重连耗时'),sample?.reconnect_ms?sample.reconnect_ms+' ms':'—'],
    [t('回退原因'),reasons[sample?.reason]?t(reasons[sample.reason]):'—'],[t('采样时刻'),stamp(sample?.at*1000)],
   ])}
-  <small>${msg('业务可达性需另做链路测试。')}</small>`
+  <small>${msg('业务可达性需另做链路测试。')}</small>${queueDetails(row)}`
 }
 function receipts(row){
  const rows=(row.delivery||[]).slice(-8).reverse()
@@ -84,6 +85,7 @@ function toolbar(){
   <div class="actions">
    ${button('traffic-override',t('批量应用'),'settings','small')}
    ${button('traffic-reset',t('恢复默认'),'refresh','small')}
+   ${button('traffic-offline',t('失联保护'),'settings','small')}
   </div></div>
   <div class="between"><label class="check"><input type="checkbox" id="mt-all"><span>${msg('选择当前页')}</span></label>
    <small>${msg('已选择节点')} <strong id="mt-count">${selected.size}</strong></small></div><div id="mt-list"></div>`
@@ -95,9 +97,10 @@ function rowContent(v){
    <span>${alias(v.id)}<small data-i18n-skip>${v.id}</small></span></label>
   <div class="mt-cell">${transport(v)}<small>${v.stale?t('报告过期'):interval(v.traffic?.interval)}</small></div>
   <div class="mt-cell"><strong>${policyName(v.policy)}</strong><small>${msg(v.override?'已单独设置':'跟随默认')}</small></div>
-  <div class="mt-cell"><strong>${m?size(amount(m)):'—'}</strong><small>${msg('本月管理流量')}</small></div>
+  <div class="mt-cell"><strong>${m?size(amount(m)):'—'}</strong><small>${msg('本月管理流量')}</small>${queueTag(v)}</div>
   <div class="actions">${button('traffic-info',t('查看通信明细'),'pulse','small plain',v.id)}
-   ${button('traffic-override',t('单独设置'),'settings','small',v.id)}</div></article>`
+   ${button('traffic-override',t('单独设置'),'settings','small',v.id)}
+   ${v.offline_capable&&button('traffic-offline',t('失联保护'),'settings','small',v.id)}</div></article>`
 }
 function selection(){
  const all=$('#mt-all')
@@ -204,6 +207,7 @@ export default {id:'management-traffic',label:'管理通信',group:'节点运维
   <div id="management-traffic"><p role="status">${msg('读取通信数据…')}</p></div>`,
  mount:refresh,actions:{
   'traffic-default':()=>edit('default'),'traffic-override':id=>edit('override',id),'traffic-reset':()=>edit('reset'),
+  'traffic-offline':id=>editOffline(data,id?[id]:[...selected],()=>{selected.clear();return refresh()}),
   'traffic-info':showNode,'traffic-refresh':refresh,'traffic-prev':()=>{page--;drawRows()},'traffic-next':()=>{page++;drawRows()}
  }}
 

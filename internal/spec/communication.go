@@ -75,6 +75,7 @@ type Communication struct {
 // fields retain prior values. A nonnil baseline replaces all its fields,
 // including explicit clears. Receipts, commands and leases are never cached.
 type Pulse struct {
+	Queue           *UsageQueue       `json:"q,omitempty"`
 	Configuration   string            `json:"c,omitempty"`
 	Boot            string            `json:"b"`
 	Applied         int64             `json:"g"`
@@ -156,13 +157,15 @@ type StableReply struct {
 	Interfaces    []string       `json:"interfaces"`
 	BlockedRelays []string       `json:"blocked_relays,omitempty"`
 	Communication *Communication `json:"communication,omitempty"`
+	OfflinePolicy *OfflinePolicy `json:"offline_policy,omitempty"`
 }
 
 func (r *Reply) Stable() StableReply {
-	return StableReply{r.Features, r.Interfaces, r.BlockedRelays, r.Communication}
+	return StableReply{r.Features, r.Interfaces, r.BlockedRelays, r.Communication, r.OfflinePolicy}
 }
 func (r *Reply) SetStable(stable StableReply) {
 	r.Features, r.Interfaces, r.BlockedRelays, r.Communication = stable.Features, stable.Interfaces, stable.BlockedRelays, stable.Communication
+	r.OfflinePolicy = stable.OfflinePolicy
 }
 func (s StableReply) Digest() string {
 	b, _ := json.Marshal(s)

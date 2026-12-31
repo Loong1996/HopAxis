@@ -200,6 +200,9 @@ func (m *Manager) prepare(s spec.Listener) (*config, error) {
 	return m.prepareAccess(s, nil)
 }
 func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*config, error) {
+	if s.DirectNAT() && m.slots != nil && m.slots.offline.policy.Restricted() {
+		return nil, errors.New("直通 NAT 无法执行失联保护")
+	}
 	if s.DrainService != "" && (s.Driver != "gost" || s.Role != "transit" || s.RelayHop || s.Strategy != "" || s.Tunnel == nil || s.Tunnel.Endpoint != "" || s.Tunnel.Protocol != "tcp" || len(s.Tunnel.Targets) < 2 || len(s.Tunnel.Targets) > 11 || s.SelfTargets != nil) {
 		return nil, errors.New("session retention requires a dedicated TCP relay exit")
 	}

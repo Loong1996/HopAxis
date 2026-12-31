@@ -16,6 +16,7 @@ import (
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
+	offline      offlineGuard
 	entries      entryBlocks
 	protocols    protocolCounts
 	sources      sourceMeter

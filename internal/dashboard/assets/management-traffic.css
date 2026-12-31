@@ -8,7 +8,7 @@
 .mt-node .check {margin:0;min-width:0;align-items:center}
 .mt-node .check span,.mt-node small {overflow-wrap:anywhere;min-width:0}
 .mt-node .check small {display:block;margin-top:4px}
-.mt-node .actions {justify-content:flex-end}
+.mt-node .actions {justify-content:flex-end;flex-wrap:wrap;max-width:390px}
 .mt-commands {align-items:end;gap:10px;flex-wrap:wrap}
 .mt-commands .field {width:min(100%,340px);min-width:0}
 .mt-intervals {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -18,9 +18,14 @@
 .mt-aliases {display:flex;gap:6px;flex-wrap:wrap;max-height:125px;overflow:auto;margin-top:8px}
 .mt-aliases strong {font-weight:500;border:var(--line);padding:5px 8px;border-radius:9px;overflow-wrap:anywhere}
 .mt-trace,.mt-pages,.mt-inline {border-top:var(--line);padding-block:10px;font-variant-numeric:tabular-nums}
-.mt-inline {min-height:32px;overflow-wrap:anywhere}
+.mt-inline,.mt-details {overflow-wrap:anywhere}
+.mt-queue {margin-block-start:18px;padding-block-start:14px;border-top:var(--line)}
+.mt-queue .between {gap:8px;flex-wrap:wrap}
+.mt-queue small,.mt-inline>small {display:block;line-height:1.6}
+#mt-offline :is(label,div)[hidden] {display:none}
+#mt-offline select {width:100%;max-width:100%}
 .mt-details .details dd,.mt-inline .details dd {font-variant-numeric:tabular-nums}
-@media(max-width:1050px){
+@media(max-width:1220px){
  .mt-node {grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}
  .mt-node .actions {grid-column:1/-1;justify-content:flex-start}
 }

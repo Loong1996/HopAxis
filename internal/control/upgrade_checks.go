@@ -35,6 +35,15 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 	return result, nil
 }
 func guardRollback(db persist.DB, target string) error {
+	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		var c communicationConfig
+		if err := tgLoad(db, communicationKey, &c); err != nil {
+			return err
+		}
+		if len(c.Offline) > 0 {
+			return problem(409, "请先恢复所有节点的默认失联策略和落盘周期，并等待节点确认")
+		}
+	}
 	if target == "v2.4.0" || updatecenter.Newer(target, "v2.4.0") {
 		return nil
 	}

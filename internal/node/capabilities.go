@@ -14,7 +14,7 @@ func legacyCapabilities(drivers []string) []string {
 	rank := func(name string) int {
 		switch name {
 		case "native", "limits-v1", "updates-v1", "maint-v1",
-			spec.CommunicationFeature, spec.AccessFeature, spec.AccountLimitFeature, spec.AccountSessionFeature, spec.AccountPolicyFeature,
+			spec.CommunicationFeature, spec.ContinuityFeature, spec.AccessFeature, spec.AccountLimitFeature, spec.AccountSessionFeature, spec.AccountPolicyFeature,
 			spec.EntryGateFeature, spec.SharedFeature, spec.GOSTWireGuardFeature, spec.ManagedWGFeature,
 			spec.BonusFeature, spec.SelfTargetFeature, spec.FilterFeature, spec.NICLimitFeature, spec.StreamFeature:
 			return 0
