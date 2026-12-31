@@ -100,9 +100,18 @@ def acceptance(image, work):
         for name in ["admin-password", "controller-ca.pem"]:
             compose("cp", "controller:/data/" + name, str(work / name))
         api = connect(origin())
-        caps = api("node-packages")["capabilities"]
-        assert caps["cache"] and not caps["official"], caps
-        print("PASS writable Node package volume without external downloads", flush=True)
+        # Release controllers offer GitHub on demand. Merely opening the
+        # page must not queue downloads or populate a fresh cache.
+        packages = api("node-packages")
+        caps, settings = packages["capabilities"], packages["settings"]
+        version = api("state")["version"]
+        direct = version != "dev"
+        assert caps["cache"] and caps["official"] is direct, caps
+        assert settings["version"] == version, settings
+        assert settings["allow_official"] is direct and settings["mirror_only"] is not direct, settings
+        assert not packages.get("job") and not packages["cache"] and not packages["releases"]
+        assert all(not source.get("release") and not source.get("error") for source in packages["sources"])
+        print("PASS writable Node package volume, correct release policy, no automatic downloads", flush=True)
         catalog = {"nodes": [{"id": "edge", "name": "Docker", "address": "node"}]}
         apply(catalog)
         cred = api("nodes/edge/enroll", {})
@@ -135,8 +144,16 @@ def acceptance(image, work):
         compose("stop", "node", "controller")
         compose("run", "--rm", "-T", "--no-deps", "-v", str(backup) + ":/backup.db:ro",
                 "controller", "restore", "--from", "/backup.db", restored=True)
+        # An explicit host restriction must still win after a restore.
+        env["HOPAXIS_MIRROR_ONLY"] = "1"
         compose("up", "-d", "--pull", "never", "controller", restored=True)
-        restored = connect(origin(restored=True))("state")
+        restored_api = connect(origin(restored=True))
+        strict = restored_api("node-packages")
+        assert strict["capabilities"]["cache"] and not strict["capabilities"]["official"]
+        assert strict["settings"]["mirror_only"] and not strict["settings"]["allow_official"]
+        assert not strict.get("job") and not strict["sources"]
+        print("PASS mirror-only host disables GitHub even for release images", flush=True)
+        restored = restored_api("state")
         assert restored["fingerprint"] == cred["fingerprint"]
         assert restored["catalog"]["services"][0]["id"] == "check"
         assert restored["nodes"][0]["enrolled"]
