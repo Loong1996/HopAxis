@@ -55,7 +55,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || fail 'Run this installer as root on Linux.'
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.9.0}
+version=${HOPAXIS_VERSION:-v2.9.1}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
