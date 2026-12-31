@@ -1,6 +1,7 @@
 import {html, $, input, select, check, details, stamp, status, notice, button} from './ui.js'
 import {request, ui, find, name} from './state.js'
 import {open, close, notify, copyField} from './sheet.js'
+import {nodeDefaults} from './install-command.js'
 import {showInstall} from './install-wizard.js'
 
 export {quote} from './install-command.js'
@@ -21,7 +22,12 @@ function progress(data) {
   ${data.issue && notice('节点上次报告了配置或计量问题，请打开节点详情检查。','warn')}`
 }
 
-function composeUpdates(version) {
+function composeUpdates(version,drivers=[]) {
+  if (nodeDefaults(version)&&version!=='dev'){
+    if(drivers.includes('docker-updates-v1'))return notice('已接入 Compose 镜像更新，可前往更新中心升级和回滚。')
+    if(drivers.includes('updates-v1'))return notice('已接入节点程序更新，基础镜像保持不变。')
+    return notice('请在节点详情核对更新授权与宿主机服务状态。')
+  }
   if (version==='dev') return notice('开发版仅用于测试，换到支持更新中心的正式版后再授权。')
   return html`
     <h3>可选 · 接入更新中心</h3>

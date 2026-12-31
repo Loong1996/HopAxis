@@ -1,7 +1,7 @@
 import {html,$,$$,title,button,tool,icon,input,select,check,notice,status,empty,stamp,endpoint,size} from './ui.js'
 import {ui,catalog,node,name,request} from './state.js'
 import {open,close,notify,guarded} from './sheet.js'
-import {origin,loopback} from './install-command.js'
+import {origin,loopback,nodeDefaults} from './install-command.js'
 import {sshRows} from './ssh-csv.js'
 import {t} from './console-preferences.js'
 
@@ -162,12 +162,13 @@ function add(form,data,paths,row={}){
   const logins=$('.ssh-logins',el)
   logins.innerHTML=target?html`${authFields('host',target)}${jump&&authFields('jump',jump)}`:''
   const available=target?.kernel_actions?.split(',')||[]
+  const defaults=nodeDefaults(form.elements.sshPackage.selectedOptions[0]?.dataset.version)
   const front=target?.relay_front&&!$('[name=sshProxy]',el).disabled
   $('.ssh-grants',el).innerHTML=!available.length&&!front?'':html`<details class="fold" ${restore&&grants(row).length?'open':''}>
    <summary>安装后的本机授权</summary>
    <div class="checks">
-     ${available.map(action=>check(permissionLabels[action],'sshGrant-'+action,restore&&row.kernel_actions?.split(',').includes(action)))}
-     ${front&&check('允许本机担任管理中继前置','sshFront',restore&&row.relay_front)}
+     ${available.map(action=>check(permissionLabels[action],'sshGrant-'+action,restore?row.kernel_actions?.split(',').includes(action):defaults))}
+     ${front&&check('允许本机担任管理中继前置','sshFront',restore?row.relay_front:defaults)}
    </div>
   </details>`
  }
@@ -180,7 +181,7 @@ function add(form,data,paths,row={}){
    $('[name=sshProxy]',el).disabled=!!via
    $('[name=sshProxy]',el).closest('label').hidden=!!via
    $('.ssh-access',el).innerHTML=via?notice(tr('将使用此节点已绑定的管理中继，预检时显示实际地址。')):''
-   update(!!initial)
+   update(!!initial&&!!row.digest)
  }
  el.addEventListener('change',({target})=>{
    if(target.name==='sshNode')hosts()
@@ -322,6 +323,7 @@ export async function openSSH(nodeID='',retry){
    }
   }})
  const form=$('#ssh-rows').closest('form')
+ for(const option of form.elements.sshPackage.options)option.dataset.version=releases.find(r=>r.digest===option.value)?.version||''
  const first=add(form,data,paths,retry||{node:nodeID})
  let dirty=false
  first.addEventListener('input',()=>{dirty=true})

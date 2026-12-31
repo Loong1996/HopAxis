@@ -158,6 +158,40 @@ cp "$TMPDIR/$src" "$2"
         self.assertIn("curl",self.recipe())
         self.assertEqual(self.calls,[])
 
+    def test_default_permissions_and_optouts(self):
+        self.enter()
+        loc = self.pg.locator
+        loc("[name=source]").select_option("offline")
+        loc("[name=joinOffline]").fill("/opt/hopaxis")
+        loc("[name=releaseVersion]").fill("v2.5.0")
+        loc("[name=manifest]").fill(DIGEST)
+        loc("#join-grants summary").click()
+        for key in ("joinKernelInstall", "joinKernelUpgrade", "joinKernelRemove",
+                    "joinRelayFront", "grant_ALLOW_SUPPORT", "grant_ALLOW_UPDATES",
+                    "grant_ALLOW_BBR", "grant_ALLOW_MANAGED_WG", "grant_ENABLE_NFT"):
+            expect(loc("[name="+key+"]")).to_be_checked()
+        self.assertNotIn("HOPAXIS_ALLOW_KERNELS=0", self.recipe())
+        loc("[name=joinKernelRemove]").uncheck()
+        self.assertIn("--kernel-actions 'install,upgrade'",self.recipe())
+        for key in ("joinKernelInstall", "joinKernelUpgrade", "joinRelayFront",
+                    "grant_ALLOW_BBR", "grant_ALLOW_UPDATES", "grant_ENABLE_NFT"):
+            loc("[name="+key+"]").uncheck()
+        expect(loc("[name=grant_ALLOW_BBR_PERSIST]")).to_be_disabled()
+        for mode in ["native", "compose", "docker"]:
+            loc("[name=deploy]").select_option(mode)
+            command = loc("#join-recipe").input_value()
+            subprocess.run(["sh", "-n"], input=command, text=True, check=True)
+            for flag in ("ALLOW_KERNELS", "ALLOW_MANAGEMENT_RELAYS", "ALLOW_BBR",
+                         "ALLOW_BBR_PERSIST", "ALLOW_UPDATES", "ENABLE_NFT"):
+                self.assertIn("HOPAXIS_"+flag+"=0 ", command)
+            for forbidden in ("--kernel-actions", "--allow-management-relays", "POWER_OFF", "PLAINTEXT"):
+                self.assertNotIn(forbidden, command)
+        loc("[name=releaseVersion]").fill(VERSION)
+        expect(loc("#join-default-grants")).to_be_hidden()
+        expect(loc("[name=joinRelayFront]")).not_to_be_checked()
+        self.assertNotIn("HOPAXIS_ENABLE_NFT=0", self.recipe())
+        self.assertEqual(self.errors, [])
+
     def test_relay_preference_does_not_trust_download_loopback(self):
         self.trace = "a"*32
         primary = {"id":"A"*26, "mode":"listen", "front":"front-a",

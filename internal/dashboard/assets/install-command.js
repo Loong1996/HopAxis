@@ -5,6 +5,27 @@ export const architectures=['amd64','arm64','armv7']
 export const validID = value => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)
 const sha = value => typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
 const validVersion = v => /^(dev|v2\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3}))$/.test(v)
+// Older launchers only know positive grants. Never pass these opt-outs to
+// an older script or accept environment variable names from a form field.
+export const nodeDefaults=v=>validVersion(v)&&(v==='dev'||Number(v.split('.')[1])>=5)
+export const nodeGrants=[
+ ['ALLOW_SUPPORT','脱敏诊断包'],['ALLOW_UPDATES','节点升级和回滚'],
+ ['ALLOW_STREAM','Nginx Stream'],['ALLOW_MANAGED_WG','托管 WireGuard'],
+ ['ALLOW_FORWARDXWG','ForwardxWG'],['ALLOW_MIMIC','Mimic'],
+ ['ALLOW_INGRESS','区域入站规则'],['ENABLE_NFT','nftables'],['ENABLE_IPTABLES','iptables'],
+ ['ALLOW_BBR','BBR 调优'],['ALLOW_BBR_PERSIST','BBR 开机持久化']
+]
+function grantSettings(p){
+ const enabled=nodeDefaults(p.version)
+ const actions=['install','upgrade','remove'].filter(action=>p.kernelActions?.includes(action))
+ const env=[]
+ if(enabled){
+   for(const [key] of nodeGrants)if(p.disabledGrants?.includes(key))env.push('HOPAXIS_'+key+'=0')
+   if(p.kernelActions!=null&&!actions.length)env.push('HOPAXIS_ALLOW_KERNELS=0')
+   if(p.relayFront===false||p.relay)env.push('HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0')
+ }
+ return {env,actions:enabled&&actions.length===3?'':actions.join(','),front:p.relayFront&&!enabled}
+}
 const validHost = name => name.length<=253 && name.replace(/\.$/,'').split('.').every(
   part=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part))
 const official='https://github.com/Loong1996/HopAxis/releases/download'
@@ -70,8 +91,13 @@ export function manualCommands(p){
   const {args}=endpoint(p)
   if(!validVersion(p.version))throw new Error('请核对发布版本。')
   const image=p.version==='dev'?'hopaxis:dev':'ghcr.io/loong1996/hopaxis:'+p.version.slice(1)
-  return {linux:'hopaxis node --data /var/lib/hopaxis/node'+args+' --token-file /etc/hopaxis/node.token',
-    docker:'docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host --cap-drop ALL --security-opt no-new-privileges --read-only --mount type=volume,dst=/data --mount type=bind,src=/etc/hopaxis/node.token,dst=/run/secrets/token,readonly '+image+' node --data /data'+args+' --token-file /run/secrets/token'}
+  const {env,actions,front}=grantSettings(p)
+  if(actions)env.push('HOPAXIS_KERNEL_ACTIONS='+actions)
+  if(front)env.push('HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1')
+  const before=env.map(x=>x+' ').join('')
+  const dockerEnv=env.map(x=>' --env '+x).join('')
+  return {linux:before+'hopaxis node --data /var/lib/hopaxis/node'+args+' --token-file /etc/hopaxis/node.token',
+    docker:'docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host --cap-drop ALL'+dockerEnv+' --security-opt no-new-privileges --read-only --mount type=volume,dst=/data --mount type=bind,src=/etc/hopaxis/node.token,dst=/run/secrets/token,readonly '+image+' node --data /data'+args+' --token-file /run/secrets/token'}
 }
 
 function rootsFor(r,config,p) {
@@ -177,12 +203,12 @@ export function recipe(p,config,launch) {
     'space='+(native?(p.drivers?393216:98304):524288),
     'offline='+quote(local?p.offline:'')
   ].join('\n')
-  const actions=['install','upgrade','remove'].filter(action=>p.kernelActions?.includes(action))
+  const {env,actions,front}=grantSettings(p)
   if(p.relayFront&&p.relay)throw new Error('使用管理中继的节点不能同时担任前置。')
-  const run='sh ./join-node.sh '+(p.mode==='compose'?'docker --compose':p.mode)+args+
+  const run=env.map(x=>x+' ').join('')+'sh ./join-node.sh '+(p.mode==='compose'?'docker --compose':p.mode)+args+
     (p.proxy?' --proxy':'')+(native&&p.drivers?' --drivers':'')+
-    (actions.length?' --kernel-actions '+quote(actions.join(',')):'')+
-    (p.relayFront?' --allow-management-relays':'')+(local?' --offline "$offline"':'')
+    (actions?' --kernel-actions '+quote(actions):'')+
+    (front?' --allow-management-relays':'')+(local?' --offline "$offline"':'')
   const command=launch.program.trim().split('\n').map(line=>line==='#HA_PARAMS'?params:line==='#HA_JOIN'?run:line).join('\n')
   return {...sel,command,manager,pinned}
 }

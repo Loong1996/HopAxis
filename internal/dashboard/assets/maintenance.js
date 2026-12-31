@@ -1,3 +1,4 @@
+import {updateLabel} from './node-permissions.js'
 import {rollout,waveStatus,origin,removal} from './maintenance-actions.js'
 import {chooseVersion} from './node-versions.js'
 import {html,$,button,check,title,stamp,input,select,notice,status,empty} from './ui.js'
@@ -18,11 +19,11 @@ function view(){
  ${catalog().nodes.map(n=>{
   const info=node(n.id)
   return html`<div class="between record"><div class="inline"><strong>${n.name}</strong>${nodeStatus(info)}</div>
-   <div class="inline"><small>${info.version||'尚未上报'} · ${info.drivers?.includes('updates-v1')?'已授权升级':'未授权升级'}</small>
+   <div class="inline"><small>${info.version||'尚未上报'} · <span data-i18n>${updateLabel(info)}</span></small>
    ${info.enrolled&&html`${button('host-origin','管理入口','link','small',n.id)}${button('host-removal','移除预检','tools','small',n.id)}`}
    ${button('enroll',info.enrolled?'换机恢复':'安装与接入','link','small',n.id)}</div></div>`
  })}
- ${notice('原生 Node 需在本机启用 --allow-updates，Docker Node 需接入宿主机更新服务。凭据、下载源和回滚版本由节点本机保管。')}
+ ${notice('新版原生和独立 Docker 节点默认更新程序。受管 Compose 节点通过宿主机更新镜像。凭据、下载源和回滚版本由节点本机保管。')}
  </section>
  <section class="surface block module-group"><h2>最近任务</h2><div id="maintenance-jobs"></div></section>`
 }

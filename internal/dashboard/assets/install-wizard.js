@@ -1,7 +1,7 @@
 import {html,$,icon,button,check,input,select,stamp,notice,status} from './ui.js'
 import {ui,request,name} from './state.js'
 import {open,copyField,guarded} from './sheet.js'
-import {recipe,manualCommands,architectures,loopback,origin,validID} from './install-command.js'
+import {recipe,manualCommands,architectures,loopback,origin,validID,nodeDefaults,nodeGrants} from './install-command.js'
 import {t} from './i18n.js'
 
 const deployments=[['native','Linux 原生 · systemd'],['compose','新装 Docker Compose'],['docker','新装独立 Docker']]
@@ -39,6 +39,7 @@ function summary(state,hint,reporting=true,selected){
 
 function planFields(data,discovery,config,manager,proxy){
  const version=prefer((ui.state.version||'').replace(/^2\./,'v2.'),config)
+ const auto=nodeDefaults(version)
  const sources=[['auto','自动 · 已核验的在线源'],['mirror','自建 HTTPS 镜像']]
  if(config.capabilities?.official&&config.settings?.allow_official)sources.push(['official','官方直连 · 仅正式版'])
  sources.push(['offline','离线 · 使用已准备的目录'])
@@ -75,16 +76,22 @@ function planFields(data,discovery,config,manager,proxy){
     ${check('仅使用系统信任库或指定的下载 CA','joinSystemCA',false,'不在本次命令中携带控制器签发的公开 CA。')}
     ${check('所有镜像失败后允许官方回源','joinFallback',false)}
     ${input('控制器分发地址覆盖','joinDownload','',html`spellcheck="false"`,'仅需填写目标机可达的 HTTPS 根地址，无需追加 /releases。')}
-    <div class="join-grants">
-      <h3 data-i18n>安装后的本机授权</h3>
-      <small data-i18n>以下权限默认关闭。内核维护只使用本次核验的发布清单。变更权限需在节点本机确认。</small>
-      <div class="checks">
-       ${check('允许按需安装缺失内核','joinKernelInstall',false)}
-       ${check('允许内核升级、修复和回退','joinKernelUpgrade',false)}
-       ${check('允许卸载未使用的受管内核','joinKernelRemove',false)}
-       ${check('允许本机担任管理中继前置','joinRelayFront',false,'仅允许转发到此控制器，具体路径仍需单独授权。')}
+  </details>
+  <details class="fold join-grants" id="join-grants">
+      <summary data-i18n>安装后的本机授权</summary>
+      <div id="join-default-grants" ${auto?'':'hidden'}>
+       <small data-i18n>默认允许面板按需操作。安装时不会开启 BBR、写入防火墙或执行升级。关机和 FXP 明文需另行授权。</small>
+       <div class="checks">${nodeGrants.map(([key,label])=>check(label,'grant_'+key,true))}</div>
       </div>
-    </div>
+      <div id="join-legacy-grants" ${auto?'hidden':''}>
+      <small data-i18n>以下权限默认关闭。内核维护只使用本次核验的发布清单。变更权限需在节点本机确认。</small>
+      </div>
+      <div class="checks">
+       ${check('允许按需安装缺失内核','joinKernelInstall',auto)}
+       ${check('允许内核升级、修复和回退','joinKernelUpgrade',auto)}
+       ${check('允许卸载未使用的受管内核','joinKernelRemove',auto)}
+       ${check('允许本机担任管理中继前置','joinRelayFront',auto,'仅允许转发到此控制器，具体路径仍需单独授权。')}
+      </div>
   </details>
   <div class="join-actions">
     ${!discovery&&button('ssh-open','SSH 自动接入','key','small plain',data.id)}
@@ -108,6 +115,7 @@ function read(form,info,discovery,download,relay){
   download:clean(f.joinDownload.value)||download||(!relay&&clean(f.manager.value))||'',override:clean(f.joinDownload.value),
   kernelActions:[f.joinKernelInstall.checked&&'install',f.joinKernelUpgrade.checked&&'upgrade',f.joinKernelRemove.checked&&'remove'].filter(Boolean),
   relayFront:!relay&&f.joinRelayFront.checked,
+  disabledGrants:nodeGrants.filter(([key])=>!f['grant_'+key].checked||f['grant_'+key].disabled).map(([key])=>key),
   allowOfficial:f.joinFallback.checked && !f.joinFallback.disabled}
 }
 
@@ -144,7 +152,7 @@ function renderCommand(form,p,config,launch){
     <small data-i18n-skip>${chosen.version} · ${chosen.archs.join(' / ')}</small></div>
    <div class="join-src"><span>下载来源</span><code data-i18n-skip>${place}</code></div>
    <div class="join-src"><span>转发内核</span><span data-i18n-skip>${native&&!p.drivers?'Native · GOST Relay':'Native · GOST Relay · Realm · GOST'}</span></div>
-   ${(p.relayFront||p.kernelActions.length>0)&&html`<div class="join-src"><span>持续授权</span><span data-i18n-skip>${[...p.kernelActions,p.relayFront&&t('管理中继')].filter(Boolean).join(' · ')}</span></div>`}
+   ${nodeDefaults(p.version)?html`<div class="join-src"><span data-i18n>安装后的本机授权</span><span data-i18n>${p.disabledGrants.length||!p.relayFront||p.kernelActions.length!==3?'已自定义授权范围':'默认允许按需管理'}</span></div>`:(p.relayFront||p.kernelActions.length>0)&&html`<div class="join-src"><span>持续授权</span><span data-i18n-skip>${[...p.kernelActions,p.relayFront&&t('管理中继')].filter(Boolean).join(' · ')}</span></div>`}
    ${chosen.pinned&&html`<small data-i18n>命令含控制器的公开 CA，仅临时核对此下载地址，安装后清理。不会修改系统信任库。</small>`}
    ${button('copy',title,'copy','primary','join-recipe')}
    <small>在目标机的 root 终端一次粘贴，核对指纹后，按提示单独输入登记凭据。</small>
@@ -204,6 +212,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  syncRevoke()
  let choices=[],direct=manager,wantsProxy=proxy,routeRequest=0,selected=null,reporting=false
  const progressFor=info=>summary(info,reporting?hint:null,reporting,info.id===selected?.id?selected:null)
+ let modern=nodeDefaults(fields.releaseVersion.value.trim()),wantsFront=fields.joinRelayFront.checked
  const setRelays=routes=>{
   if(!relayBox || !Array.isArray(routes))return
   const bound=routes.length>0
@@ -220,8 +229,10 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   }
   fields.manager.readOnly=bound
   fields.viaProxy.disabled=bound
+  if(bound&&!wasBound)wantsFront=fields.joinRelayFront.checked
   fields.joinRelayFront.disabled=bound
   if(bound)fields.joinRelayFront.checked=false
+  else if(wasBound)fields.joinRelayFront.checked=wantsFront
   relayBox.hidden=!bound
   choices=routes
   if(!bound){relayBox.replaceChildren();return}
@@ -234,6 +245,18 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  }
  setRelays(launch.relays)
  const refresh=()=>{
+  const version=fields.releaseVersion.value.trim()
+  // Ignore partial input. In particular, editing the patch number must
+  // not discard explicit local opt-outs.
+  if((/^v2\.\d+\.\d+$/.test(version)||version==='dev')&&modern!==nodeDefaults(version)){
+    modern=nodeDefaults(version)
+    $('#join-default-grants',form).hidden=!modern
+    $('#join-legacy-grants',form).hidden=modern
+    for(const k of ['joinKernelInstall','joinKernelUpgrade','joinKernelRemove'])fields[k].checked=modern
+    wantsFront=modern
+    fields.joinRelayFront.checked=!fields.joinRelayFront.disabled&&modern
+  }
+  fields.grant_ALLOW_BBR_PERSIST.disabled=!fields.grant_ALLOW_BBR.checked
   const choice=fields.joinRelay?.value
   const relay=choice==='auto'?(choices.find(r=>r.ready)||choices[0]):choices.find(r=>r.id===choice)
   if(relay){
@@ -380,7 +403,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
         const compose=form.elements.deploy?.value==='compose'
         root.hidden=true
         if(state.online){
-          if(compose&&composeUpdates)$('#join-updates',form).innerHTML=composeUpdates(state.version)
+          if(compose&&composeUpdates)$('#join-updates',form).innerHTML=composeUpdates(state.version,state.drivers)
           await ui.refresh()
           return
         }

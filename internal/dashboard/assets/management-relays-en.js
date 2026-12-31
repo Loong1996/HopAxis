@@ -57,7 +57,7 @@ export const relayLabels={
   '移除中继':'Remove relay',
   '可用前置':'Available fronts',
   '尚未授权':'Not authorized',
-  '请在前置本机启用 --allow-management-relays，等待认证心跳。该选项默认关闭。':'Enable --allow-management-relays on the front, then wait for an authenticated heartbeat. The option is off by default.',
+  '新版节点默认允许担任前置。请在节点详情核对授权并等待认证心跳。':'New nodes allow relay duties by default. Review node permissions and wait for the authenticated heartbeat.',
   '前置只能把管理连接转到自己已固定指纹的控制器。管理路径切换不改变业务线路。':'The front forwards only to its pinned controller. Switching management paths leaves service routes unchanged.',
   '内网可达时，IX 连接前置的受限监听。仅前置可访问 IX 时，使用反向 SSH 和 IX 本机回环地址。':'On a private network, the IX uses the restricted front listener. If only the front can reach the IX, use reverse SSH with an IX loopback endpoint.',
   'IX 心跳往返':'IX heartbeat round trip',

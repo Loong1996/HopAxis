@@ -7,8 +7,8 @@ from isolated_next import run, LOOP, eventually
 def exercise(lab):
     keys = ["machine-top-secret", "private-node", "awaiting-install"]
     lab.commit(dict(nodes=[dict(id=k, address=LOOP, name="Cookie-cookie-mark-"+k) for k in keys]))
-    lab.node(keys[0], HOPAXIS_ALLOW_SUPPORT="1")
-    lab.node(keys[1])
+    lab.node(keys[0])  # Default permission, still no collection until requested.
+    lab.node(keys[1], HOPAXIS_ALLOW_SUPPORT="0")
     lab.ready()
     lab.visit("support-pack")
     for k in keys:

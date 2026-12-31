@@ -27,7 +27,7 @@ const reasons={
   net_admin:'缺少 CAP_NET_ADMIN。请在本机评估授权，不会自动修改防火墙。',
   forwarding:'本机尚未启用 IPv4 转发。',
   iptables_restore:'缺少 iptables-restore。',
-  local_flag:'需要节点本机显式启用此功能。',
+  local_flag:'此功能已在节点本机关闭。',
   fxp_license:'FXP 需要本机合法授权的程序、校验摘要和受信对端。',
   external_profile:'需要在本机配置已授权的外部传输服务。',
   worker_failed:'监听进程异常，请先核对该节点的服务日志。',

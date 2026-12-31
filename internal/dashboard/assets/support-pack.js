@@ -55,7 +55,7 @@ function view(){
  <section class="surface block" id="support-area" aria-live="polite"></section>
  <details class="surface block"><summary>收集范围和保留时间</summary>
  <p>包含系统、架构、版本、进程资源、白名单能力、作业计数、探测统计和分类事件。仅列节点序号，排除原始日志、配置、密钥、网络地址和业务标识。</p>
- <p>节点设置 <code>HOPAXIS_ALLOW_SUPPORT=1</code> 并重启后可参与。最多 32 台，等待回执 90 秒，单包上限 1 MiB。诊断数据只在内存保留 30 分钟，重启或清除即失效。</p>
+ <p><span data-i18n>新版节点默认允许按需收集脱敏诊断包。</span>最多 32 台，等待回执 90 秒，单包上限 1 MiB。诊断数据只在内存保留 30 分钟，重启或清除即失效。</p>
  </details>`
 }
 function rows(v){

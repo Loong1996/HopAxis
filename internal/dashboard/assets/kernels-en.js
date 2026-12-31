@@ -26,7 +26,7 @@ export const kernelLabels={
   '缺少 CAP_NET_ADMIN。请在本机评估授权，不会自动修改防火墙。':'CAP_NET_ADMIN is missing. Review access locally. No firewall changes will be made.',
   '本机尚未启用 IPv4 转发。':'IPv4 forwarding is disabled on this host.',
   '缺少 iptables-restore。':'iptables-restore is missing.',
-  '需要节点本机显式启用此功能。':'Enable this feature explicitly on the node.',
+  '此功能已在节点本机关闭。':'This feature is disabled on the node.',
   'FXP 需要本机合法授权的程序、校验摘要和受信对端。':'FXP requires an authorized local binary, verified digest and trusted peers.',
   '需要在本机配置已授权的外部传输服务。':'Configure an authorized external transport service locally.',
   '监听进程异常，请先核对该节点的服务日志。':'A listener is unhealthy. Check the node service log.',

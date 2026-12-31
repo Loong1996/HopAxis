@@ -1,3 +1,4 @@
+import {permissions,showDriver} from './node-permissions.js'
 import {accessName} from './access-fields.js'
 import { startNodeUsage } from './management-traffic.js'
 import { nodeTheme, bindings } from './theme-runtime.js'
@@ -31,7 +32,7 @@ function templatePath(path) {
   return pathChain(list.length === 1 ? [...list,'直达落地'] : list)
 }
 function drivers(n) {
-  return n.drivers?.filter(d=>!d.startsWith('bbr-')&&!['kernels-v1','management-relay-v1','management-relay-front-v1','update-state-v1','update-mirrors-v1','nic-limit-v1','limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
+  return n.drivers?.filter(d=>showDriver(d)&&!['kernels-v1','management-relay-v1','management-relay-front-v1','update-state-v1','update-mirrors-v1','nic-limit-v1','limits-v1','transport-v1','fastopen','observe-v1','maint-v1','updates-v1','plugins-v1','wireguard-v1','wireguard-mesh-v1','dispatch-v1','exit-policy-v1','nft-meter-v1','ipt-meter-v1','targets-v1','gost-chain-v1','restart-v1'].includes(d)).map(d => d === 'gost-relay' ? 'GOST 隧道' : driverName(d)).join('、') || '尚未上报'
 }
 function nodeRow(item) {
   const info = node(item.id)
@@ -113,6 +114,7 @@ function nodeDetails(item) {
     ${limitStatus('nodes',item)}
     ${hostActions(item)}
     ${primaryDetails(item)}
+    ${!ui.state.staff&&permissions(info)}
     ${info.error && notice(info.error,'bad')}
     ${info.meter_error && notice('计量异常，'+info.meter_error,'warn')}
     ${details([

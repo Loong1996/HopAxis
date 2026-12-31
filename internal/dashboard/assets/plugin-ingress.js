@@ -10,7 +10,7 @@ Object.assign(english,{
  '仅在主机明确授权的业务端口上按全国、省份、ASN 和网段例外限制新连接。支持预览、分批下发和回退。':'Filter new connections to explicitly authorized business ports by region, ASN and CIDR. Preview, roll out in batches and roll back.',
  '管理入站策略':'Manage ingress','本机授权缺失或版本不支持':'Local permission missing or unavailable in this version',
  '从授权主机中选择，每批最多八台。关闭、撤权或失联后不再续期，内核租约最长 60 秒。':'Select up to eight trusted hosts. Disabling, revoking or disconnecting stops renewal. The kernel gate expires within 60 seconds.',
- '本机须启用 HOPAXIS_ALLOW_INGRESS=1 并列出端口，例如 HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001。':'Enable HOPAXIS_ALLOW_INGRESS=1 locally and list allowed ports, for example HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001.',
+ '新版节点仅允许已生效的业务入口。可用 HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001 进一步限定。':'New nodes only accept active service listeners. Optionally restrict them using HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001.',
  '离线地址库更新需在控制器和节点分别核验同一摘要，重启后重新预览。与来源观测分开授权。':'For offline updates, pin the same digest separately on the controller and the node. Restart and review the policy. Source monitoring is authorized separately.',
  '未设置策略':'No policy','入站配置':'Ingress settings','等待清除':'Removal pending','上次回执':'Last change',
  '清除策略':'Remove policy','回退到上一版':'Restore previous policy','编辑策略':'Edit policy','中国大陆全域':'Mainland China',
@@ -68,7 +68,7 @@ export function ingressActions(binding){
    <div id="ingress-queue" role="status">${view.nodes.map(entry)}</div>
    ${view.issue&&notice(t(view.issue),'bad')}
    ${!view.nodes.length&&notice(t('请先添加受信目标。'),'warn')}
-   <p>${t('本机须启用 HOPAXIS_ALLOW_INGRESS=1 并列出端口，例如 HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001。')}</p>
+   <p>${t('新版节点仅允许已生效的业务入口。可用 HOPAXIS_INGRESS_PORTS=tcp/30001,udp/30001 进一步限定。')}</p>
    <p>${t('离线地址库更新需在控制器和节点分别核验同一摘要，重启后重新预览。与来源观测分开授权。')}</p>
    ${offlineData(view.data)}`})
   const box=$('#ingress-queue')

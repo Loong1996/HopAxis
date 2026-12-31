@@ -48,11 +48,11 @@ function view(){
  return html`${title('WireGuard 专网','选定成员和通信方向。私钥由节点在本机生成和保管。',html`<div class="inline">${button('wg-refresh','刷新','refresh')}${button('wg-new','新建专网','add','primary')}</div>`)}
  <div id="managed-wg" aria-live="polite"></div>
  <details class="surface block"><summary>本机授权与使用条件</summary>
- <p>参与节点开启 <code>HOPAXIS_ALLOW_MANAGED_WG=1</code>。主动端还需以 <code>HOPAXIS_MANAGED_WG_PEERS</code> 指定相邻端允许访问的外层 IP 或 CIDR，用逗号分隔。</p>
+ <p>新版节点默认允许托管专网。默认使用已核对的成员地址，可用 HOPAXIS_MANAGED_WG_PEERS 限定外层 IP 或 CIDR。</p>
  <p>等待所有成员生效后，在线路模板填写专网名。接收端须在端口池内预留同一私网端口。变更前先停用引用线路，撤销操作保留手工配置。</p>
  <div>${button('kernel-transports','可选传输组件','package','small')}</div>
- <p>ForwardxWG <code>HOPAXIS_ALLOW_FORWARDXWG=1</code> · <code>HOPAXIS_FORWARDXWG</code> · <code>HOPAXIS_FORWARDXWG_SHA256</code></p>
- <p>Mimic 0.7.1 <code>HOPAXIS_ALLOW_MIMIC=1</code> · <code>HOPAXIS_MIMIC</code> · <code>HOPAXIS_MIMIC_NETWORK</code> · <code>HOPAXIS_MIMIC_INTERFACE</code> · <code>HOPAXIS_MIMIC_LOCAL</code></p>
+ <p><span data-i18n>正式包提供 ForwardxWG。自备组件需指定路径与摘要。</span> <code>HOPAXIS_FORWARDXWG</code> · <code>HOPAXIS_FORWARDXWG_SHA256</code></p>
+ <p>Mimic 0.7.1 · <code>HOPAXIS_MIMIC</code> · <code>HOPAXIS_MIMIC_NETWORK</code> · <code>HOPAXIS_MIMIC_INTERFACE</code> · <code>HOPAXIS_MIMIC_LOCAL</code></p>
  <p>面板不会加载内核模块或更改系统权限。</p></details>`
 }
 async function mount(){

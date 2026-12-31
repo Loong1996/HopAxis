@@ -36,6 +36,7 @@ const slots = `
   #sheet .fold:has(> h4[data-i18n]+.checks [name=block_http],> .fields [name=shared_gib]) > .notice > div,
   #sheet:has([data-do=entry-gates]) .record :is(small,.notice > div),
   #sheet:has([data-do=site-add]) .sheet-body h3,
+  #node-permissions dt, #node-permissions .status,
   [data-i18n], [data-language], #language-title, #language-picker legend, #language-picker label > span,
   .login > p, .login > label, .portal-login, .title h1, .title p, #unavailable,
   .nav-group h2, .nav-group button > span, .tab-bar button, .module-group > h2, .module-link,

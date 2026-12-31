@@ -79,7 +79,7 @@ function render(data){
   return html`<section class="surface block relay-stack">
     <div class="between"><h2 data-i18n>可用前置</h2>
       <div class="actions">${fronts.length?fronts.map(n=>nodeName(n.id)):status('尚未授权','warn')}</div></div>
-    ${!fronts.length?warn('请在前置本机启用 --allow-management-relays，等待认证心跳。该选项默认关闭。'):
+    ${!fronts.length?warn('新版节点默认允许担任前置。请在节点详情核对授权并等待认证心跳。'):
       html`<p data-i18n>前置只能把管理连接转到自己已固定指纹的控制器。管理路径切换不改变业务线路。</p>`}
     <p data-i18n>内网可达时，IX 连接前置的受限监听。仅前置可访问 IX 时，使用反向 SSH 和 IX 本机回环地址。</p>
   </section>
@@ -131,7 +131,7 @@ async function refresh(){
 async function create(nodeID='',data,wizard){
   data??=await request(endpoint)
   const fronts=data.fronts.filter(n=>n.enabled&&n.online)
-  if(!fronts.length)return open({title:'添加管理中继',push:!!wizard,body:warn('请在前置本机启用 --allow-management-relays，等待认证心跳。该选项默认关闭。')})
+  if(!fronts.length)return open({title:'添加管理中继',push:!!wizard,body:warn('新版节点默认允许担任前置。请在节点详情核对授权并等待认证心跳。')})
   const nodes=catalog().nodes.filter(n=>!data.routes.some(r=>r.front===n.id))
   if(!nodes.length)return open({title:'添加管理中继',push:!!wizard,body:warn('请先在节点管理中保存 IX 节点。')})
   const ix=nodes.find(n=>n.id===nodeID)||nodes.find(n=>!fronts.some(f=>f.id===n.id))||nodes[0]

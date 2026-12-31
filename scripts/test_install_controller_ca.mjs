@@ -64,3 +64,19 @@ test('manual and offline sources never inherit the controller CA',()=>{
   }
   check(false,[managed('local',local)],{source:'offline',offline:'/srv/approved'})
 })
+
+test('new node grants allow fixed opt-outs only and preserve old release behavior',()=>{
+  for(const mode of ['native','docker','compose']){
+    const rows=[managed('cache',cache)]
+    const {command}=check(true,rows,{mode,kernelActions:[],relayFront:false,
+      disabledGrants:['ALLOW_STREAM','ALLOW_SUPPORT','ALLOW_POWER_OFF','FAKE; touch file']})
+    for(const key of ['KERNELS','MANAGEMENT_RELAYS','STREAM','SUPPORT'])assert.ok(command.includes('HOPAXIS_ALLOW_'+key+'=0 '))
+    assert.doesNotMatch(command,/touch file|ALLOW_POWER_OFF|--allow-management-relays|--kernel-actions/)
+    const def=check(true,rows,{mode,kernelActions:['upgrade','install','remove'],relayFront:true})
+    assert.doesNotMatch(def.command,/--kernel-actions|--allow-management-relays|HOPAXIS_ALLOW_KERNELS=0/)
+    const old='v2.4.0'
+    const v24=check(true,[{...rows[0],version:old}],{mode,version:old,kernelActions:['install','remove'],relayFront:true,disabledGrants:['ALLOW_SUPPORT']},{...settings,version:old})
+    assert.match(v24.command,/--kernel-actions 'install,remove' --allow-management-relays/)
+    assert.doesNotMatch(v24.command,/HOPAXIS_ALLOW_SUPPORT/)
+  }
+})
