@@ -15,7 +15,7 @@ func (b *builder) wgSources(l *spec.Listener, previous *node) []string {
 	if _, ok := b.wg[l.WireGuard]; ok {
 		b.upstream[l.ID] = append(b.upstream[l.ID], previous.ID)
 	}
-	return b.sourcePrefixes(previous, b.nodes[l.NodeID], "")
+	return b.sourcePrefixes(previous, b.nodes[l.NodeID], "", l.WireGuard)
 }
 func (b *builder) authorizeWG() error {
 	if len(b.wg) == 0 {

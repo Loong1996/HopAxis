@@ -47,3 +47,24 @@ func TestIXDedicatedPortAndNATMapping(t *testing.T) {
 		reject(t, c, "中转核验端口")
 	}
 }
+
+func TestIXNumericPrivateRouteNeverInheritsPublicProbe(t *testing.T) {
+	c := south()
+	from, err := newNode(c.Nodes[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := newNode(c.Nodes[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ixLink(from.Node, to.Node, "").Key
+	inv := inventory{ix: map[string][]string{key: {"198.51.100.5/32"}}}
+	if got := inv.sourcePrefixes(from, to, "", "lab"); !slices.Equal(got, []string{"192.0.2.11/32"}) {
+		t.Fatal(got)
+	}
+	inv.ix[key] = []string{"2001:db8::1/128"}
+	if err := inv.checkSource(c.Templates[0], from, to, ""); err == nil {
+		t.Fatal("unexpected IPv6 observation accepted on IPv4 literal")
+	}
+}

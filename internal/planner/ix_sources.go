@@ -118,7 +118,9 @@ func (inv *inventory) checkSource(t spec.Template, from, to *node, override stri
 		if from.source.Is4() != v4 {
 			return fmt.Errorf("节点 %s 出口 IP 与 %s 监听地址的地址族不匹配", from.ID, to.ID)
 		}
-		return nil
+		if from.EgressIP != "" || t.WireGuard != "" {
+			return nil
+		}
 	}
 	if t.WireGuard == "" {
 		e := ixLink(from.Node, to.Node, override)
@@ -137,7 +139,7 @@ func (inv *inventory) checkSource(t spec.Template, from, to *node, override stri
 			}
 			return nil
 		}
-		if !inv.live[t.ID] {
+		if from.source.IsValid() || !inv.live[t.ID] {
 			return nil
 		}
 		return fmt.Errorf("节点 %s 连接 %s 的%w。请先保存模板并等待域名解析或相邻节点核验，或在上游节点手动填写「出站源 IP」", from.ID, to.ID, ErrIXPending)
@@ -147,8 +149,8 @@ func (inv *inventory) checkSource(t spec.Template, from, to *node, override stri
 
 // Only controller-owned single addresses of the expected family are eligible.
 // Never reinterpret an absent IP or DNS answer as an unrestricted listener.
-func (inv *inventory) sourcePrefixes(from, to *node, override string) []string {
-	if from.EgressIP != "" {
+func (inv *inventory) sourcePrefixes(from, to *node, override, wireguard string) []string {
+	if from.EgressIP != "" || wireguard != "" && from.source.IsValid() {
 		return []string{netip.PrefixFrom(from.source, from.source.BitLen()).String()}
 	}
 	found := inv.ix[ixLink(from.Node, to.Node, override).Key]

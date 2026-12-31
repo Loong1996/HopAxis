@@ -100,7 +100,7 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 		exit := b.nodes[p.Exits[0]]
 		// Keys cover both endpoints, fixed target and ACL. A change in any of
 		// them invalidates the old reverse channel before it can be repurposed.
-		prefixes := b.sourcePrefixes(exit, entry, p.ReverseAddress)
+		prefixes := b.sourcePrefixes(exit, entry, p.ReverseAddress, t.WireGuard)
 		scope := exit.source.String()
 		if !exit.source.IsValid() {
 			scope = "ix/" + ixLink(exit.Node, entry.Node, p.ReverseAddress).Key

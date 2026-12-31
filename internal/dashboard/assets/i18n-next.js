@@ -68,7 +68,7 @@ export const nextEnglish = {
   '执行首次接入。会短暂重启对应服务。':'to finish setup. This briefly restarts the service.',
   '未配置版本索引':'No release index',
   '当前面板':'Match panel', '最新正式版':'Latest release',
-  '默认与面板同版，也可输入其他正式版。仅升级低于目标版本的节点，每台节点使用自己的更新源。':'The panel version is selected by default. You can enter another release. Each node uses its own source and must be on an older version.',
+  '默认与面板同版，也可输入其他正式版。仅升级低于目标版本的节点。':'The panel version is selected by default. You can enter another release. Only nodes on older versions can be upgraded.',
   '只能升级到更高的 v2.x.y 正式版':'Choose a newer v2.x.y release.',
   '节点未上报正式版本':'No release reported', '已是此版本':'Already on this release', '节点版本更高':'Newer release installed',
   '主机限制了 GitHub 访问，暂时无法检查新版本。可在本机启用官方源，或添加离线目录或 HTTPS 版本索引。':'The host restricts GitHub access. To check for updates, allow GitHub on this host or add an offline directory or HTTPS release index.',

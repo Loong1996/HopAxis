@@ -57,7 +57,7 @@ function versionDialog(title,action,version,list,latest='') {
     ${upgrade&&html`<div class="actions">
       ${version&&html`<button type="button" class="btn small plain" data-target-version="${version}">${t('当前面板')} ${version}</button>`}
       ${latest&&latest!==version&&formal.test(latest)&&html`<button type="button" class="btn small plain" data-target-version="${latest}">${t('最新正式版')} ${latest}</button>`}
-      </div><small data-i18n>默认与面板同版，也可输入其他正式版。仅升级低于目标版本的节点，每台节点使用自己的更新源。</small>`}
+      </div><small data-i18n>默认与面板同版，也可输入其他正式版。仅升级低于目标版本的节点。</small>`}
     ${upgrade&&html`<p><small data-i18n>新版节点先核验本机缓存，再从面板取包。面板缺包时自动补齐，最后按本机策略回源。自定义镜像、离线和禁回源设置优先。</small></p>
        ${check(t('面板补包时尝试国内加速'),'accelerate',false,t('仅将公开发布文件交给 GH-Proxy。禁回源或使用旧版节点时不启用。'))}`}
     ${choose&&select(t('执行方式'),'deployment',[['direct',t('一次提交')],['waves',t('分波执行')]],'direct')}
