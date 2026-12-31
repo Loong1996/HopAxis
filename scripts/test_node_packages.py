@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from test_ui import launch, running, spare_port
+from test_ui import launch, menu_item, running, spare_port
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,7 +49,10 @@ def build_release(directory, binary, release_pin):
         assert digest(raw) == release_pin, "unapproved release manifest"
         approved = {name.removeprefix("*").removeprefix("./"): checksum
                     for checksum, name in (line.split() for line in raw.decode().splitlines() if line.strip())}
-        for name in src:
+        companions = ["setup-bbr.sh", "hopaxis-tools-linux-amd64.tar.gz"]
+        if "hopaxis-manage-linux.py" in approved:
+            companions += ["hopaxis-manage-linux.py", "hopaxis-manage.sh", "install-panel-docker.sh"]
+        for name in [*src, *(n for n in companions if n in approved)]:
             artifact = binary.parent / name
             assert artifact.is_file() and not artifact.is_symlink(), name
             body = artifact.read_bytes()
@@ -128,7 +131,7 @@ def exercise(args, engine, pw):
         password = secrets.token_urlsafe(24)
         controller = stack.enter_context(running(
             args.binary, ["controller", "--listen", host, "--data", work / "data",
-                          "--profile", "light", "--node-package-dir", work / "packages",
+                          "--profile", "light",
                           "--node-package-sources", mirror + "/approved," + mirror + "/broken"],
             HOPAXIS_ADMIN_PASSWORD=password, HOPAXIS_NODE_PACKAGE_CA_FILE=str(ca)))
         for _ in range(150):
@@ -171,6 +174,9 @@ def exercise(args, engine, pw):
             assert not overflow, overflow
 
         def click(action, key=""):
+            if action == "page":
+                menu_item(page, key).click()
+                return
             suffix = f'[data-id="{key}"]' if key else ""
             loc(f'[data-do="{action}"]{suffix}:visible').first.click()
 
@@ -297,7 +303,7 @@ def exercise(args, engine, pw):
         public("controller.db", status=404)
         n = len(records)
         job = run("prepare")
-        assert job["reused"] == 5 and len(records) == n, (job, records)
+        assert job["reused"] == len(list(dist.iterdir())) and len(records) == n, (job, records)
         run("verify")
         shot("desktop")
         page.set_viewport_size({"width": 360, "height": 820})

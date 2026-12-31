@@ -553,7 +553,13 @@ class DockerInstall:
                     and cache in ("0", "1") and digest(self.yaml) == checksum, "安装记录或 Compose 摘要不符。")
             if cache == "1":
                 self.volumes["/node-packages"] = project + "-packages"
-            self.cmd = ["controller", "--listen", ":9810"]
+            # The published port in .install can differ from the listener.
+            # Compare the exact command in the hash-verified installer file.
+            commands = [line.strip() for line in read(self.yaml).splitlines()
+                        if line.lstrip().startswith("command:")]
+            allowed = {f'command: ["controller", "--listen", ":{p}"]': f":{p}" for p in (9800, 9810)}
+            require(len(commands) == 1 and commands[0] in allowed, "请核对安装器生成的控制器监听命令。")
+            self.cmd = ["controller", "--listen", allowed[commands[0]]]
             self.files = [self.journal, self.yaml]
             for name in (".ready", "controller-ca.pem", "admin-password"):
                 if exists(folder / name):

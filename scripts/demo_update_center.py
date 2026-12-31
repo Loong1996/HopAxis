@@ -24,7 +24,7 @@ def stable_url(trial):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     spec = json.loads(trial.file.read_text())
-    spec["services"]["controller"]["ports"] = [f"127.0.0.1:{port}:9810"]
+    spec["services"]["controller"]["ports"] = [f"127.0.0.1:{port}:9800"]
     trial.file.write_text(json.dumps(spec))
     return f"https://127.0.0.1:{port}"
 

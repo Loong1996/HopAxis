@@ -32,7 +32,7 @@
 
 ```json
 {
-  "origin": "https://panel.example.org:9810",
+  "origin": "https://panel.example.org:9800",
   "channels": {
     "stripe": {
       "merchant": "acct_EXAMPLE",
@@ -74,7 +74,7 @@ services:
 | `epay` | `merchant` 为 PID，`endpoint` 为信任的 HTTPS 网关源站，`method` 选 `alipay` 或 `wxpay`，另填 `private_pem` 和 `public_pem`。仅 `live: true` | 可选字符串 `cid` 指定 1–10 位正整数渠道号。支持 API 建单、扫码和与[易支付 v2 跳转规范](https://pay.lanfucai.com/doc/pay_submit.html)及[结果通知](https://pay.lanfucai.com/doc/pay_notify.html)兼容的 RSA SHA-256 通道。需向商户平台确认 CNY 结算、签名算法和字段。未提供旧版 MD5 接口 |
 | `usdt_网络名` | `merchant` 为 GMPay 商户 PID，`endpoint` 为商户 HTTPS 网关源站，`secret` 为商户 API 签名密钥，`callback_version: 2` 且 `live: true` | 可选 Epusdt GMPay 托管或站内收银。逐网络启用，使用 HMAC-SHA256 签名，按订单的人民币金额入账 |
 
-所有通道的异步通知地址拼接规则为 `origin` 加 `/api/v2/pay/hook/通道键名`，例如 `https://panel.example.org:9810/api/v2/pay/hook/stripe`。易支付兼容 GET 异步通知，其他渠道使用 POST。微信、易支付 v2 和 Stripe 需保持服务器时间同步。支付宝、微信、易支付由下单请求提供通知地址，Stripe 和 PayPal 请在商户后台添加端点。
+所有通道的异步通知地址拼接规则为 `origin` 加 `/api/v2/pay/hook/通道键名`，例如 `https://panel.example.org:9800/api/v2/pay/hook/stripe`。易支付兼容 GET 异步通知，其他渠道使用 POST。微信、易支付 v2 和 Stripe 需保持服务器时间同步。支付宝、微信、易支付由下单请求提供通知地址，Stripe 和 PayPal 请在商户后台添加端点。
 
 ## 余额、直付与币种
 

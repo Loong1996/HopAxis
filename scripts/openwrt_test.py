@@ -90,20 +90,20 @@ procd_open_instance() { :; }
 procd_set_param() { echo "$@"; }
 procd_close_instance() { :; }
 """
-            def simulate(ctl="https://[::1]:9810", nid="test-01", pin="a"*64):
+            def simulate(ctl="https://[::1]:9800", nid="test-01", pin="a"*64):
                 return subprocess.run(["sh", "-c", harness+script+"\nstart_service"], cwd=tmp,
                     env={"ctl":ctl, "nid":nid, "pin":pin,"PATH":"/usr/bin:/bin"}, capture_output=True)
             self.assertNotEqual(simulate().returncode, 0)
             token.write_text("demo-private-token")
             r = simulate()
             self.assertEqual(r.returncode, 0)
-            self.assertIn(b"binary openwrt run https://[::1]:9810 test-01", r.stdout)
+            self.assertIn(b"binary openwrt run https://[::1]:9800 test-01", r.stdout)
             self.assertIn(b"user hopaxis", r.stdout)
             self.assertIn(b"group hopaxis", r.stdout)
             self.assertIn(b"stderr 0", r.stdout)
             self.assertIn(b"stdout 0", r.stdout)
             self.assertNotIn(b"demo-private-token", r.stdout)
-            for bad in ["http://example.org:9810","https://u:p@example.org:9810","https://example.org:0"]:
+            for bad in ["http://example.org:9800","https://u:p@example.org:9800","https://example.org:0"]:
                 self.assertNotEqual(simulate(ctl=bad).returncode,0)
             self.assertNotEqual(simulate(nid="bad id").returncode,0)
             self.assertNotEqual(simulate(pin="abcd").returncode,0)

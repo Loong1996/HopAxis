@@ -20,7 +20,7 @@ export HOPAXIS_CA_FILE=''
 export HOPAXIS_INSTALL_TRACE='00000000000000000000000000000000'
 official=''
 archs='amd64,arm64,armv7'
-panel='https://controller.example.invalid:9810'
+panel='https://controller.example.invalid:9800'
 issued=1798598385
 deploy=native
 space=98304
@@ -139,5 +139,5 @@ sum=$(awk '{sub(/\r$/,"");sub(/^\*/,"",$2);sub(/^\.\//,"",$2)} $2=="join-node.sh
 fetch join-node.sh "$sum"
 printf '接入脚本已校验 · %s · %s\n' "$HOPAXIS_VERSION" "$arch"
 export HOPAXIS_SUMS_FILE="$work/SHA256SUMS"
-sh ./join-node.sh native --controller 'https://controller.example.invalid:9810' --fingerprint '1111111111111111111111111111111111111111111111111111111111111111' --id 'edge-01'
+sh ./join-node.sh native --controller 'https://controller.example.invalid:9800' --fingerprint '1111111111111111111111111111111111111111111111111111111111111111' --id 'edge-01'
 )

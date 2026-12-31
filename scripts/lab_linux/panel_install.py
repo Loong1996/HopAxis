@@ -95,7 +95,7 @@ def run(args):
             return remote("bash -c " + shlex.quote(prefix + f"curl -fsSL https://{lab.IP}:{port}/{SCRIPT} | bash -s -- " + cmd), ok)
         try:
             machine("create", guest, "--docker", "--memory", "2048", "--ca", str(temp / "ca.crt"),
-                    "--allow", str(port), "--publish", f"{args.publish}:9810")
+                    "--allow", str(port), "--publish", f"{args.publish}:9800")
             print("PASS clean guest with isolated Docker", flush=True)
             root = f"https://{lab.IP}:{port}"
             opt = f"--version {args.version} --sha256 {args.sha256}"

@@ -69,14 +69,16 @@ func TestNodePackageAuthorization(t *testing.T) {
 		}
 	}
 	view := packageResponse[packageView](t, f.admin, "", nil)
-	if view.Capabilities["cache"] || view.Capabilities["official"] || view.Capabilities["local"] || !view.Settings.MirrorOnly {
+	if !view.Capabilities["cache"] || view.Capabilities["official"] || view.Capabilities["local"] || !view.Settings.MirrorOnly {
 		t.Fatal(view)
 	}
 	f.admin.call(t, "POST /node-packages/settings", `{"path":"/tmp/release"}`, 400)
 	f.admin.call(t, "POST /node-packages/preview", `{"action":"prepare","directory":"/tmp"}`, 400)
 	f.admin.call(t, "POST /node-packages/settings", `{}`, 403, func(r *http.Request) { r.Header.Set("Origin", "https://invalid.test") })
 	req := packageRequest{Action: "prepare", Review: view.Review, Selection: distribution.Selection{Native: true, Architectures: []string{"amd64"}}}
-	f.admin.call(t, "POST /node-packages/preview", packageBody(t, req), 409)
+	// The writable cache is on, but it does not grant permission to
+	// trust an unknown manifest or make any outbound requests.
+	f.admin.call(t, "POST /node-packages/preview", packageBody(t, req), 422)
 	for _, settings := range []packageSettings{
 		{Version: "dev", AllowOfficial: true},
 		{Version: "v2.9.9", AllowOfficial: true},
@@ -339,4 +341,69 @@ func TestNodePackageApprovedReadOnlyReleasesAndCA(t *testing.T) {
 	write("SHA256SUMS", "not an approved manifest")
 	verify("GET", "SHA256SUMS", 404)
 	verify("GET", "hopaxis-sdk.zip", 404)
+}
+
+func TestNodePackageCacheDefaults(t *testing.T) {
+	t.Setenv("HOPAXIS_SUMS_SHA256", "")
+	for _, mode := range []string{"", "auto", "off", "0", "collision", "symlink"} {
+		t.Run("mode-"+mode, func(t *testing.T) {
+			dir := t.TempDir()
+			cache := filepath.Join(dir, ".node-packages")
+			target := t.TempDir()
+			opt := Options{Version: "dev", DataDir: dir, Password: "testing-credential-2026", NodePackageDir: mode}
+			switch mode {
+			case "collision":
+				if err := os.WriteFile(cache, []byte("existing file"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				opt.NodePackageDir = "auto"
+			case "symlink":
+				if err := os.Symlink(target, cache); err != nil {
+					t.Skip(err)
+				}
+				opt.NodePackageDir = "auto"
+			}
+			s, err := Open(opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			guest := testConsole(t, s)
+			admin := guest.login(t)
+			view := packageResponse[packageView](t, admin, "", nil)
+			want := mode == "" || mode == "auto"
+			if view.Capabilities["cache"] != want || view.Capabilities["official"] || !view.Settings.MirrorOnly || len(view.Cache) != 0 {
+				t.Fatalf("unexpected initial permissions: %+v", view.Capabilities)
+			}
+			if want {
+				if info, e := os.Stat(cache); e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+					t.Fatalf("unsafe cache root: %v %v", info, e)
+				}
+				if _, e := distribution.NewCache(cache, dir); e == nil {
+					t.Fatal("custom directory overlaps controller")
+				}
+			} else {
+				req := packageRequest{Action: "prepare", Review: view.Review}
+				admin.call(t, "POST /node-packages/preview", packageBody(t, req), 409)
+			}
+			if mode == "collision" || mode == "symlink" {
+				if len(view.Warnings) == 0 {
+					t.Fatal("cache problem not reported")
+				}
+				if mode == "collision" {
+					b, e := os.ReadFile(cache)
+					if e != nil || string(b) != "existing file" {
+						t.Fatal("existing file overwritten")
+					}
+				}
+				if files, e := os.ReadDir(target); e != nil || len(files) > 0 {
+					t.Fatal("touched symlink target")
+				}
+			} else if !want {
+				if _, e := os.Stat(cache); !os.IsNotExist(e) {
+					t.Fatal("cache created while disabled")
+				}
+			}
+		})
+	}
 }

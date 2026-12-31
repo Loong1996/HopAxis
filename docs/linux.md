@@ -86,11 +86,13 @@ sudo env HOPAXIS_VERSION="$HOPAXIS_VERSION" sh ./install.sh --offline . --tools-
 
 ## 启动控制器
 
-默认监听 `127.0.0.1:9810`。同机部署或通过 SSH 隧道管理时可以直接启动。远程 Node 需直接接入时，先编辑 `sudoedit /etc/hopaxis/controller.env`，替换为控制器实际可达的监听地址和管理域名。仅向可信管理来源和 Node 开放该端口。以下配置要求主机拥有指定 IP。
+默认监听 `127.0.0.1:9800`。从原先依赖 9810 隐式默认值的版本升级时，如需保留原地址，请在重启前显式设置 `HOPAXIS_LISTEN=127.0.0.1:9810` 或原有绑定 IP 和端口。已有服务的 `--listen`、指定的对外地址和已确认的 HTTPS 入口继续有效。节点不会跟随控制器自动改端口。
+
+[安装包缓存](node-packages.md)默认开启，镜像授权和离线导入另行配置。同机部署或通过 SSH 隧道管理时可以直接启动。远程 Node 需直接接入时，先编辑 `sudoedit /etc/hopaxis/controller.env`，替换为控制器实际可达的监听地址和管理域名。仅向可信管理来源和 Node 开放该端口。以下配置要求主机拥有指定 IP。
 
 ```ini
-HOPAXIS_LISTEN=192.0.2.10:9810
-HOPAXIS_ADVERTISE=https://control.example.com:9810
+HOPAXIS_LISTEN=192.0.2.10:9800
+HOPAXIS_ADVERTISE=https://control.example.com:9800
 ```
 
 ```sh
@@ -102,10 +104,10 @@ sudo cat /var/lib/hopaxis/controller/admin-password
 初始密码文件仅在自动生成密码时存在，妥善保存。通过可信 SSH 会话记录启动日志中的公钥指纹。使用默认监听时，在管理电脑运行以下命令，把服务器名换成实际值。
 
 ```sh
-ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server
+ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-打开 [https://127.0.0.1:9810](https://127.0.0.1:9810)。默认 HTTPS 使用控制器生成的证书，浏览器可能提示信任问题。通过已核验主机密钥的 SSH 隧道核对服务器身份，或配置受信任证书。不要关闭全局证书校验。管理面板和 Node 共用 HTTPS 入口，接入链路需要将 Node 的客户端证书交给控制器核验。
+打开 [https://127.0.0.1:9800](https://127.0.0.1:9800)。默认 HTTPS 使用控制器生成的证书，浏览器可能提示信任问题。通过已核验主机密钥的 SSH 隧道核对服务器身份，或配置受信任证书。不要关闭全局证书校验。管理面板和 Node 共用 HTTPS 入口，接入链路需要将 Node 的客户端证书交给控制器核验。
 
 如有自己的证书链和私钥，在首次登记 Node 前执行 `sudo systemctl edit hopaxis-controller`，填入以下配置并重启服务。使用 [systemd 凭据机制](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials) 可让服务进程读取私有副本，原始私钥保持 root 独占。更换公钥前先安排节点身份迁移，绑定原指纹的 Node 会拒绝新公钥。
 
@@ -120,11 +122,11 @@ Environment=HOPAXIS_TLS_KEY=%d/tls-key
 ## 登记并启动 Node
 
 1. 在控制器里创建节点，保存后签发一次性登记令牌。节点 ID 使用界面生成的实际值，区别于显示名。经可信渠道核对控制器日志里的 SHA-256 公钥指纹。
-2. 在转发机上执行 `sudoedit /etc/hopaxis/node.env`。替换下面的三个值。同机运行且控制器监听回环时使用 `https://127.0.0.1:9810`。远程 Node 使用它能连接的控制器地址。没有公网出口但能访问跳板的 IX 也可通过持久 SSH 隧道连接，仍须核对同一指纹。
+2. 在转发机上执行 `sudoedit /etc/hopaxis/node.env`。替换下面的三个值。同机运行且控制器监听回环时使用 `https://127.0.0.1:9800`。远程 Node 使用它能连接的控制器地址。没有公网出口但能访问跳板的 IX 也可通过持久 SSH 隧道连接，仍须核对同一指纹。
 
 ```ini
 HOPAXIS_NODE_ID=entry-a
-HOPAXIS_CONTROLLER=https://control.example.com:9810
+HOPAXIS_CONTROLLER=https://control.example.com:9800
 HOPAXIS_FINGERPRINT=替换为控制器公钥指纹
 ```
 

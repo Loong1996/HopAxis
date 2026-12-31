@@ -70,14 +70,16 @@ test "$(wc -l < docker.sums)" -eq 2 && sha256sum -c docker.sums && docker load -
 
 ## 启动管理面板
 
-默认只发布本机 `127.0.0.1:9810`。只在本机使用可直接启动。需要其他机器主动接入时，首次启动前在 `.env` 指定发布地址和可达的 HTTPS 地址，例如下列管理网地址。请按实际情况替换，并在上游防火墙限制管理端口的访问来源。
+本版 Compose 为控制器增加了独立的节点安装包缓存卷，不放宽容器权限。现有项目不要直接覆盖原 Compose 文件。要保留主机的 9810 端口，可设置 `HOPAXIS_PUBLISH=127.0.0.1:9810`，映射到容器内的 9800，并继续使用主机对外可达的地址。直接通过 Docker 网络访问控制器的 Node 则应与容器内监听端口一致。
+
+默认只发布本机 `127.0.0.1:9800`。只在本机使用可直接启动。需要其他机器主动接入时，首次启动前在 `.env` 指定发布地址和可达的 HTTPS 地址，例如下列管理网地址。请按实际情况替换，并在上游防火墙限制管理端口的访问来源。
 
 ```dotenv
-HOPAXIS_PUBLISH=10.20.0.5:9810
-HOPAXIS_ADVERTISE=https://10.20.0.5:9810
+HOPAXIS_PUBLISH=10.20.0.5:9800
+HOPAXIS_ADVERTISE=https://10.20.0.5:9800
 ```
 
-`HOPAXIS_PUBLISH` 是主机侧绑定地址及端口。容器内端口始终为 9810。`HOPAXIS_ADVERTISE` 决定接入向导展示的地址，其主机名或 IP 也在首次生成证书时加入证书。仅更改地址不会重新签发已有证书。
+`HOPAXIS_PUBLISH` 是主机侧绑定地址及端口。本版 Compose 显式设置容器监听端口 9800。`HOPAXIS_ADVERTISE` 提供自动识别时的首选管理地址，其主机名或 IP 也在首次生成证书时加入证书。仅更改地址不会重新签发已有证书。
 
 ```bash
 docker compose up -d controller
@@ -86,19 +88,19 @@ umask 077
 mkdir -p private
 docker compose cp controller:/data/admin-password private/admin-password
 docker compose cp controller:/data/controller-ca.pem private/controller-ca.pem
-curl --cacert private/controller-ca.pem https://127.0.0.1:9810/healthz
+curl --cacert private/controller-ca.pem https://127.0.0.1:9800/healthz
 ```
 
-最后一条命令按实际发布地址替换。首次启动会生成随机密码，日志仅显示文件位置和控制器公钥指纹。将密码保存在密码管理器中。默认使用私有 CA，通过可信通道取回 CA 公共证书，在专用的管理浏览器中建立信任后打开面板。远程管理默认回环地址时，可在管理电脑上执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server` 并访问 [本地面板](https://127.0.0.1:9810)。Node 直接与控制器完成双向 TLS，使用反向代理时需保留端到端 TLS。
+最后一条命令按实际发布地址替换。首次启动会生成随机密码，日志仅显示文件位置和控制器公钥指纹。将密码保存在密码管理器中。默认使用私有 CA，通过可信通道取回 CA 公共证书，在专用的管理浏览器中建立信任后打开面板。远程管理默认回环地址时，可在管理电脑上执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server` 并访问 [本地面板](https://127.0.0.1:9800)。Node 直接与控制器完成双向 TLS，使用反向代理时需保留端到端 TLS。
 
 ## 在管理机或其他转发机接入 Node
 
 1. 在面板「节点管理 → 接入节点」（手机上进入「资源 → 节点」）填写机器信息，确认保存。生成接入凭据，记录节点 ID 和一次性令牌，核对控制器日志里的公钥指纹。
-2. 在转发机的 Compose 目录中把以下三行加入 `.env`。如果与控制器同机，保留原有配置。控制器采用默认本机发布方式时，同机 Node 可以填 `https://127.0.0.1:9810`。
+2. 在转发机的 Compose 目录中把以下三行加入 `.env`。如果与控制器同机，保留原有配置。控制器采用默认本机发布方式时，同机 Node 可以填 `https://127.0.0.1:9800`。
 3. 将令牌通过标准输入写入 Node 卷，启动 Node。令牌有效期 10 分钟，勿写入 `.env`、命令行参数或镜像。
 
 ```dotenv
-HOPAXIS_CONTROLLER=https://10.20.0.5:9810
+HOPAXIS_CONTROLLER=https://10.20.0.5:9800
 HOPAXIS_NODE_ID=替换为控制器分配的节点ID
 HOPAXIS_FINGERPRINT=替换为核对过的64位十六进制指纹
 ```

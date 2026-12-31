@@ -61,7 +61,7 @@ hopaxis passwd --data ./data/controller < /secure/new-password
 
 ```sh
 umask 077
-hopaxis admin --controller https://127.0.0.1:9810 --fingerprint "$PIN" \
+hopaxis admin --controller https://127.0.0.1:9800 --fingerprint "$PIN" \
   --password-file /secure/admin --action backup \
   --passphrase-file /secure/backup-key --out ./hopaxis.db.age
 ```
@@ -70,5 +70,5 @@ hopaxis admin --controller https://127.0.0.1:9810 --fingerprint "$PIN" \
 
 1. 隔离旧控制器，确保不会同时有两台持有相同身份的控制器接受写入。找回最近的可信备份与原始管理地址。不要把控制器和 Node 数据卷互换。
 2. 在新机器上运行 `hopaxis restore --data ./new-controller --from ./hopaxis.db.age --passphrase-file /secure/backup-key`，目标目录必须为空。旧的未加密备份省略口令参数。程序校验数据库完整性及身份，拒绝覆盖现有目录。另行还原自有 TLS 和服务配置。
-3. 使用与原来一致的管理地址和服务器公钥，执行 `hopaxis controller --data ./new-controller --listen 127.0.0.1:9810`，根据实际接入地址调整监听。Node 会尝试重连。复核当前目录、作业、节点版本和密钥列表。备份之后新增的身份和已确认的历史用量可能缺失，备份之后撤销的身份可能重新出现，须及时隔离、撤销或轮换。
+3. 使用与原来一致的管理地址和服务器公钥，执行 `hopaxis controller --data ./new-controller --listen 127.0.0.1:9800`，根据实际接入地址调整监听。Node 会尝试重连。复核当前目录、作业、节点版本和密钥列表。备份之后新增的身份和已确认的历史用量可能缺失，备份之后撤销的身份可能重新出现，须及时隔离、撤销或轮换。
 4. 若节点已应用更新的指令或同代指令标识不符，控制器报告版本分歧并阻止对该节点的覆盖。先找更新的备份。若只能重建，先隔离并保存节点数据，核对实际监听和来源，安排维护窗口重新登记并重建相应目录，逐条验收。完全丢失控制器身份时，新面板不能仅凭相同域名接管旧 Node。

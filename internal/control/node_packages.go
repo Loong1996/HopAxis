@@ -22,15 +22,16 @@ import (
 const nodePackagesKey = "node-packages/v1"
 
 type nodePackageRuntime struct {
-	mu        sync.Mutex
-	allowed   []string
-	official  bool
-	cache     *distribution.Cache
-	inventory distribution.Inventory
-	state     packageState
-	wake      chan struct{}
-	cancel    context.CancelFunc
-	previews  map[string]packagePreview
+	mu           sync.Mutex
+	allowed      []string
+	official     bool
+	cache        *distribution.Cache
+	cacheWarning string
+	inventory    distribution.Inventory
+	state        packageState
+	wake         chan struct{}
+	cancel       context.CancelFunc
+	previews     map[string]packagePreview
 }
 
 type packageSettings struct {
@@ -127,7 +128,17 @@ func (s *Server) initNodePackages() error {
 		return err
 	}
 	p.official = s.options.AllowOfficialPackages && os.Getenv("HOPAXIS_MIRROR_ONLY") != "1"
-	if dir := s.options.NodePackageDir; dir != "" {
+	switch dir := s.options.NodePackageDir; dir {
+	case "off", "0":
+		// A read-only release directory and verified mirrors remain available.
+	case "", "auto":
+		p.cache, err = distribution.ControllerCache(s.options.DataDir, s.options.ReleaseDir, s.options.UpdateDir, s.options.UpdateBridge)
+		if err != nil {
+			// An unrelated file at the new reserved name on an older host
+			// must neither be served nor block the rest of the controller.
+			p.cacheWarning = "自动缓存目录不可用，请检查数据目录下的 .node-packages 或指定独立的 --node-package-dir。"
+		}
+	default:
 		p.cache, err = distribution.NewCache(dir, s.options.DataDir, s.options.ReleaseDir, s.options.UpdateDir, s.options.UpdateBridge)
 		if err != nil {
 			return err
@@ -294,6 +305,9 @@ func (s *Server) packageView() packageView {
 	view := packageView{Settings: cfg, Review: p.review(), Sources: p.packageSources(),
 		Releases: []packageRelease{}, Cache: []distribution.CacheItem{}, Warnings: []string{}, Job: p.state.Job.copy(),
 		Capabilities: map[string]bool{"cache": p.cache != nil, "official": p.official, "local": s.options.ReleaseDir != ""}}
+	if p.cacheWarning != "" {
+		view.Warnings = append(view.Warnings, p.cacheWarning)
+	}
 	p.mu.Unlock()
 	base := cfg.PublicURL
 	if base == "" {

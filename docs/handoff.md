@@ -16,9 +16,9 @@
 
 源机和新机必须运行同一版本。目标机以本机终端和受保护的空目录确认接管，源端由主管理员在线审批。新机无需填写原管理员密码。已有业务的新面板请使用[离线增量合并](next-merge.md)。
 
-1. 按下文备份和准备同引擎空库。在源控制器的部署配置中，将确认由同一面板管理的目标 HTTPS 根地址加入 `HOPAXIS_MANAGEMENT_ORIGINS`，多个地址用英文逗号分隔。例如 `https://new.example.org:9810,https://control.example.org:9810`。本机的 `--advertise` 也可选。提前确认新地址、网络路径与密钥持有人，保留节点能访问的原入口。
+1. 按下文备份和准备同引擎空库。在源控制器的部署配置中，将确认由同一面板管理的目标 HTTPS 根地址加入 `HOPAXIS_MANAGEMENT_ORIGINS`，多个地址用英文逗号分隔。例如 `https://new.example.org:9800,https://control.example.org:9800`。本机的 `--advertise` 也可选。提前确认新地址、网络路径与密钥持有人，保留节点能访问的原入口。
 2. 主管理员进入「系统运维 → 控制器交接 → 迁移码与接管验收」，选定目标，验证密码和已启用的两步验证。迁移码只显示一次，10 分钟失效，旧机进程重启后须重新生成。通过独立可信渠道交给目标机管理员，分别存入权限为 0600 的迁移码文件和另一份独立随机交接口令文件。不要把密钥粘贴到命令行、聊天或工单。
-3. 在新机核对生成的命令、源公钥指纹、当前目录版本、实际目录和监听地址。新机用 `handoff receive` 的 `--migration-code-file /secure/migration-code --target-origin https://new.example.org:9810` 代替手动领取命令中的密码和动态码选项。保留 `--passphrase-file` 和明确的 `--retire-source`。自有 TLS 证书部署在迁移码模式下均提供相同公钥的 `--tls-cert` 与 `--tls-key`。仅在已自行确认目标空目录和空库、能够接管后执行。
+3. 在新机核对生成的命令、源公钥指纹、当前目录版本、实际目录和监听地址。新机用 `handoff receive` 的 `--migration-code-file /secure/migration-code --target-origin https://new.example.org:9800` 代替手动领取命令中的密码和动态码选项。保留 `--passphrase-file` 和明确的 `--retire-source`。自有 TLS 证书部署在迁移码模式下均提供相同公钥的 `--tls-cert` 与 `--tls-key`。仅在已自行确认目标空目录和空库、能够接管后执行。
 4. 源端刷新申请，对照新机终端上的目标与版本，输入终端显示的 16 位核对码，勾选已登记并具备改派能力的直连主机。保留旧入口模式可不选节点。审批前可拒绝，接管机收到批准即会尝试领取。**提交后务必先检查源端封存回执，不得因超时自行恢复原写入端。**
 5. 成功领取后，按目标机实际可达的监听地址、原身份、同一版本以及获批的 `--advertise` 启动。接收端在新目录中保存一次性 `handoff-receiver`，核验后自动消费。只有最终快照和独立接管凭据同时匹配才会批量改派。复制普通快照无法触发改派。若凭据丢失、版本变化或目标入口不符，保留旧路径，核实身份后逐台操作。
 6. 将原域名切至接管机，或按下文启动固定 IP 的 TLS 转交。旧地址至少维持至最后一台 Node 回连。新机打开「迁移码与接管验收」查看每台主机的回连、配置版本和错误。节点探测失败会保留原路径。用「检查或回切」回到原启动入口或上次确认的受信地址。回切只调整管理路径，原地址仍须通向新控制器。业务验证还要测试实际转发、用量和账单。
@@ -52,7 +52,7 @@ export HOPAXIS_DB_DSN_FILE=/secure/target.dsn
 ```sh
 umask 077
 hopaxis handoff receive \
-  --controller https://control.example.org:9810 \
+  --controller https://control.example.org:9800 \
   --fingerprint "$PIN" --revision 18 \
   --password-file /secure/admin \
   --passphrase-file /secure/handoff-pass \
@@ -70,8 +70,8 @@ hopaxis handoff receive \
 **确认命令成功后**停止原控制器服务及自动重启，并确保外部系统不会用其他备份重新拉起旧实例。不要停掉原机器上的 Node。使用与原来一致的安全配置，在新机器启动服务。例如预置私网地址的原生进程可运行下列命令。
 
 ```sh
-hopaxis controller --data ./incoming --listen 10.20.0.20:9810 \
-  --advertise https://control.example.org:9810
+hopaxis controller --data ./incoming --listen 10.20.0.20:9800 \
+  --advertise https://control.example.org:9800
 ```
 
 使用自有 TLS 证书时同时提供 `--tls-cert` 和 `--tls-key`。确认新控制器公钥指纹与原来一致，再切换域名或转交原管理地址。核对新面板的配置版本、节点最近上报时间和作业状态，并从允许的来源验证实际业务。
@@ -82,7 +82,7 @@ hopaxis controller --data ./incoming --listen 10.20.0.20:9810 \
 
 ```sh
 hopaxis handoff relay --data /var/lib/hopaxis/controller \
-  --listen 10.20.0.10:9810 --target 10.20.0.20:9810
+  --listen 10.20.0.10:9800 --target 10.20.0.20:9800
 ```
 
 进程从原交接回执读取公钥指纹并验证固定目标的 HTTPS 健康检查。启动后仅把 TLS 字节转交给该地址，由新控制器完成端到端 HTTPS 与 Node 身份验证。两个地址都要填写数字 IP 和端口，不支持每个请求指定目标。这个进程需持续运行，原机需要保留，建议用独立非特权服务管理，继续限制允许连接的管理来源。单进程最多同时转交 512 个连接，单连接 15 分钟后断开并由客户端重连。原地址不可长期保留时逐台调整 Node 的管理地址，保留原 ID、指纹和各自数据目录。

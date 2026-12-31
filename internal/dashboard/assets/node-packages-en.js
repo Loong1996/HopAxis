@@ -1,6 +1,10 @@
 // Keep HopAxis' label observer in charge of updating an open sheet when the
 // language changes. Filenames, hashes, addresses and user data stay untouched.
 export const packageLabels={
+  '本机缓存已关闭或不可用。仍可使用只读分发目录和已核验的镜像。':'Cache is disabled or unavailable. Read-only packages and verified mirrors are still available.',
+  '缓存已启用。只会保存通过清单校验的节点安装文件。':'Cache enabled. Only node files verified against a trusted manifest are stored.',
+  '自动缓存目录不可用，请检查数据目录下的 .node-packages 或指定独立的 --node-package-dir。':'Check .node-packages in the data directory or specify a separate --node-package-dir.',
+  '尚未选择在线源。已有同版发布文件可直接离线导入，或在分发设置中选择获准的镜像。':'No online source selected. Import matching release files offline or select an authorized mirror in Distribution settings.',
   '节点安装包':'Node packages',
   '准备节点安装包':'Prepare node packages',
   '分发设置':'Distribution settings',

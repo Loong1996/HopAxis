@@ -61,14 +61,15 @@ Controller 只负责管理。需要在管理机上转发时，另外运行一个
 
 ## 一键安装 Docker 面板
 
-在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。默认安装 v2.6.0 控制器，只监听本机 9810，并打印 HTTPS 地址与首次密码文件位置。
+在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。本版安装脚本默认使用 v2.6.0 镜像，发布到本机 9800 端口，并打印 HTTPS 地址与首次密码文件位置。使用 v2.6.0 标签归档的旧脚本时请显式追加 `--port 9800 --node-cache`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
 ```
 
-- 新库需要完整功能时追加 `--profile full`，需要准备节点安装包时追加 `--node-cache`。管理机参与转发时单独接入 Node。
-- 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server`，核对证书后访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
+- 新库需要完整功能时追加 `--profile full`，节点安装包缓存默认开启，可用 `--no-node-cache` 关闭。管理机参与转发时单独接入 Node。
+- 使用更新后的控制器时，在「系统设置 → 节点接入地址」可统一指定新节点使用的 HTTPS 地址。默认优先采用控制器对外地址，再尝试当前面板地址。不能直连的 IX 可使用[管理中继](docs/management-relay.md)。已有节点和原先明确指定的端口不会随此设置改变。
+- 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，核对证书后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
 - 管道会执行下载的脚本。可先审阅源码或核验发布页的脚本与清单，再执行。已有部署使用[更新中心](docs/update-center.md)。[国内镜像、离线包和远程安装](docs/install-panel.md)另有完整示例。
 
 ## 从当前源码试用开发版
@@ -105,7 +106,7 @@ docker compose cp controller:/data/admin-password ./admin-password
 docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 ```
 
-从管理电脑用 SSH 转发 `127.0.0.1:9810`，访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
+从管理电脑用 SSH 转发 `127.0.0.1:9800`，访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
 
 1. 打开「节点管理」（手机上选择「资源 → 节点」），保存节点和业务地址。可分别设置 IPv4 和 IPv6 主地址，再从接入向导签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
 2. 在「转发线路」新建直连，或先在「线路模板」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。

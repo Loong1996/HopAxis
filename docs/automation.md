@@ -9,7 +9,7 @@
 
 ```sh
 hopaxis node --data /var/lib/hopaxis/node \
-  --controller https://control.example.org:9810 --fingerprint "$PIN" \
+  --controller https://control.example.org:9800 --fingerprint "$PIN" \
   --id ix-a --name 'IX 甲' --announce-address 10.21.0.8 \
   --token-file /run/secrets/enrollment
 ```

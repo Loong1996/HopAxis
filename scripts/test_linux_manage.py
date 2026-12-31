@@ -215,6 +215,12 @@ esac""")
                          ["-y --no-remove install nginx libnginx-mod-stream socat"])
 
     def test_panel_offline_manage_and_clock(self):
+        self.check_panel(cache=True)
+
+    def test_panel_opt_out_of_package_cache(self):
+        self.check_panel(cache=False)
+
+    def check_panel(self, cache):
         # Run the Bash bootstrap through verified installation, Compose creation
         # and health checks, replacing only host paths, OS getters and commands.
         h = self.host
@@ -241,7 +247,7 @@ esac""")
         (self.root / "socket").touch()
         h.stub("flock", 'test "$*" = "-n 8" || test "$*" = "-n 7"')
         h.stub("stat", 'case "$2" in %s) wc -c < "$3";; %a) echo 700;; %u) echo 0;; *) echo 0:700;; esac')
-        h.stub("curl", """case "$*" in *'https://127.0.0.1:9810/healthz'*) echo '{"ok":true}' ;;
+        h.stub("curl", """case "$*" in *'https://127.0.0.1:9800/healthz'*) echo '{"ok":true}' ;;
 *) echo forbidden >>"$ROOT/forbidden"; exit 97 ;; esac""")
         h.stub("sleep", "exit 97")
         hash_code = "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
@@ -265,9 +271,14 @@ case "$*" in
     'container inspect '*State.Running*) echo false ;;
     'container inspect '*)
         echo "$image 65532:65532 $marker $ROOT/panel/compose.yaml"
-        echo 'false true unless-stopped [ALL] 2'
-        echo 'volume hopaxis-panel-data true'
-        echo 'volume hopaxis-panel-packages true' ;;
+        if grep -q 'packages:/node-packages' "$ROOT/panel/compose.yaml"; then
+            echo 'false true unless-stopped [ALL] 2'
+            echo 'volume hopaxis-panel-data true'
+            echo 'volume hopaxis-panel-packages true'
+        else
+            echo 'false true unless-stopped [ALL] 1'
+            echo 'volume hopaxis-panel-data true'
+        fi ;;
     'volume inspect '*) echo "local local default $marker" ;;
     "start $id") touch "$ROOT/started" ;;
     'cp '*) echo synthetic >"$3" ;;
@@ -279,15 +290,26 @@ esac''')
         (h.release / "hopaxis-docker-linux-amd64.tar.gz").write_bytes(image)
         manifest = china.manifest(self.files)
         (h.release / "SHA256SUMS").write_bytes(manifest)
-        args = ["bash", script, "install", "--offline", h.release, "--dir", self.root / "panel", "--node-cache",
+        args = ["bash", script, "install", "--offline", h.release, "--dir", self.root / "panel",
                 "--time-sync", "--manage", "--version", "dev", "--sha256", china.digest(manifest)]
         env = dict(ROOT=str(self.root), TMPDIR=str(self.root / "tmp"), PATH=str(self.tools) + ":/usr/bin:/bin")
+        if not cache:
+            args.append("--no-node-cache")
         for extra in (["--check"], []):
             result = subprocess.run([*args, *extra], env=env, capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for path in ("created", "started", "time", "usr/local/bin/hopaxis-manage", "panel/.ready"):
                 self.assertEqual((self.root / path).exists(), not extra)
-        self.assertIn("hopaxis-panel-packages", (self.root / "panel/compose.yaml").read_text())
+        config = (self.root / "panel/compose.yaml").read_text()
+        self.assertIn('127.0.0.1:9800:9800', config)
+        self.assertIn('["controller", "--listen", ":9800"]', config)
+        self.assertEqual("hopaxis-panel-packages" in config, cache)
+        self.assertEqual("packages:/node-packages" in config, cache)
+        if cache:
+            self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"', config)
+            self.assertIn('HOPAXIS_MIRROR_ONLY: "1"', config)
+        else:
+            self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: ""', config)
 
     def test_explicit_mirror_no_fallback(self):
         self.host.serve(china.MIRROR + "/" + china.VERSION, {**self.files, "SHA256SUMS": china.manifest(self.files)})
@@ -571,8 +593,8 @@ class Lifecycle(unittest.TestCase):
             folder = self.root / "panel"
             folder.mkdir(mode=0o700)
             config = folder / "compose.yaml"
-            config.write_text("verified compose")
-            (folder / ".install").write_text(f"{marker} dev light 127.0.0.1 9810 - {SHA} 1 {IMAGE} {h.digest(config)}\n")
+            config.write_text('    command: ["controller", "--listen", ":9800"]\n')
+            (folder / ".install").write_text(f"{marker} dev light 127.0.0.1 9800 - {SHA} 1 {IMAGE} {h.digest(config)}\n")
             (folder / ".ready").touch()
             (folder / "admin-password").write_text("synthetic")
         else:
@@ -643,6 +665,22 @@ class Lifecycle(unittest.TestCase):
             self.deleted.append(args[-1])
             return ""
         self.fail(args)
+
+    def test_controller_listener_ports(self):
+        self.docker_setup("controller")
+        self.assertEqual(self.site.cmd, ["controller", "--listen", ":9800"])
+        config = self.folder / "compose.yaml"
+        marker = self.folder / ".install"
+        for port in (9810, 9980):
+            raw = marker.read_text()
+            previous = self.h.digest(config)
+            config.write_text(f'    command: ["controller", "--listen", ":{port}"]\n')
+            marker.write_text(raw.replace(previous, self.h.digest(config)))
+            if port == 9810:
+                self.assertEqual(self.target().cmd, ["controller", "--listen", ":9810"])
+            else:
+                with self.assertRaises(SystemExit):
+                    self.target()
 
     def test_compose_binding_refusals(self):
         self.docker_setup("controller")

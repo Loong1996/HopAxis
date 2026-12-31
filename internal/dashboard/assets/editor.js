@@ -52,7 +52,7 @@ function nodeFields(item) {
         ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="默认取对外 IP" list="node-addresses"`)}
       </div>
       <small>作为上游时，若对外地址为域名或经过 NAT，请填入下一跳看到的源 IP。</small>
-      ${input('排除端口','excluded',item.excluded?.join(', '),html`placeholder="22, 9810"`)}
+      ${input('排除端口','excluded',item.excluded?.join(', '),html`placeholder="22, 9800"`)}
       ${input('NAT 映射','nat',item.nat?.map(m => m.port + '=' + m.external).join(', '),html`placeholder="10001=30001, 10002=30002"`,'按「本机端口=对外端口」填写，在商家控制台完成对应映射。')}
       ${input('统计网卡','interfaces',item.interfaces?.join(', '),html`placeholder="全部非回环网卡"`,node(item.id).interfaces?.length ?
         '检测到 ' + node(item.id).interfaces.join('、') : '多个网卡用逗号隔开。避免同时统计物理接口和关联的虚拟接口。')}

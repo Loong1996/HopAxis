@@ -35,7 +35,7 @@ def acceptance(image, work):
     prefix = "hopaxis-qa-" + secrets.token_hex(8)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HOPAXIS_", "COMPOSE_"))}
     env.update(HOPAXIS_IMAGE=image, HOPAXIS_PUBLISH="127.0.0.1:",
-               HOPAXIS_CONTROLLER="https://controller:9810", HOPAXIS_NODE_ID="edge")
+               HOPAXIS_CONTROLLER="https://controller:9800", HOPAXIS_NODE_ID="edge")
     overlay = work / "bridge.yaml"
     overlay.write_text('''services:
   node:
@@ -51,7 +51,7 @@ def acceptance(image, work):
         return subprocess.run(cmd + list(args), cwd=work, env=env, check=check, input=stdin,
                               text=True, stdout=subprocess.PIPE, timeout=100).stdout.strip()
 
-    def origin(name="controller", port=9810, **opts):
+    def origin(name="controller", port=9800, **opts):
         return "https://" + compose("port", name, str(port), **opts)
 
     def connect(base):
@@ -100,6 +100,9 @@ def acceptance(image, work):
         for name in ["admin-password", "controller-ca.pem"]:
             compose("cp", "controller:/data/" + name, str(work / name))
         api = connect(origin())
+        caps = api("node-packages")["capabilities"]
+        assert caps["cache"] and not caps["official"], caps
+        print("PASS writable Node package volume without external downloads", flush=True)
         catalog = {"nodes": [{"id": "edge", "name": "Docker", "address": "node"}]}
         apply(catalog)
         cred = api("nodes/edge/enroll", {})
@@ -114,7 +117,7 @@ def acceptance(image, work):
         catalog["templates"] = [{"id": "local", "driver": "native", "protocol": "tcp",
                                  "allow": ["0.0.0.0/0"], "paths": [{"entry": "edge"}]}]
         catalog["services"] = [{"id": "check", "template_id": "local",
-                                "port": 18623, "target": "controller:9810"}]
+                                "port": 18623, "target": "controller:9800"}]
         apply(catalog)
         forwarded()
         seen = api("state")["nodes"][0]["last_seen"]

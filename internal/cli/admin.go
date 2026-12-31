@@ -33,7 +33,7 @@ func adminLogin(password, otpFile string) (map[string]string, error) {
 }
 
 func admin(ctx context.Context, fs *flag.FlagSet, args []string) error {
-	address := fs.String("controller", env("CONTROLLER", "https://127.0.0.1:9810"), "控制器 HTTPS 地址")
+	address := fs.String("controller", env("CONTROLLER", "https://127.0.0.1:9800"), "控制器 HTTPS 地址")
 	fp := fs.String("fingerprint", env("FINGERPRINT", ""), "控制器公钥指纹")
 	pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "管理员密码文件")
 	username := fs.String("username", "admin", "控制台登录名，子管理员按授权读取")

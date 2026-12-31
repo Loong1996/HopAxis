@@ -12,7 +12,7 @@ import (
 
 func TestHostFirewallRejectsBeforeOpeningTables(t *testing.T) {
 	h := NewHostFirewall(Options{EnableNFT: true, EnableIPTables: true, DataDir: t.TempDir()}, map[int]bool{23000: true})
-	for _, port := range []int{0, -1, 22, 2222, 9810, 23000, 65536} {
+	for _, port := range []int{0, -1, 22, 2222, 9800, 9810, 23000, 65536} {
 		rule := spec.FirewallRule{ID: "n", Driver: "nftables", Port: port, Protocol: "tcp", Bind: "127.0.0.1", Target: "192.0.2.2:80", Allow: []string{"192.0.2.1"}}
 		if _, e := h.prepare(rule, Gate{}); e == nil {
 			t.Fatal("protected port", port)

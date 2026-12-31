@@ -9,8 +9,8 @@ import (
 
 func init() { register(module{Routes: (*Server).releaseRoutes}) }
 
-// Both directories are opt-in at process start. A restored database cannot
-// grant filesystem access or change either root.
+// Cache and release roots are bound at process start. A restored database
+// cannot grant filesystem access or change either root.
 func (s *Server) releaseRoutes(mux *http.ServeMux) {
 	path := s.options.ReleaseDir
 	s.adminRoute(mux, "GET /releases", func(r *http.Request) (any, error) {

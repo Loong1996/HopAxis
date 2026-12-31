@@ -106,7 +106,7 @@ func TestNetworkFramesAndLocalScope(t *testing.T) {
 	if withinIngress(scope, protected, p) != nil {
 		t.Fatal("approved tuple rejected")
 	}
-	for _, port := range []int{22, 2222, 9810, 25000, 65536} {
+	for _, port := range []int{22, 2222, 9800, 9810, 25000, 65536} {
 		p.Rules[0].Port = port
 		if withinIngress(scope, protected, p) == nil {
 			t.Fatalf("protected %d", port)

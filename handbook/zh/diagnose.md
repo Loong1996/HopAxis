@@ -7,7 +7,7 @@
 使用安装器打印的地址，核对默认回环端口、容器映射和 SSH 隧道。下例假定在默认 Docker 部署主机上执行，且已独立核对公开 CA。
 
 ```sh
-curl --cacert /opt/hopaxis/controller-ca.pem https://127.0.0.1:9810/healthz
+curl --cacert /opt/hopaxis/controller-ca.pem https://127.0.0.1:9800/healthz
 ```
 
 `HOPAXIS_LISTEN` 是进程绑定。`HOPAXIS_ADVERTISE` 是 Node 需要访问的完整 HTTPS 地址。`HOPAXIS_TLS_CERT` 与 `HOPAXIS_TLS_KEY` 应成对配置。端口映射、反向代理与 DNS 要同步核对。试用地址未能访问时，等待 180 秒回退后检查[管理 HTTPS](../../docs/panel-setup.md)。

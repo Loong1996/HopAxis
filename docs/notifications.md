@@ -71,7 +71,7 @@ CPU、内存和磁盘的持续及恢复窗口同时检查控制器计时和节�
 
 1. 准备一个专用机器人和经过核实的管理员数字用户 ID。生成独立的随机 Webhook 密钥，使用 32 至 256 个英文字母、数字、下划线或短横线。示例 `(umask 077 && openssl rand -hex 32 > /secure/telegram-webhook.secret)`，请使用新文件名并保证控制器进程只读可用。不要复用 Bot Token、面板密码或登录客户端密钥。
 2. 仅在控制器配置 `HOPAXIS_TELEGRAM_ADMIN_ID=5000000001` 和 `HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE=/secure/telegram-webhook.secret`。将示例 ID 替换为实际正整数。Docker 部署需将密钥文件只读挂载到控制器容器内的对应路径。重启控制器后生效。ID 无效、文件缺失或格式错误时不会注册查询入口。
-3. 为 `POST /api/v2/telegram/webhook` 提供可从公网接收的 HTTPS 地址，例如 `https://alerts.example.org:8443/api/v2/telegram/webhook`。Telegram 官方云端支持的 Webhook 端口为 443、80、88 和 8443。管理面板可保留 9810，另外使用受信任的入口仅转发上述回调路径，验证上游 TLS 并保留原始密钥请求头。不要给所有来访请求自动注入密钥，也不要记录密钥或放进 URL。Node 管理连接仍按原有双向 TLS 路径接入。
+3. 为 `POST /api/v2/telegram/webhook` 提供可从公网接收的 HTTPS 地址，例如 `https://alerts.example.org:8443/api/v2/telegram/webhook`。Telegram 官方云端支持的 Webhook 端口为 443、80、88 和 8443。管理面板可保留 9800，另外使用受信任的入口仅转发上述回调路径，验证上游 TLS 并保留原始密钥请求头。不要给所有来访请求自动注入密钥，也不要记录密钥或放进 URL。Node 管理连接仍按原有双向 TLS 路径接入。
 4. 通过机器人的 [setWebhook](https://core.telegram.org/bots/api#setwebhook) 配置 `url`、`allowed_updates=["message"]` 和 `secret_token`。最后一项填写密钥文件中的值，去除末尾换行。此独立管理查询入口需手动注册。一个机器人只能使用一个回调地址，启用 Webhook 后无法同时使用 `getUpdates` 轮询。
 5. 从指定管理员私聊发出 `/status` 验收。停用时先通过 [deleteWebhook](https://core.telegram.org/bots/api#deletewebhook) 删除回调，再移除控制器上的两个环境变量并重启。
 

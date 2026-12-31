@@ -49,7 +49,7 @@ async function issue(){
         ${copyField('pair-code','迁移码 · 仅显示本次',response.code,true)}
         ${notice('保存至 /secure/migration-code。另备独立加密口令 /secure/handoff-pass（16 至 1024 字节）。外库需新空库和独立 DSN。请先按实际部署核对文件路径。')}
         ${copyField('pair-receive','目标机 · 提交并等待源端审批',receive)}
-        ${copyField('pair-start','仅在领取成功后，按实际监听地址启动',env+'\nhopaxis controller --data /var/lib/hopaxis/incoming --listen 127.0.0.1:9810 --advertise '+quote(address)+tls)}
+        ${copyField('pair-start','仅在领取成功后，按实际监听地址启动',env+'\nhopaxis controller --data /var/lib/hopaxis/incoming --listen 127.0.0.1:9800 --advertise '+quote(address)+tls)}
         ${notice('复制上面步骤后刷新申请。新机启用原身份并验证接管凭据后，选中的节点经原入口收到改派。需保持旧域名可达或按交接向导启动已退役旧机的固定中继。','warn')}
         ${button('pair-status','刷新申请','refresh','primary')}`})
     }})

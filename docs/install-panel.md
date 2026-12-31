@@ -1,6 +1,8 @@
 # 一条命令安装 Docker 管理面板
 
-本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验 v2.6.0 正式容器，绑定本机 127.0.0.1:9810。
+本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验 v2.6.0 正式容器，绑定本机 127.0.0.1:9800。
+
+新脚本默认把主机 `127.0.0.1:9800` 映射到容器 `9800`。旧项目保留自己的 Compose 文件与安装记录。重复安装未显式指定端口或缓存时沿用原记录。若使用 v2.6.0 标签归档的旧脚本，新装时可显式传入 `--port 9800 --node-cache`，继续使用原容器内的 9810。控制器界面的「节点接入地址」只影响新安装命令。
 
 ## 使用正式镜像
 
@@ -19,10 +21,10 @@ ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-pan
 管道会执行源站提供的代码。固定审阅过的提交可用完整提交号替换 `main`。需独立核查脚本时，先下载到私有目录，核对摘要后再运行。已有 v2.2.0 标签中没有本次新增脚本，勿将该标签用于脚本 URL。镜像清单及文件会另行验证。存量部署请读[升级与回退](compatibility.md)。
 
 - 安装前加 `--check` 核对 Docker 及输入参数。缺少 Docker 时，先按[官方安装说明](https://docs.docker.com/engine/install/)配置系统软件源。允许脚本在已配好软件源的 apt 或 dnf 主机上安装缺少的软件包并启用服务时，再显式加 `--install-docker`。镜像或离线安装不会安装这些依赖。
-- 语言支持 `zh-CN` 和 `en-US`，仅影响安装终端。`--profile full` 为新库启用完整功能。`--node-cache` 授权独立的离线 Node 包缓存卷，默认禁用 GitHub 回源。两项都不要求授予宿主 Docker 套接字。
+- 语言支持 `zh-CN` 和 `en-US`，仅影响安装终端。`--profile full` 为新库启用完整功能。新装默认创建独立的节点安装包缓存卷，仍禁用自动回源。可用 `--no-node-cache` 关闭，旧参数 `--node-cache` 继续可用。无需挂载宿主 Docker 套接字。
 - root 默认目录为 `/opt/hopaxis`，其他用户为 `$HOME/hopaxis`。可用 `--dir` 指定私有绝对路径，目录及父路径不能是符号链接，也不能由其他用户写入。项目名为 `hopaxis-panel`，数据卷为 `hopaxis-panel-data`。
-- HTTPS 验证通过后打印访问地址、CA 文件和查看初始密码的命令。首次凭据位于安装目录的 `admin-password`，权限为 0600。从可信通道取得后改密，清理不再需要的副本。`controller-ca.pem` 是公开 CA，先核对再信任。远程管理时执行 `ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server`，然后访问 [https://127.0.0.1:9810](https://127.0.0.1:9810)。
-- 需要远端 Node 接入时，首次安装显式提供 `--bind 10.0.0.5 --port 9810 --advertise https://panel.example.org:9810`，换成实际管理网地址和 Node 可达的 HTTPS 地址。在上游限制访问，脚本不修改防火墙。内置证书不是公网 CA 证书。
+- HTTPS 验证通过后打印访问地址、CA 文件和查看初始密码的命令。首次凭据位于安装目录的 `admin-password`，权限为 0600。从可信通道取得后改密，清理不再需要的副本。`controller-ca.pem` 是公开 CA，先核对再信任。远程管理时执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，然后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。
+- 需要远端 Node 接入时，首次安装显式提供 `--bind 10.0.0.5 --port 9800 --advertise https://panel.example.org:9800`，换成实际管理网地址和 Node 可达的 HTTPS 地址。在上游限制访问，脚本不修改防火墙。内置证书不是公网 CA 证书。
 - 状态查看使用 `bash install-panel-docker.sh status`。重复安装使用原参数，核验容器、镜像、权限、数据卷和证书，不重置初始密码，也不唤醒维护中已停的控制器。遇到端口冲突，先解决冲突后用原命令重试。已变更的部署使用原 Compose 项目或[更新中心](update-center.md)维护。不要删除数据卷。
 
 ## 新版宿主机维护选项
@@ -80,7 +82,7 @@ curl -fsSL https://repo.example.org/releases/dev/install-panel-docker.sh | bash 
 
 ### 从同一批材料接入 Node
 
-提供 `--node-cache` 后，在「节点运维 → 节点安装包 → 分发设置」保存版本 `dev`、上述批次摘要和节点可达的 HTTPS 地址。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
+缓存默认开启。在「节点运维 → 节点安装包 → 分发设置」保存版本 `dev`、上述批次摘要和节点可达的 HTTPS 地址。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
 
 复测默认参数使用含本版指纹的主分支安装脚本、v2.6.0 正式镜像和受控 HTTPS 站点。须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
 

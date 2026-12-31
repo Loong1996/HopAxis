@@ -48,7 +48,7 @@ def test(args):
         return (op.stdout + op.stderr).decode(errors="replace").strip()
 
     try:
-        machine("create", guest, "--memory", "2048", "--publish", f"{args.publish}:9810")
+        machine("create", guest, "--memory", "2048", "--publish", f"{args.publish}:9800")
         execute("test -z \"$(ip route show default)\"; ! command -v docker; "
                 "mkdir -m 700 /root/kit; mkdir -m 755 /var/lib/local-debs")
         with tempfile.TemporaryFile(dir=vm) as payload:

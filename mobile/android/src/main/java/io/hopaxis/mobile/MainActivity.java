@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("https://panel.example.com:9810");
+        input.setHint("https://panel.example.com:9800");
         input.setContentDescription("控制器 HTTPS 地址");
         form.addView(input);
         EditText name = nameInput("");

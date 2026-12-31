@@ -29,10 +29,10 @@ python3 -B scripts/check_defaults.py
 
 | 部署方式 | 应核对的默认值 |
 | --- | --- |
-| [原生控制器](linux.md) | CLI 默认监听 `127.0.0.1:9810`，管理入口使用 TLS 1.3。`HOPAXIS_ADVERTISE` 用于公布接入地址，实际监听由 `HOPAXIS_LISTEN` 控制。 |
+| [原生控制器](linux.md) | CLI 默认监听 `127.0.0.1:9800`，管理入口使用 TLS 1.3。`HOPAXIS_ADVERTISE` 用于公布接入地址，实际监听由 `HOPAXIS_LISTEN` 控制。 |
 | [systemd](linux.md) | 两个角色各用动态用户及独立的 `/var/lib/hopaxis/<角色>`，目录 `0700`、掩码 `0077`，能力集合为空，启用 `NoNewPrivileges` 和 `ProtectSystem=strict`。 |
 | [镜像与 Compose](docker.md) | 开发和发行镜像均以 `65532:65532` 运行，工作目录和临时目录均为 `/data`。Compose 和接入向导另外设置只读根文件系统、移除全部 Linux capabilities、禁止提权。自行使用 `docker run` 时需显式保留这些参数。 |
-| [仓库 Compose](../compose.yaml) | 控制器在容器内监听 `:9810`，宿主机默认仅发布 `127.0.0.1:9810`。Node 需显式启用 `node` 配置组，使用主机网络。两个角色分别使用独立的数据卷。 |
+| [仓库 Compose](../compose.yaml) | 控制器在容器内监听 `:9800`，宿主机默认仅发布 `127.0.0.1:9800`。Node 需显式启用 `node` 配置组，使用主机网络。两个角色分别使用独立的数据卷。 |
 | [OpenWrt](openwrt.md) | 仅安装 Node，由 `procd` 以 `hopaxis` 用户和组运行。`/etc/hopaxis` 为 `root:hopaxis`、`0750`，节点数据目录为 `hopaxis:hopaxis`、`0700`。 |
 
 - [ ] 区分安装与启动。`install.sh` 校验文件并安装，默认不启动角色。[接入向导](onboarding.md)完成授权后会启动 Node。基础安装器要求 `/etc/hopaxis` 由 root 持有且权限为 `0700`，OpenWrt 使用上表单独约定。

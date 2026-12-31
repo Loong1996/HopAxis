@@ -16,14 +16,14 @@
 
 | 平台 | 回调 |
 | --- | --- |
-| Google | `https://panel.example.com:9810/api/v2/portal/federation/callback/google` |
-| Telegram | `https://panel.example.com:9810/api/v2/portal/federation/callback/telegram` |
+| Google | `https://panel.example.com:9800/api/v2/portal/federation/callback/google` |
+| Telegram | `https://panel.example.com:9800/api/v2/portal/federation/callback/telegram` |
 
 为控制器设置环境变量 `HOPAXIS_FEDERATION_FILE`，值是控制器进程可读的私有 JSON 文件路径，文件权限使用 0400 或 0600。Docker 中应将文件只读挂载，确保容器中的服务用户可以读取。只配置所需的平台。凭据文件独立于数据库备份，必须单独保管。
 
 ```json
 {
-  "origin": "https://panel.example.com:9810",
+  "origin": "https://panel.example.com:9800",
   "google": {"client_id": "替换为 Web 客户端 ID", "client_secret": "替换为客户端密钥"},
   "telegram": {"client_id": "替换为 BotFather 的客户端 ID", "client_secret": "替换为登录客户端密钥"}
 }

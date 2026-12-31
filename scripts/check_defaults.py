@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UID = "65532:65532"
-LOCAL = "127.0.0.1:9810"
+LOCAL = "127.0.0.1:9800"
 
 
 def check(ok, message):
@@ -76,21 +76,25 @@ def compose():
     expected = {"HOPAXIS_PROFILE", "HOPAXIS_ADVERTISE", "HOPAXIS_CONTROLLER",
                 "HOPAXIS_NODE_ID", "HOPAXIS_FINGERPRINT", "HOPAXIS_TOKEN_FILE",
                 "HOPAXIS_BBR_HOST", "HOPAXIS_ALLOW_BBR", "HOPAXIS_ALLOW_BBR_PERSIST"}
+    package_options = {"HOPAXIS_NODE_PACKAGE_DIR", "HOPAXIS_NODE_PACKAGE_SOURCES", "HOPAXIS_SUMS_SHA256",
+                       "HOPAXIS_MIRROR_ONLY", "HOPAXIS_ALLOW_OFFICIAL_PACKAGES"}
     node_options = {"HOPAXIS_" + suffix for suffix in (
         "ALLOW_SUPPORT", "ALLOW_STREAM", "ALLOW_MANAGED_WG", "ALLOW_FORWARDXWG", "ALLOW_MIMIC", "ALLOW_INGRESS",
         "ENABLE_NFT", "ENABLE_IPTABLES", "ALLOW_KERNELS", "ALLOW_MANAGEMENT_RELAYS")}
     optional = {"HOPAXIS_ALLOW_UPDATES","HOPAXIS_KERNEL_MANIFEST","HOPAXIS_MANAGED_WG_PEERS","HOPAXIS_INGRESS_PORTS"}
-    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected | node_options | optional,
+    check(set(re.findall(r"^\s+(HOPAXIS_\w+):", services, re.M)) == expected | node_options | optional | package_options,
           "Compose 运行环境有变化，请复核附加功能与凭据来源")
     controller, sep, node = services.partition("\n  node:\n")
     check(sep and controller.startswith("  controller:\n"), "Compose 角色结构变化")
     for role, block in (("controller", controller), ("node", node)):
         require(block.splitlines(), role, "    <<: *runtime", f"      - {role}:/data")
     check(re.findall(r"^      - (.+)$", controller, re.M) ==
-          ['"${HOPAXIS_PUBLISH:-' + LOCAL + '}:9810"', "controller:/data"] and
+          ['"${HOPAXIS_PUBLISH:-' + LOCAL + '}:9800"', "controller:/data", "packages:/node-packages"] and
           "network_mode:" not in controller, "控制器默认发布地址或挂载有变化")
-    require(controller, "controller", '${HOPAXIS_PROFILE:-light}',
-            'command: ["controller", "--listen", ":9810"]')
+    require(controller, "controller", '${HOPAXIS_PROFILE:-light}', '${HOPAXIS_NODE_PACKAGE_DIR-/node-packages}',
+            'command: ["controller", "--listen", ":9800"]')
+    check(all(k in controller and k not in node for k in package_options),
+          "安装包缓存及下载来源只能传入控制器")
     require(node, "node", "profiles: [node]", "network_mode: host",
             "HOPAXIS_TOKEN_FILE: /data/enrollment-token", 'HOPAXIS_BBR_HOST: "1"',
             'HOPAXIS_ALLOW_BBR: "${HOPAXIS_ALLOW_BBR-1}"',
@@ -113,7 +117,7 @@ def installation():
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/hopaxis-manage.sh",
                  "scripts/join-node.sh", "scripts/setup-bbr.sh", "scripts/setup-updates.sh"):
         require(read(file).splitlines(), file, "umask 077")
-    require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9810",
+    require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9800", "profile=light cache=1", "--no-node-cache",
             "umask 077", "read_only: true", "cap_drop: [ALL]", "no-new-privileges:true",
             "--pull never", "--no-recreate", "--cacert", "HOPAXIS_SUMS_SHA256")
     installer = read("install.sh")

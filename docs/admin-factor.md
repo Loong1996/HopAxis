@@ -25,7 +25,7 @@
 将当次动态码或一枚未使用的恢复码写入控制器客户端本机仅当前用户可读的临时文件。命令结束后安全移除。请勿传入验证器密钥。示例中的地址、控制器公钥指纹和文件路径需替换成自己的值。
 
 ```sh
-hopaxis admin --controller https://127.0.0.1:9810 --fingerprint "$PIN" \
+hopaxis admin --controller https://127.0.0.1:9800 --fingerprint "$PIN" \
   --password-file /secure/admin --otp-file /secure/current-otp --action state
 ```
 

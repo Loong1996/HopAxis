@@ -142,11 +142,11 @@ def fixture(root, prefix, image, pkgs, mode):
         extra={}
         cmd=[role]
         if role=="controller":
-            cmd+=["--listen",":9810"]
-            extra["ports"]=["127.0.0.1::9810"]
+            cmd+=["--listen",":9800"]
+            extra["ports"]=["127.0.0.1::9800"]
         else:
             extra["ports"]=["127.0.0.1::21001/tcp","127.0.0.1::21001/udp"]
-            env.update(HOPAXIS_NODE_ID="edge",HOPAXIS_CONTROLLER="https://controller:9810",
+            env.update(HOPAXIS_NODE_ID="edge",HOPAXIS_CONTROLLER="https://controller:9800",
                 HOPAXIS_TOKEN_FILE="/data/enrollment-token",HOPAXIS_FINGERPRINT="${TEST_PIN:-}")
         volumes=[role+":/data",str(pkgs)+":/versions:ro"]
         if mode=="docker":
@@ -185,7 +185,7 @@ class Trial:
         return run("docker","compose","-p",self.project,"-f",self.file,*args,cwd=self.root,**kw)
 
     def base(self):
-        return "https://"+self.compose("port","controller","9810")
+        return "https://"+self.compose("port","controller","9800")
 
     def request(self, path, obj=None):
         req=urllib.request.Request(self.url+"/api/v2/"+path,

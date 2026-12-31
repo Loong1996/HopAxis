@@ -26,13 +26,13 @@
 
 ## 方式一　直接走私网
 
-假设控制器拥有私网 IP `10.20.0.5`，IX 允许主动访问它的 TCP 9810。控制器默认只监听回环，需按[原生部署](linux.md#启动控制器)设置 `HOPAXIS_LISTEN=10.20.0.5:9810` 并重启，或使用已有的私网监听。把访问范围限制到获准管理的来源。
+假设控制器拥有私网 IP `10.20.0.5`，IX 允许主动访问它的 TCP 9800。控制器默认只监听回环，需按[原生部署](linux.md#启动控制器)设置 `HOPAXIS_LISTEN=10.20.0.5:9800` 并重启，或使用已有的私网监听。把访问范围限制到获准管理的来源。
 
-在 IX 的 `/etc/hopaxis/node.env` 中使用 `HOPAXIS_CONTROLLER=https://10.20.0.5:9810`。直接跳到下方「登记与验收」。无需给 IX 分配公网 IP 或开放管理入站端口。
+在 IX 的 `/etc/hopaxis/node.env` 中使用 `HOPAXIS_CONTROLLER=https://10.20.0.5:9800`。直接跳到下方「登记与验收」。无需给 IX 分配公网 IP 或开放管理入站端口。
 
 ## 方式二　管理机通过跳板接入
 
-下例从控制器所在 Linux 主机发起 SSH，经过前置 A（`192.0.2.10`）登录 IX。控制器继续监听 `127.0.0.1:9810`。IX 的 Node 连接同机的 `127.0.0.1:19810`，SSH 将连接送回控制器。两端的回环地址分属不同主机。此例使用原生 Node，桥接容器的回环地址与宿主机不同。
+下例从控制器所在 Linux 主机发起 SSH，经过前置 A（`192.0.2.10`）登录 IX。控制器继续监听 `127.0.0.1:9800`。IX 的 Node 连接同机的 `127.0.0.1:19810`，SSH 将连接送回控制器。两端的回环地址分属不同主机。此例使用原生 Node，桥接容器的回环地址与宿主机不同。
 
 1. 在控制器主机准备专用低权限账号 `hopaxis-link`。以该账号保管两把专用 SSH 私钥。经可信渠道核实 A、IX 的主机密钥并录入该账号的 `known_hosts`。在 A 上仅授权跳板账号访问 IX 的 SSH 端口。IX 上允许隧道账号远程转发，限制 `PermitListen 127.0.0.1:19810`，保持 `GatewayPorts no`。参阅 OpenSSH [客户端配置](https://man.openbsd.org/ssh_config)和[服务端配置](https://man.openbsd.org/sshd_config)。
 2. 将以下条目放入该账号的 `~/.ssh/config`，排在通用规则前。私钥及配置文件仅限该账号读取。
@@ -57,11 +57,11 @@ Host hx-ix
     ProxyJump hx-jump
 ```
 
-3. 在控制器主机用以下命令检查参数。第一条只展开配置。第二条建立前台连接，保持运行。若发起 SSH 的是另一台可信管理机，把 `-R` 最后的 `127.0.0.1:9810` 换成该管理机可访问的控制器私网地址及端口。
+3. 在控制器主机用以下命令检查参数。第一条只展开配置。第二条建立前台连接，保持运行。若发起 SSH 的是另一台可信管理机，把 `-R` 最后的 `127.0.0.1:9800` 换成该管理机可访问的控制器私网地址及端口。
 
 ```sh
-sudo -Hu hopaxis-link ssh -G -NT -R 127.0.0.1:19810:127.0.0.1:9810 hx-ix
-sudo -Hu hopaxis-link ssh -NT -R 127.0.0.1:19810:127.0.0.1:9810 hx-ix
+sudo -Hu hopaxis-link ssh -G -NT -R 127.0.0.1:19810:127.0.0.1:9800 hx-ix
+sudo -Hu hopaxis-link ssh -NT -R 127.0.0.1:19810:127.0.0.1:9800 hx-ix
 ```
 
 4. 通过另一个已授权的登录会话，在 IX 执行 `ss -lnt 'sport = :19810'`，确认只监听 `127.0.0.1:19810`。若地址为通配地址，停止隧道并检查服务端配置。此时在 IX 的 `node.env` 使用 `HOPAXIS_CONTROLLER=https://127.0.0.1:19810`。
@@ -75,7 +75,7 @@ After=network-online.target
 
 [Service]
 User=hopaxis-link
-ExecStart=/usr/bin/ssh -NT -R 127.0.0.1:19810:127.0.0.1:9810 hx-ix
+ExecStart=/usr/bin/ssh -NT -R 127.0.0.1:19810:127.0.0.1:9800 hx-ix
 Restart=always
 RestartSec=10s
 NoNewPrivileges=yes

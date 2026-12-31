@@ -10,7 +10,7 @@
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
 ```
 
-默认只在本机开放 HTTPS 9810。新安装要直接启用客户门户和完整应用，可在命令末尾加 `--profile full`。需要控制器为 Node 缓存安装包时再加 `--node-cache`。
+默认只在本机开放 HTTPS 9800。新安装要直接启用客户门户和完整应用，可在命令末尾加 `--profile full`。节点安装包缓存默认开启。无需缓存时可加 `--no-node-cache`。
 
 > 已有控制器请使用[升级与回滚](maintenance.md)。重复安装前先确定原项目和数据卷，不要创建第二份正在运行的控制器身份。
 
@@ -20,10 +20,10 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 2. 远程部署时，先在自己的电脑上建立 SSH 转发。把 `user@server` 替换为你的登录地址，保持终端开启。
 
 ```sh
-ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server
+ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. 打开 `https://127.0.0.1:9810/setup`。使用主管理员身份登录，在向导中核对主库、选择应用、更改初始密码。新用户可保留 SQLite。
+3. 打开 `https://127.0.0.1:9800/setup`。使用主管理员身份登录，在向导中核对主库、选择应用、更改初始密码。新用户可保留 SQLite。
 
 ![首次设置中确认当前 SQLite 数据库](../../docs/images/first-setup.png)
 

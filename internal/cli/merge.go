@@ -147,7 +147,7 @@ func (c mergeClient) submit(ctx context.Context, action string, input control.Me
 	return result, e
 }
 func merge(ctx context.Context, fs *flag.FlagSet, args []string) error {
-	addr := fs.String("controller", env("CONTROLLER", "https://127.0.0.1:9810"), "目标控制器 HTTPS 地址")
+	addr := fs.String("controller", env("CONTROLLER", "https://127.0.0.1:9800"), "目标控制器 HTTPS 地址")
 	pin := fs.String("fingerprint", env("FINGERPRINT", ""), "独立核对的目标控制器公钥指纹")
 	pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "目标主管理员的私有密码文件")
 	otp := fs.String("otp-file", "", "本次登录动态码或恢复码文件")

@@ -1,6 +1,6 @@
 # HopAxis Open API v2
 
-控制器提供 HTTPS 接口，前缀为 `/api/v2`。后端可直接使用 [Python、PHP 和 TypeScript 客户端](../sdk/README.md)。SDK 请求只携带 `Authorization: Bearer <密钥>`，POST 使用 `Content-Type: application/json`。地址参数只填源站，例如 `https://panel.example.com:9810`。请在控制器配置受信任的证书，或在调用方安装已核验的私有 CA，确保证书名称与域名匹配。Node 的登记指纹、一次性令牌和管理密码不适用于 SDK。
+控制器提供 HTTPS 接口，前缀为 `/api/v2`。后端可直接使用 [Python、PHP 和 TypeScript 客户端](../sdk/README.md)。SDK 请求只携带 `Authorization: Bearer <密钥>`，POST 使用 `Content-Type: application/json`。地址参数只填源站，例如 `https://panel.example.com:9800`。请在控制器配置受信任的证书，或在调用方安装已核验的私有 CA，确保证书名称与域名匹配。Node 的登记指纹、一次性令牌和管理密码不适用于 SDK。
 
 ## v2.4 接口边界
 

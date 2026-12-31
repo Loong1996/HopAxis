@@ -161,7 +161,7 @@ return view.extend({
 		s.addremove = false;
 
 		var controller = s.option(form.Value, 'controller', '控制器 HTTPS 地址');
-		controller.placeholder = 'https://control.example.com:9810';
+		controller.placeholder = 'https://control.example.com:9800';
 		controller.rmempty = false;
 		controller.validate = function(section, value) {
 			var match = value.match(/^https:\/\/(?:[a-zA-Z0-9][a-zA-Z0-9_.-]*|\[[a-fA-F0-9:.]+\]):([0-9]{1,5})\/?$/);

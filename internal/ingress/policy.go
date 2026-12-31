@@ -21,7 +21,7 @@ const (
 )
 
 func Protected(port int) bool {
-	return port < 1024 || port > 65535 || port == 2222 || port == 9810
+	return port < 1024 || port > 65535 || port == 2222 || port == 9800 || port == 9810
 }
 
 func Options(node string, listeners []spec.Listener) []spec.IngressRule {

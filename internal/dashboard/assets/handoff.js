@@ -52,7 +52,7 @@ function host(value) {
 function endpoint(value) {
   const match = /^(\[[a-fA-F0-9:]+\]|(?:\d{1,3}\.){3}\d{1,3}):([1-9]\d{0,4})$/.exec(value)
   if (!match || +match[2]>65535 || new URL(host('https://'+value)).hostname!==match[1].toLowerCase()) {
-    throw new Error('监听和转交地址请使用数字 IP 和端口，例如 10.20.0.20:9810。')
+    throw new Error('监听和转交地址请使用数字 IP 和端口，例如 10.20.0.20:9800。')
   }
   return value
 }
@@ -95,7 +95,7 @@ async function start() {
   open({title:'填写新机配置',apply:'核对命令',body:html`
     ${notice('只填写文件路径。请勿在面板中输入密码、动态码或数据库连接串。')}
     ${input('源控制器 HTTPS 地址','origin',ui.state.controller||location.origin,required,'切换后继续使用此管理地址。')}
-    ${input('新监听地址','target','',html`required placeholder="10.20.0.20:9810"`,'请填写从旧机可达的固定 IP 和端口。')}
+    ${input('新监听地址','target','',html`required placeholder="10.20.0.20:9800"`,'请填写从旧机可达的固定 IP 和端口。')}
     ${input('新空目录','dir','/var/lib/hopaxis/incoming',required)}
     ${external && input(names[info.driver]+' 目标空库 DSN 文件','dsn','/secure/target.dsn',required)}
     ${input('原管理员密码文件','password','/secure/admin',required)}
@@ -103,7 +103,7 @@ async function start() {
     ${input('独立加密口令文件','passphrase','/secure/handoff-pass',required)}
     ${info.custom_tls && html`${input('证书链文件','cert','/secure/tls.crt',required)}${input('证书私钥文件','key','/secure/tls.key',required)}`}
     <details class="fold"><summary>保留原地址（可选）</summary>
-      ${input('原监听地址','listen','',html`placeholder="10.20.0.10:9810"`,'留空时自行切换域名，不生成旧机转交命令。')}
+      ${input('原监听地址','listen','',html`placeholder="10.20.0.10:9800"`,'留空时自行切换域名，不生成旧机转交命令。')}
       ${input('旧机原数据目录','old','/var/lib/hopaxis/controller')}
     </details>
     ${check('已核对公钥指纹和目录版本，已准备好独立备份'+(external?'和同引擎空库':''),'ready',false)}

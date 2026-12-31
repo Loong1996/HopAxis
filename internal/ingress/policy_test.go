@@ -54,7 +54,7 @@ func TestIngressScopeAndManagement(t *testing.T) {
 	if Authorize("edge", ls, p) == nil {
 		t.Fatal("adopted an old grant")
 	}
-	for _, bad := range []string{"", "tcp/22", "tcp/2222", "tcp/9810", "tcp/65536", "tcp/03333", "tcp/3333;echo", "tcp/3333,tcp/3333", "all/1111"} {
+	for _, bad := range []string{"", "tcp/22", "tcp/2222", "tcp/9800", "udp/9800", "tcp/9810", "tcp/65536", "tcp/03333", "tcp/3333;echo", "tcp/3333,tcp/3333", "all/1111"} {
 		if _, e := PortScope(bad); e == nil {
 			t.Error(bad)
 		}

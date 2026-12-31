@@ -68,7 +68,8 @@ func (h *networkHost) hello(ctx context.Context) networkHello {
 }
 
 func hostProtected(controller string) map[int]bool {
-	v := map[int]bool{2222: true, 9810: true}
+	// Keep the previous default protected during staggered controller upgrades.
+	v := map[int]bool{2222: true, 9800: true, 9810: true}
 	if u, e := url.Parse(controller); e == nil {
 		if port, e := strconv.Atoi(u.Port()); e == nil {
 			v[port] = true

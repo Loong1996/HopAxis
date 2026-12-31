@@ -24,7 +24,7 @@ let pollTimer
 
 function view() {
   return html`${title('节点安装包','为新节点核验 Linux 原生程序、Realm 和 GOST 驱动、Docker 离线镜像。',
-    html`<div class="page-actions">${button('pkg-settings','分发设置','settings')}${button('pkg-action',actions.prepare,'package','primary','prepare')}</div>`)}
+    html`<div class="page-actions">${button('pkg-settings','分发设置','settings')}<span id="pkg-prepare"></span></div>`)}
     <div id="node-packages"><p role="status" data-i18n>正在读取安装包…</p></div>`
 }
 
@@ -97,12 +97,13 @@ function render(data){
       <div class="between"><div class="actions"><h2>${cfg.version}</h2>
         ${status(ready?'可用于接入':'尚未就绪',ready?'ok':'warn')}
         ${status(cfg.mirror_only?'仅使用指定镜像':'允许官方直连',cfg.mirror_only?'muted':'warn')}</div>
-        <div class="actions">${button('pkg-action',actions.test,'pulse','small','test')}${button('pkg-action',actions.import,'up','small','import')}</div></div>
+        <div class="actions">${selected.length>0&&button('pkg-action',actions.test,'pulse','small','test')}${cap.cache&&button('pkg-action',actions.import,'up','small','import')}</div></div>
       ${cfg.digest?checksum(cfg.digest):!ready&&problem('请先在分发设置中填写从可信渠道独立取得的清单摘要。')}
       ${ready?html`<div class="between"><p data-i18n>安装文件已核验。请确认新节点能访问下载地址并信任下载站证书。</p>
         ${button('page','接入节点','next','small','resources')}</div>`:
         html`<p data-i18n>选择受信镜像准备安装包，或从管理机离线导入。只读分发目录由控制器本机授权。</p>`}
-      ${!cap.cache && notice(text('本机未配置 --node-package-dir，不能写入缓存。已有只读目录和通过测试的镜像仍可使用。'))}
+      ${cap.cache?html`<small data-i18n>缓存已启用。只会保存通过清单校验的节点安装文件。</small>`:
+        notice(text('本机缓存已关闭或不可用。仍可使用只读分发目录和已核验的镜像。'))}
     </section>
     <div id="pkg-job-slot">${jobView(data.job)}</div>
     <section class="surface block pkg-stack">
@@ -138,6 +139,8 @@ async function mount(){
   if(!box)return
   const data=await request(endpoint)
   if(!box.isConnected)return
+  const primary=$('#pkg-prepare')
+  if(primary)primary.innerHTML=data.capabilities.cache?button('pkg-action',actions.prepare,'package','primary','prepare'):''
   box.innerHTML=render(data)
   box.packages=data
   if(active(data.job))watch(box,data.job.id)
@@ -231,7 +234,9 @@ export default {id:'node-packages',label:'节点安装包',group:'节点运维',
 const uploadPicker=html`<label class="field pkg-file"><span>选择离线安装文件</span>
   <input type="file" multiple required name="packages">
   <small>选择同级 SHA256SUMS 和所需文件，或选择包含这些文件的单个 ZIP。ZIP 上限 4 GiB，不能包含子目录。</small></label>`
-const allowed=/^(?:join-node\.sh|install\.sh|load-image\.sh|hopaxis-node\.service|hopaxis-drivers\.json|hopaxis-linux-(?:amd64|arm64|armv7)|hopaxis-(?:drivers|docker)-linux-(?:amd64|arm64|armv7)\.tar\.gz|hopaxis-(?:offline|dev)-linux\.tar\.gz)$/
+// Match the controller's distribution.NodeLimit allowlist. The server
+// selects only the requested architecture and verifies every uploaded file.
+const allowed=/^(?:join-node\.sh|setup-bbr\.sh|install\.sh|install-panel-docker\.sh|load-image\.sh|hopaxis-manage\.sh|hopaxis-manage-linux\.py|hopaxis-node\.service|hopaxis-drivers\.json|hopaxis-linux-(?:amd64|arm64|armv7)|hopaxis-(?:drivers|docker|tools)-linux-(?:amd64|arm64|armv7)\.tar\.gz|hopaxis-(?:forwardxwg|offline|dev)-linux\.tar\.gz)$/
 const readBase64=blob=>new Promise((resolve,reject)=>{
   const reader=new FileReader()
   reader.onload=()=>resolve(reader.result.split(',')[1])
@@ -256,7 +261,7 @@ async function choose(action,digest){
   const cfg=data.settings
   if(active(data.job))throw new Error(t('请等待当前任务结束或先取消任务。'))
   if(['import','prepare'].includes(action)&&!data.capabilities.cache){
-    return open({title:actions[action],body:problem('控制器尚未授权写入。请在本机指定 --node-package-dir 独立空目录，或使用本机只读分发目录。')})
+    return open({title:actions[action],body:problem('本机缓存已关闭或不可用。仍可使用只读分发目录和已核验的镜像。')})
   }
   const req={action,review:data.review}
   if(action==='clean'){
@@ -265,6 +270,10 @@ async function choose(action,digest){
     return preview({...req,version:item.version,digest:item.digest},null,false)
   }
   if(action==='verify')return preview(req,null,false)
+  if(action==='prepare'&&cfg.digest&&!cfg.mirrors.length&&!cfg.allow_official){
+    return open({title:actions.prepare,body:notice(text('尚未选择在线源。已有同版发布文件可直接离线导入，或在分发设置中选择获准的镜像。')),
+      secondary:html`${button('pkg-settings','分发设置','settings','small')}${button('pkg-action',actions.import,'up','primary','import')}`})
+  }
   if(!cfg.digest||action!=='import'&&!cfg.mirrors.length&&!cfg.allow_official){
     return open({title:actions[action],body:problem(!cfg.digest?'请先在分发设置中填写从可信渠道独立取得的清单摘要。':'请先选择本机已授权的 HTTPS 镜像。'),
       secondary:button('pkg-settings','分发设置','settings','primary')})

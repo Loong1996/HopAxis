@@ -7,7 +7,7 @@ Start where the failure occurs. Record the time, program version, job ID and las
 Check the address printed at installation, local HTTPS port, container mapping and SSH tunnel. Run this on the default Docker host after independently verifying the public CA.
 
 ```sh
-curl --cacert /opt/hopaxis/controller-ca.pem https://127.0.0.1:9810/healthz
+curl --cacert /opt/hopaxis/controller-ca.pem https://127.0.0.1:9800/healthz
 ```
 
 `HOPAXIS_LISTEN` is the process bind address. `HOPAXIS_ADVERTISE` is the HTTPS origin that Nodes should use. Supply `HOPAXIS_TLS_CERT` and `HOPAXIS_TLS_KEY` together. Check DNS, port publishing and proxy routing. After an unreachable trial, allow the 180-second recovery window and check [HTTPS settings](../../docs/panel-setup.md).

@@ -14,8 +14,8 @@ HopAxis Controller · Linux + Docker Engine + Compose
   bash install-panel-docker.sh install --language zh-CN
   bash install-panel-docker.sh status [--dir /opt/hopaxis] [--language en-US]
   --bind IPv4 | [IPv6]   Default 127.0.0.1
-  --port PORT            Default 9810
-  --advertise https://panel.example.org:9810   Required for remote access
+  --port PORT            Default 9800
+  --advertise https://panel.example.org:9800   Required for remote access
   --profile light|full   Initial applications, default light
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
   --version v2.x.y       Default v2.6.0. Other releases may require --sha256
@@ -26,7 +26,8 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --time-sync            Opt in to a preinstalled host time service (root)
   --manage               Install the verified global hopaxis-manage command (root)
   --mirror-only          Never fall back to the official source
-  --node-cache           Authorize a separate local volume for offline Node packages
+  --node-cache           Use a separate volume for verified Node packages (default)
+  --no-node-cache        Disable the writable Node package cache
   --check                Validate inputs and Docker environment only
   安装 --manage 后使用 hopaxis-manage menu 查看状态、持续日志、离线改密、保留重装或卸载。
   仅显式 --time-sync 会启用可用的宿主校时服务。已有策略保持原样。
@@ -202,13 +203,13 @@ name: $project
 services:
   controller:
     image: $tag
-    command: ["controller", "--listen", ":9810"]
+    command: ["controller", "--listen", ":9800"]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
-    ports: ["$bind:$port:9810"]
+    ports: ["$bind:$port:9800"]
     labels:
       io.hopaxis.install: "$marker"
     environment:
@@ -217,6 +218,9 @@ services:
 EOF
     if ((cache)); then
         printf '      HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"\n      HOPAXIS_MIRROR_ONLY: "1"\n      HOPAXIS_SUMS_SHA256: "%s"\n' "$pin"
+    else
+        # The empty environment setting is understood by earlier controllers, too.
+        printf '      HOPAXIS_NODE_PACKAGE_DIR: ""\n'
     fi
     printf '    volumes:\n      - controller:/data\n'
     if ((cache)); then printf '      - packages:/node-packages\n'; fi
@@ -272,7 +276,8 @@ panel_main() {
     action=${1:-help}; if (($#)); then shift; fi
     case $action in install|status) ;; help|--help|-h) help_panel;return;; *) help_panel >&2;exit 2;; esac
     dir=${HOME:-/opt}/hopaxis; if ((EUID==0)); then dir=/opt/hopaxis; fi
-    bind=127.0.0.1 port=9810 advertise= profile=light cache=0 allow_docker=0 check=0 offline=
+    bind=127.0.0.1 port=9800 advertise= profile=light cache=1 allow_docker=0 check=0 offline=
+    local port_set=0 cache_set=0
     project=hopaxis-panel sync_time=0 manage=0
     version=${HOPAXIS_VERSION:-v2.6.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
@@ -291,12 +296,13 @@ panel_main() {
             --time-sync) sync_time=1;shift;continue;;
             --manage) manage=1;shift;continue;;
             --mirror-only) HOPAXIS_MIRROR_ONLY=1;shift;continue;;
-            --node-cache) cache=1;shift;continue;;
+            --node-cache) cache=1;cache_set=1;shift;continue;;
+            --no-node-cache) cache=0;cache_set=1;shift;continue;;
         esac
         (($#>=2)) || fail "缺少参数 $1" "Missing argument for $1"
         case $1 in
             --language) language=$2;;
-            --bind) bind=$2;; --port) port=$2;; --profile) profile=$2;;
+            --bind) bind=$2;; --port) port=$2; port_set=1;; --profile) profile=$2;;
             --advertise) advertise=${2%/};; --dir) dir=${2%/};;
             --version) version=$2;; --sha256) pin=${2,,};;
             --offline) [[ -n $2 ]] || fail '离线目录不能为空。' 'Offline directory cannot be empty.'; offline=$2;;
@@ -393,6 +399,9 @@ panel_main() {
         [[ $marker =~ ^[0-9a-f]{32}$ && $image =~ ^sha256:[0-9a-f]{64}$ && $checksum =~ ^[a-f0-9]{64}$ &&
             ( $cache0 == 0 || $cache0 == 1 ) && -f $dir/compose.yaml && ! -L $dir/compose.yaml &&
             $(sha "$dir/compose.yaml") == "$checksum" ]] || fail '安装记录或 Compose 设置已更改，不会覆盖。' 'Installation or Compose file changed. Nothing overwritten.'
+        # A re-run with defaults must respect the original port and cache choice.
+        if (( !port_set )); then port=$port0; fi
+        if (( !cache_set )); then cache=$cache0; fi
         if [[ $action == install && "$version $profile $bind $port ${advertise:--} $pin $cache" != "$installed $profile0 $addr0 $port0 $url0 $pin0 $cache0" ]]; then
             fail '本机已有其他安装参数，未改动。请用原参数或按升级指南维护。' 'Existing deployment differs. Use original arguments or the upgrade guide.'
         fi

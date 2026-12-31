@@ -68,7 +68,13 @@ func Run(ctx context.Context, version string, args []string) error {
 		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "与本机 Docker 更新服务通信的专用目录")
 		fs.StringVar(&o.UpdateDir, "package-dir", env("PACKAGE_DIR", ""), "仅从本机受信版本目录检查与升级")
 		fs.StringVar(&o.SSHTargets, "ssh-targets", env("SSH_TARGETS", ""), "授权 SSH 安装的本机主机和主机指纹清单绝对路径，不含登录凭据（默认关闭）")
-		fs.StringVar(&o.NodePackageDir, "node-package-dir", env("NODE_PACKAGE_DIR", ""), "仅用于已核验安装包的独立可写缓存绝对目录")
+		cacheDir, configured := os.LookupEnv("HOPAXIS_NODE_PACKAGE_DIR")
+		if !configured {
+			cacheDir = "auto"
+		} else if cacheDir == "" {
+			cacheDir = "off"
+		}
+		fs.StringVar(&o.NodePackageDir, "node-package-dir", cacheDir, "已核验节点安装包缓存，auto 使用专用子目录，off 关闭，也可指定独立绝对路径")
 		fs.StringVar(&o.NodePackageSources, "node-package-sources", env("NODE_PACKAGE_SOURCES", env("MIRRORS", "")), "允许控制器获取节点安装包的 HTTPS 镜像根目录")
 		fs.BoolVar(&o.AllowOfficialPackages, "allow-official-packages", env("ALLOW_OFFICIAL_PACKAGES", "") == "1", "允许管理员按需从官方站点获取正式安装包")
 		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
@@ -78,7 +84,7 @@ func Run(ctx context.Context, version string, args []string) error {
 		fs.StringVar(&o.Advertise, "advertise", env("ADVERTISE", ""), "对外管理地址 https://域名:端口，默认使用当前访问地址")
 		fs.StringVar(&o.CertFile, "tls-cert", env("TLS_CERT", ""), "自有 PEM 证书链")
 		fs.StringVar(&o.KeyFile, "tls-key", env("TLS_KEY", ""), "自有 PEM 私钥")
-		addr := fs.String("listen", env("LISTEN", "127.0.0.1:9810"), "管理 HTTPS 监听")
+		addr := fs.String("listen", env("LISTEN", "127.0.0.1:9800"), "管理 HTTPS 监听")
 		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动管理员密码文件，仅 SQLite 会自动生成")
 		if err := parse(fs, args); err != nil {
 			return err

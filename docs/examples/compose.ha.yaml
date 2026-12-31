@@ -6,7 +6,7 @@ services:
     command:
       - controller
       - --listen
-      - :9810
+      - :9800
       - --ha-id
       - ${HOPAXIS_HA_ID:?Set an instance name}
       - --ha-pin

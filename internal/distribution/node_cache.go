@@ -26,6 +26,29 @@ func overlaps(a, b string) bool {
 	return a == b || strings.HasPrefix(a+"/", b+"/") || strings.HasPrefix(b+"/", a+"/")
 }
 
+// ControllerCache uses a single fixed subdirectory so a service with only
+// its state directory writable can create a cache. The controller directory
+// itself is never opened by the publisher. Custom roots still use NewCache
+// with the entire controller state tree excluded.
+func ControllerCache(data string, private ...string) (*Cache, error) {
+	base, err := realPath(data)
+	if err != nil {
+		return nil, err
+	}
+	if data == "" || base == filepath.Dir(base) {
+		return nil, errors.New("控制器需要独立的数据目录")
+	}
+	path := filepath.Join(base, ".node-packages")
+	if info, err := os.Lstat(path); err == nil {
+		if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("自动缓存路径已被占用或权限过宽")
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return NewCache(path, private...)
+}
+
 func NewCache(path string, private ...string) (*Cache, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
 		return nil, errors.New("节点安装包缓存须使用独立绝对路径")

@@ -10,7 +10,7 @@ Use a clean host with Bash 4.4 or later, curl, tar, sha256sum, flock, Docker Eng
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language en-US
 ```
 
-The default HTTPS listener is local to the host on port 9810. Append `--profile full` to enable the customer portal and optional apps on first installation. Append `--node-cache` to allocate a separate volume for Node packages.
+The default HTTPS listener is local to the host on port 9800. Append `--profile full` to enable the customer portal and optional apps on first installation. A separate volume for Node packages is enabled by default. Append `--no-node-cache` to disable it.
 
 > For a running controller, see [Upgrades and rollback](maintenance.md). Identify the existing Compose project and persistent volume before reinstalling. Keep only one active controller for each identity.
 
@@ -20,10 +20,10 @@ The default HTTPS listener is local to the host on port 9810. Append `--profile 
 2. For a remote server, run this on your own computer and keep the session open. Replace `user@server` with your SSH destination.
 
 ```sh
-ssh -N -L 127.0.0.1:9810:127.0.0.1:9810 user@server
+ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. Open `https://127.0.0.1:9810/setup`. Sign in as the primary administrator, confirm the database, select apps and change the password. SQLite works for a new local deployment.
+3. Open `https://127.0.0.1:9800/setup`. Sign in as the primary administrator, confirm the database, select apps and change the password. SQLite works for a new local deployment.
 
 ![First-run database selection showing the active SQLite store](../../docs/images/first-setup.png)
 

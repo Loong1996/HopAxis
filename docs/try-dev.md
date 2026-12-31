@@ -14,7 +14,7 @@
 bash install-panel-docker.sh install --language zh-CN --profile full --version dev --offline "$PWD" --sha256 "$TRUSTED_SUMS_SHA256"
 ```
 
-仅执行其中一种安装方式。默认入口为目标机的 `https://127.0.0.1:9810`，使用 SSH 本地转发访问，首次密码存入安装目录的私有文件。仅转发场景可改 `--profile light`。详情见离线归档中的 `docs/install-panel.md`。
+仅执行其中一种安装方式。默认入口为目标机的 `https://127.0.0.1:9800`，使用 SSH 本地转发访问，首次密码存入安装目录的私有文件。仅转发场景可改 `--profile light`。详情见离线归档中的 `docs/install-panel.md`。
 
 ## 从这批文件接入新机
 

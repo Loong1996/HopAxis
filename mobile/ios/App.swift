@@ -123,7 +123,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         name.returnKeyType = .next
         name.addAction(UIAction { [weak self] _ in self?.address.becomeFirstResponder() }, for: .editingDidEndOnExit)
         address.borderStyle = .roundedRect
-        address.placeholder = "https://panel.example.com:9810"
+        address.placeholder = "https://panel.example.com:9800"
         address.accessibilityLabel = "控制器 HTTPS 地址"
         address.autocorrectionType = .no
         address.autocapitalizationType = .none

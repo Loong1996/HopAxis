@@ -88,7 +88,7 @@ func handoff(ctx context.Context, fs *flag.FlagSet, args []string, build string)
 		}
 		return receiveHandoff(ctx, *dir, strings.TrimSuffix(*origin, "/"), *pin, credentials, secret, *rev, tlsFiles, nil)
 	case "relay":
-		listen := fs.String("listen", "127.0.0.1:9810", "原监听地址，须为 IP:端口")
+		listen := fs.String("listen", "127.0.0.1:9800", "原监听地址，须为 IP:端口")
 		target := fs.String("target", "", "固定接管主机 IP:端口")
 		if e := parse(fs, args[1:]); e != nil {
 			return e
