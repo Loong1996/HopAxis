@@ -59,3 +59,30 @@
 #join-auto-info .join-auto-address{margin:0 0 6px}
 #join-auto-info small{display:block;line-height:1.6}
 @media(max-width:650px){#join-install>.fields:has(.join-address),.ssh-form>.fields:has(.join-address){grid-template-columns:minmax(0,1fr)}}
+
+#join-steps[open],#paste-config,.paste-ready{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#paste-config[hidden],#paste-card[hidden],#join-steps[hidden]{display:none}
+#paste-card,#paste-config,#join-steps,.paste-ready>*{min-width:0}
+#paste-card .btn.primary{width:100%;min-height:45px;display:flex;justify-content:center}
+.paste-ready .between{flex-wrap:wrap;gap:8px}
+.paste-ready .actions{display:flex;gap:7px;flex-wrap:wrap}
+.paste-ready .join-src code,.paste-ready small{overflow-wrap:anywhere;white-space:normal}
+.paste-ready>span,.paste-ready small{font-size:13px;color:var(--hint);line-height:1.55}
+.paste-ready .paste-warning{color:var(--warn);font-weight:500}
+#paste-value{font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;width:100%}
+
+#join-install>.fields:has(#paste-config:not([hidden])){display:grid;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#join-install>.fields:has(#paste-config:not([hidden]))>.join-address{grid-column:1/-1}
+#join-install>.fields:has(#paste-config:not([hidden])) .join-address summary{grid-template-columns:9px auto minmax(0,1fr);align-items:baseline}
+#join-install>.fields:has(#paste-config:not([hidden])) .join-address summary bdi{grid-column:3;text-align:right;margin:0}
+#join-install .paste-ready .join-src{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}
+#join-install .paste-ready .join-src>code{min-width:0}
+#paste-card .paste-grants button{padding:4px 0;min-height:32px}
+#paste-config,#paste-config label,#join-install>.fields:has(#paste-config:not([hidden])) label{min-width:0;margin:0}
+@media (max-width:650px){
+ #join-install>.fields:has(#paste-config:not([hidden])) .join-address summary bdi{grid-column:2/-1;margin-top:3px;text-align:left}
+ #join-install>.fields:has(#paste-config:not([hidden])) .join-address summary>span{grid-column:2/-1}
+ #join-install>.fields:has(#paste-config:not([hidden])) select{width:100%;max-width:100%;font-size:13px;text-overflow:ellipsis;padding-left:9px}
+ #join-install .paste-ready .actions>.btn{flex:1 1 8em}
+ #join-progress .between{flex-wrap:wrap;gap:5px}
+}

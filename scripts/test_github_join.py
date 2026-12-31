@@ -46,7 +46,13 @@ def exercise(lab, real_download):
         page.set_viewport_size(dict(width=size, height=820))
         wizard()
         expect(loc("#join-command")).to_contain_text("节点直连 GitHub")
-        expect(loc("#sheet button[data-id=join-recipe]")).to_be_in_viewport()
+        primary = loc('[data-paste="copy"]')
+        if int(version.split(".")[1]) >= 7:
+            expect(primary).to_be_in_viewport()
+            expect(loc("#join-steps")).not_to_have_attribute("open", "")
+            assert lab.call("onboarding/edge")["phase"] == "new"
+        else:
+            expect(loc("#sheet button[data-id=join-recipe]")).to_be_in_viewport()
         lab.shot(f"github-{size}")
         for deploy, args in (("native", "native"), ("compose", "docker --compose"), ("docker", "docker")):
             lab.field("deploy").select_option(deploy)

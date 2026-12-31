@@ -63,6 +63,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	channels         channelPool
 	ha               haRuntime
 	journal          panelJournal
 	database         databaseRuntime
@@ -216,6 +217,7 @@ func (s *Server) startWorkers() {
 func (s *Server) Close() error {
 	s.database.close()
 	s.CloseManagementEvents()
+	s.channels.wait.Wait()
 	s.mu.Lock()
 	if s.supportTimer != nil {
 		s.supportTimer.Stop()

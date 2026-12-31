@@ -271,7 +271,7 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		if st.Diverged {
 			st.Error = "控制器与节点版本分歧，暂停下发和用量确认，请核对控制器备份与节点"
 		}
-		b, err := json.Marshal(st)
+		b, err := json.Marshal(storedNodeStatus{NodeStatus: &st, Channel: st.ViaWSS})
 		if err != nil {
 			return err
 		}

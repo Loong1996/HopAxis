@@ -269,6 +269,9 @@ func (p *PanelSession) Handler() http.Handler {
 // Keep a trial read-only apart from authentication, authenticated node
 // traffic and the decision itself. Never enroll a node on a temporary pin.
 func trialRoute(r *http.Request) bool {
+	if r.URL.Path == "/api/v2/node/channel" {
+		return false
+	}
 	switch r.URL.Path {
 	case "/api/v2/login", "/api/v2/logout", "/api/v2/panel/decision", "/api/v2/node/exchange", "/api/v2/node/renew", "/api/v2/node/origin":
 		return true

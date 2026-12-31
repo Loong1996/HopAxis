@@ -50,7 +50,7 @@ func (s *Server) nodePulse(w http.ResponseWriter, r *http.Request) {
 		write(w, nil, e)
 		return
 	}
-	result, e := s.processPulse(peer, p)
+	result, e := s.processPulseVia(peer, p, viaNodeChannel(r))
 	if e != nil {
 		write(w, nil, e)
 		return
@@ -99,6 +99,9 @@ func recentTraffic(v *spec.ManagementSample) bool {
 	return e == nil
 }
 func (s *Server) processPulse(peer *x509.Certificate, p spec.Pulse) (spec.PulseReply, error) {
+	return s.processPulseVia(peer, p, false)
+}
+func (s *Server) processPulseVia(peer *x509.Certificate, p spec.Pulse, channel bool) (spec.PulseReply, error) {
 	var response spec.PulseReply
 	if len(p.Configuration) > 64 || len(p.Boot) < 12 || len(p.Boot) > 64 || len(p.Known) > 64 || p.Applied < 0 || len(p.Live) > 256 || !recentTraffic(p.Traffic) ||
 		(p.Usage != nil && (len(p.Usage.Rows) == 0 || len(p.Usage.Rows) > 2000)) {
@@ -187,6 +190,7 @@ func (s *Server) processPulse(peer *x509.Certificate, p spec.Pulse) (spec.PulseR
 		spec.MergeResourceInventory(&resources, next.base.Status.Resources)
 		r.Status.Resources = &resources
 	}
+	r.Status.ViaWSS = channel
 	reply, e := s.exchangeLocked(peer, r, &p)
 	if e != nil {
 		return response, e

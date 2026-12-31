@@ -322,7 +322,7 @@ const uploadPicker=html`<label class="field pkg-file"><span>选择离线安装�
   <small>选择同级 SHA256SUMS 和所需文件，或选择包含这些文件的单个 ZIP。ZIP 上限 4 GiB，不能包含子目录。</small></label>`
 // Match the controller's distribution.NodeLimit allowlist. The server
 // selects only the requested architecture and verifies every uploaded file.
-const allowed=/^(?:join-node\.sh|setup-bbr\.sh|install\.sh|install-panel-docker\.sh|load-image\.sh|hopaxis-manage\.sh|hopaxis-manage-linux\.py|hopaxis-node\.service|hopaxis-drivers\.json|hopaxis-linux-(?:amd64|arm64|armv7)|hopaxis-(?:drivers|docker|tools)-linux-(?:amd64|arm64|armv7)\.tar\.gz|hopaxis-(?:forwardxwg|offline|dev)-linux\.tar\.gz)$/
+const allowed=/^(?:join-node\.sh|setup-bbr\.sh|install\.sh|install-panel-docker\.sh|load-image\.sh|hopaxis-manage\.sh|hopaxis-manage-linux\.py|hopaxis-node\.service|hopaxis-drivers\.json|hopaxis-(?:claim-)?linux-(?:amd64|arm64|armv7)|hopaxis-(?:drivers|docker|tools)-linux-(?:amd64|arm64|armv7)\.tar\.gz|hopaxis-(?:forwardxwg|offline|dev)-linux\.tar\.gz)$/
 const readBase64=blob=>new Promise((resolve,reject)=>{
   const reader=new FileReader()
   reader.onload=()=>resolve(reader.result.split(',')[1])

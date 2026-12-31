@@ -23,20 +23,21 @@ type onboardingReview struct {
 }
 
 type onboardingState struct {
-	Drivers     []string   `json:"drivers,omitempty"`
-	ID          string     `json:"id"`
-	Review      string     `json:"review"`
-	Catalog     int64      `json:"catalog"`
-	Fingerprint string     `json:"fingerprint"`
-	NodeKey     string     `json:"node_key,omitempty"`
-	Phase       string     `json:"phase"`
-	Token       string     `json:"token,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	LastSeen    *time.Time `json:"last_seen,omitempty"`
-	Online      bool       `json:"online"`
-	Version     string     `json:"version,omitempty"`
-	Revision    int64      `json:"revision,omitempty"`
-	Issue       bool       `json:"issue,omitempty"`
+	Install     *pasteProgress `json:"install,omitempty"`
+	Drivers     []string       `json:"drivers,omitempty"`
+	ID          string         `json:"id"`
+	Review      string         `json:"review"`
+	Catalog     int64          `json:"catalog"`
+	Fingerprint string         `json:"fingerprint"`
+	NodeKey     string         `json:"node_key,omitempty"`
+	Phase       string         `json:"phase"`
+	Token       string         `json:"token,omitempty"`
+	ExpiresAt   *time.Time     `json:"expires_at,omitempty"`
+	LastSeen    *time.Time     `json:"last_seen,omitempty"`
+	Online      bool           `json:"online"`
+	Version     string         `json:"version,omitempty"`
+	Revision    int64          `json:"revision,omitempty"`
+	Issue       bool           `json:"issue,omitempty"`
 }
 
 func init() {
@@ -101,9 +102,42 @@ func (s *Server) onboardingSnapshot(tx *sql.Tx, id string) (onboardingState, err
 		}
 	}
 	out.Review = identity.Hash(fmt.Sprintf("onboarding/%d/%s/%s/%s/%s", catalog.revision, id, digest, cert, revocation))
+	grant, e := readPaste(tx, id, digest)
+	if e != nil {
+		return out, e
+	}
+	// A confirmed exchange clears the enrollment token. Keep its progress
+	// visible for this exact certificate without restoring any authority.
+	if digest == "" {
+		if err := persist.Load(tx, pasteKey+id, &grant); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if grant.Cancelled != "" {
+			out.Review = identity.Hash(out.Review + "/" + grant.Cancelled)
+		}
+		if cert == "" || grant.ActivatedCert != identity.Hash(cert) {
+			grant = pasteGrant{}
+		}
+	}
+	if grant.Cancelled != "" && digest != "" {
+		out.Review = identity.Hash(out.Review + "/" + grant.Cancelled)
+	}
+	if grant.Progress.Serial != "" {
+		// The administrator may have re-opened the wizard. Report the
+		// original public settings, never the ticket, local key or scope.
+		p := &grant.Progress
+		p.Grants, p.Controller = grant.Plan.Grants, grant.Plan.Controller
+		p.Source, p.Architectures, p.Digest = grant.Plan.Source, grant.Plan.Architectures, grant.Plan.Digest
+		p.Roots, p.Official, p.OtherArch = grant.Plan.Roots, grant.Plan.Official, grant.Plan.OtherArch
+		out.Install = &grant.Progress
+		out.Review = identity.Hash(out.Review + "/" + grant.Progress.Serial)
+	}
 	if cert == "" {
 		if digest != "" {
 			t := time.Unix(expires, 0).UTC()
+			if out.Install != nil && !out.Install.Until.IsZero() {
+				t = out.Install.Until
+			}
 			out.Phase, out.ExpiresAt = "pending", &t
 			if !time.Now().Before(t) {
 				out.Phase = "expired"

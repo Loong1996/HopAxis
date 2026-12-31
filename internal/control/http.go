@@ -270,6 +270,14 @@ func (s *Server) Handler() http.Handler {
 		if r.Method == http.MethodGet && (r.URL.Path == "/api/v2/portal/state" || r.URL.Path == "/api/v2/pay") {
 			w.Header().Set("X-HopAxis-Appearance", "portal-v1")
 		}
+		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && len(r.TLS.VerifiedChains[0]) > 0 && strings.HasPrefix(r.TLS.VerifiedChains[0][0].Subject.CommonName, "hopaxis-claim:") && r.URL.Path != "/api/v2/node/activate" {
+			write(w, nil, problem(403, "续办证书仅可用于本次节点登记"))
+			return
+		}
+		if r.URL.Path == "/api/v2/node/channel" {
+			s.nodeChannel(w, r, handler)
+			return
+		}
 		handler.ServeHTTP(w, r)
 	})
 }
@@ -298,6 +306,7 @@ func (s *Server) nodeAPI(r *http.Request, path string) (any, error) {
 	if e := decode(r, &report); e != nil {
 		return nil, e
 	}
+	report.Status.ViaWSS = viaNodeChannel(r)
 	reply, err := s.exchange(peer, report)
 	if err == nil && reply.Diverged && r.Header.Get(spec.HoldHeader) != "1" {
 		return nil, problem(409, "控制器与节点版本分歧，保留本机配置和未确认用量")

@@ -490,3 +490,18 @@ func (f *Fetcher) probeLarge(ctx context.Context, base, name, expected string) (
 	f.report(report.progress)
 	return n, nil
 }
+
+// OfficialManifest reads only the bounded, independently pinned manifest.
+// No administrator-provided URL is fetched while issuing a join command.
+func OfficialManifest(ctx context.Context, version, pin string) (Snapshot, error) {
+	f, err := NewFetcher(nil, nil, true, version, pin, nil)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer f.Close()
+	raw, err := f.small(ctx, Official, ManifestName, pin)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return ParseManifest(version, pin, raw)
+}

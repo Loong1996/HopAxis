@@ -14,7 +14,7 @@ if [ "${HOPAXIS_ALLOW_MANAGEMENT_RELAYS-1}" = 1 ]; then relay_grant=1; fi
 unset CDPATH ENV BASH_ENV DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_CERT_PATH DOCKER_TLS_VERIFY DOCKER_TLS \
     DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM DOCKER_AUTH_CONFIG \
     DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_BUS_ADDRESS SYSTEMD_HOST SYSTEMD_MACHINE \
-    SYSTEMD_OFFLINE SYSTEMD_UNIT_PATH SYSTEMD_PAGER SYSTEMD_EDITOR secret \
+    SYSTEMD_OFFLINE SYSTEMD_UNIT_PATH SYSTEMD_PAGER SYSTEMD_EDITOR secret join_ticket join_lease \
     HOPAXIS_ALLOW_KERNELS HOPAXIS_KERNEL_ACTIONS HOPAXIS_KERNEL_MANIFEST HOPAXIS_ALLOW_MANAGEMENT_RELAYS
 DOCKER_HOST=unix:///var/run/docker.sock
 export DOCKER_HOST
@@ -32,6 +32,7 @@ usage() {
         '      --announce-address 业务地址 [--name 名称]（仅批量发现）' \
         '      --kernel-actions install,upgrade,remove（只授予所列操作，绑定本次可信清单）' \
         '      --allow-management-relays（授权本机可担任管理中继前置，另需面板批准具体路径）' \
+        '      --one-paste auto|direct|wss --scope <安装复核值> 仅限面板生成的私有输入' \
         '      --automated（仅经授权的专用 SSH 管道，禁用交互终端）' \
         '在线指定 HOPAXIS_VERSION、HOPAXIS_SUMS_SHA256、HOPAXIS_MIRRORS（逗号分隔的 HTTPS 根目录）。' \
         '默认仅用指定来源。正式版经授权设置 HOPAXIS_MIRROR_ONLY=0 可回源。' \
@@ -43,6 +44,7 @@ case "$mode" in
     native|docker|retry|repair|upgrade) shift ;;
     *) usage >&2; exit 2 ;;
 esac
+one_paste= scope= expected_key= recover_join=0 migrate=0 restoring=0
 id= controller= fingerprint= offline= proxy=0 drivers=0 compose=0 automated=0 announce= name=
 kernel_actions= allow_relays=0 init=auto tools= manage=0 panel_first=0
 allow_bbr=0 persist_bbr=0 bbr_env=0 node_defaults=0 image_bridge=0
@@ -64,9 +66,12 @@ while [ "$#" -gt 0 ]; do
     case " $seen " in *" $1 "*) fail '请勿重复指定选项。' ;; esac
     seen="$seen $1"
     case "$1" in
-        --id|--controller|--fingerprint|--offline|--announce-address|--name|--kernel-actions|--init|--tools|--mirror)
+        --one-paste|--scope|--expected-key|--id|--controller|--fingerprint|--offline|--announce-address|--name|--kernel-actions|--init|--tools|--mirror)
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail '选项缺少值。'
             case "$1" in
+                --one-paste) one_paste=$2 ;;
+                --scope) scope=$2 ;;
+                --expected-key) expected_key=$2 ;;
                 --id) id=$2 ;;
                 --init) init=$2 ;;
                 --tools) tools=$2 ;;
@@ -86,6 +91,7 @@ while [ "$#" -gt 0 ]; do
         --panel-first) panel_first=1 ;;
         --manage) manage=1 ;;
         --automated) automated=1 ;;
+        --recover-join) recover_join=1 ;;
         --allow-management-relays) allow_relays=1 ;;
         --compose) [ "$mode" = docker ] || fail '--compose 仅限 Docker 新机安装。'; compose=1 ;;
         *) fail '未知选项。令牌和代理只能在提示后输入。' ;;
@@ -217,7 +223,21 @@ fi
 if [ "$mode" = docker ]; then [ "$init" = auto ] && [ -z "$tools" ] || fail 'Docker 模式自动选择 BBR 宿主机服务，不能指定原生工具或服务管理器。'; fi
 if [ "$mode" = retry ]; then [ "$manage" = 0 ] && [ -z "$tools" ] || fail 'retry 不安装工具。'; fi
 case ",$tools," in *,realm,*|*,gost,*) drivers=1 ;; esac
-if [ "$automated" = 1 ]; then
+if [ -n "$one_paste" ]; then
+    case "$one_paste" in auto|direct|wss) ;; *) fail '无效的节点管理方式。' ;; esac
+    case "$mode" in native|docker) ;; *) fail '一次粘贴仅用于接入节点。' ;; esac
+    [ "$automated$proxy$manage$panel_first" = 0000 ] && [ -z "$tools$announce$name" ] && hex "$scope" ||
+        fail '一次粘贴不能混用其他部署凭据、批量密钥、代理或工具选项。'
+    if [ -n "$expected_key" ]; then
+        [ "$recover_join" = 1 ] && hex "$expected_key" || fail '绑定公钥仅用于原机恢复。'
+    fi
+    [ ! -t 3 ] && IFS= read -r join_ticket <&3 && [ "${#join_ticket}" -eq 52 ] || fail '请从面板重新复制完整命令。'
+    exec 3<&-
+    case "$join_ticket" in *[!A-Za-z0-9]*) fail '一次粘贴凭据无效。' ;; esac
+    exec </dev/null
+elif [ -n "$scope$expected_key" ] || [ "$recover_join" = 1 ]; then
+    fail '恢复接入需要面板签发的专用命令。'
+elif [ "$automated" = 1 ]; then
     [ ! -t 0 ] && { [ -p /dev/stdin ] || [ -S /dev/stdin ]; } || fail '自动部署只接受受保护的标准输入管道。'
 else
     [ -t 0 ] && [ -t 2 ] || fail '需要交互式 SSH 终端。'
@@ -510,7 +530,7 @@ drop=/etc/systemd/system/$unit.d
 unit_file=/etc/systemd/system/$unit
 program=/usr/local/bin/hopaxis
 data=/var/lib/hopaxis/node
-restore_tty= pending_dir= trace= phase= resume=0
+restore_tty= pending_dir= trace= phase= resume=0 failure=failed
 for tool in awk cat cp cut date df flock grep install ln mkdir mktemp mv od rm sed sh sleep stat tr wc; do
     command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"
 done
@@ -521,7 +541,7 @@ if [ -n "$kernel_actions" ] || [ "$allow_relays" = 1 ]; then
     HOPAXIS_SUMS_SHA256=$(printf '%s' "$HOPAXIS_SUMS_SHA256" | tr A-F a-f)
     export HOPAXIS_SUMS_SHA256
 fi
-if [ "$automated" = 0 ]; then command -v stty >/dev/null 2>&1 || missing_tool stty; fi
+if [ "$automated" = 0 ] && [ -z "$one_paste" ]; then command -v stty >/dev/null 2>&1 || missing_tool stty; fi
 if [ "$drivers" = 1 ]; then
     for tool in tar gzip; do command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"; done
 fi
@@ -574,10 +594,14 @@ cleanup() {
     rc=$?
     trap - EXIT HUP TERM INT
     if [ -n "$restore_tty" ]; then stty "$restore_tty" || :; fi
-    unset secret
+    unset secret join_ticket join_lease
+    if [ "$restoring" = 1 ]; then
+        if undo_migration; then printf '%s\n' '新程序就绪检查未完成，已恢复原程序和原安装记录。' >&2
+        else printf '请保留当前身份，核对本机备份 %s 和服务状态。\n' "$backup" >&2; fi
+    fi
     rm -rf "$work"
     if [ -n "$pending_dir" ]; then rm -rf "$pending_dir"; fi
-    if [ "$rc" != 0 ] && [ "$phase" != online ]; then stage failed; fi
+    if [ "$rc" != 0 ] && [ "$phase" != online ]; then stage "$failure"; fi
     exit "$rc"
 }
 trap cleanup EXIT
@@ -658,6 +682,49 @@ read_token() {
     else
         [ "${#secret}" -ge 20 ] && [ "${#secret}" -le 128 ] || fail '登记令牌长度无效。'
     fi
+}
+claim_install() {
+    failure=check-files
+    stage download
+    printf '%s\n' '验证节点安装版本和一次性授权…'
+    verify_release
+    [ -n "$(checksum setup-bbr.sh)" ] && [ -n "$(checksum "hopaxis-claim-linux-$arch")" ] ||
+        fail '安装包版本过旧，请选择支持一次粘贴的正式版本。'
+    checked "hopaxis-claim-linux-$arch" 16777216
+    loader=$work/hopaxis-claim-linux-$arch
+    chmod 0700 "$loader"
+    [ "$("$loader" version)" = "$version" ] || fail '认领程序版本不符，请核对发行包。'
+    bits=
+    for bit in "${HOPAXIS_ALLOW_SUPPORT-1}" "${HOPAXIS_ALLOW_UPDATES-1}" "${HOPAXIS_ALLOW_STREAM-1}" \
+        "${HOPAXIS_ALLOW_MANAGED_WG-1}" "${HOPAXIS_ALLOW_FORWARDXWG-1}" "${HOPAXIS_ALLOW_MIMIC-1}" \
+        "${HOPAXIS_ALLOW_INGRESS-1}" "${HOPAXIS_ENABLE_NFT-1}" "${HOPAXIS_ENABLE_IPTABLES-1}" \
+        "$allow_bbr" "$persist_bbr" "$relay_grant"; do
+        if [ "$bit" = 1 ]; then bits=${bits}1; else bits=${bits}0; fi
+    done
+    for op in install upgrade remove; do
+        if [ "$kernel_grant" != 1 ]; then bits=${bits}0
+        else case ",${kernel_actions:-install,upgrade,remove}," in *",$op,"*) bits=${bits}1;; *) bits=${bits}0;; esac; fi
+    done
+    kind=$mode
+    [ "$compose" = 0 ] || kind=compose
+    set -- --id "$id" --controller "$controller" --fingerprint "$fingerprint" --scope "$scope" \
+        --mode "$one_paste" --deploy "$kind" --grants "$bits" --digest "$HOPAXIS_SUMS_SHA256"
+    if [ "$drivers" = 1 ]; then set -- "$@" --drivers; fi
+    if [ "$recover_join" = 1 ]; then set -- "$@" --recovery; fi
+    if [ -n "$expected_key" ]; then set -- "$@" --expected-key "$expected_key"; fi
+    join_lease=$(printf '%s\n' "$join_ticket" | "$loader" "$@") || {
+        case "$?" in
+            20) failure=outer-tls ;; 21) failure=ws-403 ;; 22) failure=ws-404 ;;
+            23) failure=ws-502 ;; 24) failure=ws-upgrade ;; 25) failure=inner-pin ;;
+            26) failure=inner-validity ;; 27) failure=claim-expired ;;
+            28) failure=claim-denied ;; 29) failure=claim-conflict ;; 30) failure=version ;;
+            *) failure=connection ;;
+        esac
+        fail '未完成可信认领，未交付登记凭据。'
+    }
+    unset join_ticket
+    case "$join_lease" in lease.*) ;; *) fail '本机认领回执无效。' ;; esac
+    printf '%s\n' '已验证控制器并绑定本机，45 分钟内可继续安装。'
 }
 install_release() {
     printf '%s\n' '1/3　校验发行清单与安装器'
@@ -1186,6 +1253,26 @@ update_hint() {
             '仅在维护窗口确认授权后，对预检命令追加 --apply。首次授权会重建节点，断开现有连接。'
     fi
 }
+native_files() {
+    printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
+        "$id" "$controller" "$fingerprint" >"$work/node.env"
+    if [ "$bbr_env" = 1 ]; then
+        printf 'HOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$allow_bbr" "$persist_bbr" >>"$work/node.env"
+    fi
+    if [ "$node_defaults" = 1 ]; then cat "$journal/features" >>"$work/node.env"; fi
+    if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
+    if [ -n "$name" ]; then
+        escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g')
+        printf 'HOPAXIS_NODE_NAME="%s"\n' "$escaped" >>"$work/node.env"
+    fi
+    if [ -n "$kernel_actions" ]; then
+        printf 'HOPAXIS_KERNEL_ACTIONS=%s\n' "$kernel_actions" >>"$work/node.env"
+        if [ "$node_defaults" = 0 ]; then printf 'HOPAXIS_KERNEL_MANIFEST=%s\n' "$HOPAXIS_SUMS_SHA256" >>"$work/node.env"; fi
+    fi
+    if [ "$node_defaults" = 0 ] && [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
+    printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
+        'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
+}
 start_native() {
     native_guard
     managed "$program"
@@ -1204,24 +1291,7 @@ start_native() {
             if [ "$init" = systemd ] && [ ! -e "$drop" ]; then install -d -m 0755 "$drop"; fi
         fi
         [ "$init" != systemd ] || { [ -d "$drop" ] && [ ! -L "$drop" ]; } || fail 'systemd 覆盖目录缺失或不是普通目录。'
-        printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_CONTROLLER=%s\nHOPAXIS_FINGERPRINT=%s\n' \
-            "$id" "$controller" "$fingerprint" >"$work/node.env"
-        if [ "$bbr_env" = 1 ]; then
-            printf 'HOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$allow_bbr" "$persist_bbr" >>"$work/node.env"
-        fi
-        if [ "$node_defaults" = 1 ]; then cat "$journal/features" >>"$work/node.env"; fi
-        if [ -n "$announce" ]; then printf 'HOPAXIS_ANNOUNCE_ADDRESS=%s\n' "$announce" >>"$work/node.env"; fi
-        if [ -n "$name" ]; then
-            escaped=$(printf '%s' "$name" | sed 's/["\\]/\\&/g')
-            printf 'HOPAXIS_NODE_NAME="%s"\n' "$escaped" >>"$work/node.env"
-        fi
-        if [ -n "$kernel_actions" ]; then
-            printf 'HOPAXIS_KERNEL_ACTIONS=%s\n' "$kernel_actions" >>"$work/node.env"
-            if [ "$node_defaults" = 0 ]; then printf 'HOPAXIS_KERNEL_MANIFEST=%s\n' "$HOPAXIS_SUMS_SHA256" >>"$work/node.env"; fi
-        fi
-        if [ "$node_defaults" = 0 ] && [ "$allow_relays" = 1 ]; then printf '%s\n' 'HOPAXIS_ALLOW_MANAGEMENT_RELAYS=1' >>"$work/node.env"; fi
-        printf '%s\n' '[Service]' 'LoadCredential=manager-proxy:/etc/hopaxis/node-proxy' \
-            'Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy' >"$work/proxy.conf"
+        native_files
         if [ "$init" = systemd ]; then owned_file "$work/proxy.conf" "$drop/30-onboarding.conf" 0644; fi
         owned_file "$work/node.env" "$config/node.env" 0600
         owned_file "$journal/proxy" "$config/node-proxy" 0600
@@ -1288,8 +1358,10 @@ node_status() {
     set -- node-status --data "$location" --id "$id" --fingerprint "$fingerprint" --version "$version" --since "$since"
     if [ "$drivers" = 1 ] || [ "$mode" = docker ]; then set -- "$@" --drivers; fi
     if [ "$retry_token" = 1 ]; then set -- "$@" --retry-token; fi
+    if [ "$retry_token" = 2 ]; then set -- "$@" --retry-claim; fi
+    if [ -n "$one_paste" ] && [ "$retry_token" = 0 ]; then set -- "$@" --diagnose; fi
     if [ "$mode" = docker ]; then
-        if [ "$retry_token" = 1 ]; then docker exec -i "$cid" /usr/local/bin/hopaxis "$@"
+        if [ "$retry_token" != 0 ]; then docker exec -i "$cid" /usr/local/bin/hopaxis "$@"
         else docker exec "$cid" /usr/local/bin/hopaxis "$@"; fi
     else
         "$program" "$@"
@@ -1306,12 +1378,31 @@ wait_for_heartbeat() {
             else native_active || fail 'Node 服务已停止。'; fi
             return 0
         fi
+        # After a lost first response, the panel may already have the
+        # public key. Never substitute a new identity for a local certificate.
+        if [ -n "$expected_key" ] && [ "$tries" = 0 ]; then
+            case "$answer" in enrolled|inner-pin|inner-validity|ws-*|outer-tls|node-cert) answer=pending ;; esac
+        fi
         case "$answer" in
             rejected|pending)
                 if [ -e "$journal/online" ] || [ "$mode" = upgrade ] || [ "$mode" = repair ]; then
                     fail '原身份尚未就绪，拒绝重新登记。请核对原数据目录和证书。'
                 fi
-                if [ "$tries" = 0 ] || [ "$answer" = rejected ]; then
+                if [ -n "$one_paste" ]; then
+                    if [ "$tries" = 0 ]; then
+                        [ -n "${join_lease:-}" ] || fail '缺少本机续办资料，请核对服务和原身份。'
+                        response=$(printf '%s\n' "$join_lease" | node_status 2 2>/dev/null) ||
+                            fail '节点拒绝续办资料，请核对版本、指纹和本机身份。'
+                        unset join_lease
+                        [ "$response" = pending ] || fail '未收到节点续办确认。'
+                        tries=1
+                        continue
+                    fi
+                    if [ "$answer" = rejected ]; then
+                        failure=node-cert
+                        fail '节点证书申请被拒绝。请核对续办期限、面板身份、安装参数和撤销状态。'
+                    fi
+                elif [ "$tries" = 0 ] || [ "$answer" = rejected ]; then
                     [ "$tries" -lt 3 ] || fail '登记连续失败，请核对登记授权并重新执行原命令。'
                     if [ "$answer" = rejected ]; then printf '%s\n' '控制器拒绝登记。请核对节点 ID 和授权期限，重新签发凭据。' >&2; fi
                     read_token
@@ -1324,14 +1415,141 @@ wait_for_heartbeat() {
                     continue
                 fi ;;
             enrolled|offline) ;;
-            incompatible) fail '节点身份、版本或已上报驱动与预期不符。未修改已有身份，请检查服务和驱动。' ;;
+            drivers) failure=drivers; fail '已收到心跳，但缺少 Realm 或 GOST。请检查 Node 的转发内核。' ;;
+            node-cert) failure=node-cert; fail '控制器拒绝节点证书。请核对节点授权与原机密钥。' ;;
+            outer-tls) failure=outer-tls; fail '外层 HTTPS 验证失败。请检查站点域名、证书链和系统时间。' ;;
+            ws-403|ws-404|ws-502|ws-upgrade) failure=$answer; fail "/api/v2/node/channel 升级失败 ($answer)。请检查反代路径、认证拦截和上游。" ;;
+            inner-pin|inner-validity) failure=$answer; fail '内层控制器公钥或证书有效期不符。请先核实控制器，禁止更换原身份。' ;;
+            incompatible|version) if [ -n "$one_paste" ]; then failure=version; fi; fail '节点身份、版本或已上报驱动与预期不符。未修改已有身份，请检查服务和驱动。' ;;
             *) fail '无法读取本机状态，请确认同版 Node 支持 node-status 并检查服务日志。' ;;
         esac
         ticks=$((ticks + 1))
         if [ "$ticks" = 1 ]; then printf '%s\n' '等待控制器接受本机认证心跳和驱动上报…'; fi
         sleep 1
     done
+    if [ -n "$one_paste" ]; then failure=heartbeat; fi
     fail '尚未收到认证心跳，请核对控制器地址、网络、代理和时钟后重新执行原命令。现有服务与身份已保留。'
+}
+# Only a pristine, still unregistered official v2.6.3 systemd install is
+# eligible for this migration. No user-provided file is sourced or evaluated.
+prepare_recovery() {
+    [ "$mode" = native ] && [ "$init" = systemd ] && [ -n "$one_paste" ] && [ "$recover_join" = 1 ] ||
+        fail '原版 v2.6.3 未登记节点请使用面板的原机恢复命令。'
+    private_dir "$journal"
+    for part in request features proxy ready marker bbr manifest; do regular "$journal/$part"; done
+    absent "$journal/online"
+    absent "$config/controller.env"
+    absent /etc/systemd/system/hopaxis-controller.service
+    absent "$data/update.json"
+    [ "$(readlink -f "$data")" = /var/lib/private/hopaxis/node ] &&
+        [ "$(stat -c '%u' "$data")" = 0 ] && [ "$(stat -Lc '%a' "$data")" = 700 ] ||
+        fail '数据目录不是原生节点的 systemd 私有目录。'
+    old_pin=b3124571597b9e18ec6fb557613d6bf00dbea74635265b7c6eb612bb663b10e5
+    case "$arch" in
+        amd64) old_code=cd2123dc6205e90aa515209dd57f229c4d417182e87c613f39b3de50e2b481bf ;;
+        arm64) old_code=ebd0452ca11403045cf3bfea154d553aa1a037cc1d11facf583d301bcce292bf ;;
+        armv7) old_code=f02ce4e44491fe14c55ac9d587b8229cc189b617cbcb737f169262d7d2c33e44 ;;
+    esac
+    native_guard
+    managed "$program"
+    managed "$unit_file"
+    [ "$(hash "$program")" = "$old_code" ] && [ "$(cat "$journal/manifest")" = "$old_pin" ] &&
+        [ "$(hash "$unit_file")" = 7a4b755c75582174e8e9a9c67f205c161601cea990a87866f07e4ad989c54b57 ] ||
+        fail '原程序、服务或清单不属于官方 v2.6.3，未变更。'
+    sed '3s/^.*$/v2.6.3/' "$work/request" > "$work/original.request"
+    [ "$(hash "$work/original.request")" = "$(hash "$journal/request")" ] ||
+        fail '原节点 ID、控制器指纹、地址或授权不同，未更换原身份。'
+    [ "$(cat "$journal/bbr")" = "$allow_bbr:$persist_bbr" ] && [ "$(cat "$journal/proxy")" = system ] ||
+        fail '原节点 BBR 权限或代理与当前选择不同，未变更。'
+    verify_features
+    write_features > "$work/features"
+    sed "s/^HOPAXIS_KERNEL_MANIFEST=$old_pin$/HOPAXIS_KERNEL_MANIFEST=$HOPAXIS_SUMS_SHA256/" "$journal/features" > "$work/expected.features"
+    [ "$(hash "$work/features")" = "$(hash "$work/expected.features")" ] || fail '本机授权变化。请按原权限重新生成命令。'
+    bbr_env=1
+    native_files
+    for part in node.env node-proxy enrollment-token; do regular "$config/$part"; done
+    regular "$drop/30-onboarding.conf"
+    [ "$(hash "$work/node.env")" = "$(hash "$config/node.env")" ] &&
+        [ "$(hash "$work/proxy.conf")" = "$(hash "$drop/30-onboarding.conf")" ] &&
+        [ "$(hash "$journal/proxy")" = "$(hash "$config/node-proxy")" ] && [ ! -s "$config/enrollment-token" ] ||
+        fail '原安装配置已手工更改或登记文件不为空。'
+    [ "$(systemctl --system show "$unit" -p DropInPaths --value)" = "$drop/30-onboarding.conf" ] &&
+        [ "$(systemctl --system show "$unit" -p NeedDaemonReload --value)" = no ] &&
+        [ "$(systemctl --system is-enabled "$unit")" = enabled ] && native_active ||
+        fail '需要原机已运行的标准 systemd 服务，请先核对服务来源。'
+    old_pid=$(systemctl --system show "$unit" -p MainPID --value)
+    case "$old_pid" in ''|0|*[!0-9]*) fail '原节点服务进程不可用。' ;; esac
+    [ "/proc/$old_pid/exe" -ef "$program" ] || fail '正在运行的服务与原程序不符。'
+    old_phase=$("$program" node-status --data "$data" --id "$id" --fingerprint "$fingerprint" --version v2.6.3 2>/dev/null || :)
+    case "$old_phase" in
+        pending|rejected) ;;
+        enrolled) hex "$expected_key" || fail '面板没有原机公钥记录，已保留本机证书。' ;;
+        *) fail '本机已有心跳记录或无法核实状态，未替换原程序。' ;;
+    esac
+    for driver in realm gost; do
+        if [ "$drivers" = 1 ]; then managed "/usr/local/lib/hopaxis/$driver"; fi
+    done
+    resume=1
+    migrate=1
+}
+pending_key() {
+    set -- node-status --data "$data" --id "$id" --fingerprint "$fingerprint" --pending-key
+    if [ -n "$expected_key" ]; then set -- "$@" --expected-key "$expected_key"; fi
+    "$work/hopaxis-linux-$arch" "$@" </dev/null
+}
+replace_private() {
+    private_tmp=$(mktemp "$2.XXXXXXXX") || return 1
+    if ! install -m "$3" "$1" "$private_tmp" || ! mv -f "$private_tmp" "$2"; then rm -f "$private_tmp"; return 1; fi
+}
+undo_migration() {
+    # The live identity is never replaced, even on rollback.
+    systemctl --system stop "$unit" || return 1
+    replace_private "$backup/hopaxis" "$program" 0755 || return 1
+    replace_private "$backup/.installed-hopaxis" "$config/.installed-hopaxis" 0600 || return 1
+    replace_private "$backup/node.env" "$config/node.env" 0600 || return 1
+    for part in request manifest features; do replace_private "$backup/$part" "$journal/$part" 0600 || return 1; done
+    exec 8>&-
+    systemctl --system start "$unit"
+}
+migrate_pending() {
+    printf '%s\n' '核对原机私钥绑定、待登记状态和未确认用量…'
+    checked "hopaxis-linux-$arch" 134217728
+    candidate=$work/hopaxis-linux-$arch
+    chmod 0700 "$candidate"
+    [ "$("$candidate" version)" = "$version" ] && [ "$(checksum hopaxis-node.service)" = "$(hash "$unit_file")" ] ||
+        fail '新版本或服务定义不符合原机恢复条件。'
+    key_before=$(pending_key) || fail '无法证明原机未登记且无业务，未停止服务。'
+    hex "$key_before" || fail '本机公钥无效。'
+    [ -z "$expected_key" ] || [ "$expected_key" = "$key_before" ] || fail '原机公钥与面板已绑定的身份不符。'
+    prepare_recovery
+    check_space /usr/local 65536
+    check_space "$config" 65536
+    backup=$(mktemp -d "$config/recovery-2.6.3.XXXXXXXX")
+    cp "$program" "$config/.installed-hopaxis" "$config/node.env" "$journal/request" "$journal/manifest" "$journal/features" "$backup/"
+    [ "$(hash "$backup/hopaxis")" = "$old_code" ] || fail '原版程序备份不符。'
+    restoring=1
+    systemctl --system stop "$unit"
+    stopped
+    regular "$data/node.db.lock"
+    exec 8<"$data/node.db.lock"
+    flock -n 8 || fail '原身份仍在使用。'
+    [ "$(pending_key)" = "$key_before" ] || fail '停机期间节点身份或业务已变化。'
+    for part in node.db node.db-wal node.db-shm; do
+        if [ -f "$data/$part" ]; then
+            regular "$data/$part"
+            install -m 0600 "$data/$part" "$backup/$part"
+            [ "$(hash "$data/$part")" = "$(hash "$backup/$part")" ] || fail '节点数据备份核验失败。'
+        fi
+    done
+    printf '%s\n' "$HOPAXIS_SUMS_SHA256" >"$work/manifest"
+    hash "$candidate" >"$work/.installed-hopaxis"
+    sed "s/^HOPAXIS_KERNEL_MANIFEST=$old_pin$/HOPAXIS_KERNEL_MANIFEST=$HOPAXIS_SUMS_SHA256/" "$backup/node.env" >"$work/new.env"
+    replace_private "$candidate" "$program" 0755
+    replace_private "$work/.installed-hopaxis" "$config/.installed-hopaxis" 0600
+    replace_private "$work/new.env" "$config/node.env" 0600
+    for part in request manifest features; do replace_private "$work/$part" "$journal/$part" 0600; done
+    exec 8>&-
+    printf '原程序和身份已备份到 %s，继续使用同一密钥。\n' "$backup"
 }
 read_binding() {
     # Legacy wizard files have unquoted IDs and pins. Do not eval or source
@@ -1347,8 +1565,21 @@ if [ "$mode" = native ] || [ "$mode" = docker ]; then
     # existing journals. SSH preflight uses the exact same canonical order.
     if [ -n "$kernel_actions" ]; then printf 'kernel-actions=%s\n' "$kernel_actions" >>"$work/request"; fi
     if [ "$allow_relays" = 1 ]; then printf '%s\n' 'allow-management-relays=1' >>"$work/request"; fi
-    if [ -e "$journal" ] || [ -L "$journal" ]; then resume_install; else fresh; fi
-    confirm_fingerprint
+    if [ -e "$journal" ] || [ -L "$journal" ]; then
+        private_dir "$journal"
+        regular "$journal/request"
+        if [ "$recover_join" = 1 ] && [ "$(sed -n '3p' "$journal/request")" = v2.6.3 ]; then failure=identity; prepare_recovery
+        else resume_install; fi
+    else
+        [ "$recover_join" = 0 ] || fail '没有找到可恢复的原机接入记录。新机请重新签发安装命令。'
+        fresh
+    fi
+    if [ -n "$one_paste" ]; then
+        if [ "$resume" = 0 ] || [ ! -f "$journal/online" ]; then claim_install; else unset join_ticket; fi
+        if [ "$migrate" = 1 ]; then failure=identity; migrate_pending; fi
+    else
+        confirm_fingerprint
+    fi
 else
     private_dir "$config"
     regular "$config/node.env"
@@ -1403,12 +1634,32 @@ elif [ "$mode" = docker ]; then
 fi
 if [ "$resume" = 1 ]; then check_grants; fi
 printf '%s\n' '3/3　检查程序版本、启动状态、登记和认证心跳'
+if [ -n "$one_paste" ]; then failure=service; fi
 stage start
 since=$(date +%s)
 if [ "$mode" = docker ]; then start_docker </dev/null; else start_native </dev/null; fi
+if [ "$migrate" = 1 ]; then
+    ready=0
+    while [ "$ready" -lt 15 ]; do
+        phase_now=$(node_status 0 </dev/null 2>/dev/null || :)
+        if [ -n "$expected_key" ]; then
+            case "$phase_now" in enrolled|inner-pin|inner-validity|node-cert|online) phase_now=bound; break ;; esac
+        fi
+        if [ "$phase_now" = pending ]; then break; fi
+        ready=$((ready+1))
+        sleep 1
+    done
+    { [ "$phase_now" = pending ] || [ "$phase_now" = bound ]; } && [ "$(pending_key)" = "$key_before" ] ||
+        fail '新程序未能确认原公钥及待登记状态。'
+    restoring=0
+fi
+if [ -n "$one_paste" ]; then failure=node-cert; fi
 stage enroll
 wait_for_heartbeat
 if [ "$mode" = native ] || [ "$mode" = docker ]; then : >"$journal/online"; fi
+if [ -n "$one_paste" ] && [ -n "${loader:-}" ] && [ "$loader" = "$work/hopaxis-claim-linux-$arch" ]; then
+    "$loader" finish "$scope" || :
+fi
 stage online
 printf '节点 %s 已上线，%s 认证心跳与所需驱动已确认。\n' "$id" "$version"
 if [ "$compose" = 1 ]; then update_hint; fi

@@ -60,6 +60,7 @@ def package(work):
         (source / folder).mkdir()
     for arch in MACHINES:
         (source / "bin" / f"hopaxis-linux-{arch}").write_bytes(program(arch))
+        (source / "bin" / f"hopaxis-claim-linux-{arch}").write_bytes(program(arch))
         drivers = source / f"fetch-{arch}"
         drivers.mkdir()
         for name in DRIVERS:

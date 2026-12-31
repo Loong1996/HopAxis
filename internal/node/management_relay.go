@@ -246,7 +246,7 @@ func (n *Node) probeManagementOrigin(ctx context.Context, origin, proxy string) 
 		return nil
 	}
 	tr := transport.Clone()
-	if err := proxyTransport(tr, origin, proxy, nil); err != nil {
+	if err := n.routeTransport(tr, origin, proxy, n.channel); err != nil {
 		return nil
 	}
 	client := *n.client

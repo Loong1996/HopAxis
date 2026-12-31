@@ -5,7 +5,7 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,12 +23,14 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/driver"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/updater"
 )
 
 type Options struct {
+	ManagementMode, ManagementCA                    string
 	AllowManagementRelays                           bool
 	AllowKernels                                    bool
 	KernelActions, KernelManifest                   string
@@ -45,6 +47,8 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	channel          channelSettings
+	viaWSS           atomic.Bool
 	continuity       continuity
 	network          *networkClient
 	networkChecked   time.Time
@@ -171,6 +175,9 @@ func (n *Node) start() error {
 		return e
 	}
 	n.loadManagementRelay()
+	if e := n.loadChannel(); e != nil {
+		return e
+	}
 	if e := n.transport(); e != nil {
 		return e
 	}
@@ -220,30 +227,23 @@ func (n *Node) start() error {
 	return nil
 }
 func (n *Node) transport() error {
-	config, e := identity.Pin(n.auth.Pin)
+	client, e := n.managementClient(n.auth.Pair, n.channel)
 	if e != nil {
 		return e
 	}
 	if n.auth.Pair.Cert != "" {
-		cert, e := n.auth.Pair.TLS()
-		if e != nil {
-			return e
-		}
-		config.Certificates = []tls.Certificate{cert}
-		n.renewAfter = cert.Leaf.NotAfter.AddDate(0, -2, 0)
+		n.renewAfter = client.Transport.(*http.Transport).TLSClientConfig.Certificates[0].Leaf.NotAfter.AddDate(0, -2, 0)
 	}
 	if n.client != nil {
 		n.client.CloseIdleConnections()
 	}
-	transport := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 60 * time.Second, ForceAttemptHTTP2: true, DialContext: n.communication.counter.dial, MaxConnsPerHost: 6}
-	if err := proxyTransport(transport, n.managementOrigin(), n.managementProxy(), nil); err != nil {
-		return err
-	}
-	n.client = &http.Client{Transport: transport, Timeout: 10 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	n.client = client
 	return nil
 }
 func (n *Node) post(ctx context.Context, path string, body, dst any) error {
+	return n.postVia(ctx, n.client, path, body, dst)
+}
+func (n *Node) postVia(ctx context.Context, client *http.Client, path string, body, dst any) error {
 	b, e := json.Marshal(body)
 	if e != nil {
 		return e
@@ -271,14 +271,20 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 		managementLink.Store(&info)
 	}}))
-	resp, e := n.client.Do(req)
+	resp, e := client.Do(req)
 	link := managementLink.Load()
 	if e != nil {
+		if path == "exchange" {
+			n.local.diagnose(0, nodechannel.Diagnostic(e))
+		}
 		n.retireTimedOutLink(ctx, link, e)
 		n.managementResult(e)
 		return e
 	}
 	defer resp.Body.Close()
+	if link != nil && (path == "pulse" || path == "exchange") && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent) {
+		n.viaWSS.Store(nodechannel.Carried(link.Conn))
+	}
 	if resp.TLS != nil && n.driver != nil {
 		n.driver.RememberManagementPeer(req.URL.Hostname())
 		if link != nil && link.Conn != nil && link.Conn.RemoteAddr() != nil {
@@ -302,6 +308,12 @@ func (n *Node) post(ctx context.Context, path string, body, dst any) error {
 		// applied policy, usage or the existing reconnect backoff.
 		if path == "exchange" && resp.StatusCode == http.StatusBadRequest {
 			n.features = nil
+		}
+		if path == "exchange" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			n.local.diagnose(0, "node-cert")
+		}
+		if path == "activate" && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusGone) {
+			return fmt.Errorf("接入续办被拒绝 HTTP %d: %w", resp.StatusCode, errRejected)
 		}
 		if path == "enroll" && resp.StatusCode == http.StatusForbidden {
 			return errRejected
@@ -328,11 +340,11 @@ func (n *Node) register(ctx context.Context) error {
 	}
 	req := spec.Enrollment{ID: n.o.ID, CSR: csr}
 	path := "renew"
-	var attempt uint64
+	token, attempt := n.local.credential()
+	req.Token = token
 	if n.auth.Pair.Cert == "" {
 		path = "enroll"
 		req.Address, req.Name = n.o.Announce, n.o.DisplayName
-		req.Token, attempt = n.local.credential()
 		if req.Token == "" {
 			b, e := os.ReadFile(n.o.TokenFile)
 			if e != nil {
@@ -346,11 +358,48 @@ func (n *Node) register(ctx context.Context) error {
 		}
 	}
 	var result struct{ Cert string }
-	if e := n.post(ctx, path, req, &result); e != nil {
+	policy := n.channel
+	var body any = req
+	client := n.client
+	if attempt != 0 && strings.HasPrefix(req.Token, nodechannel.LeasePrefix) {
+		lease, e := nodechannel.DecodeLease(req.Token)
+		if e != nil || lease.ID != n.o.ID || lease.Controller != n.o.Controller || lease.Controller != n.managementOrigin() || lease.Fingerprint != n.auth.Pin || lease.Version != n.o.Version ||
+			(n.o.ManagementMode != "" && n.o.ManagementMode != lease.Mode) {
+			n.local.reject(attempt)
+			return errors.New("接入续办资料不匹配或已到期")
+		}
+		if lease.ExpectedKey != "" || n.auth.Pair.Cert != "" {
+			signed, err := x509.ParseCertificateRequest(csr)
+			if err != nil || !lease.Recovery || !identity.Matches(lease.ExpectedKey, identity.Hash(string(signed.RawSubjectPublicKeyInfo))) {
+				n.local.reject(attempt)
+				return errors.New("续办身份与原机公钥不符，保留原证书")
+			}
+		}
+		policy = channelSettings{Mode: lease.Mode, CA: lease.CA}
+		if n.o.ManagementCA != "" {
+			policy.CA = n.channel.CA
+		}
+		client, e = n.managementClient(lease.Pair, policy)
+		if e != nil {
+			n.local.reject(attempt)
+			return e
+		}
+		defer client.CloseIdleConnections()
+		path = "activate"
+		body = nodechannel.Activation{ID: n.o.ID, Controller: n.o.Controller, Version: n.o.Version, Mode: policy.Mode, Scope: lease.Scope, CSR: csr}
+	}
+	if e := n.postVia(ctx, client, path, body, &result); e != nil {
+		if path == "activate" {
+			n.local.diagnose(attempt, nodechannel.Diagnostic(e))
+		}
 		if errors.Is(e, errRejected) {
 			n.local.reject(attempt)
 		}
 		return e
+	}
+	if path == "activate" && n.auth.Pair.Cert != "" && !identity.Matches(result.Cert, n.auth.Pair.Cert) {
+		n.local.reject(attempt)
+		return errors.New("续办不允许更换原机证书")
 	}
 	auth := n.auth
 	auth.Pair.Cert = result.Cert
@@ -361,9 +410,20 @@ func (n *Node) register(ctx context.Context) error {
 	if cert.Leaf.Subject.CommonName != n.o.ID {
 		return errors.New("节点证书名称不匹配")
 	}
-	if e = persist.Save(n.db, "identity", auth); e != nil {
+	if path == "activate" {
+		e = n.db.Update(func(tx *sql.Tx) error {
+			if err := persist.Save(tx, channelKey, policy); err != nil {
+				return err
+			}
+			return persist.Save(tx, "identity", auth)
+		})
+	} else {
+		e = persist.Save(n.db, "identity", auth)
+	}
+	if e != nil {
 		return e
 	}
+	n.channel = policy
 	n.auth = auth
 	if n.network != nil {
 		if err := n.network.setIdentity(n.auth.Pair); err != nil {
@@ -416,7 +476,7 @@ func (n *Node) update(ctx context.Context, a spec.Assignment, dns *spec.AccessDN
 	return nil
 }
 func (n *Node) exchange(ctx context.Context, send bool, metricError string) (bool, error) {
-	if n.auth.Pair.Cert == "" {
+	if credential, _ := n.local.credential(); n.auth.Pair.Cert == "" || strings.HasPrefix(credential, nodechannel.LeasePrefix) {
 		if e := n.register(ctx); e != nil {
 			return false, e
 		}

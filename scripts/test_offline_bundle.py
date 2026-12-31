@@ -15,7 +15,7 @@ ARCH = {"amd64": ("x86_64", 2, 62), "arm64": ("aarch64_generic", 2, 183),
 DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
 COMMON = {"HopAxis-market.tgz", "HopAxis-market.zip", "install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "join-node.sh", "setup-bbr.sh", "setup-updates.sh", "install-panel-docker.sh",
           "hopaxis-controller.service", "hopaxis-node.service",
-          *(f"hopaxis-linux-{a}" for a in ARCH)}
+          *(f"hopaxis-linux-{a}" for a in ARCH), *(f"hopaxis-claim-linux-{a}" for a in ARCH)}
 LINUX = "hopaxis-dev-linux.tar.gz"
 SOURCE = "hopaxis-dev-source.tar.gz"
 SUMS = "SHA256SUMS"

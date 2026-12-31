@@ -18,6 +18,7 @@ import (
 // hint cannot mint credentials, claim an ID, confirm a deployment, set an
 // online flag or mutate a catalog. Only the authenticated Node API can do that.
 type installationTrace struct {
+	Reason  string    `json:"reason,omitempty"`
 	Stage   string    `json:"stage,omitempty"`
 	Updated time.Time `json:"updated,omitzero"`
 	expires time.Time
@@ -55,9 +56,15 @@ func (p *installationProgress) lookup(id, phase string, now time.Time) installat
 	if phase != "" && phase != t.Stage {
 		switch phase {
 		case "download", "verify", "install", "start", "enroll", "failed":
-			t.Stage, t.Updated = phase, now
-			p.traces[id] = t
+			t.Stage, t.Reason, t.Updated = phase, "", now
+		case "outer-tls", "ws-403", "ws-404", "ws-502", "ws-upgrade", "inner-pin",
+			"inner-validity", "claim-expired", "claim-denied", "claim-conflict", "version",
+			"node-cert", "heartbeat", "drivers", "service", "check-files", "connection", "identity":
+			t.Stage, t.Reason, t.Updated = "failed", phase, now
+		default:
+			return t
 		}
+		p.traces[id] = t
 	}
 	return t
 }
@@ -122,7 +129,7 @@ func init() {
 			if len(choices) == 0 {
 				trace = s.installations.create(now)
 			}
-			return map[string]any{"program": bootstrap.Program, "issued": now.Unix(), "trace": trace, "relays": choices, "download_ca": s.installationCA(r.Host), "join_address": address}, nil
+			return map[string]any{"one_paste": map[string]string{"path": bootstrap.LoaderPath, "sha256": bootstrap.LoaderHash, "minimum": pasteMin}, "program": bootstrap.Program, "issued": now.Unix(), "trace": trace, "relays": choices, "download_ca": s.installationCA(r.Host), "join_address": address}, nil
 		})
 		s.adminRoute(mux, "GET /installation-stage/{trace}", func(r *http.Request) (any, error) {
 			return s.installations.lookup(r.PathValue("trace"), "", time.Now().UTC()), nil

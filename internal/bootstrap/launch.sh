@@ -6,6 +6,7 @@ PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 LC_ALL=C
 export PATH LC_ALL
 unset CDPATH ENV BASH_ENV HOPAXIS_SUMS_FILE HOPAXIS_INSTALL_TRACE HOPAXIS_CA_FILE HOPAXIS_PANEL_CA HOPAXIS_PANEL_ORIGIN
+ha_signature= ha_release_key=
 download_root=
 pin_url=
 other_arch_source=
@@ -80,7 +81,7 @@ progress(){
 cleanup(){
   rc=$?
   [ "$rc" = 0 ] || progress failed
-  for part in SHA256SUMS join-node.sh partial controller-ca.pem; do
+  for part in SHA256SUMS join-node.sh partial controller-ca.pem signed.key signed.sig signed.pub; do
     if [ -f "$work/$part" ]; then rm "$work/$part"; fi
   done
   rmdir "$work" 2>/dev/null || :
@@ -148,6 +149,38 @@ if [ -n "$pin_url" ]; then
 fi
 fetch SHA256SUMS "$HOPAXIS_SUMS_SHA256"
 progress verify
+if [ -n "$ha_release_key${HOPAXIS_RELEASE_KEY:-}" ]; then
+  command -v openssl >/dev/null || die '签名验证需要 OpenSSL 3。'
+  if [ -n "$ha_release_key" ] && [ -n "${HOPAXIS_RELEASE_KEY:-}" ] && [ "$ha_release_key" != "$HOPAXIS_RELEASE_KEY" ]; then
+    die '管理面板和本机要求的发布签名公钥不一致。'
+  fi
+  key=${ha_release_key:-$HOPAXIS_RELEASE_KEY}
+  if [ -z "$ha_signature" ]; then
+    if [ -n "$offline" ]; then
+      [ -f "$offline/SHA256SUMS.sig" ] && [ ! -L "$offline/SHA256SUMS.sig" ] &&
+        [ "$(wc -c <"$offline/SHA256SUMS.sig")" -le 128 ] || die '离线包缺少有效的 SHA256SUMS.sig。'
+      ha_signature=$(cat "$offline/SHA256SUMS.sig")
+    else
+      saved=$IFS; IFS=,; set -- $HOPAXIS_MIRRORS; IFS=$saved
+      if [ "$HOPAXIS_MIRROR_ONLY" = 0 ]; then set -- "$@" "$official"; fi
+      for root in "$@"; do
+        if get "$root/$HOPAXIS_VERSION/SHA256SUMS.sig" 0 && [ "$(wc -c <partial)" -le 128 ]; then
+          ha_signature=$(cat partial)
+          break
+        fi
+      done
+    fi
+  fi
+  # RFC 8410 Ed25519 SubjectPublicKeyInfo header followed by the 32-byte public key.
+  printf '%s' "$key" | openssl base64 -d -A > signed.pub
+  printf '%s' "$ha_signature" | openssl base64 -d -A > signed.sig
+  [ "$(wc -c < signed.pub)" -eq 32 ] && [ "$(wc -c < signed.sig)" -eq 64 ] &&
+    [ "$(openssl base64 -A <signed.pub)" = "$key" ] && [ "$(openssl base64 -A <signed.sig)" = "$ha_signature" ] ||
+    die '签名或公钥不是有效的 Ed25519 Base64。'
+  { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; cat signed.pub; } >signed.key
+  openssl pkeyutl -verify -rawin -pubin -inkey signed.key -keyform DER -sigfile signed.sig -in SHA256SUMS >/dev/null ||
+    die 'SHA256SUMS 签名校验失败，未启动安装器。'
+fi
 sum=$(awk '{sub(/\r$/,"");sub(/^\*/,"",$2);sub(/^\.\//,"",$2)} $2=="join-node.sh"{if(++n>1||NF!=2||length($1)!=64||$1~/[^0-9a-fA-F]/)exit 1;print tolower($1)}END{if(n!=1)exit 1}' SHA256SUMS) || die '受信清单缺少唯一的 join-node.sh，请在面板准备支持一键接入的版本。'
 fetch join-node.sh "$sum"
 printf '接入脚本已校验 · %s · %s\n' "$HOPAXIS_VERSION" "$arch"

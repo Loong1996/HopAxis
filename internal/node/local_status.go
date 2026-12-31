@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 )
 
 const statusSocket = ".hopaxis-node.sock"
@@ -30,6 +32,8 @@ type LocalCheck struct {
 	Since                    int64
 	Drivers                  bool
 	Retry                    string
+	Claim                    bool
+	Diagnose                 bool `json:",omitempty"`
 }
 type localStatus struct {
 	path                                 string
@@ -44,6 +48,7 @@ type localStatus struct {
 	last                                 time.Time
 	secret                               string
 	attempt                              uint64
+	diagnostic                           string
 }
 
 // Unix socket addresses have a much shorter byte limit than ordinary
@@ -140,7 +145,7 @@ func (s *localStatus) serve() {
 		}
 		c.SetDeadline(time.Now().Add(2 * time.Second))
 		var req LocalCheck
-		d := json.NewDecoder(io.LimitReader(c, 2048))
+		d := json.NewDecoder(io.LimitReader(c, nodechannel.MaxLease+2048))
 		d.DisallowUnknownFields()
 		if d.Decode(&req) == nil {
 			_ = json.NewEncoder(c).Encode(s.check(req, time.Now()))
@@ -155,12 +160,17 @@ func (s *localStatus) check(r LocalCheck, now time.Time) string {
 		return "incompatible"
 	}
 	if r.Retry != "" {
-		if s.enrolled || !localToken.MatchString(r.Retry) || s.discovery != strings.HasPrefix(r.Retry, "join_") {
+		if r.Claim {
+			lease, e := nodechannel.DecodeLease(r.Retry)
+			if s.enrolled && (!lease.Recovery || lease.ExpectedKey == "" || !s.last.IsZero()) || s.discovery || e != nil || lease.ID != s.id || lease.Version != s.version || subtle.ConstantTimeCompare([]byte(s.pin), []byte(lease.Fingerprint)) != 1 {
+				return "incompatible"
+			}
+		} else if s.enrolled || !localToken.MatchString(r.Retry) || s.discovery != strings.HasPrefix(r.Retry, "join_") {
 			return "incompatible"
 		}
 		s.attempt++
 		s.secret = r.Retry
-		s.rejected = false
+		s.rejected, s.diagnostic = false, ""
 		select {
 		case s.signal <- struct{}{}:
 		default:
@@ -168,7 +178,9 @@ func (s *localStatus) check(r LocalCheck, now time.Time) string {
 		return "pending"
 	}
 	switch {
-	case !s.enrolled && s.rejected:
+	case r.Diagnose && s.diagnostic != "":
+		return s.diagnostic
+	case s.rejected && s.last.IsZero():
 		return "rejected"
 	case !s.enrolled:
 		return "pending"
@@ -176,6 +188,8 @@ func (s *localStatus) check(r LocalCheck, now time.Time) string {
 		return "enrolled"
 	case now.Before(s.last) || now.Sub(s.last) > 20*time.Second:
 		return "offline"
+	case r.Diagnose && r.Drivers && !s.drivers:
+		return "drivers"
 	case !s.healthy || r.Drivers && !s.drivers:
 		return "incompatible"
 	default:
@@ -190,13 +204,23 @@ func (s *localStatus) credential() (string, uint64) {
 	defer s.mu.Unlock()
 	return s.secret, s.attempt
 }
+func (s *localStatus) diagnose(attempt uint64, reason string) {
+	if s == nil || reason == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attempt == attempt && s.last.IsZero() || attempt == 0 && s.enrolled {
+		s.diagnostic = reason
+	}
+}
 func (s *localStatus) reject(attempt uint64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.attempt == attempt && !s.enrolled {
+	if s.attempt == attempt && s.last.IsZero() {
 		s.rejected = true
 		s.secret = ""
 	}
@@ -207,7 +231,7 @@ func (s *localStatus) registered() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.enrolled, s.secret, s.rejected = true, "", false
+	s.enrolled, s.secret, s.rejected, s.diagnostic = true, "", false, ""
 }
 func (s *localStatus) heartbeat(capabilities []string, healthy bool) {
 	if s == nil {
@@ -215,6 +239,7 @@ func (s *localStatus) heartbeat(capabilities []string, healthy bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.diagnostic, s.secret, s.rejected = "", "", false
 	s.last = time.Now()
 	s.healthy = healthy && slices.Contains(capabilities, "native")
 	s.drivers = slices.Contains(capabilities, "realm") && slices.Contains(capabilities, "gost")
@@ -258,6 +283,10 @@ func CheckLocal(dir string, r LocalCheck) (string, error) {
 		return result, nil
 	}
 	switch result {
+	case "outer-tls", "ws-403", "ws-404", "ws-502", "ws-upgrade", "inner-pin", "inner-validity", "version", "drivers", "node-cert":
+		if r.Diagnose {
+			return result, errors.New("管理连接或安装状态校验失败")
+		}
 	case "enrolled", "pending", "rejected", "offline", "incompatible":
 		return result, errors.New("未确认匹配的认证心跳、节点身份或所需驱动")
 	}

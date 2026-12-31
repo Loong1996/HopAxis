@@ -114,6 +114,15 @@ type maintenanceChecks struct {
 // New admission groups have a different version boundary from 2.2 limits.
 // Check the affected node only, at both enqueue and actual dispatch.
 func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanceChecks) error {
+	if target != pasteMin && !updatecenter.Newer(target, pasteMin) {
+		st, err := status(db, id)
+		if err != nil {
+			return err
+		}
+		if st.ViaWSS {
+			return channelRollbackBlocked(id)
+		}
+	}
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
 		if cache.credit == nil {
 			cache.credit = map[string]bool{}

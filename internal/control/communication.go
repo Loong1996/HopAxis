@@ -142,7 +142,7 @@ func (s *Server) initCommunication() error {
 			return err
 		}
 		for id, st := range stale {
-			body, err := json.Marshal(storedNodeStatus{NodeStatus: &st, Restarted: true})
+			body, err := json.Marshal(storedNodeStatus{NodeStatus: &st, Restarted: true, Channel: st.ViaWSS})
 			if err != nil {
 				return err
 			}

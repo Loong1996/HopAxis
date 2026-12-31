@@ -13,11 +13,21 @@ function direct(value){
   return url&&!loopback(url)?url:''
 }
 
+// A Docker service name or a browser's special local alias must never
+// become the default on another host. Explicit private DNS is still valid.
+function detectedOrigin(value){
+  const url=direct(value)
+  if(!url)return ''
+  const host=new URL(url).hostname.toLowerCase().replace(/\.$/,'')
+  if(!host.includes('.')&&!host.includes(':')||/(^|\.)(docker\.internal|localhost)$/.test(host))return ''
+  return url
+}
+
 // A proxy's internal Host can differ from the HTTPS URL in the browser.
 // The advertised origin wins, and earlier controllers keep their pinned hint.
 export function joinTarget(info){
-  const advertised=direct(info?info.advertised:ui.state.controller)
-  const detected=advertised||direct(globalThis.location?.origin)||direct(ui.state.controller)
+  const advertised=detectedOrigin(info?info.advertised:ui.state.controller)
+  const detected=advertised||detectedOrigin(globalThis.location?.origin)||detectedOrigin(ui.state.controller)
   const fixed=direct(info?.origin)
   const source=fixed?'系统设置':advertised?'控制器公开地址':detected?'自动识别':'需填写'
   return {value:fixed||detected,detected,source}

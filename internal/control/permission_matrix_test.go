@@ -84,7 +84,7 @@ func TestPermissionMatrixRoutes(t *testing.T) {
 		"POST /management-relays/preview", "POST /management-relays/apply",
 		"POST /kernels/preview", "POST /kernels/apply", "POST /kernels/missing/cancel",
 		"POST /node-packages/settings", "POST /node-packages/preview", "POST /node-packages/jobs",
-		"POST /apps", "POST /onboarding/a", "POST /external-services/preview", "POST /external-services/apply",
+		"POST /apps", "POST /onboarding/a", "POST /onboarding/a/one-paste", "POST /external-services/preview", "POST /external-services/apply",
 		"POST /target-policy/preview", "POST /target-policy/apply",
 		"POST /member-rollouts/preview", "POST /member-rollouts/apply", "POST /member-rollouts/missing/cancel", "POST /member-rollouts/missing/retry",
 		"POST /batch-tasks/preview", "POST /batch-tasks/apply", "POST /batch-tasks/missing/cancel", "POST /batch-tasks/missing/retry",

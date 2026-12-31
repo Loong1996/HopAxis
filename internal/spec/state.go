@@ -45,6 +45,8 @@ type APIKey struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type NodeStatus struct {
+	// Derived by the controller from authenticated transport, never from the wire.
+	ViaWSS     bool         `json:"-"`
 	Update     *UpdateState `json:"update,omitempty"`
 	Exits      []ExitStatus `json:"exits,omitempty"`
 	Resources  *Resources   `json:"resources,omitempty"`

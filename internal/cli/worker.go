@@ -59,6 +59,8 @@ func runWorker(ctx context.Context, version string, cmd string, fs *flag.FlagSet
 	fs.StringVar(&o.ProxyFile, "proxy-file", env("PROXY_FILE", ""), "初次接入的管理代理地址文件")
 	fs.StringVar(&o.ID, "id", env("NODE_ID", ""), "控制器中登记的节点 ID")
 	fs.StringVar(&o.Controller, "controller", env("CONTROLLER", ""), "管理地址 https://主机:端口")
+	fs.StringVar(&o.ManagementMode, "management-mode", env("MANAGEMENT_MODE", ""), "节点管理方式 auto、direct 或 wss，未指定时沿用本机接入设置")
+	fs.StringVar(&o.ManagementCA, "management-ca", env("MANAGEMENT_CA", ""), "额外受信的 HTTPS 反代 CA 公共证书路径")
 	fs.StringVar(&o.Fingerprint, "fingerprint", env("FINGERPRINT", ""), "经可信通道核对的控制器公钥指纹")
 	fs.StringVar(&o.Announce, "announce-address", env("ANNOUNCE_ADDRESS", ""), "使用批量发现密钥时向控制器登记的业务地址")
 	fs.StringVar(&o.DisplayName, "name", env("NODE_NAME", ""), "发现模式的显示名称")

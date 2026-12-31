@@ -197,3 +197,22 @@ func TestDockerUpdateWaitsForAuthoritativeReceipt(t *testing.T) {
 	publish()
 	check(true, "请核对 .env")
 }
+
+func TestChannelRollbackCompatibility(t *testing.T) {
+	n := &Node{channel: channelSettings{Mode: "auto"}}
+	if e := n.allowUpdate("v2.6.3", spec.Reply{}); e != nil {
+		t.Fatal("direct path", e)
+	}
+	n.viaWSS.Store(true)
+	if e := n.allowUpdate("v2.6.3", spec.Reply{}); e == nil {
+		t.Fatal("incompatible WSS rollback")
+	}
+	if e := n.allowUpdate("v2.7.0", spec.Reply{}); e != nil {
+		t.Fatal(e)
+	}
+	n.channel.Mode = "wss"
+	n.viaWSS.Store(false)
+	if e := n.allowUpdate("v2.6.3", spec.Reply{}); e == nil {
+		t.Fatal("forced mode downgrade")
+	}
+}

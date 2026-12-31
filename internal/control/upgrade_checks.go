@@ -35,6 +35,11 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 	return result, nil
 }
 func guardRollback(db persist.DB, target string) error {
+	if target != pasteMin && !updatecenter.Newer(target, pasteMin) {
+		if err := guardChannelRollback(db); err != nil {
+			return err
+		}
+	}
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
 		pools, err := meterPools(db)
 		if err != nil {

@@ -113,7 +113,7 @@ async function inspectIdentity(id) {
 }
 export async function enroll(id,options) {
   const data=await inspectIdentity(id)
-  if (!['new','pending','expired'].includes(data.phase)) return review(data,false)
+  if (!['new','pending','expired','registered'].includes(data.phase)) return review(data,false)
   return install(data,options)
 }
 export async function revoke(id) {

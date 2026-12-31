@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"math/big"
 	"net"
 	"strings"
@@ -69,6 +68,7 @@ type certificateUse uint8
 const (
 	authority certificateUse = iota
 	nodeClient
+	enrollmentClient
 	relayServer
 	panelServer
 )
@@ -102,7 +102,10 @@ func issue(name string, ca *Pair, csrKey any, use certificateUse, hosts ...strin
 		}
 		parent = root.Leaf
 		signer = root.PrivateKey
-		if use == nodeClient {
+		if use == nodeClient || use == enrollmentClient {
+			if use == enrollmentClient {
+				template.NotAfter = now.Add(45 * time.Minute)
+			}
 			template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		} else {
 			template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
@@ -157,6 +160,16 @@ func CSR(id string, priv string) ([]byte, string, error) {
 	return csr, priv, e
 }
 func (ca Pair) Client(id string, csr []byte) (string, error) {
+	return ca.issueClient(id, csr, nodeClient)
+}
+
+// EnrollmentClient creates a short, non-Node TLS identity. The reserved
+// prefix is not a legal Node ID. A controller also requires the exact
+// certificate and an unrevoked state record for the activation endpoint.
+func (ca Pair) EnrollmentClient(id string, csr []byte) (string, error) {
+	return ca.issueClient("hopaxis-claim:"+id, csr, enrollmentClient)
+}
+func (ca Pair) issueClient(id string, csr []byte, use certificateUse) (string, error) {
 	req, err := x509.ParseCertificateRequest(csr)
 	if err != nil || req.CheckSignature() != nil || req.Subject.CommonName != id {
 		return "", errors.New("节点签名请求无效")
@@ -165,12 +178,17 @@ func (ca Pair) Client(id string, csr []byte) (string, error) {
 	if !ok || pk.Curve != elliptic.P256() {
 		return "", errors.New("节点公钥格式错误")
 	}
-	pair, err := issue(id, &ca, pk, nodeClient)
+	pair, err := issue(id, &ca, pk, use)
 	return pair.Cert, err
 }
 
 // Pin verifies the exact controller key obtained via a trusted channel. This
 // also works over a private SSH tunnel whose address differs from the SAN.
+var (
+	ErrControllerPin      = errors.New("控制器公钥指纹不匹配")
+	ErrControllerValidity = errors.New("控制器证书不在有效期内")
+)
+
 func Pin(fingerprint string) (*tls.Config, error) {
 	pin := strings.ToLower(strings.ReplaceAll(fingerprint, ":", ""))
 	if raw, err := hex.DecodeString(pin); err != nil || len(raw) != sha256.Size {
@@ -179,12 +197,12 @@ func Pin(fingerprint string) (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, // replace DNS verification with mandatory SPKI pinning below
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 || !Matches(Fingerprint(cs.PeerCertificates[0]), pin) {
-				return fmt.Errorf("控制器公钥指纹不匹配")
+				return ErrControllerPin
 			}
 			leaf := cs.PeerCertificates[0]
 			now := time.Now()
 			if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-				return errors.New("控制器证书不在有效期内")
+				return ErrControllerValidity
 			}
 			return nil
 		}}, nil

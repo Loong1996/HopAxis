@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
@@ -12,6 +13,9 @@ import (
 // this machine. Check local state as well as the current exchange. Docker
 // checks twice, before submission and before acknowledging the backup.
 func (n *Node) allowUpdate(target string, reply spec.Reply) error {
+	if (n.channel.Mode == nodechannel.WSS || n.viaWSS.Load()) && target != nodechannel.MinimumVersion && !updatecenter.Newer(target, nodechannel.MinimumVersion) {
+		return errors.New("目标版本不支持 HTTPS 反代管理通道，请先验证直连双向 TLS")
+	}
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
 		if slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesMeterCredit) {
 			return errors.New("请先结清按量离线预留并等待额度归还")

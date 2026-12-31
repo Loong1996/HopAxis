@@ -39,6 +39,8 @@ func NodeLimit(name string) int64 {
 	}
 	for _, arch := range architectures {
 		switch name {
+		case "hopaxis-claim-linux-" + arch:
+			return 16 << 20
 		case "hopaxis-linux-" + arch, "hopaxis-drivers-linux-" + arch + ".tar.gz":
 			return 128 << 20
 		case "hopaxis-tools-linux-" + arch + ".tar.gz":
@@ -110,6 +112,9 @@ func (s Snapshot) Required(sel Selection) ([]string, error) {
 		names = append(names, DriverVersionsName)
 	}
 	for _, arch := range sel.Architectures {
+		if helper := "hopaxis-claim-linux-" + arch; s.Files[helper] != "" {
+			names = append(names, helper)
+		}
 		if runtime := "hopaxis-tools-linux-" + arch + ".tar.gz"; sel.Native && s.Files[runtime] != "" {
 			names = append(names, runtime)
 		}
@@ -209,6 +214,9 @@ func VerifySmall(name string, b []byte, expected string) (map[string]string, err
 // on the controller. The installer checks the actual version on the target.
 func checkArchitecture(f io.ReaderAt, name string) error {
 	arch, ok := strings.CutPrefix(name, "hopaxis-linux-")
+	if !ok {
+		arch, ok = strings.CutPrefix(name, "hopaxis-claim-linux-")
+	}
 	if !ok {
 		return nil
 	}

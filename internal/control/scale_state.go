@@ -25,6 +25,7 @@ func recentNodeReport(last, now time.Time) bool {
 // NodeStatus API schema (and the true last seen time) intact for old SDKs.
 type storedNodeStatus struct {
 	*spec.NodeStatus
+	Channel   bool `json:"management_wss,omitempty"`
 	Restarted bool `json:"offline_after_restart,omitempty"`
 }
 
@@ -35,6 +36,7 @@ func decodeNodeStatus(st *spec.NodeStatus, enrolled bool, body []byte) error {
 			return err
 		}
 	}
+	st.ViaWSS = enrolled && stored.Channel
 	st.Enrolled = enrolled
 	st.Online = enrolled && !stored.Restarted && st.LastSeen != nil && recentNodeReport(*st.LastSeen, time.Now())
 	return nil

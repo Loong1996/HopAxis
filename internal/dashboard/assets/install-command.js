@@ -265,5 +265,5 @@ export function recipe(p,config,launch) {
     (actions?' --kernel-actions '+quote(actions):'')+
     (front?' --allow-management-relays':'')+(local?' --offline "$offline"':'')
   const command=launch.program.trim().split('\n').map(line=>line==='#HA_PARAMS'?params:line==='#HA_JOIN'?run:line).join('\n')
-  return {...sel,command,manager,pinned}
+  return {...sel,command,manager,pinned,params,run}
 }

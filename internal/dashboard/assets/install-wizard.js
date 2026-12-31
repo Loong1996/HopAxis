@@ -4,6 +4,7 @@ import {open,copyField,guarded} from './sheet.js'
 import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub,githubAllowed,githubPin,mirror} from './install-command.js'
 import {t} from './i18n.js'
 import {joinTarget,addressField,bindAddress} from './join-address.js'
+import {pasteFields,pasteWizard,failureHint,restorePaste} from './install-paste.js'
 
 const deployments=[['native','Linux 原生 · systemd'],['compose','新装 Docker Compose'],['docker','新装独立 Docker']]
 const steps=[['download','下载'],['verify','校验'],['install','安装'],['start','启动'],['enroll','登记'],['online','在线']]
@@ -22,6 +23,7 @@ const prefer=(controller,config)=>{
     releases.find(r=>r.native?.length)?.version || releases[0]?.version || fixed || 'dev'
 }
 function summary(state,hint,reporting=true,selected){
+ if(state.install)selected={version:state.install.version,drivers:state.install.deploy!=='native'||state.install.drivers}
  const mismatch=selected&&state.online&&(selected.version.replace(/^v/,'')!==String(state.version||'').replace(/^v/,'')||
    !(state.drivers||[]).includes('native')||selected.drivers&&!['realm','gost'].every(d=>state.drivers?.includes(d)))
  const at=state.last_seen
@@ -29,13 +31,13 @@ function summary(state,hint,reporting=true,selected){
  const mark=mismatch?4:['registered','offline','online'].includes(phase)?phase==='online'?5:4:steps.findIndex(([k])=>k===hint?.stage)
  return html`<div class="between"><strong data-i18n-skip>${state.id||''}</strong>
    ${status(phaseLabels[phase]||'等待登记',mismatch?'warn':phase==='online'?'ok':phase==='expired'||hint?.stage==='failed'?'bad':'muted')}
-   <small>${at?'上次上报 '+stamp(at):state.expires_at?'令牌有效至 '+stamp(state.expires_at):''}</small></div>
-   <ol class="install-steps">${steps.map(([key,label],i)=>html`<li class="${i<mark||mark===5?'done':i===mark?'active':''}">
-      <span>${i<mark||mark===5?icon('done'):i+1}</span><b data-i18n>${label}</b></li>`)}</ol>
+   ${(at||state.expires_at)&&html`<small>${at?'上次上报 '+stamp(at):state.expires_at?'令牌有效至 '+stamp(state.expires_at):''}</small>`}</div>
+   ${(phase!=='new'||hint?.stage)&&html`<ol class="install-steps">${steps.map(([key,label],i)=>html`<li class="${i<mark||mark===5?'done':i===mark?'active':''}">
+      <span>${i<mark||mark===5?icon('done'):i+1}</span><b data-i18n>${label}</b></li>`)}</ol>`}
    ${state.online&&html`<p>管理连接在线 · ${state.version||'未报告版本'} · ${(state.drivers||[]).filter(x=>['realm','gost','native','gost-relay'].includes(x)).join(' / ')}</p>`}
    ${mismatch&&notice('安装未完成。心跳已到达，但版本或所选驱动与命令不符。请检查本机安装和节点维护。','warn')}
    ${state.issue&&notice('节点上次报告了配置或计量问题，请打开节点详情检查。','warn')}
-   ${!state.online && (hint?.stage==='failed'?notice('安装未完成。按终端提示修复后，可重新运行同一条命令。','warn'):
+   ${!state.online && (phase!=='new'||hint?.stage) && (hint?.stage==='failed'?notice(failureHint(hint.reason),'warn'):
      html`<small>${reporting?'终端上报前四步的进度。登记和上线以控制器收到的有效凭据与认证心跳为准。':'下载提示与进度仅显示在终端。控制器会在登记后检查认证心跳。'}</small>`)}`
 }
 
@@ -58,7 +60,9 @@ function planFields(data,discovery,config,target,proxy,active){
   <div class="fields">
    ${addressField('manager',target)}
    ${select('部署方式','deploy',deployments,'native')}
+   ${!discovery&&pasteFields()}
   </div>
+  ${!discovery&&html`<div id="paste-card" hidden></div>`}
   <details class="fold" id="join-files" ${direct&&!proxy?'':'open'}>
    <summary data-i18n>驱动、管理代理与下载设置</summary>
    <div class="join-grid">
@@ -77,9 +81,11 @@ function planFields(data,discovery,config,target,proxy,active){
   </div>
   </details>
   <div id="join-local">${check('我已在目标机配置可用的本机回环隧道','localTunnel',false,'浏览器通过 SSH 隧道使用的 localhost，通常不是新服务器能访问的地址。')}</div>
+  <details id="join-steps" class="fold" open><summary data-i18n>分步接入 · 手动核对指纹和令牌</summary>
   <div id="join-command" aria-live="polite"></div>
   <div class="join-fingerprint"><small>核对控制器公钥指纹</small><code data-i18n-skip>${data.fingerprint}</code></div>
   <div id="join-secret" class="field">${prompt(data,discovery,active)}</div>
+  </details>
   <details class="fold" id="join-advanced"><summary>下载证书和高级选项</summary>
     ${input('目标机上的下载站 CA 文件','joinCA','',html`spellcheck="false" placeholder="/etc/hopaxis/download-ca.pem"`,'仅用于下载，留空使用系统 CA。请通过可信渠道预置私有 CA。Node 登记另行核对控制器公钥。')}
     ${check('仅使用系统信任库或指定的下载 CA','joinSystemCA',false,'不在本次命令中携带控制器签发的公开 CA。')}
@@ -117,13 +123,13 @@ function read(form,info,discovery,download,relay){
  const id=discovery?f.discoverID.value.trim():info.id
  return {id,discovery,relay,fingerprint:info.fingerprint,name:discovery?f.discoverName.value.trim():'',
   address:discovery?f.announce.value.trim():'',manager:clean(f.manager.value),mode:f.deploy.value,
-  source:f.source.value,arch:f.joinArch.value,version:f.releaseVersion.value.trim(),digest:f.manifest.value.trim().toLowerCase(),
+  channelMode:f.channelMode?.value||'direct',source:f.source.value,arch:f.joinArch.value,version:f.releaseVersion.value.trim(),digest:f.manifest.value.trim().toLowerCase(),
   systemCA:f.joinSystemCA.checked,ca:f.joinCA.value.trim(),offline:f.joinOffline.value.trim(),mirrors:f.mirrorRoot.value,
   tunnel:f.localTunnel.checked,drivers:f.withDrivers.checked,proxy:f.viaProxy.checked,
   download,override:clean(f.joinDownload.value),
   kernelActions:[f.joinKernelInstall.checked&&'install',f.joinKernelUpgrade.checked&&'upgrade',f.joinKernelRemove.checked&&'remove'].filter(Boolean),
   relayFront:!relay&&f.joinRelayFront.checked,
-  disabledGrants:nodeGrants.filter(([key])=>!f['grant_'+key].checked||f['grant_'+key].disabled).map(([key])=>key),
+  disabledGrants:nodeGrants.filter(([key])=>!f['grant_'+key].checked||key==='ALLOW_BBR_PERSIST'&&!f.grant_ALLOW_BBR.checked).map(([key])=>key),
   allowOfficial:f.joinFallback.checked && !f.joinFallback.disabled}
 }
 
@@ -231,11 +237,12 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  const attached=()=>form.isConnected&&ui.state
  const relayBox=$('#join-relays',form)
  const fields=form.elements
+ if(data.install&&!discovery&&launch.one_paste)restorePaste(fields,data.install)
  const addressChanged=bindAddress(form,'manager',target)
  const revokeButton=$('[data-do=revoke],[data-do=discovery-clear]',form)
  let keyReview=oldKey?.review||'', occupied='',staleDiscovery=false
  const syncRevoke=()=>{
-  revokeButton.hidden=discovery?!active||staleDiscovery:['new','revoked'].includes(state.phase)
+  revokeButton.hidden=discovery?!active||staleDiscovery:!!state.install||['new','revoked'].includes(state.phase)
   if(discovery)revokeButton.dataset.id=keyReview
  }
  syncRevoke()
@@ -275,6 +282,20 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  setRelays(launch.relays)
  if(choices.length&&document.activeElement===fields.manager)fields.joinRelay.focus({preventScroll:true})
  let previousVersion=fields.releaseVersion.value.trim()
+ const paste=!discovery&&launch.one_paste?pasteWizard(root,launch,config,{
+   state:()=>state,
+   run:guarded,
+   refresh(){lastParameters='';refresh()},
+   begin(){busy=true;generation++;$('#sheet-error',form).hidden=true},
+   end(){busy=false;syncRevoke();progress.innerHTML=progressFor(state)},
+   accept(next){
+     state=next;hint=null
+     selected=next.install?{id:next.id,version:next.install.version,drivers:next.install.deploy!=='native'||next.install.drivers}:null
+     clearSecret()
+     secret.innerHTML=prompt(next,false,false)
+   }
+ }):null
+ if(paste&&/^(v2\.([7-9]|[1-9]\d+)\.|dev)/.test(fields.releaseVersion.value)&&!proxy)$('#join-files',form).open=false
  const refresh=()=>{
   const version=fields.releaseVersion.value.trim()
   if(version!==previousVersion){
@@ -324,6 +345,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
     progress.innerHTML=progressFor({...state,id:p.id})
   }
   renderCommand(form,p,config,launch)
+  paste?.update(p)
  }
  const syncRelays=async(full=false)=>{
   if(discovery||!full&&!choices.length)return
@@ -421,12 +443,13 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
     if(!attached()||check!==generation)return
     hint=stage
     if(!discovery && latest?.review!==state.review && latest?.phase==='pending'){
+      paste?.observe(latest)
       clearSecret()
       secret.innerHTML=notice('凭据或目录已改变，请重新打开向导核对。','warn')
       return
     }
     const previous=state.phase
-    if(!discovery&&latest)state=latest
+    if(!discovery&&latest){state=latest;paste?.observe(latest)}
     if(discovery){
       if(keyReview&&key?.review!==keyReview){
         clearSecret()
@@ -460,7 +483,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
       if(state.phase==='revoked'){root.remove();return}
       if(state.node_key){
         const compose=form.elements.deploy?.value==='compose'
-        root.hidden=true
+        root.hidden=state.online||state.phase!=='registered'||!paste
         if(state.online){
           if(compose&&composeUpdates)$('#join-updates',form).innerHTML=composeUpdates(state.version,state.drivers)
           await ui.refresh()
@@ -498,6 +521,6 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  // close event from the previous form can arrive after this one opens.
  // Only retire this poll when this exact installation form is gone.
  form.closest('dialog').addEventListener('close',()=>{
-   if(!form.isConnected)clearTimeout(timer)
+   if(!form.isConnected){clearTimeout(timer);paste?.clear()}
  },{once:true})
 }

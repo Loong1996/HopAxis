@@ -92,7 +92,7 @@ func (n *Node) changeProxy(ctx context.Context, addr string) error {
 	origin := n.managementOrigin()
 	old := n.client.Transport.(*http.Transport)
 	candidate := old.Clone()
-	if err := proxyTransport(candidate, origin, addr, nil); err != nil {
+	if err := n.routeTransport(candidate, origin, addr, n.channel); err != nil {
 		return err
 	}
 	client := *n.client

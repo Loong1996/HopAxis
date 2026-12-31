@@ -77,6 +77,7 @@ func (h *eventHub) close(id string) {
 // CloseManagementEvents lets HTTP Shutdown finish without waiting for the
 // next keepalive. It is safe to call more than once.
 func (s *Server) CloseManagementEvents() {
+	s.channels.stop()
 	h := &s.traffic.events
 	h.mu.Lock()
 	defer h.mu.Unlock()
