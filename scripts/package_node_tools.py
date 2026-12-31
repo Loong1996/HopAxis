@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Create a small, independently verified Stream and ForwardxWG runtime.
 
-The official nginx image is never started. Both the OCI index and each
-extracted file are pinned. No shell, package manager or system directory is
+The official nginx image is never started. The OCI index, individual architecture manifests
+and each extracted file are pinned. No shell, package manager or system directory is
 copied. The same flat archive is used by Linux installs and Docker builds.
 """
 import argparse
@@ -17,6 +17,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+# Child manifests from the immutable INDEX above. Classic Docker stores a
+# single image per canonical digest, so pulling the index for a second
+# platform in the same daemon would overwrite the first one's digest.
+MANIFESTS = {
+    "amd64": "sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90",
+    "arm64": "sha256:5cb308c346c6d2bea51b7d4b71c2a60833d97925e5460a9eb18d656016aa9559",
+    "armv7": "sha256:d32c780dd19371aa7d2a7a83903670a361c5f6e071f38df56c2cfba253fd3020",
+}
 PINS = json.loads((ROOT / "scripts/stream-pins.json").read_text())
 NOTICE = """HopAxis optional standalone node programs
 
@@ -38,9 +46,10 @@ def sha(data):
 
 def nginx_image(arch, archive):
     platform = "linux/" + ("arm/v7" if arch == "armv7" else arch)
-    subprocess.run(["docker", "pull", "--platform", platform, INDEX], check=True)
+    image = "nginx@" + MANIFESTS[arch]
+    subprocess.run(["docker", "pull", "--platform", platform, image], check=True)
     cid = subprocess.check_output(["docker", "create", "--pull=never", "--network", "none", "--platform",
-                                   platform, "--entrypoint", "/usr/sbin/nginx", INDEX, "-V"], text=True).strip()
+                                   platform, "--entrypoint", "/usr/sbin/nginx", image, "-V"], text=True).strip()
     try:
         subprocess.run(["docker", "export", "--output", archive, cid], check=True)
     finally:

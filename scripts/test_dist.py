@@ -100,6 +100,30 @@ printf '%s %s' "$platform" "$tag" > "$dest"
     return source / "dist"
 
 
+class NodeTools(unittest.TestCase):
+    def test_architecture_manifest_isolation(self):
+        from unittest import mock
+        import package_node_tools as tools
+
+        sources = set()
+        for arch in MACHINES:
+            platform = "linux/" + ("arm/v7" if arch == "armv7" else arch)
+            with mock.patch.object(tools.subprocess, "run") as runner, \
+                 mock.patch.object(tools.subprocess, "check_output", return_value="sandbox-only") as create:
+                tools.nginx_image(arch, Path("fixture.tar"))
+            pull, export, remove = [c.args[0] for c in runner.call_args_list]
+            self.assertEqual(pull[:-1], ["docker", "pull", "--platform", platform])
+            self.assertRegex(pull[-1], r"^nginx@sha256:[0-9a-f]{64}$")
+            self.assertNotIn(pull[-1], sources | {tools.INDEX})
+            sources.add(pull[-1])
+            cmd = create.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--platform")+1], platform)
+            self.assertEqual(cmd[cmd.index("--network")+1], "none")
+            self.assertIn(pull[-1], cmd)
+            self.assertEqual(export[:2], ["docker","export"])
+            self.assertEqual(remove, ["docker","rm","sandbox-only"])
+
+
 class Distribution(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
