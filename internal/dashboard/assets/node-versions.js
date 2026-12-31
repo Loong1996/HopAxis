@@ -25,10 +25,10 @@ const serial=v=>{
   return parts?Number(parts[1])*10000+Number(parts[2]):null
 }
 
-export function chooseVersion(action,version='',fromCenter=false,latest='') {
+export function chooseVersion(action,version='',fromCenter=false,latest='',only='') {
   const rollback=action==='rollback'
   const title=fromCenter ? (rollback?'回滚转发节点':'升级转发节点') : (rollback?'版本回退':'版本升级')
-  const list=versionNodes(rollback)
+  const list=versionNodes(rollback).filter(n=>!only||n.id===only)
   if (!list.length) {
     const msg=rollback?'没有可回滚的在线节点。首次成功升级后才会保留上一版。':'没有满足条件的在线节点。请检查节点版本及本机授权。'
     return open({title,body:notice(t(msg))})

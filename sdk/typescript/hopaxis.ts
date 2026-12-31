@@ -73,6 +73,7 @@ export type Node = {
   reachable_from?: Record<string, string>
   bind?: string
   egress_ip?: string
+  ix_probe_port?: number
   pool?: string
   excluded?: number[] | null
   nat?: PortMap[] | null

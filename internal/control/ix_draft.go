@@ -33,7 +33,7 @@ func (s *Server) prepareIXDraft(cur snapshot, c spec.Catalog) (snapshot, ixBook,
 	links := planner.AutomaticIX(c)
 	domains := map[string]bool{}
 	for k, e := range links {
-		if len(cur.Plan.IXSources[k]) > 0 {
+		if net.ParseIP(e.Domain) != nil || len(cur.Plan.IXSources[k]) > 0 {
 			continue
 		}
 		if _, ok := getNode(cur.Catalog, e.From); !ok {

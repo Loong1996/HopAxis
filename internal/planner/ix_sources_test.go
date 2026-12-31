@@ -11,6 +11,10 @@ import (
 
 func TestIXSourcesManualAndAutomatic(t *testing.T) {
 	c := south()
+	// Numeric upstreams now opt in unless the administrator pins them too.
+	for _, i := range []int{1, 2} {
+		c.Nodes[i].EgressIP = c.Nodes[i].Address
+	}
 	if got := AutomaticIX(c); len(got) > 0 {
 		t.Fatal("manual source became automatic", got)
 	}

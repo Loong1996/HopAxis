@@ -109,6 +109,7 @@ class Node(_Node, total=False):
     reachable_from: dict[str, str]
     bind: str
     egress_ip: str
+    ix_probe_port: int
     pool: str
     excluded: list[int] | None
     nat: list[PortMap] | None

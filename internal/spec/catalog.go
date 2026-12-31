@@ -34,6 +34,7 @@ type Catalog struct {
 }
 
 type Node struct {
+	IXProbePort   int               `json:"ix_probe_port,omitempty"`
 	PrimaryIPv4   string            `json:"primary_ipv4,omitempty"`
 	PrimaryIPv6   string            `json:"primary_ipv6,omitempty"`
 	Location      *Location         `json:"location,omitempty"`

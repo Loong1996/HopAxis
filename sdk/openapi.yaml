@@ -544,7 +544,8 @@ components:
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { type: string, minLength: 1 }
         bind: { type: string, description: 本机监听 IP。留空时根据地址选择通配监听。 }
-        egress_ip: { type: string, description: 下一跳看到的实际来源 IP。业务地址为域名的上游节点须指定。 }
+        egress_ip: { type: string, description: 留空自动核验相邻出口或指定一个固定 IP。 }
+        ix_probe_port: { type: integer, minimum: 0, maximum: 65535, description: 核验端口，0 为自动或预留池内非特权端口。 }
         pool: { type: string, description: 逗号分隔的端口或区间，自动分配时必须提供, examples: ['23007,23010-23020'] }
         excluded:
           type: [array, 'null']

@@ -82,6 +82,7 @@ final class APIError extends RuntimeException {}
  *     reachable_from?: array<array-key, string>,
  *     bind?: string,
  *     egress_ip?: string,
+ *     ix_probe_port?: int,
  *     pool?: string,
  *     excluded?: list<int>|null,
  *     nat?: list<PortMap>|null,

@@ -61,7 +61,7 @@ export async function manageConnection(id,method){
  return maintain('proxy',id,method)
 }
 function maintain(action,only,method){
- if (action==='upgrade'||action==='rollback') return chooseVersion(action)
+ if (action==='upgrade'||action==='rollback') return chooseVersion(action,'',false,'',only)
  const available=catalog().nodes.filter(item=>(!only||item.id===only)&&manageable(node(item.id)))
  if(!available.length) return open({title:kinds[action],body:notice('没有满足条件的在线节点。请检查节点版本及本机授权。')})
  open({title:kinds[action],body:html`
@@ -83,5 +83,5 @@ async function discovery() {
  return showInstall({id:'',fingerprint:ui.state.fingerprint,phase:'new'},true,state)
 }
 async function revoke(review){await request('/discovery',{count:0,review:review||undefined});close();notify('批量接入密钥已撤销')}
-export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
+export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'ix-upgrade':id=>maintain('upgrade',id),'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
 

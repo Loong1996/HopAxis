@@ -38,26 +38,18 @@ func (s *Server) startIX(cur snapshot, link *ixState, from, to spec.NodeStatus, 
 	if err != nil {
 		return false
 	}
-	proto := "tcp"
-	if e.Protocol == "udp" || e.Protocol == "both" && link.attempt%2 == 1 {
-		proto = "udp"
-	}
-	local, external := planner.IXProbePort(dst, cur.Plan, proto, link.attempt%16)
-	if local == 0 && e.Protocol == "both" {
-		if proto == "udp" {
-			proto = "tcp"
-		} else {
-			proto = "udp"
-		}
-		local, external = planner.IXProbePort(dst, cur.Plan, proto, link.attempt%16)
-	}
+	index := link.lane()
+	lane := &link.lanes[index]
+	proto := []string{"tcp", "udp"}[index]
+	local, external := planner.IXProbePort(dst, cur.Plan, proto, lane.Failures%16)
+	lane.Port, lane.External = local, external
 	if local == 0 {
-		link.issue = "no_port"
+		link.scheduleLane(index, "no_port", now)
 		return false
 	}
 	check := spec.Plan{Listeners: []spec.Listener{{NodeID: e.To, Bind: e.Bind, Port: local, Role: "transit", Protocol: proto}}}
 	if guardManagementListeners(s.db, check) != nil {
-		link.issue = "no_port"
+		link.scheduleLane(index, "no_port", now)
 		return false
 	}
 	fam := "4"
@@ -73,7 +65,7 @@ func (s *Server) startIX(cur snapshot, link *ixState, from, to spec.NodeStatus, 
 	}
 	f := &ixFlight{link: link, epoch: x.epoch.Load(), fromKey: fromKey, toKey: toKey, receive: r, send: d}
 	x.busy[e.From], x.busy[e.To] = f, f
-	link.issue = "probing"
+	link.issue, lane.Issue = "probing", "probing"
 	s.wakeNode(e.To)
 	return true
 }
@@ -89,14 +81,10 @@ func (s *Server) finishIX(f *ixFlight, success bool, now time.Time) {
 	s.wakeNode(e.To)
 	s.wakeNode(e.From)
 	if success {
-		link.want.rememberPeer(f.fromKey, f.toKey, f.receiver.Sources, now)
-		link.issue = ""
-		link.attempt = 0
-		link.probeAt = now.Add(2 * time.Minute)
+		link.want.observe(f.receive.Network, f.fromKey, f.toKey, f.receiver.Sources, now)
+		link.scheduleLane(laneIndex(f.receive.Network), "", now)
 	} else {
-		link.issue = "unreachable"
-		link.attempt++
-		link.probeAt = now.Add(min(time.Duration(link.attempt)*20*time.Second, 2*time.Minute))
+		link.scheduleLane(laneIndex(f.receive.Network), "unreachable", now)
 	}
 	x.signal(false)
 }
@@ -123,6 +111,7 @@ func validIXResult(v *spec.IXReport, e planner.IXLink, receive bool) bool {
 }
 
 func (s *Server) ixExchange(r spec.Report, reply *spec.Reply, peer string, now time.Time) {
+	s.ixContactStatus(r.Status, now)
 	capable := slices.Contains(r.Status.Drivers, spec.IXFeature)
 	if capable {
 		reply.Features = append(reply.Features, spec.IXFeature)

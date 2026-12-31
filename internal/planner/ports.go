@@ -126,6 +126,12 @@ func newNode(r spec.Node) (*node, error) {
 		n.inverse[m.External] = m.Port
 	}
 	seen := map[string]bool{}
+	if p := r.IXProbePort; p != 0 {
+		if p < 1024 || len(n.ports) == 0 || n.invalid(p) != "" || n.external(p) < 1024 {
+			return nil, fmt.Errorf("中转核验端口必须在端口池内且未排除，内外端口均须不小于 1024")
+		}
+		n.excluded[p] = true // dedicated, never available to a business listener or reservation
+	}
 	for _, name := range r.Interfaces {
 		if !interfaceName.MatchString(name) || seen[name] {
 			return nil, fmt.Errorf("网卡 %q 无效或重复", name)

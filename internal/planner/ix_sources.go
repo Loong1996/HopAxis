@@ -48,7 +48,7 @@ func AutomaticIX(c spec.Catalog) map[string]IXLink {
 	auto := make(map[string]bool)
 	for _, n := range c.Nodes {
 		nodes[n.ID] = n
-		if _, err := netip.ParseAddr(n.Address); err != nil && n.EgressIP == "" {
+		if n.Address != "" && n.EgressIP == "" {
 			auto[n.ID] = true
 		}
 	}
@@ -111,7 +111,7 @@ func AutomaticIX(c spec.Catalog) map[string]IXLink {
 var ErrIXPending = errors.New("来源不明确，尚未确认实际出口 IP")
 
 // A missing source may be saved as a template, never as a live grant.
-// Explicit egress_ip and legacy numeric addresses retain their old semantics.
+// Explicit egress_ip is authoritative. A literal remains usable before a probe.
 func (inv *inventory) checkSource(t spec.Template, from, to *node, override string) error {
 	v4 := !strings.Contains(to.Bind, ":")
 	if from.source.IsValid() {
@@ -148,10 +148,18 @@ func (inv *inventory) checkSource(t spec.Template, from, to *node, override stri
 // Only controller-owned single addresses of the expected family are eligible.
 // Never reinterpret an absent IP or DNS answer as an unrestricted listener.
 func (inv *inventory) sourcePrefixes(from, to *node, override string) []string {
-	if from.source.IsValid() {
+	if from.EgressIP != "" {
 		return []string{netip.PrefixFrom(from.source, from.source.BitLen()).String()}
 	}
-	return inv.ix[ixLink(from.Node, to.Node, override).Key]
+	found := inv.ix[ixLink(from.Node, to.Node, override).Key]
+	if !from.source.IsValid() {
+		return found
+	}
+	prefix := netip.PrefixFrom(from.source, from.source.BitLen()).String()
+	if slices.Contains(found, prefix) {
+		return found
+	}
+	return append([]string{prefix}, found...)
 }
 
 func (inv *inventory) attachIX(c spec.Catalog, sources map[string][]string) error {
@@ -212,6 +220,12 @@ func IXProbePort(n spec.Node, plan spec.Plan, protocol string, offset int) (int,
 		if w, ok := group[n.ID]; ok {
 			used[int(w.Listen)] = true
 		}
+	}
+	if p := n.IXProbePort; p != 0 {
+		if used[p] {
+			return 0, 0
+		}
+		return p, v.external(p)
 	}
 	var candidates []int
 	for i := len(v.ports) - 1; i >= 0 && len(candidates) <= offset; i-- {

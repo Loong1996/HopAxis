@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -25,6 +24,7 @@ type ixRecord struct {
 	FromKey, ToKey string
 	DNS, Peer      []string
 	DNSAt, PeerAt  int64
+	TCP, UDP       []ixSeen `json:",omitempty"`
 }
 type ixBook map[string]ixRecord
 
@@ -95,13 +95,13 @@ func (r ixRecord) sources() []string {
 }
 
 func (r ixRecord) same(other ixRecord) bool {
-	return r.FromKey == other.FromKey && r.ToKey == other.ToKey && slices.Equal(r.DNS, other.DNS) && slices.Equal(r.Peer, other.Peer)
+	return r.FromKey == other.FromKey && r.ToKey == other.ToKey && slices.Equal(r.DNS, other.DNS) && slices.Equal(r.Peer, other.Peer) && ixEqualLane(r.TCP, other.TCP) && ixEqualLane(r.UDP, other.UDP)
 }
 
 // Old peer records are ineligible after a rebind, even on restore or during an
 // offline interval. No lookup, clock expiry or DNS failure widens an ACL.
 func ixAttach(db persist.DB, cur *snapshot) error {
-	if len(cur.Catalog.Templates) == 0 || !slices.ContainsFunc(cur.Catalog.Nodes, func(n spec.Node) bool { _, e := netip.ParseAddr(n.Address); return e != nil && n.EgressIP == "" }) {
+	if len(cur.Catalog.Templates) == 0 || !slices.ContainsFunc(cur.Catalog.Nodes, func(n spec.Node) bool { return n.EgressIP == "" }) {
 		return nil
 	}
 	b, err := ixLoad(db)
@@ -115,7 +115,7 @@ func ixAttach(db persist.DB, cur *snapshot) error {
 	cur.Plan.IXSources = map[string][]string{}
 	for k, r := range b {
 		if !ixBound(db, r, keys) {
-			r.Peer = nil
+			r.clearPeer()
 		}
 		if ips := r.sources(); len(ips) > 0 {
 			cur.Plan.IXSources[k] = ips
@@ -295,10 +295,4 @@ func validIXAddress(ip netip.Addr, e planner.IXLink) bool {
 		return err == nil && a.IsLoopback()
 	}
 	return ip.IsGlobalUnicast()
-}
-
-func (r *ixRecord) rememberPeer(fromKey, toKey string, ips []string, now time.Time) {
-	ips = slices.Clone(ips)
-	slices.Sort(ips)
-	r.FromKey, r.ToKey, r.Peer, r.PeerAt = fromKey, toKey, slices.Compact(ips), now.Unix()
 }

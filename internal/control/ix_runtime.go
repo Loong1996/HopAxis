@@ -25,13 +25,17 @@ type ixRuntime struct {
 	indexed  uint64
 	links    map[string]*ixState
 	busy     map[string]*ixFlight
+	byNode   map[string][]*ixState
+	contacts map[string]ixContact
+	manualAt time.Time
 }
 type ixState struct {
 	edge                    planner.IXLink
 	want, saved             ixRecord
 	issue                   string
 	dnsFailed               bool
-	attempt                 int
+	lanes                   [2]ixLane
+	triggerAt, manualAt     time.Time
 	probeAt, dnsAt, retryAt time.Time
 }
 
@@ -81,6 +85,8 @@ func (s *Server) ixIndex() error {
 		return err
 	}
 	next := map[string]*ixState{}
+	byNode := map[string][]*ixState{}
+	contacts := map[string]ixContact{}
 	keys, err := ixKeys(s.db, b)
 	if err != nil {
 		return err
@@ -89,29 +95,35 @@ func (s *Server) ixIndex() error {
 		r := b[key]
 		r.From, r.To = e.From, e.To
 		if !ixBound(s.db, r, keys) {
-			r.Peer, r.FromKey, r.ToKey, r.PeerAt = nil, "", "", 0
+			r.clearPeer()
 		}
 		item := &ixState{edge: e, want: r, saved: r}
 		if old := x.links[key]; old != nil && old.edge == e {
 			item.dnsAt, item.dnsFailed = old.dnsAt, old.dnsFailed
+			item.lanes, item.triggerAt, item.manualAt = old.lanes, old.triggerAt, old.manualAt
 			if old.issue != "probing" {
-				item.probeAt, item.issue, item.attempt = old.probeAt, old.issue, old.attempt
+				item.probeAt, item.issue = old.probeAt, old.issue
 			}
-			if !old.want.same(old.saved) && old.saved.same(r) && ixBound(s.db, old.want, keys) {
+			if (old.want.same(r) || !old.want.same(old.saved) && old.saved.same(r)) && ixBound(s.db, old.want, keys) {
 				item.want = old.want
 			}
 			if old.saved.FromKey != "" && (old.saved.FromKey != r.FromKey || old.saved.ToKey != r.ToKey) {
-				item.probeAt = time.Time{}
+				item.resetChecks()
 			}
 		}
 		if len(r.sources()) == 0 {
 			item.dnsAt = time.Time{}
 		}
 		next[key] = item
+		for _, id := range []string{e.From, e.To} {
+			byNode[id] = append(byNode[id], item)
+			contacts[id] = x.contacts[id]
+		}
 	}
 	for id := range x.busy {
 		s.wakeNode(id)
 	}
+	x.byNode, x.contacts = byNode, contacts
 	x.links, x.busy, x.indexed = next, map[string]*ixFlight{}, epoch
 	return nil
 }
@@ -150,7 +162,8 @@ func (s *Server) ixSchedule(now time.Time) ixDNSWork {
 	var due []*ixState
 	domains := map[string]bool{}
 	for _, v := range x.links {
-		if !now.Before(v.dnsAt) && (len(domains) < 8 || domains[v.edge.Domain]) {
+		v.want.expire(now, v.edge.Protocol)
+		if !ixNumber(v.edge.Domain) && !now.Before(v.dnsAt) && (len(domains) < 8 || domains[v.edge.Domain]) {
 			domains[v.edge.Domain] = true
 			v.dnsAt = now.Add(time.Minute)
 		}
@@ -269,7 +282,7 @@ func (s *Server) ixSchedule(now time.Time) ixDNSWork {
 			v.issue = "offline"
 			continue
 		}
-		if !s.startIX(cur, v, a, b, now) {
+		if !s.startIX(cur, v, a, b, now) && !v.probeAt.After(now) && v.issue != "no_port" {
 			v.probeAt = now.Add(time.Minute)
 		}
 	}

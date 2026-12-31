@@ -38,14 +38,33 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 
 const ixRollbackWarning = "旧版无法维护域名中转白名单，请先在相应上游节点固定出站源 IP 或移除这些路径"
 
+func ixDowngrade(cur snapshot, target string) string {
+	for _, n := range cur.Catalog.Nodes {
+		if n.IXProbePort != 0 {
+			return "旧版无法预留中转核验端口，请先清除指定端口"
+		}
+	}
+	for k, e := range planner.AutomaticIX(cur.Catalog) {
+		ips := cur.Plan.IXSources[k]
+		if ixNumber(e.Domain) {
+			if len(ips) > 0 && (len(ips) != 1 || ips[0] != e.Domain) {
+				return "旧版无法维护纯 IP 的 NAT 来源，请先固定出站源 IP"
+			}
+		} else if target != "v2.8.0" && !updatecenter.Newer(target, "v2.8.0") || len(ips) > 64+spec.IXSamples {
+			return ixRollbackWarning
+		}
+	}
+	return ""
+}
+
 func guardRollback(db persist.DB, target string) error {
-	if target != "v2.8.0" && !updatecenter.Newer(target, "v2.8.0") {
+	if target != "v2.9.0" && !updatecenter.Newer(target, "v2.9.0") {
 		cur, err := current(db)
 		if err != nil {
 			return err
 		}
-		if len(planner.AutomaticIX(cur.Catalog)) > 0 {
-			return problem(409, ixRollbackWarning)
+		if warn := ixDowngrade(cur, target); warn != "" {
+			return problem(409, warn)
 		}
 	}
 	if target != pasteMin && !updatecenter.Newer(target, pasteMin) {
@@ -131,8 +150,8 @@ func routingRollbackWarnings(db persist.DB) ([]string, error) {
 	if len(cur.Catalog.AccessGroups) > 0 {
 		out = append(out, accessRollbackWarning)
 	}
-	if len(planner.AutomaticIX(cur.Catalog)) > 0 {
-		out = append(out, ixRollbackWarning)
+	if warn := ixDowngrade(cur, ""); warn != "" {
+		out = append(out, warn)
 	}
 	if slices.ContainsFunc(cur.Plan.Listeners, spec.Listener.UsesBonus) || slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool { return v.Limits != nil && v.Limits.Bonus != nil }) {
 		out = append(out, "请先处理仍有独立赠量权益的线路")

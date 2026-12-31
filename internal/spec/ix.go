@@ -4,7 +4,8 @@ import "time"
 
 const (
 	IXFeature    = "ix-source-v1"
-	MaxIXSources = 64 + IXSamples
+	MaxIXPeers   = 12 // retained separately for TCP and UDP
+	MaxIXSources = 64 + 2*MaxIXPeers
 	IXSamples    = 3
 )
 

@@ -50,6 +50,7 @@ function nodeFields(item) {
       <div class="fields">
         ${input('本机监听 IP','bind',item.bind || '',html`placeholder="自动选择同族通配地址" list="node-addresses"`)}
         ${input('出站源 IP','egress_ip',item.egress_ip,html`placeholder="留空自动识别" list="node-addresses"`)}
+        ${input('中转核验端口','ix_probe_port',item.ix_probe_port || '',html`type="number" min="1024" max="65535" placeholder="自动选择空闲端口"`,'可选。为此接收节点预留池内端口，遵循 NAT 映射。')}
       </div>
       <small data-i18n>域名自动跟随全部同族地址，并补充下一跳实测的出口 IP。填入单个 IP 可改为固定放行。</small>
       ${input('排除端口','excluded',item.excluded?.join(', '),html`placeholder="22, 9800"`)}
@@ -247,7 +248,7 @@ export function readFields(kind, form, data, draft) {
         return +value
       })
       const reachable_from = Object.fromEntries(catalog().nodes.filter(n=>text('reach_'+n.id)).map(n=>[n.id,text('reach_'+n.id)]))
-      return { ...readPrimary(data), location:getLocation(data), reachable_from, name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'),
+      return { ...readPrimary(data), location:getLocation(data), reachable_from, name, address:text('address'), bind:text('bind'), egress_ip:text('egress_ip'), ...(text('ix_probe_port')?{ix_probe_port:+text('ix_probe_port')}:{ix_probe_port:undefined}),
         pool:list(text('pool').replace(/(\d)\s*-\s*(?=\d)/g,'$1-')).join(','), interfaces:list(text('interfaces')), excluded, nat, limits:readLimits(data,kind), ...rates }
     }
     case 'destinations':
