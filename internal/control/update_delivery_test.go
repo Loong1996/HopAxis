@@ -23,7 +23,7 @@ import (
 
 func TestDeliveryCacheSingleFlightAndPolicy(t *testing.T) {
 	t.Setenv("HOPAXIS_MIRROR_ONLY", "1")
-	const version = "v2.9.1"
+	const version = "v2.9198.1"
 	const name = "hopaxis-linux-arm64"
 	asset := "\x7fELF\x02\x01\x01" + strings.Repeat("\x00", 11) + "\xb7\x00test-program"
 	manifest := fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(asset)), name)
@@ -90,7 +90,7 @@ func TestDeliveryTaskRequiresMatchingMTLS(t *testing.T) {
 	peer := join(t, s, "a")
 	other := join(t, s, "ix")
 	const name = "hopaxis-linux-arm64"
-	const v = "v2.9.1"
+	const v = "v2.9198.1"
 	r := spec.Report{Status: spec.NodeStatus{ID: "a", Version: "v2.8.0", Drivers: []string{"native", "maint-v1", "updates-v1", spec.DeliveryFeature, "delivery-linux-arm64"}}}
 	beat := func() spec.Reply {
 		rep, err := s.exchange(peer, r)

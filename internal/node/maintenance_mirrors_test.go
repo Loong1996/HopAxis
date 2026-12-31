@@ -45,6 +45,17 @@ func TestUpdateMirrorsCapability(t *testing.T) {
 	check(true, false)
 }
 
+func TestUpdateRequiresNegotiatedMaintenance(t *testing.T) {
+	// A previous heartbeat is not permission to start a new download.
+	n := Node{features: []string{"maint-v1", spec.DeliveryFeature}}
+	task := spec.Maintenance{ID: "missing-maint", Action: "upgrade", Version: "v2.4.0", Expires: time.Now().Add(time.Minute)}
+	defer n.download.close()
+	done, err := n.applyUpdate(t.Context(), task, spec.Reply{Maintenance: &task, Features: []string{spec.DeliveryFeature}})
+	if !done || err == nil || n.download.id != "" {
+		t.Fatal("missing maintenance grant started prefetch or staging")
+	}
+}
+
 func TestManagedMirrorUpgradeAndRollback(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("production update guard requires Linux")
@@ -99,7 +110,8 @@ func TestManagedMirrorUpgradeAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := &spec.Maintenance{ID: "no-trust", Action: "upgrade", Node: "test", Version: after, Expires: time.Now().Add(time.Minute)}
-	reply := spec.Reply{Maintenance: task}
+	// Match the real legacy controller reply, without update-delivery-v1.
+	reply := spec.Reply{Maintenance: task, Features: []string{"maint-v1"}}
 	receipt := func(wantError bool) {
 		t.Helper()
 		var r spec.Report
@@ -128,7 +140,9 @@ func TestManagedMirrorUpgradeAndRollback(t *testing.T) {
 			t.Setenv("HOPAXIS_MIRRORS", "invalid")
 		}
 		if err := n.maintain(t.Context(), reply); !errors.Is(err, updater.ErrRestart) {
-			t.Fatalf("%s did not stage: %v", action, err)
+			var r spec.Report
+			n.maintenanceReport(&r)
+			t.Fatalf("%s did not stage: %v, receipt: %+v", action, err, r.Maintenance)
 		}
 		// Simulate the supervisor starting the candidate and its first
 		// successful controller exchange, without starting a real Node.

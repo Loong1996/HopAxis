@@ -124,6 +124,11 @@ func (n *Node) prepareUpdate(ctx context.Context, t spec.Maintenance) (*updater.
 	}
 }
 func (n *Node) applyUpdate(ctx context.Context, t spec.Maintenance, reply spec.Reply) (bool, error) {
+	// The current authenticated reply must still authorize maintenance.
+	// Check before launching a download as well as on the staging exchange.
+	if !slices.Contains(reply.Features, "maint-v1") || !time.Now().Before(t.Expires) {
+		return true, errors.New("维护任务已失效")
+	}
 	if err := n.allowUpdate(t.Version, reply); err != nil {
 		return true, err
 	}
@@ -131,7 +136,7 @@ func (n *Node) applyUpdate(ctx context.Context, t spec.Maintenance, reply spec.R
 	if !ready || err != nil {
 		return ready, err
 	}
-	if !time.Now().Before(t.Expires) || !slices.Contains(reply.Features, "maint-v1") {
+	if !time.Now().Before(t.Expires) {
 		return true, errors.New("维护任务已失效")
 	}
 	if _, err := n.updateBackup(ctx, t.ID); err != nil {

@@ -89,10 +89,21 @@ docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
     --security-opt=no-new-privileges --user 65534:65534 \
     --tmpfs /recovery:rw,nosuid,nodev,exec,size=112m,mode=1777 \
     --mount "type=bind,src=$tmp/tests/updater.test,dst=/updater.test,readonly" \
+    --mount "type=bind,src=$tmp/tests/node.test,dst=/node.test,readonly" \
     --env TMPDIR=/recovery --env GOMAXPROCS=2 --env HOPAXIS_TEST_RECOVERY_TMPFS=1 \
     --entrypoint /bin/sh "$id" -ec '
     test "$(id -u)" = 65534
     test -z "$(ip route show)"
+    set -- UpdateRequiresNegotiatedMaintenance ManagedMirrorUpgradeAndRollback
+    pattern=$(IFS="|"; echo "$*")
+    if ! /node.test -test.v -test.timeout=90s -test.run="^Test($pattern)$" > /recovery/result 2>&1; then
+        cat /recovery/result
+        exit 1
+    fi
+    cat /recovery/result
+    for testname do
+        grep -q "^--- PASS: Test$testname " /recovery/result || exit 1
+    done
     set -- NodeRecordBoundaries NodeProgramPermissionsAndPins NodeCandidateFailure NodeReadyPinsAndRetention \
         NodeStageFromV210 NodeReplacedBase NodeDownloadedChild NodeLowSpace
     pattern=$(IFS="|"; echo "$*")
