@@ -47,7 +47,7 @@ class Panel:
             r = c.getresponse()
             raw = r.read()
             if r.status != 200:
-                raise AssertionError((path, r.status, raw[:300] if path.startswith("plugins/") else ""))
+                raise AssertionError((path, r.status, raw[:300] if path.startswith(("plugins/","plans/")) else ""))
             if path == "login":
                 self.headers["Cookie"] = r.getheader("Set-Cookie").split(";", 1)[0]
             return json.loads(raw) if raw else {}
@@ -84,6 +84,10 @@ mkdir -p image/usr/local/bin image/data
 chown 65532:65532 image/data
 cp hopaxis-linux-arm64 image/usr/local/bin/hopaxis
 cp gost realm image/usr/local/bin/
+if test -f hopaxis-tools-linux-arm64.tar.gz; then
+    mkdir -p image/usr/local/bin/hopaxis-runtime
+    tar xzf hopaxis-tools-linux-arm64.tar.gz -C image/usr/local/bin/hopaxis-runtime
+fi
 tar -C image -cf - data usr | docker import \
     --change 'LABEL org.opencontainers.image.source="https://github.com/Loong1996/HopAxis"' \
     --change 'LABEL org.opencontainers.image.version="dev"' \
@@ -95,7 +99,7 @@ docker save hopaxis:dev | gzip -1 >hopaxis-docker-linux-arm64.tar.gz
 
 
 @contextmanager
-def guest(panel, pin, binary, mode, drivers):
+def guest(panel, pin, binary, mode, drivers, *, prepare=None, tools=None, version="dev", grants=None):
     docker = mode != "native"
     name = "bbr-" + secrets.token_hex(6)
     vm = lab.VMS / name
@@ -108,11 +112,16 @@ def guest(panel, pin, binary, mode, drivers):
         journey.guest_task("create", name, "--memory", "2048", "--allow", str(panel.port),
                            *(["--docker"] if docker else []))
         lab.check(vm, pristine=True)
+        if prepare:
+            prepare(vm,run)
         query = "sysctl -n net.ipv4.tcp_congestion_control net.core.default_qdisc"
         verify_clean = "test ! -e /etc/sysctl.d/99-hopaxis-bbr.conf\n" + query
         before = run(verify_clean)
         with tempfile.TemporaryFile(dir=vm) as stream:
             with tarfile.open(mode="w", fileobj=stream) as tar:
+                if tools is not None:
+                    assert tools.is_file() and not tools.is_symlink()
+                    tar.add(tools, arcname="hopaxis-tools-linux-arm64.tar.gz")
                 if docker:
                     for driver, digest in {"realm": "386f1f3845d3ccf07541b00fcf7e9ba51209666134265ef49cf63dc1896e7326",
                                          "gost": "54e51ce27ade96e6908d4b5e013bee07721f8a2c5fb31c8a14c038162f17d69c"}.items():
@@ -120,19 +129,32 @@ def guest(panel, pin, binary, mode, drivers):
                         journey.require(not path.is_symlink() and journey.sha(path.read_bytes()) == digest,
                                         "use the verified arm64 driver " + driver)
                         tar.add(path, arcname=driver)
-                for path in ["install.sh", "scripts/setup-bbr.sh", "scripts/join-node.sh",
+                for path in ["install.sh", "scripts/setup-bbr.sh", "scripts/setup-updates.sh", "scripts/join-node.sh",
+                             "scripts/hopaxis-manage-linux.py",
                              "deploy/systemd/hopaxis-node.service", "deploy/docker/load-image.sh", binary]:
                     source = journey.REPO / path
                     tar.add(source, arcname=source.name)
             stream.seek(0)
             run("mkdir -m 700 /root/fixture; cd /root/fixture; tar xf -", stdin=stream)
         root = "cd /root/fixture\n"
-        digest = run(root + (IMAGE if docker else "") +
+        image = IMAGE
+        if version != "dev":
+            import re
+            journey.require(re.fullmatch("v2[.][0-9]+[.][0-9]+",version),"bad fixture version")
+            image = image.replace('version="dev"',f'version="{version}"').replace("hopaxis:dev", "ghcr.io/loong1996/hopaxis:"+version[1:])
+        digest = run(root + (image if docker else "") +
                      "find . -maxdepth 1 -type f -printf '%f\\n' | sort | xargs sha256sum > /root/sums\n"
                      "mv /root/sums SHA256SUMS\nsha256sum SHA256SUMS | cut -d' ' -f1")
         token = panel.api("nodes/" + mode + "/enroll", {})["token"]
         options = "docker --compose" if mode == "compose" else mode
-        run(root + "HOPAXIS_VERSION=dev HOPAXIS_SUMS_SHA256=" + digest +
+        options_env=""
+        for k,v in (grants or {}).items():
+            journey.require(k in ("HOPAXIS_ALLOW_UPDATES","HOPAXIS_ALLOW_SUPPORT","HOPAXIS_ALLOW_KERNELS",
+                  "HOPAXIS_ALLOW_BBR","HOPAXIS_ENABLE_NFT","HOPAXIS_ALLOW_MANAGEMENT_RELAYS","HOPAXIS_ALLOW_MANAGED_WG",
+                  "HOPAXIS_ALLOW_BBR_PERSIST","HOPAXIS_ALLOW_STREAM","HOPAXIS_ALLOW_FORWARDXWG","HOPAXIS_ALLOW_MIMIC",
+                  "HOPAXIS_ALLOW_INGRESS","HOPAXIS_ENABLE_IPTABLES") and v in ("0","1"),"bad fixture grant")
+            options_env+=k+"="+v+" "
+        run(root + options_env + "HOPAXIS_VERSION="+version+" HOPAXIS_SUMS_SHA256=" + digest +
             " sh join-node.sh " + options + " --offline /root/fixture --automated --id " + mode +
             f" --controller https://{lab.IP}:{panel.port} --fingerprint {pin}",
             input=f"{pin}\n{token}\n".encode())
@@ -140,21 +162,24 @@ def guest(panel, pin, binary, mode, drivers):
         if docker:
             info = json.loads(run("docker inspect hopaxis-node"))[0]
             host = info["HostConfig"]
-            journey.require({"HOPAXIS_ALLOW_BBR=1", "HOPAXIS_ALLOW_BBR_PERSIST=1", "HOPAXIS_BBR_HOST=1"}
+            journey.require({"HOPAXIS_ALLOW_BBR="+(grants or {}).get("HOPAXIS_ALLOW_BBR","1"),
+                             "HOPAXIS_ALLOW_BBR_PERSIST="+(grants or {}).get("HOPAXIS_ALLOW_BBR_PERSIST","1"), "HOPAXIS_BBR_HOST=1"}
                             <= set(info["Config"]["Env"]), "missing default BBR grants")
             journey.require(not host["Privileged"] and host["CapDrop"] == ["ALL"] and host["ReadonlyRootfs"]
-                            and info["Config"]["User"] == "65532:65532" and len(info["Mounts"]) == 3,
+                            and info["Config"]["User"] == "65532:65532" and len(info["Mounts"]) == (4 if mode == "compose" and version != "dev" and (grants or {}).get("HOPAXIS_ALLOW_UPDATES","1")=="1" else 3),
                             "unexpected host permission or mount")
         else:
             run("test \"$(systemctl show hopaxis-node -p DynamicUser --value)\" = yes")
         def ready():
             drivers = panel.api("onboarding/" + mode).get("drivers", [])
+            if (grants or {}).get("HOPAXIS_ALLOW_BBR")=="0":
+                return "bbr-write-v1" not in drivers and "node-auth-v1-"+"0"*15 in drivers
             return "bbr-write-v1" in drivers and any(d.startswith("bbr-host-v1-") for d in drivers)
         journey.wait(ready, "BBR helper unavailable", timeout=25)
         yield run, ready, vm, before
     except Exception:
         if (vm / "ssh_config").exists():
-            lab.remote(vm, f"journalctl --no-pager -u {service} -n 10", timeout=8)
+            lab.remote(vm, f"journalctl --no-pager -u {service} -u hopaxis-node.service -n 14", timeout=8)
         raise
     finally:
         if (vm / "instance.json").is_file():
