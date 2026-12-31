@@ -21,7 +21,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9800   Required for remote access
   --profile light|full   Initial applications, default full
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.9.1. Other releases may require --sha256
+  --version v2.x.y       Default v2.10.0. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -370,7 +370,7 @@ panel_main() {
     project=hopaxis-panel sync_time=0 manage=0
     local updates=1 unit=hopaxis-update-hopaxis-panel-controller.service update_base=/var/lib/hopaxis-updates/hopaxis-panel/controller
     if [[ ${HOPAXIS_ALLOW_UPDATES-1} != 1 ]]; then updates=0; fi
-    version=${HOPAXIS_VERSION:-v2.9.1}
+    version=${HOPAXIS_VERSION:-v2.10.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -452,6 +452,16 @@ panel_main() {
     if [[ -z $pin && $version == v2.7.1 ]]; then pin=2195273b9a1da40e12bec0ed029a06bd3f098f5ca9b013d606b6b78ee9ef0cf5; fi
     if [[ -z $pin && $version == v2.8.0 ]]; then pin=0bdc67876c06dd0b4d1f135fae6377cd1f030bd6153629a3e565e64116f0ca57; fi
     if [[ -z $pin && $version == v2.9.1 ]]; then pin=b0d8dbe920bbab5775c28548b333cccf45cb8089c29bf032e3394450d9bc8ff0; fi
+    # SHA256SUMS includes this script. The tag cannot embed its own
+    # manifest digest. The release is pinned in the source repository
+    # after publication. Offline and mirror installs never request it.
+    if [[ -z $pin && $version == v2.10.0 && $action == install && $check == 0 &&
+          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
+        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
+            --max-filesize 128 --retry 2 \
+            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
+            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
+    fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then

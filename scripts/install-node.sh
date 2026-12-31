@@ -46,7 +46,7 @@ hopaxis_install_node() (
     [ "$mode" = native ] || [ "$drivers" = 0 ] || fail 'Docker 镜像已内置驱动。'
     [ "${HOPAXIS_MIRROR_ONLY:-0}" = 0 ] && [ -z "${HOPAXIS_MIRRORS:-}${HOPAXIS_SUMS_FILE:-}" ] ||
         fail '本机指定了镜像、离线清单或禁用回源。请用面板生成对应的镜像或离线接入命令。'
-    version=${HOPAXIS_VERSION:-v2.9.1}
+    version=${HOPAXIS_VERSION:-v2.10.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     case "$version" in *[!v0-9.]*) fail '发布版本无效。' ;; esac
     printf '%s\n' "$version" | grep -Eq '^v2\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$' || fail '需要 v2.x.y 正式版。'
