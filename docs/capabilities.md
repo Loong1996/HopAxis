@@ -1,8 +1,8 @@
-# HopAxis v2.6.2 功能与验证范围
+# HopAxis v2.6.3 功能与验证范围
 
-本版参阅[发布说明](releases/v2.6.2.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。主备部署须按[单写接管](ha.md)配置，禁止多个单机实例同时管理同一套数据。
+本版参阅[发布说明](releases/v2.6.3.md)和[177 项逐项对照](comparison-v24.md)。新机安装与内核管理见[隔离环境验收](node-installation-validation.md)，其他运维与客户功能见[管理功能验收](next-validation.md)。请使用独立目录和测试端口，控制器与参与转发的 Node 一起升级。控制器只负责管理，管理机参与转发时也运行一个独立 Node。主备部署须按[单写接管](ha.md)配置，禁止多个单机实例同时管理同一套数据。
 
-## v2.6.2 节点一键接入
+## v2.6.3 节点一键接入
 
 - 普通在线安装支持[从向导复制命令](onboarding.md)或直接运行交互脚本。节点自动检测 Linux 架构，支持原生、Docker Compose 和独立容器。登记凭据在终端单独输入。
 - [节点安装包](node-packages.md)可以按控制器版本从 GitHub 获取并核验原生和 Docker 文件。严格镜像、离线导入和现有禁回源设置继续生效。
