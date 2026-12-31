@@ -132,7 +132,7 @@ HOPAXIS_CLAIM
 
 ## 复现方法
 
-在独立测试目录准备 [Debian ARM64 虚拟机实验室](linux-node-lab.md)、OpenSSL 3、Python Playwright、Chrome、Docker Engine 和标准 Caddy。使用项目 Go 工具链和本地隔离数据。`make VERSION=v2.7.0 linux` 构建三种架构的主程序与认领程序。正式打包还需 [Release 工作流](../.github/workflows/release.yml) 中固定的镜像和组件构建条件。本地测试构建不能冒充正式发行包，也不能写入同名官方目录。
+在独立测试目录准备 [Debian ARM64 虚拟机实验室](linux-node-lab.md)、OpenSSL 3、Python Playwright、Chrome、Docker Engine 和标准 Caddy。使用项目 Go 工具链和本地隔离数据。`make VERSION=v2.7.1 linux` 构建三种架构的主程序与认领程序。正式打包还需 [Release 工作流](../.github/workflows/release.yml) 中固定的镜像和组件构建条件。本地测试构建不能冒充正式发行包，也不能写入同名官方目录。
 
 ### 用正式文件验收
 
@@ -143,7 +143,7 @@ HOPAXIS_CLAIM
 ```bash
 set -euo pipefail
 root="$PWD/bin/join-release-lab"
-for version in v2.6.3 v2.7.0; do
+for version in v2.6.3 v2.7.1; do
   dir="$root/$version"
   mkdir -p "$dir"
   files=(install.sh join-node.sh setup-bbr.sh load-image.sh hopaxis-node.service
@@ -165,7 +165,7 @@ test -x "$CADDY"
 docker image inspect "$LAB_IMAGE" >/dev/null
 lab=(python3 -B scripts/lab_linux/caddy_join.py --caddy "$CADDY"
      --runtime-image "$LAB_IMAGE" --packages "$root" --old-packages "$root"
-     --version v2.7.0 --published --out "$root/report")
+     --version v2.7.1 --published --out "$root/report")
 "${lab[@]}" --mode baseline
 "${lab[@]}" --mode recovery --watch
 "${lab[@]}" --mode recovery --lost-reply --watch
@@ -185,7 +185,7 @@ lab=(python3 -B scripts/lab_linux/caddy_join.py --caddy "$CADDY"
 ```bash
 go test -race -count=1 ./internal/control ./internal/node ./internal/distribution \
   -run 'Test(NodeChannel|Channel|OnePaste|RecoveryIdentity|JoinSignature|LocalStatus|PermissionMatrixRoutes)'
-go build -ldflags '-X main.version=v2.7.0' -o bin/check-panel ./cmd/hopaxis
+go build -ldflags '-X main.version=v2.7.1' -o bin/check-panel ./cmd/hopaxis
 python3 -B scripts/test_one_paste.py --binary bin/check-panel --browser both
 python3 -B scripts/test_onboarding.py
 python3 -B scripts/test_bootstrap_journey.py
@@ -195,7 +195,7 @@ node --test scripts/test_install_controller_ca.mjs
 
 ## 隔离验证记录
 
-以下为发布前的候选构建结果，使用本仓库的控制器、节点、接入脚本和认领程序。它们在本地编译并使用独立的测试清单。原版 v2.6.3 使用官方原始 Linux 文件，未改写旧清单。正式制品应按上节从发布页单独核对。测试站点使用标准 Caddy v2.11.9，不使用实验桥接进程。HTTPS 上游、外部站点和节点各有自己的密钥。
+以下为 v2.7.0 发布前的候选构建结果，使用本仓库的控制器、节点、接入脚本和认领程序。它们在本地编译并使用独立的测试清单。原版 v2.6.3 使用官方原始 Linux 文件，未改写旧清单。正式制品应按上节从发布页单独核对。测试站点使用标准 Caddy v2.11.9，不使用实验桥接进程。HTTPS 上游、外部站点和节点各有自己的密钥。
 
 ### 安装与恢复
 
