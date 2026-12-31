@@ -108,7 +108,13 @@ func TestNodePackageGitHubPinAndRetry(t *testing.T) {
 	s.nodePackages.mu.Lock()
 	s.nodePackages.state.Job.Status = "running"
 	s.nodePackages.mu.Unlock()
-	pin := strings.Repeat("a", 64)
+	pin := s.nodePackages.trusted[opt.Version]
+	if !distribution.ValidDigest(pin) {
+		t.Fatal("expected built-in release pin")
+	}
+	if s.bindPackageDigest(t.Context(), &j, strings.Repeat("a", 64)) == nil || s.packageView().Job.Digest != "" || j.Digest != "" {
+		t.Fatal("conflicting pin was accepted or persisted for retry")
+	}
 	if err := s.bindPackageDigest(t.Context(), &j, pin); err != nil {
 		t.Fatal(err)
 	}

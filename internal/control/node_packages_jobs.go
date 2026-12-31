@@ -468,6 +468,11 @@ func (s *Server) bindPackageDigest(ctx context.Context, j *packageJob, digest st
 		next.Settings.Version != j.Version || !distribution.ValidDigest(digest) {
 		return errors.New("任务或下载授权已改变，未绑定清单摘要")
 	}
+	// Never leave a conflicting pin in a retryable job. The trust decision
+	// must precede both durable writes, including when the worker restarts.
+	if known := p.trusted[j.Version]; known != "" && known != digest {
+		return errors.New("官方发布清单与本机记录冲突")
+	}
 	next.Job = next.Job.copy()
 	next.Job.Digest = digest
 	if err := s.savePackageState(next, "pin", j.ID+" "+j.Version+" "+digest); err != nil {
