@@ -284,7 +284,7 @@ class TestJoinNode(unittest.TestCase):
         roots = ("/usr/local/lib/hopaxis", "/etc/hopaxis", "/etc/systemd/system", "/var/lib",
                  "/usr/local/bin", "/tmp/hopaxis", "/run/systemd", "/run/hopaxis-join", "/proc/",
                  "/var/run/docker.sock", "/usr/lib/systemd/system", "/usr/local/lib/systemd/system",
-                 "/lib/systemd/system")
+                 "/lib/systemd/system", "/etc/init.d")
         raw = re.sub("|".join(map(re.escape, roots)), lambda m: str(self.root) + m[0], raw)
         (self.release / Path(src).name).write_text(raw)
 
@@ -391,6 +391,46 @@ while [ "$1" != -o ]; do shift; done
 cp "$src" "$2"
 ''')
         (self.root / "pin").write_text(self.mirror["HOPAXIS_SUMS_SHA256"] + "\n")
+
+    def test_non_destructive_install_inspection(self):
+        self.relocate("scripts/check-node-install.sh")
+        (self.tools / "head").symlink_to(shutil.which("head"))
+        write(self.tools / "systemctl", 'test "$1 $2" = "--system show" && echo active')
+        write(self.tools / "docker", r'''case "$*" in
+            *"ps -aq"*|*"network ls -q"*) ;;
+            *"volume ls -q"*) test ! -e "$ROOT/found" || echo hopaxis-node-data ;;
+            *) exit 1;;
+        esac''')
+        self.cfg.mkdir(mode=0o700)
+        journal = self.cfg / ".node-install"
+        journal.mkdir(mode=0o700)
+        request = journal / "request"
+        secret = "SENSITIVE_ENV_VALUE"
+        (self.cfg / "node.env").write_text(secret)
+        request.write_text("native\n0\nv2.6.3\narm64\n" + secret + "\n")
+
+        def inspect():
+            before = {p: p.read_bytes() for p in self.cfg.rglob("*") if p.is_file()}
+            result = subprocess.check_output(
+                ["sh", str(self.release / "check-node-install.sh")],
+                env={"ROOT": str(self.root), "PATH": str(self.tools)}, text=True)
+            self.assertNotIn(secret, result)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.cfg.rglob("*") if p.is_file()})
+            return result
+
+        self.assertIn("复制一次粘贴恢复命令", inspect())
+        (journal / "online").touch()
+        self.assertIn("有过认证上线", inspect())
+        (journal / "online").unlink()
+        (self.root / "found").touch()
+        self.assertIn("容器冲突", inspect())
+        request.write_text("docker\n1\nv2.7.1\n" + secret + "\n")
+        self.assertIn("compose v2.7.1", inspect())
+        request.write_text("docker\n1\n" + secret + "\n")
+        self.assertIn("unknown unknown", inspect())
+        request.unlink()
+        request.symlink_to(self.cfg / "node.env")
+        self.assertIn("未识别到完整向导记录", inspect())
 
     def test_github_pipe_native(self):
         self.github()

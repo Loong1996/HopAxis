@@ -26,6 +26,8 @@ import lab
 from playwright.sync_api import expect, sync_playwright
 
 NAME = "panel.hopaxis.test"
+UNINSTALLED = ("existing", "unused-token")
+LEGACY = ("baseline", "recovery", *UNINSTALLED)
 HOST, ID = j.HOST, j.ID
 require, wait = j.require, j.wait
 
@@ -435,7 +437,7 @@ class Site:
         wait(done, "catalog not applied", 60, 0.04)
 
     def open(self, create=False):
-        if create and self.args.mode not in ("baseline", "recovery"):
+        if create and self.args.mode not in LEGACY:
             page = self.p
             page.locator('[data-do="new-nodes"]:visible').first.click()
             page.locator("#sheet [name=name]").fill("隔离测试节点")
@@ -475,6 +477,18 @@ class Site:
         ):
             j.ssh(vm, f"curl -q -fsS {self.origin}/healthz >/dev/null")
             self.open(create=True)
+            if self.args.mode in UNINSTALLED:
+                # Prepare only a controller-side record. No credential or
+                # installed file is sent to the guest before the new command.
+                path = "onboarding/" + self.node_id
+                initial = self.api(path)
+                assert initial["phase"] == "new"
+                if self.args.mode == "unused-token":
+                    self.api(path, {"action": "issue", "review": initial["review"]})
+                    assert self.api(path)["phase"] == "pending"
+                j.initial(vm, self.args.mode)
+                print("PASS v2.6.3 preserved record, blank host", self.args.mode)
+                return
             expected = page.locator("#join-recipe").input_value()
             assert self.origin + "/releases" in expected and pin in expected
             page.locator('[data-do="copy"][data-id="join-recipe"]').click()
@@ -565,7 +579,12 @@ PY""",
         if kind == "direct":
             loc("[name=channelMode]").select_option("direct")
         expect(loc("#paste-value")).to_have_count(0)
-        primary = loc('[data-paste="copy"]')
+        primary = loc('[data-paste="fresh"]' if kind == "unused-token" else '[data-paste="copy"]')
+        if kind in UNINSTALLED:
+            expect(loc("#join-secret")).to_be_hidden()
+            expect(primary).to_have_text(
+                "作废旧令牌并新装" if kind == "unused-token" else "复制一键安装并接入命令"
+            )
         if not primary.count():
             raise AssertionError("wizard not ready: " + loc("#paste-card").inner_text()[:160])
         expect(primary).to_be_enabled()
@@ -592,6 +611,8 @@ PY""",
             raise AssertionError(loc("#sheet-error").inner_text()[:160])
         expect(loc("#paste-card")).to_contain_text("命令已复制")
         command = page.evaluate("navigator.clipboard.readText()")
+        if kind in UNINSTALLED:
+            assert "--one-paste auto" in command and "--recover-join" not in command
         if getattr(self.args, "signed", False):
             assert "ha_signature=" in command and "ha_release_key=" in command
         require(
@@ -949,7 +970,7 @@ PY""".replace("PORT", str(self.public)).replace("SECONDS", str(seconds))
         kind = self.args.mode
         with self.server(self.args.binary, self.args.packages, self.args.version) as (pwd, digest):
             with self.page(pwd):
-                self.open(create=kind != "recovery")
+                self.open(create=kind not in LEGACY)
                 command, secret = self.copy(vm, kind, self.args.version, digest)
                 if self.args.recovery_conflicts:
                     self.verify_old_guard(vm, command, secret)
@@ -1049,7 +1070,7 @@ def run(args):
     if args.measure and (args.measure < 5 or args.mode not in ("direct", "native")):
         raise SystemExit("Use --mode native or direct and at least five seconds for --measure")
     for tag, files, binary in (
-        [("v2.6.3", args.old_packages, args.old_control)] if args.mode in ("baseline", "recovery") else []
+        [("v2.6.3", args.old_packages, args.old_control)] if args.mode in LEGACY else []
     ) + ([(args.version, args.packages, args.binary)] if args.mode != "baseline" else []):
         if (
             not re.fullmatch(r"v2\.[0-9]{1,4}\.[0-9]{1,4}", tag)
@@ -1071,7 +1092,7 @@ def run(args):
             if args.mode != "direct":
                 site.start()
             with site.machine(args.mode) as vm:
-                if args.mode in ("baseline", "recovery"):
+                if args.mode in LEGACY:
                     site.old(vm)
                 if args.mode != "baseline":
                     site.fresh(vm)
@@ -1083,9 +1104,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("caddy", "old-control", "old-packages", "binary", "packages", "out"):
         cli.add_argument("--" + name, type=Path, required=name == "caddy")
-    cli.add_argument(
-        "--mode", choices=["baseline", "native", "direct", "recovery", "docker", "compose"], required=True
-    )
+    cli.add_argument("--mode", choices=[*LEGACY, "native", "direct", "docker", "compose"], required=True)
     cli.add_argument(
         "--published",
         action="store_true",
