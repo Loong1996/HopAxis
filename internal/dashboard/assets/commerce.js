@@ -3,6 +3,7 @@ import {accessName} from './access-fields.js'
 import {t as tr} from './i18n.js'
 import {statementDialog} from './commerce-statements.js'
 import {commissionPanel,commissionActions,mountCommissions} from './commerce-commissions.js'
+import {heldRows} from './meter-credit.js'
 import {descriptionFields,bindDescription,readDescription,previewDescription,descriptionTree} from './commerce-description.js'
 import {planPermissions,salesFields,bindSales,salesPolicy,meterFields,bindMeter,readLimits,previewEdit,syncActions} from './commerce-plan-sync.js'
 import {grantTraffic} from './renewals-admin.js'
@@ -98,7 +99,7 @@ async function account(id){
  if(!a)throw new Error('客户已移除，请刷新。')
  const privateList=data.plans.filter(p=>!p.body.public)
  open({title:a.email,body:html`
-  ${details([['账户 ID',id],['余额',money(a.cents)],['邀请码',a.invite],['邀请人',a.sponsor?person(data,a.sponsor):'无']])}
+  ${details([['账户 ID',id],['余额',money(a.cents)],...heldRows(a),['邀请码',a.invite],['邀请人',a.sponsor?person(data,a.sponsor):'无']])}
   <div class="actions">${button('customer-edit','资料与头像','people','small',id)}
    ${button('biz-reset','重设密码','key','small',id)}
    ${button('customer-manage','管理身份与账户恢复','key','small',id)}
@@ -148,13 +149,14 @@ const actions={
  'biz-traffic':ref=>grantTraffic(data,ref,mount),
  'biz-adjust':account=>{
   const op=key(),a=data.accounts.find(v=>v.id===account)
-  open({title:'调整余额',body:html`${details([['账户',a.email],['当前余额',money(a.cents)]])}
+  open({title:'调整余额',body:html`${details([['账户',a.email],['当前余额',money(a.cents)],...heldRows(a)])}
    ${select('调账方式','mode',[['adjust','增减差额（扣款填负数）'],['set_balance','设为目标余额（可为零）']])}
    ${amount('调账金额（元）','amount','-1000000000')}${input('原因','text','',html`required maxlength="160"`)}`,apply:'核对',
    confirm:d=>{
     const action=d.get('mode'),value=cents(d.get('amount')),target=action==='adjust'?a.cents+value:value
     if(!Number.isSafeInteger(target)||target<0||target>1e11||target===a.cents)throw new Error(tr('请核对金额，余额须在 0–10 亿元内且发生变化。'))
     const change=action==='adjust'?{amount:value}:{target,expected_balance:a.cents,expected_seq:a.balance_seq}
+    if(target<(a.reserved_cents||0))throw new Error(tr('按量离线预留不能用于其他支出。'))
     ask('确认调账',details([['账户',a.email],['原余额',money(a.cents)],['变动金额',money(target-a.cents)],[action==='adjust'?'预计余额':'目标余额',money(target)],['原因',d.get('text')]]),'确认入账',()=>send({action,account,...change,text:d.get('text'),key:op},'入账成功'))
    }})
   const e=$('#sheet form').elements

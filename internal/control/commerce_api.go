@@ -479,6 +479,9 @@ func commerceVisibleState(tx *sql.Tx, actor string, ticketsEnabled bool) (map[st
 	if e != nil {
 		return nil, e
 	}
+	if e = showMeterBalances(tx, result["accounts"].([]map[string]any)); e != nil {
+		return nil, e
+	}
 	for k, q := range map[string]string{
 		"orders":      `SELECT id,account,plan,kind,charged,expires,created,state,v FROM commerce_orders LEFT JOIN kv ON k='commerce-term/' || id WHERE ?='' OR account=? ORDER BY commerce_orders.rowid DESC LIMIT 200`,
 		"ledger":      `SELECT seq,account,kind,delta,balance,note,at FROM commerce_ledger WHERE ?='' OR account=? ORDER BY seq DESC LIMIT 200`,

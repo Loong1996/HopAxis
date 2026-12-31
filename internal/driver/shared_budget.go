@@ -257,7 +257,7 @@ type quotaReservation struct {
 	n     int
 	epoch int64
 	down  bool
-	pools [2]walletReservation
+	pools [spec.MaxSharedBindings]walletReservation
 }
 
 func (g *guard) authorize(now time.Time, down, packet bool, n int) (int, quotaReservation) {
@@ -316,6 +316,12 @@ func (m *Manager) SharedUsage(now time.Time) []spec.SharedSample {
 	return samples
 }
 func (m *Manager) SetSharedLeases(leases []spec.SharedLease, now time.Time) error {
+	return m.SetNegotiatedLeases(leases, now, false)
+}
+
+// A downgraded peer might treat a credit pool's wire maximum as an
+// ordinary traffic allowance. Never install its response for that pool.
+func (m *Manager) SetNegotiatedLeases(leases []spec.SharedLease, now time.Time, credit bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, v := range leases {
@@ -324,6 +330,10 @@ func (m *Manager) SetSharedLeases(leases []spec.SharedLease, now time.Time) erro
 			continue
 		}
 		w.mu.Lock()
+		if w.q.MeterCredit() && !credit {
+			w.mu.Unlock()
+			continue
+		}
 		if v.Session != w.rec.Session || v.Window != w.rec.Window || v.Serial < w.rec.Serial {
 			w.mu.Unlock()
 			continue

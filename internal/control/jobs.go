@@ -299,6 +299,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.UsesBonus() && !slices.Contains(n.Drivers, spec.BonusFeature) {
 				return nil, problem(409, "节点 "+id+" 需升级以执行独立赠量的到期与核销")
 			}
+			if l.UsesMeterCredit() && !slices.Contains(n.Drivers, spec.ContinuityFeature) {
+				return nil, problem(409, "节点 "+id+" 需要升级后才能执行按量离线保护")
+			}
 			if len(l.Shared) > 0 && !slices.Contains(n.Drivers, spec.SharedFeature) {
 				return nil, problem(409, "节点 "+id+" 需要升级以执行严格共享额度")
 			}
@@ -500,6 +503,9 @@ func (d *deployment) advance(tx *sql.Tx) error {
 			return err
 		}
 		if err := checkEntryGuards(tx, d.Previous, d.Next); err != nil {
+			return err
+		}
+		if err := checkMeterBindings(tx, d.Next); err != nil {
 			return err
 		}
 		if err := checkSharedPlan(tx, d.Next.Plan); err != nil {

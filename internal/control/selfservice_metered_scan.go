@@ -94,7 +94,7 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 		dirty := false
 		for _, id := range ids {
 			seat := book.Seats[id]
-			if seat.ClosedAt != 0 && seat.Due == 0 && len(samples[id]) == 0 {
+			if seat.WaivedAt != 0 || seat.ClosedAt != 0 && seat.ReserveCents == 0 && seat.Due == 0 && len(samples[id]) == 0 {
 				continue
 			}
 			if balances[seat.Account] == nil {
@@ -102,7 +102,10 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 					return e
 				}
 			}
-			g := meteredGrant{ID: id, Account: seat.Account, Name: seat.Name, Rate: seat.Rate, Due: seat.Due}
+			g := meteredGrant{ID: id, Account: seat.Account, Name: seat.Name, Rate: seat.Rate, Due: seat.Due, ReserveCents: seat.ReserveCents}
+			if seat.ClosedAt != 0 {
+				g.End = now.Format(time.DateOnly)
+			}
 			if e = g.settleDirection(tx, samples[id], balances[seat.Account], seat.Direction); e != nil {
 				return e
 			}
@@ -152,7 +155,7 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 				}
 				expired := !seat.Started && seat.HeldUntil <= now.Unix()
 				drained := seat.Started && now.Unix()-seat.LastRule >= 120
-				if (expired || drained) && seat.Due == 0 && !seat.Gap {
+				if (expired || drained) && seat.Due == 0 && (!seat.Gap || seat.ReserveCents > 0) {
 					rec, e := selfLoad(tx, seat.Account)
 					if e != nil {
 						return e
@@ -180,7 +183,7 @@ func (s *Server) selfMeterScan(now time.Time, full bool) error {
 					persist.Notify(tx, "priority", entry.Node)
 				}
 			}
-			stop := store.MeteredClosed || seat.Due > 0 || wallet == nil || wallet.balance == 0 || !wallet.enabled || seat.Gap
+			stop := store.MeteredClosed || seat.Due > 0 || wallet == nil || wallet.available(seat.ID) == 0 || !wallet.enabled || seat.Gap
 			next := cur.Catalog
 			next.Services = slices.Clone(cur.Catalog.Services)
 			rec, e := selfLoad(tx, seat.Account)

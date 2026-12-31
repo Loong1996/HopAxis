@@ -86,6 +86,9 @@ func grantRequires24(g selfGrant) bool {
 func canReplay24(a spec.Assignment, caps []string) bool {
 	have := func(feature string) bool { return feature == "" || slices.Contains(caps, feature) }
 	for _, l := range a.Listeners {
+		if l.UsesMeterCredit() && (!have(spec.ContinuityFeature) || !have(spec.SharedFeature)) {
+			return false
+		}
 		if !l.Requires24() {
 			continue
 		}

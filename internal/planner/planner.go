@@ -106,6 +106,7 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 	}
 	plan := b.resolve()
 	plan.EntryHolds = previous.EntryHolds
+	plan.MeterPools = previous.MeterPools
 	plan.SelfHolds = previous.SelfHolds
 	plan.ManagedWG = previous.ManagedWG
 	if err := applyLimits(c, &plan); err != nil {

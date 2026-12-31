@@ -427,6 +427,8 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
                 expect(portal.locator("[name=self_filter_group]")).to_contain_text(title)
             portal.locator("[name=self_page]").check()
             click(portal,"self-assign")
+            # The selected rules are fetched before the sheet is opened.
+            expect(modal.locator('[name=groups]')).to_have_count(2)
             for check in modal.locator('[name=groups]').all():
                 check.check()
             submit(portal)
@@ -514,6 +516,9 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
             form.locator("[name=unit_stock]").fill("1")
             form.locator("[name=unit_reserve]").fill("2")
             form.locator("[name=unit_price]").fill("1000000")
+            protected = getattr(args, "offline_credit", False)
+            if protected:
+                form.locator("[name=offline_reserve_cents]").fill("200")
             form.locator("[name=unit_scale]").fill("1000")
             form.locator("[name=pay_destination_mode]").select_option("custom")
             form.locator("[name=pay_first]").fill("20020")
@@ -527,6 +532,8 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
             submit(panel)
             click(portal,"self-refresh")
             click(portal,"self-claim")
+            if protected:
+                expect(modal.locator(".meter-credit")).to_contain_text("¥2.00")
             modal.locator("[name=approve_meter]").check()
             layout(portal,"metered-claim")
             submit(portal)
@@ -538,6 +545,11 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
             submit(portal)
             state=wait(acknowledged,"metered rule applied")
             assert len(state["rules"])==5 and any(r["port"]==20020 and r["phase"]=="confirmed" for r in state["rules"])
+            if protected:
+                def funding():
+                    return any(s.get("billing",{}).get("offline_credit",{}).get("unreported",0)>0
+                               for s in user_rules()["sources"])
+                wait(funding,"private meter lease issued")
             for proto in ("tcp","udp"):
                 evidence["events"].append(echo(ctl,20020,proto,"B:443"))
             def billed():
@@ -548,6 +560,11 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
             bill=wait(billed,"metered charge",80)
             assert bill["paid"]==bill["cost"]==(bill["rx"]+bill["tx"])*1000000//2**30
             evidence["billing"]={key:bill[key] for key in ("paid","cost","rx","tx","due")}
+            if protected:
+                credit = bill["offline_credit"]
+                assert credit["held_cents"] == 200 and not credit["gap"] and not credit["released"]
+                assert bill["due"] == 0
+                evidence["billing"]["protected"] = credit["held_cents"]
             click(portal,"self-refresh")
             expect(portal.locator(".self-bill")).to_contain_text("已付")
             portal.locator(".self-bill").first.evaluate("el=>el.scrollIntoView({block:'center'})")
@@ -719,6 +736,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=["chromium","webkit"])
+    parser.add_argument("--offline-credit", action="store_true", help="Exercise the optional rolling meter hold")
     parser.add_argument("--binary", required=True, type=Path, help="local Linux HopAxis binary for Docker daemon architecture")
     parser.add_argument("--work", type=Path, default=ROOT / "bin/next-release/self")
     options = parser.parse_args()

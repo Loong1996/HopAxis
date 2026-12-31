@@ -230,7 +230,7 @@ func checkSelfSelection(tx *sql.Tx, cmd selfCommand, rec selfRecord, cur snapsho
 			if e != nil {
 				return e
 			}
-			if !wallet.enabled || wallet.balance <= 0 {
+			if !wallet.enabled || wallet.available(after.ID) <= 0 {
 				return problem(409, "按量余额不足、授权已失效或用量待核实")
 			}
 		}

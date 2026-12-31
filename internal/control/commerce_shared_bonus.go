@@ -39,6 +39,9 @@ func rollSharedCredits(p *budgetLedger, q spec.SharedQuota, now time.Time) error
 	return nil
 }
 func (p *budgetLedger) effectiveBudget() [2]uint64 {
+	if p.Policy.MeterCredit() {
+		return [2]uint64{min(p.CreditCap, spec.MaxMeterCredit), 0}
+	}
 	if p.Bonus == nil {
 		return p.Policy.Budget()
 	}

@@ -47,6 +47,12 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		}
 		slices.SortFunc(rows, func(a, b meteredOrder) int { return strings.Compare(b.Day, a.Day) })
 		item := map[string]any{"id": g.ID, "name": g.Name, "rate": g.Rate, "orders": rows, "entries": len(g.Entries), "state": g.State, "start": g.Start, "end": g.End, "due": g.Due, "stop": g.Stop}
+		if g.WaivedAt != 0 {
+			item["waived_at"] = g.WaivedAt
+		}
+		if err := g.credit(g.billingDirection()).view(tx, item); err != nil {
+			return nil, err
+		}
 		if g.Product != nil {
 			item["product_rate"] = g.Product
 		}
@@ -84,6 +90,15 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 	}
 	result["items"] = items
 	if account == "" {
+		if len(cur.Plan.MeterPools) > 0 {
+			reviews, e := meterReviews(tx, grants)
+			if e != nil {
+				return nil, e
+			}
+			if len(reviews) > 0 {
+				result["credit_reviews"] = reviews
+			}
+		}
 		result["revision"] = cur.Revision
 		resources := []*meteredResource{}
 		for _, t := range cur.Catalog.Templates {
@@ -94,6 +109,9 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 		result["resources"] = resources
 		result["accounts"], err = commerceRows(tx, "SELECT id,email,enabled,invite,sponsor,cents,created FROM commerce_accounts ORDER BY rowid DESC")
 		if err != nil {
+			return nil, err
+		}
+		if err = showMeterBalances(tx, result["accounts"].([]map[string]any)); err != nil {
 			return nil, err
 		}
 		services := []spec.Service{}
@@ -108,6 +126,7 @@ func meteredView(tx *sql.Tx, account string) (map[string]any, error) {
 }
 
 func (s *Server) meteredRoutes(mux *http.ServeMux) {
+	s.adminRoute(mux, "POST /metered/release", s.releaseMeterCredit)
 	s.adminRoute(mux, "GET /metered", func(r *http.Request) (any, error) {
 		var out any
 		err := s.db.Update(func(tx *sql.Tx) error {
@@ -137,7 +156,7 @@ func (s *Server) meteredRoutes(mux *http.ServeMux) {
 		if err := decode(r, &cmd); err != nil {
 			return nil, err
 		}
-		if cmd.Action == "reconcile" {
+		if cmd.Action == "reconcile" && cmd.ReserveCents == 0 {
 			return nil, s.meteredReconcile()
 		}
 		s.mu.Lock()

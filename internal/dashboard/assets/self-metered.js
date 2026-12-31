@@ -1,3 +1,4 @@
+import {creditStatus,reserveField,reservePolicy} from './meter-credit.js'
 import {productFields,readProduct,productSummary} from './account-product.js'
 import {html, $, $$, button, input, check, details, notice, makeID, size, stamp} from './ui.js'
 import {open} from './sheet.js'
@@ -26,6 +27,7 @@ export function offers(data,admin=false) {
       return html`<div class="self-offer">
         <div>${productCover(p.cover)}<div><b data-i18n-skip>${p.name}</b> · ${price(p)}${productSummary(g.limits)}</div>
           ${descriptionTree(description)}
+          ${p.offline_reserve_cents>0&&html`<small>${t('离线预留上限')} · ${amount(p.offline_reserve_cents)}</small>`}
           <p>${t('入口端口')} ${g.first}–${g.last} · ${t('规则名额')} ${g.limit} ·
             ${t('目标端口')} ${g.target_ports||t('固定落地')} · ${t('剩余库存')} ${p.stock?available:t('不限')}</p>
           <small>${p.enabled?t(p.public?'所有启用账户':'仅指定账户'):t('已下架')}
@@ -54,6 +56,7 @@ export function offerEditor(data,catalog,id,save) {
         ${enumSelect('按量结算方向','unit_direction',directions,product.direction||'total')}
         ${integer('库存（账户数，0 不限）','unit_stock',product.stock||0,5000)}
         ${integer('连续保留端口数','unit_reserve',product.reserve||0,4096)}
+        ${reserveField(product.offline_reserve_cents)}
       </div>
       ${notice('首条规则模式仅支持实时分配端口。申请确认费率后 10 分钟内可创建首条规则，提交时核对剩余库存。')}
       ${descriptionFields(product)}
@@ -73,6 +76,7 @@ export function offerEditor(data,catalog,id,save) {
     `,confirm:async d=>{
       const next={id:product.id,version:product.version,name:d.get('product_name').trim(),
         enabled:d.has('unit_enabled'),public:d.has('unit_public'),accounts:d.has('unit_public')?[]:d.getAll('unit_account'),
+        offline_reserve_cents:Number(d.get('offline_reserve_cents'))||undefined,
         stock:+d.get('unit_stock'),reserve:+d.get('unit_reserve'),direction:d.get('unit_direction'),
         rate:readRate(d,+d.get('unit_scale'),'unit_price'),stock_mode:d.get('unit_policy'),
         description:readDescription(d),cover:await cover(),grant:readGrant(d,'pay_')}
@@ -105,13 +109,14 @@ export function submitOffer(data,id,save) {
     ${details([['费率',price(product)],['规则名额',g.limit],['连续保留端口数',product.reserve||0],
       ['线路模板',g.templates.map(x=>x.label).join(' · ')],['目标端口',g.target_ports||t('固定落地')],
       ['允许的目标地址',g.address_mode==='public'?t('安全策略允许的公网 IP'):g.addresses?.join(', ')||t('固定落地')]])}
+    ${reservePolicy(product.offline_reserve_cents,product.direction)}
     ${notice(product.rate.price_milli?'按入口实际字节和倍率计费，足一分扣款，尾数随同一费率跨日结转，余额不足停服。':t('只计算入口流量。按 UTC 日累计金额取整数分并扣除已付差额，余额不足时停服。'))}
     ${notice(product.stock_mode==='rules'?'确认后 10 分钟内可建首条规则，未建规则不占名额。停用仍占用，删除末条并完成下发后释放，迟报仍会结算。':t('未创建规则时预占 10 分钟。停用不会释放库存，删除最后一条后等待结清。'))}
     ${check('已核对本产品的费率、限额和使用范围','approve_meter',false)}
   `,confirm:d=>{
     if(!d.has('approve_meter'))throw new Error(t('请先确认计费范围。'))
     return save(data,{action:'meter_claim',key,metered:{id:product.id,version:product.version,
-      rate:product.rate,direction:product.direction}})
+      rate:product.rate,direction:product.direction,offline_reserve_cents:product.offline_reserve_cents}})
   }})
 }
 
@@ -122,7 +127,7 @@ export function meterStatus(source,admin) {
     <p>${t(states[bill.state]||'状态未知')} · ${price(bill)}</p>
     <p>↑ ${size(bill.rx)} · ↓ ${size(bill.tx)} · ${t('已付')} ${amount(bill.paid)}
        · ${t('待扣')} ${amount(bill.due)}</p>
-    ${carryText(bill)}
+    ${carryText(bill)}${creditStatus(bill)}
     ${bill.metered_closed&&notice('按量计费已关闭，请核对停服进度。','warn')}
     ${bill.incomplete&&notice(t('采样不完整，请联系管理员复核。'),'warn')}
     ${bill.state==='reserved'&&html`<small>${bill.stock_mode==='rules'?'首条规则确认期限':t('预留至')} ${stamp(bill.held_until*1000)}</small>

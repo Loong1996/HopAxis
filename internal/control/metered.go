@@ -26,6 +26,8 @@ type meteredRate struct {
 }
 
 type meteredGrant struct {
+	WaivedAt     int64             `json:",omitempty"`
+	ReserveCents int64             `json:",omitempty"`
 	Product      *spec.ProductRate `json:",omitempty"`
 	Double       bool              `json:",omitempty"`
 	ID           string
@@ -89,7 +91,7 @@ func meteredSamples(tx *sql.Tx, grants []*meteredGrant, since, today string) (ma
 	byListener := map[string]*meteredGrant{}
 	result := map[string]map[string]meteredOrder{}
 	for _, g := range grants {
-		if g.State == "failed" || g.State == "opening" {
+		if g.WaivedAt != 0 || g.State == "failed" || g.State == "opening" {
 			continue
 		}
 		start = min(start, g.Start)
@@ -130,6 +132,8 @@ func meteredSamples(tx *sql.Tx, grants []*meteredGrant, since, today string) (ma
 }
 
 type meteredWallet struct {
+	held    int64
+	holds   map[string]int64
 	balance int64
 	enabled bool
 }
@@ -141,16 +145,25 @@ func meteredBalance(tx *sql.Tx, user string) (*meteredWallet, error) {
 		return nil, err
 	}
 	err := tx.QueryRow("SELECT cents FROM commerce_accounts WHERE id=?", user).Scan(&w.balance)
+	if err == nil {
+		w.holds, w.held, err = meterHolds(tx, user)
+	}
+	if err == nil && w.held > w.balance {
+		return nil, problem(409, "账户余额低于按量离线预留")
+	}
 	return &w, err
 }
 
 // A missing snapshot never clears debt or advances a baseline. A gap freezes
 // the last trusted totals, including any already incurred outstanding debt.
 func (g *meteredGrant) settle(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet) error {
+	return g.settleDirection(tx, samples, wallet, g.billingDirection())
+}
+func (g *meteredGrant) billingDirection() string {
 	if g.Double {
-		return g.settleDirection(tx, samples, wallet, "total2")
+		return "total2"
 	}
-	return g.settleDirection(tx, samples, wallet, "total")
+	return "total"
 }
 func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrder, wallet *meteredWallet, direction string) error {
 	orders, err := meteredOrders(tx, g.ID)
@@ -185,6 +198,26 @@ func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrd
 			changed = true
 		}
 	}
+	// Usage may arrive on a full exchange before the shared wallet
+	// has been negotiated again. A bill cannot lead the proven local
+	// high-water mark. Retry from the same order and carry next scan.
+	if g.ReserveCents > 0 && (changed || g.Due > 0) {
+		p, e := loadBudget(tx, meterPoolID(g.ID))
+		if e != nil {
+			return e
+		}
+		if !p.Policy.MeterCredit() {
+			return problem(409, "预留账本缺失")
+		}
+		used, _ := p.totals()
+		_, reported, _, e := g.credit(direction).ceiling(orders, wallet.holds[g.ID])
+		if e != nil {
+			return e
+		}
+		if reported > used[0] {
+			return nil
+		}
+	}
 	if before != carry {
 		if err = persist.Save(tx, "metered-carry/"+g.ID, carry); err != nil {
 			return err
@@ -201,9 +234,14 @@ func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrd
 	for _, day := range days {
 		o := orders[day]
 		delta := o.Cost - o.Paid
-		if delta > wallet.balance || g.Due > 0 {
+		if delta > wallet.available(g.ID) || g.ReserveCents > 0 && delta > wallet.holds[g.ID] || g.Due > 0 {
 			g.Due += delta
 			continue
+		}
+		if g.ReserveCents > 0 {
+			if e := wallet.hold(tx, g.Account, g.ID, wallet.holds[g.ID]-delta, false); e != nil {
+				return e
+			}
 		}
 		o.Ref = fmt.Sprintf("metered/%s/%s/%d", g.ID, day, o.Cost)
 		if err := commerceMove(tx, g.Account, o.Ref, "metered", "按流量 · "+g.Name+" · "+day, -delta); err != nil {
@@ -215,9 +253,11 @@ func (g *meteredGrant) settleDirection(tx *sql.Tx, samples map[string]meteredOrd
 		changed = true
 	}
 	if changed {
-		return persist.Save(tx, "metered-orders/"+g.ID, orders)
+		if err := persist.Save(tx, "metered-orders/"+g.ID, orders); err != nil {
+			return err
+		}
 	}
-	return nil
+	return g.credit(direction).refresh(tx, wallet, orders, g.End != "", !g.Stop && g.Due == 0)
 }
 
 func (s *Server) meteredReconcile() error {
@@ -270,6 +310,15 @@ func (s *Server) meteredScan(since string) error {
 			}
 			if g.State == "opening" && j.Status != "succeeded" {
 				g.State = "failed"
+				if g.ReserveCents > 0 {
+					w, e := meteredBalance(tx, g.Account)
+					if e != nil {
+						return e
+					}
+					if e = g.credit(g.billingDirection()).refresh(tx, w, nil, true, false); e != nil {
+						return e
+					}
+				}
 			} else {
 				if j.Status == "succeeded" {
 					g.Paused = g.State == "stopping"
@@ -288,7 +337,7 @@ func (s *Server) meteredScan(since string) error {
 		wallets := map[string]*meteredWallet{}
 		services := map[string]spec.Service{}
 		for _, g := range grants {
-			if g.State == "failed" || g.State == "opening" {
+			if g.WaivedAt != 0 || g.State == "failed" || g.State == "opening" {
 				continue
 			}
 			if g.End == "" {
@@ -304,7 +353,7 @@ func (s *Server) meteredScan(since string) error {
 					dirty = true
 				}
 				services[g.ID] = svc
-			} else if len(samples[g.ID]) == 0 && g.Due == 0 {
+			} else if len(samples[g.ID]) == 0 && g.Due == 0 && g.ReserveCents == 0 {
 				continue
 			}
 			if wallets[g.Account] == nil {
@@ -318,7 +367,7 @@ func (s *Server) meteredScan(since string) error {
 			// Full reconciliation always reads historical orders, including
 			// late records, and clears any stale grant or debt information.
 			due := g.Due
-			if since != yesterday || due != 0 || s.settledUsage[g.ID] != window {
+			if g.ReserveCents > 0 || since != yesterday || due != 0 || s.settledUsage[g.ID] != window {
 				if err := g.settle(tx, day, wallets[g.Account]); err != nil {
 					return err
 				}
@@ -345,10 +394,19 @@ func (s *Server) meteredScan(since string) error {
 					persist.Notify(tx, "priority", id)
 				}
 			}
-			stop := store.MeteredClosed || g.Stop || g.Due > 0 || !w.enabled || w.balance == 0 || holds[g.Service]
+			stop := store.MeteredClosed || g.Stop || g.Due > 0 || !w.enabled || w.available(g.ID) == 0 || holds[g.Service]
 			switch {
 			case g.Stop && svc.Disabled:
 				g.End, g.State = today, "closed"
+				if g.ReserveCents > 0 {
+					entries, e := meteredOrders(tx, g.ID)
+					if e != nil {
+						return e
+					}
+					if e = g.credit(g.billingDirection()).refresh(tx, w, entries, true, false); e != nil {
+						return e
+					}
+				}
 			case stop == svc.Disabled:
 				g.State = "active"
 				if stop {

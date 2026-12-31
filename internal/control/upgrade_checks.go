@@ -36,6 +36,38 @@ func RollbackWarnings(db persist.DB) ([]string, error) {
 }
 func guardRollback(db persist.DB, target string) error {
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		pools, err := meterPools(db)
+		if err != nil {
+			return err
+		}
+		if len(pools) > 0 {
+			return problem(409, "请先结清并收回所有按量离线额度")
+		}
+		// An older writer could sell a protected plan without its reserve,
+		// or re-debit a grant after an administrator waived late usage.
+		grants, e := meteredLoad(db)
+		if e != nil {
+			return e
+		}
+		book, e := selfBillingBook(db)
+		if e != nil {
+			return e
+		}
+		for _, offer := range book.Offers {
+			if offer.Product.Enabled && offer.Product.ReserveCents > 0 {
+				return problem(409, "旧版无法执行按量预留，请先下架使用预留的自助按量产品")
+			}
+		}
+		for _, g := range grants {
+			if g.WaivedAt != 0 {
+				return problem(409, "旧版无法识别按量免补扣记录")
+			}
+		}
+		for _, seat := range book.Seats {
+			if seat.WaivedAt != 0 {
+				return problem(409, "旧版无法识别按量免补扣记录")
+			}
+		}
 		var c communicationConfig
 		if err := tgLoad(db, communicationKey, &c); err != nil {
 			return err

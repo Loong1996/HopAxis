@@ -6,8 +6,8 @@ umask 077
 group=${1:-all}
 case "$group" in
     all) suite=all ;;
-    integration|v24) suite=integration ;;
-    *) echo 'usage: test_database_runtime.sh [integration|v24]' >&2; exit 2 ;;
+    integration|v24|continuity) suite=integration ;;
+    *) echo 'usage: test_database_runtime.sh [integration|v24|continuity]' >&2; exit 2 ;;
 esac
 case "${DOCKER_HOST:-$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')}" in
   unix://*) ;;
@@ -51,7 +51,10 @@ check() {
     engine=$1
     n=0
     failed=0
-    if [ "$group" = v24 ]; then
+    if [ "$group" = continuity ]; then
+        set -- ContinuityPolicyReceiptAndIsolation HAGuardSharedOperations MeterCreditAllocationAndReconciliation \
+            MeterCreditSelfCustomerApproval MeterCreditUncertainReturnNeedsReview SelfServiceMeteredSettlement
+    elif [ "$group" = v24 ]; then
         set -- MobileCustomer MobileCustomerSharedQuota CustomerProfileDirectory CustomerManagement CustomerRecoveryAndClosure \
             CustomerClosureDependencies CustomerMail CustomerSupportIsolation \
             TicketLifecycleConcurrencyAndLegacyFeedback TicketBatchApprovalAndRollback TicketFullQuotaAndPrivateAttachments TicketPurgeDropsQueuedEvents \

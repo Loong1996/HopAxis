@@ -320,6 +320,23 @@ func (p *mergePlan) ledgerReference(ref string) (string, bool) {
 	return "merge/" + p.stable("ref", ref), false
 }
 func (p *mergePlan) balances() error {
+	// Source reservations do not survive an incremental ledger import.
+	// Do not turn protected cents with outstanding node obligations into
+	// spendable funds on an independent installation.
+	if e := p.readSource("SELECT k,v FROM kv WHERE k LIKE 'meter-credit/v1/holds/%'", func(rows *sql.Rows) error {
+		var key string
+		var value []byte
+		if e := rows.Scan(&key, &value); e != nil {
+			return e
+		}
+		id := strings.TrimPrefix(key, meterHoldsPrefix)
+		if p.accounts[id] != nil && !p.skipped[id] {
+			return problem(409, "来源账户仍有按量离线额度，请先归还额度并结清后再合并余额")
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
 	sums := map[string]int64{}
 	if e := p.readSource("SELECT seq,account,ref,kind,delta,balance,note,at FROM commerce_ledger ORDER BY seq", func(rows *sql.Rows) error {
 		var seq, delta, balance, at int64
@@ -416,6 +433,11 @@ func (p *mergePlan) balances() error {
 		var reserved int64
 		if e := p.tx.QueryRow("SELECT (SELECT COALESCE(SUM(charged),0) FROM commerce_orders WHERE account=? AND state='pending' AND kind<>'online') + (SELECT COALESCE(SUM(amount),0) FROM commerce_withdrawals WHERE account=? AND state='pending')", u.To, u.To).Scan(&reserved); e != nil {
 			return e
+		}
+		if delta < 0 {
+			if e := guardMeterHolds(p.tx, u.To, u.Cents); e != nil {
+				return e
+			}
 		}
 		if u.Cents > commerceMaxCents-reserved {
 			return problem(409, "余额合并会挤占本地待退款额度")

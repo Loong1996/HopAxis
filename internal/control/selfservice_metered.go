@@ -19,28 +19,30 @@ import (
 const selfMeterKey = "self-metered/v1"
 
 type selfMeterProduct struct {
-	StockMode   string           `json:"stock_mode,omitempty"`
-	Description *planDescription `json:"description,omitempty"`
-	Cover       []byte           `json:"cover,omitempty"`
-	ID          string           `json:"id,omitempty"`
-	Version     int64            `json:"version,omitempty"`
-	Name        string           `json:"name"`
-	Enabled     bool             `json:"enabled"`
-	Public      bool             `json:"public"`
-	Accounts    []string         `json:"accounts,omitempty"`
-	Stock       int              `json:"stock"`
-	Reserve     int              `json:"reserve,omitempty"`
-	Rate        meteredRate      `json:"rate"`
-	Direction   string           `json:"direction"`
-	Grant       selfGrant        `json:"grant"`
+	ReserveCents int64            `json:"offline_reserve_cents,omitempty"`
+	StockMode    string           `json:"stock_mode,omitempty"`
+	Description  *planDescription `json:"description,omitempty"`
+	Cover        []byte           `json:"cover,omitempty"`
+	ID           string           `json:"id,omitempty"`
+	Version      int64            `json:"version,omitempty"`
+	Name         string           `json:"name"`
+	Enabled      bool             `json:"enabled"`
+	Public       bool             `json:"public"`
+	Accounts     []string         `json:"accounts,omitempty"`
+	Stock        int              `json:"stock"`
+	Reserve      int              `json:"reserve,omitempty"`
+	Rate         meteredRate      `json:"rate"`
+	Direction    string           `json:"direction"`
+	Grant        selfGrant        `json:"grant"`
 }
 
 type selfMeterRequest struct {
-	Product   *selfMeterProduct `json:"product,omitempty"`
-	ID        string            `json:"id,omitempty"`
-	Version   int64             `json:"version,omitempty"`
-	Rate      *meteredRate      `json:"rate,omitempty"`
-	Direction string            `json:"direction,omitempty"`
+	ReserveCents int64             `json:"offline_reserve_cents,omitempty"`
+	Product      *selfMeterProduct `json:"product,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Version      int64             `json:"version,omitempty"`
+	Rate         *meteredRate      `json:"rate,omitempty"`
+	Direction    string            `json:"direction,omitempty"`
 }
 type selfMeterOffer struct {
 	Product selfMeterProduct
@@ -54,6 +56,8 @@ type selfBillEntry struct {
 	Node, Service string
 }
 type selfSeat struct {
+	WaivedAt                                     int64 `json:",omitempty"`
+	ReserveCents                                 int64 `json:",omitempty"`
 	Stats                                        selfBaseline
 	ID, Account, Product, Name, Direction, State string
 	Start                                        string
@@ -186,6 +190,12 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 			"stock_mode": book.Offers[seat.Product].Product.StockMode, "metered_closed": store.MeteredClosed,
 			"direction": seat.Direction, "rx": rx, "tx": tx, "cost": total, "paid": paid, "due": seat.Due, "incomplete": seat.Gap,
 			"reset_at": seat.Stats.At, "since": seat.Start, "orders": days, "held_until": seat.HeldUntil, "closed": seat.ClosedAt}
+		if seat.WaivedAt != 0 {
+			bill["waived_at"] = seat.WaivedAt
+		}
+		if e = seat.credit().view(db, bill); e != nil {
+			return nil, nil, e
+		}
 		if e = showMeteredCarry(db, id, seat.Rate, bill); e != nil {
 			return nil, nil, e
 		}
@@ -195,6 +205,9 @@ func selfMeterViews(db persist.DB, c spec.Catalog, uid string, admin bool) ([]ma
 }
 
 func validateSelfOffer(tx *sql.Tx, cur snapshot, p selfMeterProduct) error {
+	if p.ReserveCents < 0 || p.ReserveCents > commerceMaxCents {
+		return problem(422, "按量离线预留上限无效")
+	}
 	if !selfName(p.Name) || p.Stock < 0 || p.Stock > 5000 || p.Reserve < 0 || p.Reserve > min(4096, p.Grant.Last-p.Grant.First+1) ||
 		!p.Rate.valid() ||
 		!slices.Contains([]string{"upload", "download", "total", "max", "total2"}, p.Direction) {
@@ -231,6 +244,9 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 	book, e := selfBillingBook(tx)
 	if e != nil {
 		return nil, e
+	}
+	if cmd.Action != "meter_claim" && m.ReserveCents != 0 {
+		return nil, problem(422, "请在申请时确认离线预留金额")
 	}
 	result := map[string]any{"status": "succeeded"}
 	switch cmd.Action {
@@ -285,14 +301,14 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 		if e := guardSaleMethods(tx, cur.Catalog, "", &p.Grant); e != nil {
 			return nil, e
 		}
-		if p.Version != m.Version || p.Rate != *m.Rate || p.Direction != m.Direction || offer.Binding != selfBinding(cur.Catalog, p.Grant) {
+		if p.ReserveCents != m.ReserveCents || p.Version != m.Version || p.Rate != *m.Rate || p.Direction != m.Direction || offer.Binding != selfBinding(cur.Catalog, p.Grant) {
 			return nil, problem(409, "按量价格或授权范围已更新，请刷新后重新确认")
 		}
 		for _, seat := range book.Seats {
 			if seat.Account != cmd.Account {
 				continue
 			}
-			if seat.Due > 0 || seat.Gap {
+			if seat.Due > 0 || seat.Gap && seat.WaivedAt == 0 {
 				return nil, problem(409, "按量账户仍有欠费或用量待核实")
 			}
 			if seat.Product == m.ID && seat.ClosedAt == 0 {
@@ -300,7 +316,7 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 			}
 		}
 		wallet, e := meteredBalance(tx, cmd.Account)
-		if e != nil || !wallet.enabled || wallet.balance <= 0 {
+		if e != nil || !wallet.enabled || wallet.available("") <= 0 {
 			return nil, problem(409, "账户未启用或余额不足")
 		}
 		used, held := book.stock(m.ID)
@@ -312,7 +328,15 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 		}
 		// Re-entering the same tariff reuses the day's billing identity.
 		// A price change creates a fresh immutable ledger instead.
-		sid := "sm-" + identity.Hash(cmd.Account + "/" + p.ID + "/" + memberHash([]any{p.Rate, p.Direction}))[:40]
+		tariff := []any{p.Rate, p.Direction}
+		if p.ReserveCents > 0 {
+			tariff = append(tariff, p.ReserveCents)
+		}
+		sid := "sm-" + identity.Hash(cmd.Account + "/" + p.ID + "/" + memberHash(tariff))[:40]
+		// Keep immutable waived charges and future billable traffic separate.
+		for book.Seats[sid] != nil && book.Seats[sid].WaivedAt != 0 {
+			sid = "sm-" + identity.Hash(sid + "/next")[:40]
+		}
 		src := selfSource{ID: sid, Label: p.Name, Kind: "metered", Plan: p.ID, Grant: p.Grant, Binding: offer.Binding, Version: p.Version,
 			Epoch: rec.Sources[sid].Epoch}
 		if rec.Sources == nil {
@@ -354,6 +378,14 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 			seat = &selfSeat{ID: sid, Account: cmd.Account, Name: p.Name, Product: m.ID, Direction: p.Direction, Rate: p.Rate,
 				Start: time.Now().UTC().Format(time.DateOnly), Entries: map[string]selfBillEntry{}}
 			book.Seats[sid] = seat
+		}
+		seat.ReserveCents = p.ReserveCents
+		if seat.ReserveCents > 0 {
+			amount, e := seat.credit().start(tx, wallet, &cur.Plan, cmd.Preview)
+			if e != nil {
+				return nil, e
+			}
+			result["held_cents"] = amount
 		}
 		seat.ClosedAt = 0
 		seat.State = "reserved"
@@ -410,6 +442,19 @@ func (s *Server) selfMeterAction(tx *sql.Tx, cmd selfCommand, cur snapshot, rec 
 }
 
 func selfCloseSeat(tx *sql.Tx, seat *selfSeat, rec *selfRecord, at int64) error {
+	if seat.ReserveCents > 0 {
+		w, e := meteredBalance(tx, seat.Account)
+		if e != nil {
+			return e
+		}
+		orders, e := meteredOrders(tx, seat.ID)
+		if e != nil {
+			return e
+		}
+		if e = seat.credit().refresh(tx, w, orders, true, false); e != nil {
+			return e
+		}
+	}
 	seat.ClosedAt = at
 	seat.State = "closed"
 	src := rec.Sources[seat.ID]
@@ -479,7 +524,7 @@ func selfMeterChanged(tx *sql.Tx, rec selfRecord, cmd selfCommand, cur snapshot,
 			if e != nil {
 				return e
 			}
-			if !wallet.enabled || wallet.balance <= 0 || seat.Due > 0 || seat.Gap || !seat.Started && seat.HeldUntil <= time.Now().Unix() {
+			if !wallet.enabled || wallet.available(seat.ID) <= 0 || seat.Due > 0 || seat.Gap || !seat.Started && seat.HeldUntil <= time.Now().Unix() {
 				return problem(409, "按量余额不足、授权已失效或用量待核实")
 			}
 		}

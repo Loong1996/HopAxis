@@ -120,6 +120,24 @@ class Lab(ExitStack):
             return data
         return eventually(done, "commit", timeout)
 
+    def restart_controller(self):
+        """Reopen this fixture's existing database; never affect other processes."""
+        assert self.controller.poll() is not None, "fixture controller is still running"
+        addr = self.origin.split("//")[1]
+        self.controller = self.enter_context(running(self.binary, [
+            "controller", "--data", self.root/"controller", "--listen", addr],
+            HOPAXIS_ADMIN_PASSWORD=self.secret, **self.controller_env))
+
+        def up():
+            assert self.controller.poll() is None, "fixture controller restart failed"
+            try:
+                with socket.create_connection((LOOP, int(addr.rsplit(":", 1)[1])), .25):
+                    return True
+            except OSError:
+                return False
+        eventually(up, "controller restart")
+        self.call("login", {"password": self.secret})
+
     def node(self, name, **env):
         file = self.root/(name+".join")
         if name not in self.children:

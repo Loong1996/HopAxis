@@ -105,6 +105,7 @@ func legacyNodeBlocks(db persist.DB) (map[string]string, error) {
 }
 
 type maintenanceChecks struct {
+	credit        map[string]bool
 	communication *communicationConfig
 	legacy        map[string]string
 	access        map[string]bool
@@ -114,6 +115,23 @@ type maintenanceChecks struct {
 // Check the affected node only, at both enqueue and actual dispatch.
 func checkMaintenanceVersion(db persist.DB, id, target string, cache *maintenanceChecks) error {
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		if cache.credit == nil {
+			cache.credit = map[string]bool{}
+			var index map[string]allocationPolicy
+			if err := tgLoad(db, allocationIndexKey, &index); err != nil {
+				return err
+			}
+			for _, a := range index {
+				if a.Policy.MeterCredit() {
+					for node := range a.Nodes {
+						cache.credit[node] = true
+					}
+				}
+			}
+		}
+		if cache.credit[id] {
+			return problem(409, "节点 "+id+" 仍在执行按量离线保护，请先结清")
+		}
 		if cache.communication == nil {
 			var c communicationConfig
 			if err := tgLoad(db, communicationKey, &c); err != nil {

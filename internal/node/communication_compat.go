@@ -77,6 +77,7 @@ func (n *Node) preserveAdmission(next []spec.AccountLimit) []spec.AccountLimit {
 // restrictions. A pure removal is safe and remains available for shutdown.
 func (n *Node) compatibleAdmission(next []spec.Listener) bool {
 	gate := n.entryDigest != "" && !n.negotiated(spec.EntryGateFeature)
+	credit := !n.negotiated(spec.ContinuityFeature) && slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesMeterCredit)
 	shared := !n.negotiated(spec.SharedFeature) && slices.ContainsFunc(n.applied.Listeners, func(l spec.Listener) bool { return len(l.Shared) > 0 })
 	sessions := !n.negotiated(spec.AccountSessionFeature) && slices.ContainsFunc(n.accountLimits, func(v spec.AccountLimit) bool { return v.MaxIPs != 0 || v.MaxConnections != 0 })
 	bonus := !n.negotiated(spec.BonusFeature) && slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesBonus)
@@ -86,7 +87,7 @@ func (n *Node) compatibleAdmission(next []spec.Listener) bool {
 	access := len(n.applied.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature)
 	products := !n.negotiated(spec.AccountPolicyFeature) && (slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesProductRate) || slices.ContainsFunc(n.accountLimits, func(v spec.AccountLimit) bool { return v.AccountThresholds != (spec.AccountThresholds{}) }))
 	v24 := !n.negotiated(spec.ExtendedCapabilities) && slices.ContainsFunc(n.applied.Listeners, spec.Listener.Requires24)
-	if !v24 && !products && !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
+	if !credit && !v24 && !products && !gate && !shared && !sessions && !bonus && !managed && !filtered && !targets && !access {
 		return true
 	}
 	old := make(map[string]spec.Listener, len(n.applied.Listeners))

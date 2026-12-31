@@ -30,6 +30,12 @@ func (q *SharedQuota) Validate(grant bool) error {
 	if q == nil {
 		return nil
 	}
+	if q.MeterCredit() {
+		if grant || (q.Direction != "total" && q.Direction != "upload" && q.Direction != "download") || !q.Equal(MeterCreditPolicy(q.Direction)) {
+			return errors.New("按量离线额度绑定无效")
+		}
+		return nil
+	}
 	if q.QuotaBytes == 0 || grant != (q.PoolID != "") || len(q.PoolID) > 120 || len(q.Epoch) > 120 || !poolToken.MatchString(q.Epoch) || !poolToken.MatchString(q.PoolID) {
 		return errors.New("共享额度必须指定正数额度和正确的授权范围")
 	}

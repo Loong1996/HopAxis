@@ -31,11 +31,12 @@ type budgetMember struct {
 	Closed, Gap         bool
 }
 type budgetLedger struct {
-	Bonus   *spec.BonusBalance `json:",omitempty"`
-	Window  int64
-	Policy  spec.SharedQuota
-	Members map[string]budgetMember
-	Retired [2]uint64
+	CreditCap uint64             `json:",omitempty"`
+	Bonus     *spec.BonusBalance `json:",omitempty"`
+	Window    int64
+	Policy    spec.SharedQuota
+	Members   map[string]budgetMember
+	Retired   [2]uint64
 }
 
 func sharedKey(id string) string { return "shared/v1/pool/" + id }
@@ -77,7 +78,7 @@ func (p *budgetLedger) totals() (used, held [2]uint64) {
 func resetBudget(p *budgetLedger, q spec.SharedQuota, now time.Time) error {
 	if p.Members != nil {
 		old := p.Policy
-		if old.Direction != q.Direction || old.MultiplierMilli != q.MultiplierMilli || old.Reset != q.Reset || old.ResetDay != q.ResetDay {
+		if old.MeterCredit() != q.MeterCredit() || old.Direction != q.Direction || old.MultiplierMilli != q.MultiplierMilli || old.Reset != q.Reset || old.ResetDay != q.ResetDay {
 			return problem(409, "变更共享额度的口径或周期须预览并确认新基线")
 		}
 		if p.Window > q.Window(now) {
@@ -255,7 +256,7 @@ func (s *Server) sharedExchange(tx *sql.Tx, r spec.Report, reply *spec.Reply, di
 	if diverged || !slices.Contains(r.Status.Drivers, spec.SharedFeature) || len(r.SharedUsage) == 0 {
 		return nil
 	}
-	if len(r.SharedUsage) > spec.MaxServices*2 {
+	if len(r.SharedUsage) > spec.MaxServices*spec.MaxSharedBindings {
 		return problem(400, "共享额度回执过多")
 	}
 	var index map[string]allocationPolicy
@@ -270,6 +271,9 @@ func (s *Server) sharedExchange(tx *sql.Tx, r spec.Report, reply *spec.Reply, di
 		seen[v.ID] = true
 		a := index[v.ID]
 		node := r.Status.ID
+		if a.Policy.MeterCredit() && !slices.Contains(r.Status.Drivers, spec.ContinuityFeature) {
+			continue
+		}
 		if !a.Nodes[node] && !v.Closed {
 			continue
 		}
@@ -340,6 +344,9 @@ func budgetViewOf(p budgetLedger, service, scope string) budgetView {
 		weight = 1000
 	}
 	used, held := p.totals()
+	if p.Policy.MeterCredit() {
+		v.Quota = p.CreditCap
+	}
 	if p.Bonus != nil {
 		v.Quota = p.Bonus.Ceiling() * weight / 1000
 	}
@@ -372,6 +379,9 @@ func init() {
 					continue
 				}
 				for i, b := range l.Shared {
+					if b.Policy.MeterCredit() {
+						continue
+					}
 					p, err := loadBudget(s.db, b.ID)
 					if err != nil {
 						return nil, err

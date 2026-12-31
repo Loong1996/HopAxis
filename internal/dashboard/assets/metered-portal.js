@@ -1,3 +1,4 @@
+import {creditStatus} from './meter-credit.js'
 import {productSummary} from './account-product.js'
 import {html,$,status,notice,size,button} from './ui.js'
 import {request} from './state.js'
@@ -17,7 +18,7 @@ export function meteredRows(data,admin=false){
     ${status(state,item.state==='active'&&!item.stop?'ok':item.end?'muted':'warn')}</div>
    ${admin&&html`<p>${name} · 授权号 ${item.id}</p>`}
    <p>${tariff(item.rate)} 倍 · ${item.double_total?'双向合计 ×2':'双向合计'} · ${item.rate.price_milli?'不足一分跨日结转':'每日取整'} · ${item.start} 起 ${item.end&&'至 '+item.end} · ${item.entries} 个入口${productSummary(item.product_rate,false)}</p>
-   ${carryText(item)}
+   ${carryText(item)}${creditStatus(item)}
    ${item.inventory&&html`<p><span data-i18n>本账户持有规则</span> ${item.inventory.rules} / ${item.inventory.rule_limit||'不限'} ·
     <span data-i18n>剩余账户名额</span> ${item.inventory.remaining<0?'不限':item.inventory.remaining}</p>
     ${item.end&&notice('已停服，删除对应线路后释放规则占用。')}`}

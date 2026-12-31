@@ -52,7 +52,7 @@ func (b selfMeterBook) checkFirstRules(tx *sql.Tx, cur, next spec.Catalog, uid s
 			if seat.Account != uid {
 				continue
 			}
-			if seat.Gap || seat.Due > 0 {
+			if seat.Gap && seat.WaivedAt == 0 || seat.Due > 0 {
 				return problem(409, "按量账户仍有欠费或用量待核实")
 			}
 			if seat.Product == id && seat.ClosedAt == 0 {

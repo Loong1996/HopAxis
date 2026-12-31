@@ -13,6 +13,9 @@ import (
 // checks twice, before submission and before acknowledging the backup.
 func (n *Node) allowUpdate(target string, reply spec.Reply) error {
 	if target != spec.ContinuityVersion && !updatecenter.Newer(target, spec.ContinuityVersion) {
+		if slices.ContainsFunc(n.applied.Listeners, spec.Listener.UsesMeterCredit) {
+			return errors.New("请先结清按量离线预留并等待额度归还")
+		}
 		p := n.continuity.policy
 		if p.Restricted() || p.CheckpointSeconds != 0 || reply.OfflinePolicy != nil {
 			return errors.New("请先恢复默认失联策略和落盘周期并等待节点确认")

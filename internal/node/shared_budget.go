@@ -14,5 +14,5 @@ func (n *Node) sharedReply(reply spec.Reply) error {
 	if len(reply.SharedLeases) == 0 {
 		return nil
 	}
-	return n.driver.SetSharedLeases(reply.SharedLeases, time.Now())
+	return n.driver.SetNegotiatedLeases(reply.SharedLeases, time.Now(), n.negotiated(spec.ContinuityFeature))
 }

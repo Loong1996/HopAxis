@@ -19,6 +19,7 @@ import { money, when, withdrawals, tickets, commonActions, amount, cents, key, p
 import { homeSections, billingSection, homeActions, historySearch, canBuy, ticketsEnabled, pending, sameCustomer } from './portal-home.js'
 import './portal-home-en.js'
 import ledgerSection from './portal-ledger.js'
+import { available as spendable } from './meter-credit.js'
 import { installI18n, t } from './i18n.js'
 import accountLimits from './account-limits-portal.js'
 import renewals from './renewals.js'
@@ -98,7 +99,7 @@ function rewards(data){
  const account=data.accounts[0]
  const legacy=data.commission_mode!=='online_cny'
  return html`${commissionPanel(data)}<div class="between"><h3 data-i18n>邀请好友</h3>${button('biz-copy','复制邀请码','copy','small',account.invite)}</div>
-  ${details([['邀请码',account.invite],['已邀请',account.invitations],...(legacy?[['返佣比例',data.settings.affiliate_bps/100+'%']]:[]),['原有返佣可提额度',money(Math.min(account.cents,account.available_commission))]])}
+  ${details([['邀请码',account.invite],['已邀请',account.invitations],...(legacy?[['返佣比例',data.settings.affiliate_bps/100+'%']]:[]),['原有返佣可提额度',money(Math.min(spendable(account),account.available_commission))]])}
   ${legacy&&html`<p data-i18n>好友注册时填写邀请码，按其购买套餐实际使用的余额计算奖励。开通成功后奖励进入可用余额。</p>`}
   ${data.settings.withdrawal&&(legacy||account.available_commission>0)&&button('withdraw','申请提现','next','plain')}
   ${withdrawals(data,false)}`
@@ -214,7 +215,7 @@ function draw(previous,quiet){
    <section class="surface glass portal-shell">
     <div class="biz-account">
      <div class="portal-identity"><strong data-i18n>欢迎回来</strong><small translate="no" dir="auto">${account.email}</small></div>
-     <div class="portal-wallet"><small data-i18n>余额</small><h2 id="portal-balance"></h2></div>
+     <div class="portal-wallet"><small data-i18n>余额</small><h2 id="portal-balance"></h2><div id="portal-held"></div></div>
      ${!data.support&&html`<div class="actions"><a class="btn primary" href="/pay">充值</a>${button('redeem','兑换','add')}</div>`}
     </div>
     ${button('portal-skip','跳到内容','down','plain')}
@@ -229,6 +230,7 @@ function draw(previous,quiet){
  if(!previous&&!data.support)showProfile(account.id)
  showSupport(data)
  $('#portal-balance').textContent=money(account.cents)
+ $('#portal-held').innerHTML=html`${account.reserved_cents>0&&html`<small><span data-i18n>可用余额</span> ${money(spendable(account))} · <span data-i18n>按量预留</span> ${money(account.reserved_cents)}</small>`}`
  $('#portal-bulletin').innerHTML=bulletins.banner(data)
  const waiting=pending(data)
  $('#portal-order').innerHTML=waiting?notice(html`<span data-i18n>订单已受理，等待节点确认。请勿重复下单。</span>`):''
@@ -405,7 +407,7 @@ const actions={
     return {period_days:period.days,quantity,unit_price:period.price}
   }
   const owner=data.accounts[0]
-  const balance=owner.cents
+  const balance=spendable(owner)
   const allowDirect=data.direct&&data.apps?.payments!==false&&!data.support
   onlineDraft=allowDirect?form=>{
    if(!form.reportValidity())return

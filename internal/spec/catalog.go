@@ -135,11 +135,12 @@ type Plan struct {
 	SelfHolds map[string]SelfPortHold `json:"-"`
 	// Rehydrated from the billing ledger on every controller snapshot read.
 	// Never accept these private holds from a catalog or send them to Nodes.
-	EntryHolds map[string]EntryHold `json:"-"`
-	Listeners  []Listener           `json:"listeners"`
-	Routes     []Route              `json:"routes"`
-	Order      []string             `json:"order"`
-	Changes    []string             `json:"changes"`
+	EntryHolds map[string]EntryHold     `json:"-"`
+	MeterPools map[string]SharedBinding `json:"-"`
+	Listeners  []Listener               `json:"listeners"`
+	Routes     []Route                  `json:"routes"`
+	Order      []string                 `json:"order"`
+	Changes    []string                 `json:"changes"`
 }
 type EntryHold struct {
 	Owner string

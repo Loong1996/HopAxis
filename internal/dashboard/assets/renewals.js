@@ -104,7 +104,7 @@ function confirmOrder({account,refresh},p,pack,qty=1,push=false){
  }
  const label=pack?'购买一次性流量包':p.active?'关闭自动续费':'开启自动续费'
  open({push,title:label,apply:pack?'确认使用余额':label,body:html`
-  ${details([['账户',account.email],['套餐',p.name],['当前到期时间',when(p.expires)],['可用余额',money(account.cents)]])}
+  ${details([['账户',account.email],['套餐',p.name],['当前到期时间',when(p.expires)],['可用余额',money(account.available_cents??account.cents)]])}
   ${push&&details([['所选档位',size(pack.bytes)+' · '+money(pack.price)+' × '+qty+' 份']])}
   ${pack?notice('本次扣除 '+money(pack.price*qty)+(p.shared?'，共享增加 ':'，每入口增加 ')+size(pack.bytes*qty)+'。加量截止 '+when(p.cycle_expires||p.expires)+(p.cycle_expires<p.expires?'，续费不延长本批次。':'，提前续费或赠送延长有效期后失效。')+'停用不保留。下发失败并回退后退款。'):
    p.active?notice(html`<span data-i18n>关闭后不再自动扣款，已提交的订单仍会结算。</span>`):

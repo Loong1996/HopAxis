@@ -227,7 +227,7 @@ func (b *targetBusiness) permit(tx *sql.Tx, c spec.Catalog, v spec.Service, rest
 		if !wallet.enabled {
 			return p, "账户已停用，请核对账户状态", nil
 		}
-		if g != nil && (g.Due != 0 || wallet.balance <= 0) {
+		if g != nil && (g.Due != 0 || wallet.available(g.ID) <= 0) {
 			return p, "按量欠费或余额不足，请充值并等待结算后重试", nil
 		}
 		if g != nil {

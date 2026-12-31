@@ -202,6 +202,7 @@ func (g *meteredGrant) deploy(tx *sql.Tx, cur snapshot, svc spec.Service, openin
 }
 
 type meteredCommand struct {
+	ReserveCents int64             `json:"offline_reserve_cents,omitempty"`
 	Action       string            `json:"action"`
 	ID           string            `json:"id"`
 	Account      string            `json:"account"`
@@ -222,6 +223,9 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	grants, err := meteredLoad(tx)
 	if err != nil {
 		return "", err
+	}
+	if cmd.ReserveCents < 0 || cmd.ReserveCents > commerceMaxCents || cmd.Action != "grant" && cmd.ReserveCents != 0 {
+		return "", problem(422, "按量离线预留上限无效")
 	}
 	if cmd.Action != "inventory" && (cmd.Product != nil || cmd.Double != nil) {
 		return "", problem(422, "计量和限速策略只能在资源设置中修改")
@@ -250,7 +254,7 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	}
 	for _, g := range grants {
 		if g.Request == cmd.Key {
-			if cmd.Account != g.Account || cmd.Service != g.Service || cmd.Rate != g.Rate || cmd.StockVersion != g.StockVersion {
+			if cmd.Account != g.Account || cmd.Service != g.Service || cmd.Rate != g.Rate || cmd.StockVersion != g.StockVersion || cmd.ReserveCents != g.ReserveCents {
 				return "", problem(409, "请求标识已用于其他授权")
 			}
 			return g.ID, nil
@@ -292,13 +296,17 @@ func meteredChange(tx *sql.Tx, cmd meteredCommand) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !wallet.enabled || wallet.balance <= 0 {
+	if !wallet.enabled || wallet.available("") <= 0 {
 		return "", problem(409, "需要已启用且余额为正的用户")
 	}
 	g := &meteredGrant{ID: identity.Random(), Account: cmd.Account, Name: svc.Name, Service: svc.ID, Rate: cmd.Rate, Start: time.Now().UTC().Format(time.DateOnly), Request: cmd.Key}
 	g.Template, g.StockVersion = svc.TemplateID, cmd.StockVersion
 	resource := stock.resources[svc.TemplateID]
 	g.Product, g.Double = resource.Product, resource.Double
+	g.ReserveCents = cmd.ReserveCents
+	if _, err = g.credit(g.billingDirection()).start(tx, wallet, &cur.Plan, false); err != nil {
+		return "", err
+	}
 	if resource.Product != nil {
 		var limits spec.ServiceLimits
 		if svc.Limits != nil {

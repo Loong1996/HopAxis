@@ -1,6 +1,9 @@
 -- Registered SQLite statements. Indented lines override only the preceding statement.
 -- All parameters are positional. PostgreSQL numbering is applied at startup.
 
+-- meter_credit.go
+SELECT k,v FROM kv WHERE k LIKE 'meter-credit/v1/holds/%'
+
 -- management_relay_guards.go
 DELETE FROM kv WHERE k IN (?,?) AND k LIKE 'management-relay/%'
 

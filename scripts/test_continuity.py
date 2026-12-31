@@ -12,7 +12,6 @@ import time
 from playwright.sync_api import expect
 
 from isolated_next import run, LOOP, eventually, port, roundtrip
-from test_ui import running
 
 
 def queues(lab):
@@ -124,17 +123,7 @@ def exercise(lab):
     node = lab.node("front")
     eventually(lambda: stopped(address), "cold start restriction")
     assert persisted(lab)==expected and node.poll() is None
-    lab.controller = lab.enter_context(running(lab.binary, ["controller", "--data", lab.root/"controller",
-        "--listen", lab.origin.split("//")[1]], HOPAXIS_ADMIN_PASSWORD=lab.secret, **lab.controller_env))
-    def up():
-        assert lab.controller.poll() is None
-        try:
-            with socket.create_connection((LOOP, int(lab.origin.rsplit(":",1)[1])), .2):
-                return True
-        except OSError:
-            return False
-    eventually(up, "controller restart")
-    lab.call("login", {"password":lab.secret})
+    lab.restart_controller()
     lab.ready("continuity-v1")
     def total():
         return sum(r["rx"]+r["tx"] for r in lab.call()["usage"] or [] if r["role"]=="entry")

@@ -34,7 +34,7 @@ func applyLimits(c spec.Catalog, plan *spec.Plan) error {
 			if q == nil {
 				continue
 			}
-			if err := q.Validate(kind == 1); err != nil || kernelNAT(templates[s.TemplateID]) || q.Raw() == 0 {
+			if err := q.Validate(kind == 1); err != nil || q.MeterCredit() || kernelNAT(templates[s.TemplateID]) || q.Raw() == 0 {
 				return fmt.Errorf("线路 %s 的严格共享额度无效或内核无法执行", s.ID)
 			}
 			key := ServiceQuotaID(s.ID, s.Owner, q.Epoch)
@@ -51,6 +51,13 @@ func applyLimits(c spec.Catalog, plan *spec.Plan) error {
 			copy := *q
 			copy.PoolID = ""
 			shared[s.ID] = append(shared[s.ID], spec.SharedBinding{ID: key, Policy: copy})
+		}
+		if b, ok := plan.MeterPools[s.MeterGrant()]; ok {
+			driver := templates[s.TemplateID]
+			if kernelNAT(driver) || driver == "external" || !b.Policy.MeterCredit() || b.Policy.Validate(false) != nil {
+				return fmt.Errorf("线路 %s 必须使用能在本地执行离线额度的转发驱动", s.ID)
+			}
+			shared[s.ID] = append(shared[s.ID], b)
 		}
 		services[s.ID] = s.Limits
 	}

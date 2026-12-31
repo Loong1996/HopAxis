@@ -282,13 +282,16 @@ func (m *Manager) LimitReport() *spec.LimitReport {
 
 func prepareLimits(c *config) error {
 	if len(c.Shared) > 0 {
-		if c.Role != "entry" || c.ServiceID == "" || !c.Meter || len(c.Shared) > 2 || c.Driver == "iptables" || c.Driver == "nftables" {
+		if c.Role != "entry" || c.ServiceID == "" || !c.Meter || len(c.Shared) > spec.MaxSharedBindings || c.Driver == "iptables" || c.Driver == "nftables" {
 			return errSharedJournal
 		}
 		c.Shared = slices.Clone(c.Shared)
 		for i, b := range c.Shared {
 			c.Shared[i].Policy.Bonus = b.Policy.Bonus.Clone()
-			if !sharedID.MatchString(b.ID) || b.Policy.Validate(false) != nil || i > 0 && b.ID == c.Shared[0].ID {
+			if !sharedID.MatchString(b.ID) || b.Policy.Validate(false) != nil ||
+				slices.ContainsFunc(c.Shared[:i], func(v spec.SharedBinding) bool { return v.ID == b.ID }) ||
+				b.Policy.MeterCredit() && (i != len(c.Shared)-1 || c.Driver == "external") ||
+				i == 2 && !b.Policy.MeterCredit() {
 				return errSharedJournal
 			}
 		}

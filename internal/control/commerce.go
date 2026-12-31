@@ -166,6 +166,11 @@ func commerceMove(tx *sql.Tx, account, ref, kind, note string, delta int64) erro
 	if e = tx.QueryRow("SELECT cents FROM commerce_accounts WHERE id=?", account).Scan(&current); e != nil {
 		return e
 	}
+	if delta < 0 && current+delta >= 0 {
+		if e := guardMeterHolds(tx, account, current+delta); e != nil {
+			return e
+		}
+	}
 	if current+delta < 0 {
 		return problem(409, "可用余额不足")
 	}

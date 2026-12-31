@@ -361,6 +361,9 @@ func list[T any](db persist.DB, q string) ([]T, error) {
 func current(db persist.DB) (snapshot, error) {
 	cur, err := read[snapshot](db, "SELECT body FROM versions ORDER BY revision DESC LIMIT 1")
 	if err == nil {
+		cur.Plan.MeterPools, err = meterPools(db)
+	}
+	if err == nil {
 		err = attachMeteredHolds(db, &cur)
 	}
 	if err == nil {
