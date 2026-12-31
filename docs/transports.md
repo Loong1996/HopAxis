@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | `nginx` | TCP、UDP、TCP + UDP | 安装 [Nginx Stream](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html) 模块。程序从 Node 的 `PATH` 或 `HOPAXIS_NGINX` 指定的绝对路径读取 |
 | `socat` | TCP、UDP、TCP + UDP | 安装含相应功能的 [socat 1.x](https://manpages.debian.org/bookworm/socat/socat.1.en.html)，可通过 `HOPAXIS_SOCAT` 指定程序绝对路径 |
-| `iptables` | IPv4 TCP、UDP、TCP + UDP | 需 Linux `iptables`、`iptables-restore`、网络管理权限、已允许 IPv4 转发和对应的转发过滤策略，v2.7.1 默认允许，设 `HOPAXIS_ENABLE_IPTABLES=0` 可关闭 |
+| `iptables` | IPv4 TCP、UDP、TCP + UDP | 需 Linux `iptables`、`iptables-restore`、网络管理权限、已允许 IPv4 转发和对应的转发过滤策略，v2.8.0 默认允许，设 `HOPAXIS_ENABLE_IPTABLES=0` 可关闭 |
 
 Nginx 使用单独配置和独立前台实例，不改系统 Nginx 配置。动态模块从常见的系统模块目录读取。域名在外置 Nginx 启动时解析，地址变更后需重启对应监听。socat 对 TCP 连接和 UDP 来源会话分别启动子进程，双协议会维护两个独立的本机进程。上线前核对进程数与文件句柄预算，UDP 会话空闲 65 秒后关闭。只有节点声明 `socat-udp-v1` 时才可下发 UDP 或双协议。任一进程意外退出会触发该监听整体恢复。两者均只在回环接口随机端口监听，由 Node 在外层执行来源校验和限速。务必将外置程序、模块和所在网络命名空间置于可信管理范围。缺少依赖或实际绑定失败均拒绝该组合。默认无特权容器不包含以上可选工具。
 

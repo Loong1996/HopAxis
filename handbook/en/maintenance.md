@@ -1,6 +1,6 @@
 # Upgrade and roll back
 
-The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.7.1 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
+The online Docker installer enrolls the controller on supported Linux hosts with root and systemd. Authorize other deployments separately. Node upgrades target the running panel version by default. You can choose another compatible release newer than the selected nodes. Native Linux nodes and standalone Docker nodes on v2.8.0 allow binary updates by default. On systemd hosts, new release installations using the Compose wizard also set up image updates. Check node details before enrolling an existing service. The primary administrator can choose a version and target in the Update Center. The commands below only run preflight checks.
 
 ## Grant local permission
 
