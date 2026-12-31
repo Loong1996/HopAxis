@@ -67,6 +67,7 @@ async function settings(selected){
  <div id="notify-fields">${fields()}</div>
  <div class="fields">${input('资源预警百分比','threshold',c.threshold,html`type="number" min="1" max="100" required`)}${input('日报小时 (UTC)','hour',c.hour,html`type="number" min="0" max="23" required`)}</div>
  ${check('线路异常与恢复','route_alerts',c.route_alerts,'使用已启用的渠道，持续 30 秒且至少三个采样周期异常才提醒，收到回传后解除。')}
+ ${select('线路告警协议','route_protocol',[['both','TCP + UDP'],['tcp','TCP'],['udp','UDP']],c.route_protocol||'both')}
  ${check('发送每日用量报告','daily',c.daily)}
  ${notice('渠道共用默认阈值和日报时间。已启用的告警规则优先于相同节点和指标的默认预警。')}
  ${notice('通知记录和配置保存在控制器。密钥会随备份一起导出，请加密保管。')}`,
@@ -74,7 +75,7 @@ async function settings(selected){
   update(data)
   const channels=[...drafts.values()]
   const active=channels.filter(x=>x.enabled).map(x=>modes[x.destination.kind])
-  const payload={version:c.version,route_alerts:data.has('route_alerts'),daily:data.has('daily'),threshold:+data.get('threshold'),hour:+data.get('hour'),channels}
+  const payload={version:c.version,route_alerts:data.has('route_alerts'),route_protocol:data.get('route_protocol'),daily:data.has('daily'),threshold:+data.get('threshold'),hour:+data.get('hour'),channels}
   const commit=async()=>{
    await request('/notifications',payload)
    close();notify('通知设置已保存');await mount()

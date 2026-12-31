@@ -470,6 +470,7 @@ export function formatNext(value,t) {
   if (/^\d+(\.\d+)? 秒$/.test(value)) return value.replace(' 秒',' s')
   if (/^请输入 1–(50|500) Mbit\/s，最多一位小数。$/.test(value)) return value.replace('请输入','Enter').replace('，最多一位小数。',' with at most one decimal place.')
   if (/^请确认 .+ 已连接、应用成功且已上报监控能力。$/.test(value)) return value.replace(/^请确认 (.+) 已连接、.+$/,'Check that $1 is connected, applied the configuration and reported monitoring support.')
+  if (/^请为 .+ 核对测速端口。新版默认启用，显式关闭或旧版节点需检查本机设置。$/.test(value)) return value.replace(/^请为 (.+) 核对测速端口。.+$/,'Check test ports for $1. Upgrade older nodes or check for a local override.')
   if (/^请为 .+ 设置 HOPAXIS_OBSERVE_PORT，并放行相邻上游来源。$/.test(value)) return value.replace(/^请为 (.+) 设置 HOPAXIS_OBSERVE_PORT，.+$/,'Set HOPAXIS_OBSERVE_PORT on $1 and allow the adjacent upstream source.')
   if (/^请为 .+ 设置与业务监听不同的专用测速端口。$/.test(value)) return value.replace(/^请为 (.+) 设置与业务.+$/,'Choose a dedicated test port on $1 that differs from the service listener.')
   if (/^(固定负载|每方向目标 \d+ 秒) · [\d.]+ Mbit\/s · 每方向 [\d.]+ [KMG]?i?B(（[\d,]+ 包）)? · \d+ 段双向合计 [\d.]+ [KMG]?i?B$/.test(value)) {
@@ -485,6 +486,7 @@ export function formatNext(value,t) {
   if (/^\d+ 天 \d+ 小时$/.test(value)) return value.replace(' 天',' d').replace(' 小时',' h')
   if (/^共 [\d.]+ [KMGT]?i?B$/.test(value)) return value.replace('共','Total')
   if (/^负载 [\d.]+ \/ [\d.]+ \/ [\d.]+$/.test(value)) return value.replace('负载','Load')
+  if (/^Traceroute (已找到|未找到) · MTR (已找到|未找到) · 可用内置诊断$/.test(value)) return value.replaceAll('已找到','found').replaceAll('未找到','missing').replace('可用内置诊断','Built-in diagnostics available')
   if (/^Traceroute (已找到|未找到) · MTR (已找到|未找到)（仅检查本机路径）$/.test(value)) return value.replaceAll('已找到','found').replaceAll('未找到','missing').replace('（仅检查本机路径）',' (local path check only)')
 
   if (/^约每 30 秒检查一次 · 最近检查 [\d/: —]+$/.test(value)) return value.replace('约每 30 秒检查一次 · 最近检查','Checked about every 30 seconds · Last check')

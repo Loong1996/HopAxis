@@ -14,6 +14,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"github.com/Loong1996/HopAxis/v2/internal/planner"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -114,9 +115,66 @@ func speedPeer(n spec.Node) (string, error) {
 	return peer.String(), nil
 }
 
+// Select only sources from this directed edge, not the union on a shared
+// transit listener. Both the last committed plan and the live listener must
+// permit each address. An explicit source continues to take precedence.
+func measurementPeers(tx *sql.Tx, cur snapshot, from, to spec.Node, dst, active spec.Listener, endpoint string, udp bool) ([]string, error) {
+	var peers []string
+	add := func(ip string) {
+		if len(peers) < spec.MaxIXSources && dst.SpeedSource(ip) && active.SpeedSource(ip) && !slices.Contains(peers, ip) {
+			peers = append(peers, ip)
+		}
+	}
+	if from.EgressIP != "" {
+		add(from.EgressIP)
+	} else {
+		host, _, err := net.SplitHostPort(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		k := planner.IXSourceKey(from, to, host)
+		ips := cur.Plan.IXSources[k]
+		if len(ips) > 0 {
+			book, err := ixLoad(tx)
+			if err != nil {
+				return nil, err
+			}
+			rec := book[k]
+			if ixBound(tx, rec, map[string]string{}) {
+				preferred := rec.TCP
+				if udp {
+					preferred = rec.UDP
+				}
+				for _, p := range preferred {
+					if slices.Contains(ips, p.IP) {
+						add(p.IP)
+					}
+				}
+				for _, v := range rec.Peer {
+					if slices.Contains(ips, v) {
+						add(v)
+					}
+				}
+			}
+			for _, v := range rec.DNS {
+				if slices.Contains(ips, v) {
+					add(v)
+				}
+			}
+		}
+		if ip, err := speedPeer(from); err == nil {
+			add(ip)
+		}
+	}
+	if len(peers) == 0 {
+		return nil, problem(409, fmt.Sprintf("节点 %s 未确认相邻来源 %s，请先核验中转来源", to.ID, from.ID))
+	}
+	return peers, nil
+}
+
 func speedPort(cur snapshot, n spec.Node, src string, dst spec.Listener, endpoint string, port int) error {
 	if port < 1024 || port > 65535 {
-		return problem(409, fmt.Sprintf("请在节点 %s 设置专用高位测速端口 HOPAXIS_OBSERVE_PORT", n.ID))
+		return problem(409, fmt.Sprintf("节点 %s 未上报可用的测速端口，请检查版本或本机授权", n.ID))
 	}
 	host := n.Address
 	if override := n.ReachableFrom[src]; override != "" {
@@ -251,11 +309,13 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 			if err = speedPort(cur, n, src.NodeID, l, endpoint, cmd.Port); err != nil {
 				return err
 			}
-			if cmd.Peer, err = speedPeer(origin); err != nil {
+			peers, err := measurementPeers(tx, cur, origin, n, l, active, endpoint, strings.HasPrefix(in.Kind, "udp"))
+			if err != nil {
 				return err
 			}
-			if !l.SpeedSource(cmd.Peer) || !active.SpeedSource(cmd.Peer) {
-				return problem(409, fmt.Sprintf("节点 %s 未授权相邻测速来源 %s", n.ID, src.NodeID))
+			cmd.Peer = peers[0]
+			if slices.Contains(st.Drivers, spec.RouteProbeFeature) {
+				binding.ExtraPeers = peers[1:]
 			}
 			cmd.Secret = identity.Random() + identity.Random()
 			downstream = spec.ProbeCommand{Port: cmd.Port, Secret: cmd.Secret, Endpoint: endpoint}
@@ -288,6 +348,7 @@ func (run *probeRun) speedDispatch(i int, r spec.Report, reply *spec.Reply) bool
 		r.Applied == v.Generation && r.Operation == v.Operation &&
 		(c.Speed == nil || st.Resources.Speed && st.Resources.AppliedGeneration == v.Generation && st.Revision == v.Revision) &&
 		(!c.ExtendedSpeed() || slices.Contains(st.Drivers, spec.LongSpeedFeature)) &&
+		(c.Speed == nil || len(c.Speed.ExtraPeers) == 0 || slices.Contains(st.Drivers, spec.RouteProbeFeature)) &&
 		(!c.Receive || st.Resources.ProbePort == c.Port) && !speedPaused(st, run.Summary.ServiceID) &&
 		(!strings.HasSuffix(c.Kind, "-chain-rate") || st.Resources.Chain) &&
 		(c.Speed == nil || !slices.Contains(reply.BlockedRelays, c.Speed.NextListener))

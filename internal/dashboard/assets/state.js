@@ -92,6 +92,17 @@ export function routeHealth(service, template = find('templates',service.templat
   if (ids.some(id => getNode(id).error)) return ['有异常','bad','attention']
   if (ids.some(id => !getNode(id).enrolled)) return ['待接入','muted','attention']
   if (ids.some(id => !getNode(id).online)) return ['节点离线','warn','attention']
+  const byProtocol=ui.state?.flow_protocol_issues
+  if(byProtocol){
+    const found=new Set()
+    for(const r of routes||currentRoutes(service.id)){
+      for(const p of [r,...r.relay_paths||[]]){
+        const ids=[...p.listener_ids||[],...(p.exits||[]).flatMap(b=>[b.listener_id,...b.listener_ids||[]])]
+        for(const id of ids)for(const proto of ['tcp','udp'])if(byProtocol[id]?.[proto])found.add(proto)
+      }
+    }
+    if(found.size)return [found.size>1?'TCP 与 UDP 异常':found.has('tcp')?'TCP 异常':'UDP 异常','warn','attention']
+  }
   const issues=ui.state?.flow_issues
   if(issues){
     const affected=(routes||currentRoutes(service.id)).flatMap(r=>r.listener_ids||[]).map(id=>issues[id]).find(Boolean)

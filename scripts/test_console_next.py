@@ -447,6 +447,8 @@ class Console:
         assert not self.posts
         self.field("manager").fill(self.origin)
         self.field("localTunnel").check()
+        if not self.field("source").is_visible():
+            self.loc("#join-files > summary").click()
         self.field("source").select_option("mirror")
         self.field("mirrorRoot").fill("https://mirror.test/releases")
         self.field("manifest").fill("c"*64)
@@ -464,6 +466,8 @@ class Console:
         self.field("deploy").select_option("compose")
         assert "docker --compose" in recipe.input_value()
         self.field("deploy").select_option("native")
+        if not self.field("withDrivers").is_visible():
+            self.loc("#join-files > summary").click()
         self.field("withDrivers").check()
         assert "--drivers" in recipe.input_value() and "github.com" not in recipe.input_value()
         check_layout(self.page)

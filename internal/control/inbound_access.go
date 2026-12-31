@@ -42,7 +42,7 @@ func (s *Server) inboundAccess(r *http.Request) (any, error) {
 	q := r.URL.Query()
 	node, service := q.Get("node"), q.Get("service")
 	rev, e := strconv.ParseInt(q.Get("revision"), 10, 64)
-	if e != nil || len(q) != 2 || (node == "") == (service == "") {
+	if e != nil || len(q) != 2 || len(q["revision"]) != 1 || len(q["node"])+len(q["service"]) != 1 || (node == "") == (service == "") {
 		return nil, problem(400, "请指定当前版本及一个节点或线路")
 	}
 	s.mu.Lock()
@@ -143,7 +143,7 @@ func (s *Server) inboundAccess(r *http.Request) (any, error) {
 			states[l.NodeID] = "pending"
 			if !st.Online {
 				states[l.NodeID] = "offline"
-			} else if a.Generation > 0 && a.Revision == st.Revision && !st.Diverged && st.Error == "" {
+			} else if a.acknowledged(st) {
 				for _, v := range a.Listeners {
 					if cur := index[v.ID]; cur != nil && cur.NodeID == l.NodeID && cur.Port == v.Port && cur.Protocol == v.Protocol && cur.AccessGroup == v.Group && slices.Equal(cur.Allow, v.Allow) {
 						confirmed[[2]string{l.NodeID, v.ID}] = true

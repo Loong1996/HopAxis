@@ -1,5 +1,5 @@
 import {html, $, $$, icon, status, notice, button} from './ui.js'
-import {ui, name, request} from './state.js'
+import {ui, name, request, protocolName} from './state.js'
 import {t} from './i18n.js'
 import {paint} from './live-dom.js'
 
@@ -32,7 +32,7 @@ function origins(p,compact){
 }
 function portCard(p,compact,names){
   return html`<section class="acl-port" data-row-key="${p.id}">
-    <div class="acl-heading"><b>${t(roles[p.role]||'监听')} · ${p.protocol.toUpperCase()} / ${p.port}</b>
+    <div class="acl-heading"><b>${t(roles[p.role]||'监听')} · ${protocolName(p.protocol)} / ${p.port}</b>
       ${status(t(labels[p.state][0]),labels[p.state][1])}</div>
     ${p.upstream?.length>0&&html`<small>${t('上一跳')} · ${text(p.upstream.map(x=>name('nodes',x)).join('、'))}</small>`}
     ${origins(p,compact)}

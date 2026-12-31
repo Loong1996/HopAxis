@@ -39,6 +39,10 @@ func ixLink(from, to spec.Node, override string) IXLink {
 	return IXLink{Key: key, From: from.ID, To: to.ID, Domain: domain, Host: host, Bind: bind}
 }
 
+// IXSourceKey selects the same directed edge as the listener planner.
+// The override is the actual host already checked against the committed path.
+func IXSourceKey(from, to spec.Node, host string) string { return ixLink(from, to, host).Key }
+
 // AutomaticIX enumerates only the adjacent pairs in a validated, resolved
 // catalog. Never probe user-controlled targets, merchant endpoints, management
 // addresses or WireGuard links. Candidate layers form a product only with

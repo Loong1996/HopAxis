@@ -51,7 +51,7 @@ function drawLinks(map) {
   })
   while(trace.childElementCount>shape.length)trace.lastElementChild.remove()
 }
-function station({ address, role, label, kind, id, refs, reverse }) {
+function station({ address, role, label, kind, id, refs, reverse, standby }) {
   if (role === 'pass') return html`<span class="station pass">直达</span>`
   const colon = address.lastIndexOf(':')
   const subtitle = reverse ? html`<small data-i18n>主动回连</small>` :
@@ -61,7 +61,7 @@ function station({ address, role, label, kind, id, refs, reverse }) {
   return html`<button type="button" class="station ${role}" data-do="${action}" data-id="${kind ? id : address}" title="${label}  ${reverse ? '出口主动回连' : address}">
     ${symbol(glyph)}
     <span class="station-text"><strong>${label}</strong>${subtitle}</span>
-    ${refs > 1 && role === 'transit' && html`<span class="shared">共享</span>`}
+    ${role==='transit'&&(standby||refs>1)&&html`<span class="shared">${t(standby?'备用中转':'共享')}</span>`}
   </button>`
 }
 

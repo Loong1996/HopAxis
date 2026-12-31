@@ -29,14 +29,15 @@ type noticeChannel struct {
 }
 
 type noticeSettings struct {
-	RouteAlerts bool            `json:"route_alerts,omitempty"`
-	Version     uint64          `json:"version,omitempty"`
-	Channels    []noticeChannel `json:"channels,omitempty"`
-	Enabled     bool            `json:"enabled"`
-	Daily       bool            `json:"daily"`
-	Hour        int             `json:"hour"`
-	Threshold   int             `json:"threshold"`
-	Destination notify.Target   `json:"destination"`
+	RouteProtocol string          `json:"route_protocol,omitempty"`
+	RouteAlerts   bool            `json:"route_alerts,omitempty"`
+	Version       uint64          `json:"version,omitempty"`
+	Channels      []noticeChannel `json:"channels,omitempty"`
+	Enabled       bool            `json:"enabled"`
+	Daily         bool            `json:"daily"`
+	Hour          int             `json:"hour"`
+	Threshold     int             `json:"threshold"`
+	Destination   notify.Target   `json:"destination"`
 }
 type noticeBatch struct {
 	PowerKeys []string `json:",omitempty"`
@@ -156,6 +157,9 @@ func (c noticeSettings) find(kind string) noticeChannel {
 }
 
 func (s *Server) saveNotices(c noticeSettings) error {
+	if c.RouteProtocol != "" && c.RouteProtocol != "both" && c.RouteProtocol != "tcp" && c.RouteProtocol != "udp" {
+		return problem(422, "请选择有效的线路告警协议")
+	}
 	if c.Hour < 0 || c.Hour > 23 || c.Threshold < 1 || c.Threshold > 100 {
 		return problem(422, "预警值为 1–100%，日报小时为 0–23")
 	}
@@ -168,6 +172,26 @@ func (s *Server) saveNotices(c noticeSettings) error {
 		if err != nil {
 			return err
 		}
+		if c.RouteProtocol == "" {
+			c.RouteProtocol = old.RouteProtocol
+		}
+		// Disabling a transport must also discard its pending delivery,
+		// without generating a recovery or clearing unrelated incidents.
+		prune := map[string]bool{}
+		if old.RouteAlerts && c.RouteAlerts && c.RouteProtocol != old.RouteProtocol && (c.RouteProtocol == "tcp" || c.RouteProtocol == "udp") {
+			cur, e := current(tx)
+			if e != nil {
+				return e
+			}
+			for _, l := range cur.Plan.Listeners {
+				for _, network := range []string{"tcp", "udp"} {
+					if network != c.RouteProtocol {
+						prune[flowNoticeKey(l, network)] = true
+					}
+				}
+			}
+		}
+		muted := func(key string) bool { return !c.RouteAlerts && strings.HasPrefix(key, "flow/") || prune[key] }
 		if c.Version != 0 && c.Version != old.Version {
 			return problem(409, "通知设置已更新，请刷新后重试")
 		}
@@ -212,17 +236,17 @@ func (s *Server) saveNotices(c noticeSettings) error {
 					return problem(422, noticeNames[d.Kind]+" · "+err.Error())
 				}
 			}
-			if old.RouteAlerts && !c.RouteAlerts {
+			if old.RouteAlerts && (!c.RouteAlerts || len(prune) > 0) {
 				v := states[d.Kind]
 				for key := range v.Open {
-					if strings.HasPrefix(key, "flow/") {
+					if muted(key) {
 						delete(v.Open, key)
 						v.Pending = nil
 					}
 				}
 				if v.Pending != nil {
 					for key := range v.Pending.Open {
-						if strings.HasPrefix(key, "flow/") {
+						if muted(key) {
 							v.Pending = nil
 							break
 						}
@@ -557,7 +581,7 @@ func (s *Server) deliverNotices(ctx context.Context, c noticeSettings, st spec.S
 		return err
 	}
 	if c.RouteAlerts && c.Enabled {
-		s.flowAlerts(st, next, states)
+		s.flowAlertsFor(st, next, states, c.RouteProtocol)
 	}
 	muted, err := s.evaluateNoticeRules(st, now, next, states)
 	if err != nil {

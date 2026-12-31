@@ -84,6 +84,7 @@ type probeInput struct {
 	Hop       int    `json:"hop"`
 }
 type probeStep struct {
+	UDP      string           `json:"udp,omitempty"` // receive, send or target for one-click tests
 	Node     string           `json:"node"`
 	Target   string           `json:"target"`
 	Receiver bool             `json:"receiver,omitempty"`
@@ -111,7 +112,7 @@ type probeRun struct {
 
 func (run *probeRun) settle(reason string) {
 	shouldStop := reason != ""
-	speed := len(run.Commands) > 0 && run.Commands[0].Receive
+	speed := isSpeed(run.Summary.Kind) && len(run.Commands) > 0 && run.Commands[0].Receive
 	if speed {
 		for _, st := range run.Summary.Steps {
 			if st.Result.Status == "failed" {
@@ -123,7 +124,7 @@ func (run *probeRun) settle(reason string) {
 	done := true
 	for i := range run.Summary.Steps {
 		x := &run.Summary.Steps[i].Result
-		if x.Status == "done" || x.Status == "failed" {
+		if x.Status == "done" || x.Status == "failed" || x.Status == "skipped" {
 			continue
 		}
 		if shouldStop {
@@ -200,6 +201,12 @@ func (s *Server) observeExchangeCurrent(tx *sql.Tx, id string, r spec.Report, re
 	run, e := expireProbe(tx, now)
 	if e != nil || len(run.Commands) == 0 {
 		return e
+	}
+	if run.Summary.Kind == diagnoseKind {
+		return run.diagnoseExchange(tx, id, r, reply)
+	}
+	if r.Probe != nil && r.Probe.Datagram != nil {
+		return nil
 	}
 	if run.Summary.Speed != nil && run.Summary.Entry == id &&
 		(speedPaused(r.Status, run.Summary.ServiceID) || run.ExitListener != "" && slices.Contains(reply.BlockedRelays, run.ExitListener)) {
@@ -320,7 +327,7 @@ func (s *Server) observeTests(r *http.Request) (any, error) {
 	actor, _ := r.Context().Value(principalKey{}).(principal)
 	// Avoid loading 30 historical curves on every live refresh. Fall back
 	// to the full list when the requested measurement has settled.
-	if id := r.URL.Query().Get("live"); id != "" && id == active.Summary.ID && active.Summary.Speed != nil {
+	if id := r.URL.Query().Get("live"); id != "" && id == active.Summary.ID && (active.Summary.Speed != nil || active.Summary.Kind == diagnoseKind && actor.staff == nil) {
 		if actor.staff != nil {
 			active.Summary.Speed.Path = nil
 		}
@@ -333,7 +340,7 @@ func (s *Server) observeTests(r *http.Request) (any, error) {
 	out := make([]probeSummary, 0, len(rows))
 	for _, v := range rows {
 		if actor.staff != nil {
-			if isTrace(v.Summary.Kind) {
+			if isTrace(v.Summary.Kind) || v.Summary.Kind == diagnoseKind {
 				continue
 			}
 			if v.Summary.Speed != nil {
@@ -356,7 +363,7 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		return nil, err
 	}
 	in := req.probeInput
-	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") || (!isSpeed(in.Kind) && (req.speedInput != (speedInput{}) || req.Revision != nil && in.Kind != "tcp")) {
+	if r.URL.RawQuery != "" || (!isTrace(in.Kind) && req.Grant != "") || (!isSpeed(in.Kind) && (req.speedInput != (speedInput{}) || req.Revision != nil && in.Kind != "tcp" && in.Kind != diagnoseKind)) {
 		return nil, problem(400, "不支持额外的测试参数")
 	}
 	var run probeRun
@@ -389,10 +396,10 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 		if count > 0 {
 			return problem(429, "请在上次测试发起 10 秒后再试")
 		}
-		if isSpeed(in.Kind) && s.carrier.active != nil {
+		if (isSpeed(in.Kind) || in.Kind == diagnoseKind) && s.carrier.active != nil {
 			return problem(409, "请等待现有承载任务完成")
 		}
-		if in.Kind == "tcp" && req.Revision != nil && *req.Revision != cur.Revision {
+		if (in.Kind == "tcp" && req.Revision != nil && *req.Revision != cur.Revision) || (in.Kind == diagnoseKind && (req.Revision == nil || *req.Revision != cur.Revision || in.Hop != 0)) {
 			return problem(409, "线路已变化，请重新诊断")
 		}
 		if isSpeed(in.Kind) && ((req.Revision != nil && cur.Revision != *req.Revision) || req.Revision == nil && req.speedInput != (speedInput{})) {
@@ -440,7 +447,7 @@ func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, 
 }
 func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, options speedInput) (probeRun, error) {
 	speed := isSpeed(in.Kind)
-	if !speed && in.Kind != "ping" && in.Kind != "tcp" {
+	if !speed && in.Kind != "ping" && in.Kind != "tcp" && in.Kind != diagnoseKind {
 		return probeRun{}, problem(400, "请选择已支持的测试类型")
 	}
 	routeIndex := slices.IndexFunc(cur.Plan.Routes, func(r spec.Route) bool { return r.ServiceID == in.ServiceID && r.Entry == in.Entry })
@@ -467,6 +474,10 @@ func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, o
 		}
 	}
 	run := probeRun{Summary: probeSummary{probeInput: in, ID: identity.Random(), Revision: cur.Revision, Created: now, Expires: now.Add(30 * time.Second)}}
+	if in.Kind == diagnoseKind {
+		err := run.configureDiagnosis(tx, cur, route, ids)
+		return run, err
+	}
 	if speed {
 		if e := run.configureSpeed(tx, cur, route, ids, options); e != nil {
 			return probeRun{}, e
@@ -492,7 +503,7 @@ func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, o
 		c.ListenerID = l.ID
 		c.Kind = in.Kind
 		c.Expires = run.Summary.Expires
-		run.Summary.Steps = append(run.Summary.Steps, probeStep{l.NodeID, target, c.Receive, c.NextPort != 0, spec.ProbeResult{ID: c.ID, Status: "pending"}})
+		run.Summary.Steps = append(run.Summary.Steps, probeStep{Node: l.NodeID, Target: target, Receiver: c.Receive, Relay: c.NextPort != 0, Result: spec.ProbeResult{ID: c.ID, Status: "pending"}})
 		run.Commands = append(run.Commands, c)
 		return nil
 	}

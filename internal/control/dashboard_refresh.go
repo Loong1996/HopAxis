@@ -20,6 +20,7 @@ type dashboardCursor struct {
 	Day   string `json:"day"`
 }
 type dashboardResponse struct {
+	ProtocolAlerts map[string]map[string]string `json:"flow_protocol_issues,omitempty"`
 	spec.State
 	Refresh dashboardCursor   `json:"refresh"`
 	Alerts  map[string]string `json:"flow_issues,omitempty"`
@@ -113,7 +114,18 @@ func (s *Server) dashboardState(controller, session, known string) (dashboardRes
 					if out.Alerts == nil {
 						out.Alerts = map[string]string{}
 					}
-					out.Alerts[listener] = v
+					if out.ProtocolAlerts == nil {
+						out.ProtocolAlerts = map[string]map[string]string{}
+					}
+					if out.ProtocolAlerts[listener] == nil {
+						out.ProtocolAlerts[listener] = map[string]string{}
+					}
+					proto := k[len(k)-3:]
+					out.ProtocolAlerts[listener][proto] = v
+					// Keep the old single-value projection deterministic.
+					if proto == "tcp" || out.Alerts[listener] == "" {
+						out.Alerts[listener] = v
+					}
 				}
 			}
 		}

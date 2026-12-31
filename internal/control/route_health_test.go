@@ -72,19 +72,19 @@ func TestFlowWatchAlertsAndRecovery(t *testing.T) {
 		t.Fatal(w)
 	}
 	next := map[string]string{}
-	s.flowAlerts(state, next, nil)
+	s.flowAlertsFor(state, next, nil, "both")
 	initial := noticeDiff(nil, next, "", "")
 	if initial == nil || !strings.Contains(initial.Message, "无回传") || noticeDiff(next, next, "", "") != nil {
 		t.Fatal("missing alert or duplicate", initial)
 	}
 	v.Down++
 	w.update(v, start.Add(31*time.Second))
-	s.flowAlerts(state, map[string]string{}, nil)
+	s.flowAlertsFor(state, map[string]string{}, nil, "both")
 	if w.Issue != "" || w.LastReply == 0 {
 		t.Fatal("no recovery")
 	}
 	after := map[string]string{}
-	s.flowAlerts(state, after, map[string]noticeState{"smtp": {Open: next}})
+	s.flowAlertsFor(state, after, map[string]noticeState{"smtp": {Open: next}}, "both")
 	if b := noticeDiff(next, after, "", ""); b == nil || !strings.Contains(b.Message, "已解除") {
 		t.Fatal("missing recovery notice")
 	}

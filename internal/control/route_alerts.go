@@ -19,10 +19,14 @@ var flowIssues = map[string]string{
 	"oneway":   "持续有上行但无回传",
 }
 
+func flowNoticeKey(l spec.Listener, proto string) string {
+	return "flow/" + identity.Hash(l.NodeID+"/"+l.ID+"/"+proto)
+}
+
 // Derive notices from controller-owned listener IDs only. Keep an open
 // incident on an idle or disconnected listener. Require a new reply for
 // recovery instead of treating unavailable telemetry as a healthy sample.
-func (s *Server) flowAlerts(st spec.State, next map[string]string, states map[string]noticeState) {
+func (s *Server) flowAlertsFor(st spec.State, next map[string]string, states map[string]noticeState, only string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := map[string]string{}
@@ -39,6 +43,9 @@ func (s *Server) flowAlerts(st spec.State, next map[string]string, states map[st
 	}
 	for _, l := range st.Plan.Listeners {
 		for _, proto := range []string{"tcp", "udp"} {
+			if only != "" && only != "both" && only != proto {
+				continue
+			}
 			n := s.flows.nodes[l.NodeID]
 			var w *flowWatch
 			if n != nil {
@@ -47,7 +54,7 @@ func (s *Server) flowAlerts(st spec.State, next map[string]string, states map[st
 			if w == nil && len(previous) == 0 || w != nil && w.Issue == "" && len(previous) == 0 {
 				continue
 			}
-			key := "flow/" + identity.Hash(l.NodeID+"/"+l.ID+"/"+proto)
+			key := flowNoticeKey(l, proto)
 			if w == nil || w.Issue == "" && w.LastReply == 0 {
 				if prev := previous[key]; prev != "" {
 					next[key] = prev

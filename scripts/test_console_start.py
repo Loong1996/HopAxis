@@ -168,10 +168,13 @@ class Visit:
         expect(host).to_be_focused()
         expect(service).to_have_count(0)
         prior = host.element_handle()
+        before = self.page.evaluate("async () => (await import('/assets/state.js')).ui.updated")
         poll = self.page.wait_for_event("response", predicate=lambda r: r.url == self.case.origin + STATE,
                                         timeout=20000)
         assert poll.ok
-        self.page.wait_for_function("el=>!el.isConnected", arg=prior)
+        # Wait for the response to be rendered, then verify the same control retained focus.
+        self.page.wait_for_function("async last => (await import('/assets/state.js')).ui.updated > last", arg=before)
+        assert prior.evaluate("el => el.isConnected && el === document.activeElement")
         expect(host).to_be_focused()
         assert not self.errors, self.errors
 

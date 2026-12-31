@@ -73,6 +73,9 @@ func (n *Node) observeReport(r *spec.Report) {
 				v.Download != nil && len(v.Download.Samples) > 0) {
 				return
 			}
+			if o.latest != nil && o.latest.Datagram != nil && !modern {
+				return
+			}
 			r.Probe = o.latest
 			return
 		}
@@ -137,9 +140,21 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 	applied := n.applied
 	allowSpeed := slices.Contains(n.features, spec.SpeedFeature)
 	blocked := task.Speed != nil && slices.Contains(n.blockedRelays, task.Speed.NextListener)
+	modern := n.negotiated(spec.RouteProbeFeature) && slices.Contains(reply.Features, spec.RouteProbeFeature)
+	if task.Datagram != nil && task.Datagram.NextListener != "" && slices.Contains(n.blockedRelays, task.Datagram.NextListener) {
+		blocked = true
+	}
 	o.wg.Go(func() {
 		defer cancel()
-		if b := task.Speed; b != nil && (!allowSpeed || blocked || task.Trace != nil || b.Operation == "" ||
+		if task.Datagram != nil || task.Kind == spec.DatagramKind {
+			if !modern || blocked || reply.Diverged || timeout <= 0 {
+				publish(spec.ProbeResult{ID: task.ID, Status: "failed", Error: "UDP 测量未授权或配置已变化"})
+				return
+			}
+			observe.RunDatagram(child, *task, n.o.ID, applied, publish)
+			return
+		}
+		if b := task.Speed; b != nil && (!allowSpeed || blocked || task.Trace != nil || len(b.ExtraPeers) > 0 && (!modern || !task.Receive) || b.Operation == "" ||
 			b.Operation != applied.Operation || b.Generation <= 0 || b.Generation != applied.Generation || timeout <= 0) {
 			publish(spec.ProbeResult{ID: task.ID, Status: "failed", Error: "测速授权已过期、出口已暂停或本机已应用的配置不符"})
 			return

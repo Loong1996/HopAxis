@@ -1,5 +1,6 @@
 import {paint} from './live-dom.js'
 import {showRouteHealth} from './route-health.js'
+import {udpResult} from './diagnostic-view.js'
 import {openCalendar} from './health-probes-calendar.js'
 import {startNodeUsage} from './management-traffic.js'
 import {html, $, title, options, button, tabs, status, size, stamp, notice, empty, details} from './ui.js'
@@ -129,14 +130,16 @@ function throughput(result,udp){
     ${udp&&html`<span> · 丢包 ${pct(result.loss_pct)} · 抖动 ${num(result.jitter_ms)} ms</span>`}</div>`
 }
 function leg(step,row){
+  if(step.udp==='receive')return ''
+  if(step.udp)return html`<div class="observe-leg"><strong>${name('nodes',step.node)} → ${step.udp==='target'?step.target:name('nodes',step.target)}</strong>${udpResult(row,step.node)}</div>`
   const r=step.result
   const ok=r.status==='done', fail=r.status==='failed'
   const test=row.kind.endsWith('-rate')
-  const label=test?(name('nodes',step.node)+' · '+(step.relay?'中继':step.receiver?'接收端':'发起端')):(name('nodes',step.node)+' → '+step.target)
+  const label=test?(name('nodes',step.node)+' · '+(step.relay?'中继':step.receiver?'接收端':'发起端')):((row.kind==='diagnose'?'TCP · ':'')+name('nodes',step.node)+' → '+step.target)
   const count=r.attempts||0, received=r.received||0
   const incomplete=received<count
   return html`<div class="observe-leg"><div class="inline"><strong>${label}</strong>
-    ${status(fail?'失败':ok?(incomplete?'部分成功':'已完成'):r.status==='ready'?'接收端就绪':r.status==='running'?'测速中':'等待结果',fail?'bad':incomplete?'warn':ok?'ok':'muted')}</div>
+    ${status(r.status==='skipped'?'已跳过':fail?'失败':ok?(incomplete?'部分成功':'已完成'):r.status==='ready'?'接收端就绪':r.status==='running'?'测速中':'等待结果',fail?'bad':incomplete?'warn':ok?'ok':'muted')}</div>
     ${count>0&&html`<small>${received}/${count} 成功 · ${row.kind==='ping'?'丢包率':'建连失败率'} ${pct(100*(count-received)/count)}
       ${received>0 && html` · 平均 ${num(r.average_ms||0)} ms · 最快 ${num(r.min_ms||0)} ms · 最慢 ${num(r.max_ms||0)} ms`}</small>`}
     ${r.error&&html`<small class="bad">${r.error}</small>`}
@@ -148,7 +151,7 @@ function leg(step,row){
 function record(row){
   const pair=row.kind.endsWith('-rate')?row.steps.map(s=>name('nodes',s.node)).reverse().join(' → '):name('nodes',row.entry)
   return html`<article class="observe-result">
-    <div class="between"><strong>${name('services',row.service_id)} · ${pair} · ${kinds[row.kind]}</strong>
+    <div class="between"><strong>${name('services',row.service_id)} · ${pair} · ${row.kind==='diagnose'?'线路诊断':kinds[row.kind]}</strong>
       <small>${stamp(row.created)} · 版本 ${row.revision}</small></div>
     ${row.kind.endsWith('-rate')&&speedReport(row)}
     ${row.steps.map(s=>leg(s,row))}

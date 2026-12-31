@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -38,7 +39,17 @@ func auth(secret string, data []byte) []byte {
 func allowed(addr net.Addr, c spec.ProbeCommand) bool {
 	remote, e := netip.ParseAddrPort(addr.String())
 	peer, err := netip.ParseAddr(c.Peer)
-	return e == nil && err == nil && remote.Addr().Unmap() == peer.Unmap()
+	if e != nil || err != nil {
+		return false
+	}
+	ip := remote.Addr().Unmap()
+	if ip == peer.Unmap() {
+		return true
+	}
+	if c.Speed != nil {
+		return slices.Contains(c.Speed.ExtraPeers, ip.String())
+	}
+	return c.Datagram != nil && slices.Contains(c.Datagram.ExtraPeers, ip.String())
 }
 func tcpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), beforeAck func() error) (net.Conn, error) {
 	return tcpHandshakeWith(ctx, c, l, ready, beforeAck, nil)

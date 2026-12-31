@@ -98,33 +98,35 @@ func (l Listener) TraceEndpoint(nextID string) string {
 // ProbeCommand is only delivered over the authenticated management channel.
 // It carries a listener reference so the Node can verify its own active route.
 type ProbeCommand struct {
-	Speed      *SpeedBinding `json:"speed,omitempty"`
-	Trace      *TraceBinding `json:"trace,omitempty"`
-	ID         string        `json:"id"`
-	Kind       string        `json:"kind"`
-	ListenerID string        `json:"listener_id"`
-	Endpoint   string        `json:"endpoint,omitempty"`
-	NextPort   int           `json:"next_port,omitempty"`
-	NextSecret string        `json:"next_secret,omitempty"`
-	Receive    bool          `json:"receive,omitempty"`
-	Port       int           `json:"port,omitempty"`
-	Peer       string        `json:"peer,omitempty"`
-	Secret     string        `json:"secret,omitempty"`
-	Expires    time.Time     `json:"expires"`
+	Datagram   *DatagramBinding `json:"datagram,omitempty"`
+	Speed      *SpeedBinding    `json:"speed,omitempty"`
+	Trace      *TraceBinding    `json:"trace,omitempty"`
+	ID         string           `json:"id"`
+	Kind       string           `json:"kind"`
+	ListenerID string           `json:"listener_id"`
+	Endpoint   string           `json:"endpoint,omitempty"`
+	NextPort   int              `json:"next_port,omitempty"`
+	NextSecret string           `json:"next_secret,omitempty"`
+	Receive    bool             `json:"receive,omitempty"`
+	Port       int              `json:"port,omitempty"`
+	Peer       string           `json:"peer,omitempty"`
+	Secret     string           `json:"secret,omitempty"`
+	Expires    time.Time        `json:"expires"`
 }
 
 type ProbeResult struct {
-	Output   string      `json:"output,omitempty"`
-	ID       string      `json:"id"`
-	Status   string      `json:"status"`
-	Error    string      `json:"error,omitempty"`
-	Attempts int         `json:"attempts,omitempty"`
-	Received int         `json:"received,omitempty"`
-	Average  float64     `json:"average_ms,omitempty"`
-	Min      float64     `json:"min_ms,omitempty"`
-	Max      float64     `json:"max_ms,omitempty"`
-	Upload   *Throughput `json:"upload,omitempty"`
-	Download *Throughput `json:"download,omitempty"`
+	Datagram *DatagramMeasurement `json:"datagram,omitempty"`
+	Output   string               `json:"output,omitempty"`
+	ID       string               `json:"id"`
+	Status   string               `json:"status"`
+	Error    string               `json:"error,omitempty"`
+	Attempts int                  `json:"attempts,omitempty"`
+	Received int                  `json:"received,omitempty"`
+	Average  float64              `json:"average_ms,omitempty"`
+	Min      float64              `json:"min_ms,omitempty"`
+	Max      float64              `json:"max_ms,omitempty"`
+	Upload   *Throughput          `json:"upload,omitempty"`
+	Download *Throughput          `json:"download,omitempty"`
 }
 
 type Throughput struct {
@@ -179,6 +181,7 @@ func (p *SpeedProfile) Budget(kind string) (bytes, bytesPerSecond int, err error
 // SpeedBinding ties the measurement to the local assignment and, where
 // applicable, the immediate downstream listener. It stays off the admin API.
 type SpeedBinding struct {
+	ExtraPeers   []string      `json:"extra_peers,omitempty"`
 	Generation   int64         `json:"generation"`
 	Operation    string        `json:"operation"`
 	NextListener string        `json:"next_listener,omitempty"`

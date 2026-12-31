@@ -53,6 +53,8 @@ function reconcile(live,old,next) {
   }
 }
 
+export function forgetPaint(host){if(host.firstElementChild)previous.delete(host.firstElementChild)}
+
 // Input is built with ui.html, including its normal escaping of business text.
 export function paint(host,markup,keep=true) {
   const content=document.createElement('template')

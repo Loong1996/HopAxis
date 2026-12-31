@@ -15,6 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from test_modules import check_layout
 from test_ui import Echo, launch, running, spare_port
+from isolated_next import UDP
 
 
 def check_recovery(call, edge, resume, data, wait):
@@ -63,6 +64,9 @@ def run(args):
         echo = stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1", 0), Target))
         threading.Thread(target=echo.serve_forever, daemon=True).start()
         stack.callback(echo.shutdown)
+        target_udp=stack.enter_context(socketserver.ThreadingUDPServer(echo.server_address, UDP))
+        threading.Thread(target=target_udp.serve_forever, daemon=True).start()
+        stack.callback(target_udp.shutdown)
         target = "127.0.0.1:" + str(echo.server_address[1])
         pw = stack.enter_context(sync_playwright())
         ports = set()
@@ -127,6 +131,13 @@ def run(args):
                 sock.sendall(b"hopaxis-check")
                 assert sock.recv(13) == b"hopaxis-check"
 
+        def udp_echo():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(3)
+                body = secrets.token_bytes(64)
+                sock.sendto(body, ('127.0.0.1',edge))
+                assert sock.recv(256) == body
+
         def checked():
             response = call("route-health?service=web&entry=a")
             return any(len(row.get("checks", [])) == 2 and all(v.get("samples") for v in row["checks"])
@@ -138,7 +149,12 @@ def run(args):
         data()
         wait(lambda: all(any(row.get("down") for row in h.get("counters", []))
                          for h in call("route-health?service=web&entry=a")["hops"]))
-        print("PASS real dual protocol IX, authenticated TCP reply and pinned port")
+        udp_echo()
+        wait(lambda: all(any(row.get('down_packets') for row in h.get('counters', []))
+                         for h in call('route-health?service=web&entry=a')['hops']))
+        assert all(row['resources'].get('probe_port') == 19001 for row in call()['nodes'])
+        print("PASS real dual protocol IX, authenticated TCP/UDP reply, automatic port and pinned IX port")
+        last_test=0
         for engine in ("chromium", "webkit") if args.browser == "both" else (args.browser,):
             browser = launch(pw, engine)
             stack.callback(browser.close)
@@ -172,9 +188,22 @@ def run(args):
             loc('[data-do=route-health]').first.click()
             expect(loc(".rh-step")).to_have_count(2)
             expect(loc("#route-health")).to_contain_text("127.0.0.1/32")
-            if engine != "webkit" or args.browser == "webkit":
-                loc('[data-rh=run]').click()
-                expect(loc('.rh-alert')).to_contain_text("分段检查已完成", timeout=35000)
+            if last_test:
+                page.wait_for_timeout(max(0, int((last_test+11-time.monotonic())*1000)))
+            loc('[data-rh=run]').click()
+            expect(loc('.rh-alert')).to_contain_text("分段检查已完成", timeout=35000)
+            last_test=time.monotonic()
+            expect(loc('[data-tcp-result]')).to_have_count(2)
+            expect(loc('[data-udp-result=send]')).to_contain_text('8 / 8')
+            expect(loc('[data-udp-result=target]')).to_contain_text('确认可达')
+            expect(loc('[data-udp-result=send]')).to_contain_text('回传抖动')
+            udp_echo()
+            data()
+            expect(loc('.rh-overview')).to_contain_text('各跳均有回传',timeout=22000)
+            expect(loc('.rh-step .rh-sample[data-row-key=udp] .rh-window').first).to_contain_text('1 包',timeout=15000)
+            if args.shots:
+                loc('[data-udp-result=send]').scroll_into_view_if_needed()
+                page.screenshot(path=args.shots/f"udp-{engine}.png")
             loc('.rh-consent summary').click()
             loc('[data-rh=capture]').click()
             expect(loc('.rh-alert')).to_contain_text("授权")
@@ -187,7 +216,10 @@ def run(args):
                 loc('[data-rh=export]').click()
             raw = download.value.path().read_text()
             assert not any(s in raw for s in [target, "127.", "本地入口", "仅供测试", "ticket", "fingerprint", "token", password])
-            assert len(json.loads(raw)["hops"]) == 2
+            hops=json.loads(raw)["hops"]
+            assert len(hops)==2 and hops[0]['udp']['back']['received']==8
+            assert hops[1]['udp']['out']['verdict']=='reply'
+            assert any(s.get('delta',{}).get('down_packets') for s in hops[0]['samples'])
             for width in [1280, 360, 320]:
                 page.set_viewport_size({"width": width, "height": 810})
                 check_layout(page)

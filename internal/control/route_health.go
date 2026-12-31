@@ -108,6 +108,11 @@ type flowBinding struct {
 	}
 }
 
+func (a *flowBinding) acknowledged(st spec.NodeStatus) bool {
+	return a.Generation > 0 && a.Revision == st.Revision && !st.Diverged && st.Error == "" &&
+		(st.Resources == nil || st.Resources.AppliedGeneration == 0 || st.Resources.AppliedGeneration == a.Generation)
+}
+
 func (s *Server) routeHealth(r *http.Request) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,7 +157,7 @@ func (s *Server) routeHealth(r *http.Request) (any, error) {
 			if v.ID != l.ID || v.Port != l.Port {
 				continue
 			}
-			h.Pending = a.Revision != st.Revision || st.Diverged || st.Error != ""
+			h.Pending = !a.acknowledged(st) || v.Protocol != l.Protocol || v.Group != l.AccessGroup || !slices.Equal(v.Allow, l.Allow)
 			h.Applied = st.Online && !h.Pending
 			if h.Applied {
 				h.Allowed = v.Allow

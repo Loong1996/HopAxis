@@ -54,7 +54,7 @@ export function update(data,background=false) {
   syncResult()
   const live=background&&!first&&page===currentPage()&&previous.fingerprint===data.fingerprint&&
     previous.revision===data.revision&&previous.version===data.version&&
-    JSON.stringify(previous.apps)===JSON.stringify(data.apps)&&JSON.stringify(previous.staff)===JSON.stringify(data.staff)
+    ['disabled_pages','hidden_pages','staff'].every(key=>JSON.stringify(previous[key])===JSON.stringify(data[key]))
   render(true,document.activeElement,live)
   if (first && !data.staff && ui.hasPanelSetup) panelWelcome()
 }

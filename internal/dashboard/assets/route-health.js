@@ -1,5 +1,7 @@
 import {html, $, $$, status, size, stamp, notice, details, select} from './ui.js'
-import {ui, name, request} from './state.js'
+import {ui, name, protocolName, request} from './state.js'
+import {paint,forgetPaint} from './live-dom.js'
+import {collectDeltas,activity,deltaLine,locate,udpResult,safeUDP} from './diagnostic-view.js'
 import {open} from './sheet.js'
 import {ixSource, bindIXRetry} from './ix-sources.js'
 import {t} from './i18n.js'
@@ -15,14 +17,15 @@ const metric=(k,v)=>html`<div><small>${t(k)}</small><b>${v}</b></div>`
 const numbers=['opened','ready','active','up','down','acl','limited','capacity','protocol','dial','timeouts','setup','empty','first_us','dial_us','up_packets','down_packets','dropped','long','longest_ms']
 const labels=['受理连接','已连接下一跳','当前活跃','上行','回传','来源拒绝','额度或连接限制','连接槽位已满','协议拒绝','拨号失败','连接超时','协商失败','无回传结束','最近首字节','最近建连','上行数据报','回传数据报','队列丢包','已结束长连接','最长已结束连接']
 
-function sample(v){
+function sample(v,now){
  const udp=v.network==='udp'
  const latest=v.last_error && v.error_at && html`<small>${t('最近异常')} · ${t(reasons[v.last_error]||'未知')} · ${stamp(v.error_at*1000)}</small>`
- return html`<div class="rh-sample">
-  <div class="between"><strong>${v.network.toUpperCase()}</strong><small>${stamp(v.seen*1000)}</small></div>
+ return html`<div class="rh-sample" data-row-key="${v.network}">
+  <div class="between"><strong>${v.network.toUpperCase()} · ${t('实际业务')}</strong>${activity(v,now)}<small>${stamp(v.seen*1000)}</small></div>
+  ${deltaLine(v)}
   <div class="rh-metrics">
     ${metric('当前活跃',v.active||0)}
-    ${metric(udp?'UDP 建立率':'建连成功率',pct(v.ready,v.opened))}
+    ${metric(udp?'本机会话建立率':'建连成功率',pct(v.ready,v.opened))}
     ${metric('上行',size(v.up||0))}${metric('回传',size(v.down||0))}
     ${metric('最近首字节',ms(v.first_us))}${metric('最近建连',ms(v.dial_us))}
   </div>
@@ -58,6 +61,7 @@ function hopState(h,leg,terminal,now){
  if(issue)return [reasons[issue]||'有异常','bad']
  if(leg?.status==='failed'||leg?.attempts>0&&!leg.received)return [terminal?'落地连接失败':'下一跳连接失败','bad']
  if(recent.some(v=>v.last_error==='acl'&&v.error_at>=(v.last_reply||0)&&now-v.error_at<90))return ['来源未获放行','warn']
+ if(h.protocol==='both')return ['按协议查看','muted']
  if(recent.some(v=>v.last_reply&&v.last_upload&&now-v.last_reply<90&&now-v.last_upload<90))return ['近期有双向数据','ok']
  if(recent.some(v=>v.last_upload&&now-v.last_upload<90))return ['上行已到，待回传','warn']
  if(leg?.received)return ['仅确认 TCP 握手','muted']
@@ -65,19 +69,26 @@ function hopState(h,leg,terminal,now){
 }
 
 function pathView(view,route,probe){
- return html`<div class="rh-path">${view.hops.map((h,i)=>{
-  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node)?.result
+ return html`${locate(view)}<div class="rh-path">${view.hops.map((h,i)=>{
+  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node&&!s.udp)?.result
   const terminal=i===route.listener_ids.length-1&&!h.alternate
   const [label,tone]=hopState(h,leg,terminal,view.at)
   const dest=h.alternate||h.reverse?'':route.via?.[i]||route.target
-  return html`<article class="rh-step">
+  return html`<article class="rh-step" data-row-key="${h.id}">
     <div class="between"><strong data-i18n-skip>${name('nodes',h.node)}</strong>${status(t(label),tone)}</div>
-    <small>${t(h.reverse?'回连承载':h.alternate?'备选路径':h.role==='entry'?'入口':'中转')} · ${h.driver} · ${h.protocol.toUpperCase()} / ${h.port} · ${h.version||'—'}</small>
-    ${dest&&html`<div class="rh-dest">${t(terminal?'落地':'下一跳')} → <code data-i18n-skip>${dest}</code> ${leg&&html`<b>${leg.attempts?((leg.received||0)+'/'+leg.attempts):'…'} ${leg.received?Number(leg.average_ms||0).toFixed(1)+' ms':''}</b>`}</div>`}
+    <small>${t(h.reverse?'回连承载':h.alternate?'备选路径':h.role==='entry'?'入口':'中转')} · ${h.driver} · ${protocolName(h.protocol)} / ${h.port} · ${h.version||'—'}</small>
+    ${dest&&html`<div class="rh-dest">${t(terminal?'落地':'下一跳')} → <code data-i18n-skip>${dest}</code> </div>`}
+    ${leg&&html`<div class="rh-test between" data-tcp-result><strong>${t('TCP 握手')}</strong>
+      ${leg.attempts?html`<b>${leg.received||0} / ${leg.attempts} ${leg.received?Number(leg.average_ms||0).toFixed(2)+' ms':''}</b>`:''}
+      ${leg.status==='skipped'?status(t('已跳过'),'muted'):leg.status==='failed'?status(t('失败'),'bad'):leg.received?status(t(leg.received===leg.attempts?'握手成功':'部分成功'),leg.received===leg.attempts?'ok':'warn'):status(t('等待结果'),'muted')}
+      ${leg.error&&html`<small>${t(leg.error)}</small>`}
+    </div>`}
+    ${!h.alternate&&!h.reverse&&udpResult(probe,h.node)}
     ${h.applied&&html`<div class="rh-allow"><b>${t('已生效来源')}</b> <code data-i18n-skip>${h.group?name('access_groups',h.group):h.allowed?.join(' · ')||'—'}</code></div>`}
     ${h.rejected&&html`<div data-rh-private>${notice(html`${t('最近拒绝来源')} <strong data-i18n-skip>${h.rejected}</strong> · ${stamp(h.rejected_at*1000)}`,'warn')}</div>`}
     ${h.shared&&html`<small>${t('共享监听数据，不能作为单条线路账单。')}</small>`}
-    ${(h.counters||[]).map(sample)}
+    ${(h.counters||[]).map(v=>sample(v,view.at))}
+    ${h.supported&&h.applied&&(h.protocol==='both'?['tcp','udp']:[h.protocol]).filter(p=>!h.counters?.some(c=>c.network===p)).map(p=>html`<small>${p.toUpperCase()} · ${t('等待业务流量')}</small>`)}
     ${!h.supported&&html`<small>${t('该节点或驱动尚未提供逐监听统计。')}</small>`}
     ${runtime(h.runtime,h.id)}
   </article>`
@@ -89,11 +100,13 @@ function pathView(view,route,probe){
 // labels, addresses, ACLs, target paths, probe text, tokens or credentials.
 export function safeRouteReport(view,probe){
  return {format:'hopaxis-route-v1',at:view.at,revision:view.revision,hops:view.hops.map((h,i)=>{
-  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node)?.result
+  const leg=h.reverse||h.alternate?null:probe?.steps?.find(s=>s.node===h.node&&!s.udp)?.result
   return {step:i+1,alternate:!!h.alternate,online:!!h.online,applied:!!h.applied,limited:!!h.limit,
    allowed_count:h.allowed?.length||0,shared:!!h.shared,
+   udp:h.alternate||h.reverse?undefined:safeUDP(probe,h.node),
    check:leg?{attempts:+leg.attempts||0,received:+leg.received||0,ms:+leg.average_ms||0}:undefined,
    samples:(h.counters||[]).map(r=>({protocol:r.network==='tcp'?'tcp':'udp',issue:Object.hasOwn(reasons,r.issue)?r.issue:null,
+     delta:r.window?Object.fromEntries(['up','down','up_packets','down_packets','acl','dropped'].map(k=>[k,Number(r.window[k])||0])):undefined,
      ...Object.fromEntries(numbers.map(k=>[k,Number(r[k])||0]))}))}
  })}
 }
@@ -119,7 +132,7 @@ export async function showRouteHealth(id,preferred=''){
     <button type="button" class="btn" data-rh="refresh">${t('刷新数据')}</button>
     <button type="button" class="btn" data-rh="export">${t('导出脱敏报告')}</button>
    </div>
-   <small>${t('体检仅对已配置路径进行分段握手。双向数据来自实际转发，不代表应用登录成功。')}</small>
+   <small>${t('按线路协议检查主路径。自管节点之间测 UDP 回包，固定落地发送一个空数据报。请同时发起真实业务，观察各跳增量。')}</small>
    <div class="rh-alert" role="status"></div>
    <details class="rh-fold rh-consent">
     <summary>${t('临时查看拒绝来源')}</summary>
@@ -132,13 +145,15 @@ export async function showRouteHealth(id,preferred=''){
   </div>`})
  const host=$('#route-health'),box=$('.rh-data',host),message=$('.rh-alert',host),choose=$('[name=rh-entry]',host)
  bindIXRetry(host,revision)
- let snapshot,probe,timer,purge,expires=0,busy=false
+ const base=new Map()
+ let snapshot,probe,timer,purge,expires=0,busy=false,turn=0
  const route=()=>routes.find(r=>r.entry===entry)
  const active=()=>host.isConnected && ui.state?.revision===revision
  let allowCapture=false,deadline=0
  const clearCapture=()=>{
    allowCapture=false
    clearTimeout(purge)
+   forgetPaint(box)
    for(const el of $$('[data-rh-private]',box))el.remove()
    for(const h of snapshot?.hops||[]){delete h.rejected;delete h.rejected_at;delete h.capture_until}
    $('[name=rh-consent]',host).checked=false
@@ -148,9 +163,9 @@ export async function showRouteHealth(id,preferred=''){
    if(allowCapture&&Date.now()>=deadline)clearCapture()
    const opened=new Set($$('details[open]',box).map(x=>x.dataset.rhFold))
    const focus=document.activeElement?.closest('[data-rh-fold]')?.dataset.rhFold
-   box.innerHTML=pathView(snapshot,route(),probe)
-   for(const el of $$('details',box))if(opened.has(el.dataset.rhFold)){
-     el.open=true;if(focus===el.dataset.rhFold)$('summary',el)?.focus({preventScroll:true})
+   paint(box,pathView(snapshot,route(),probe))
+   for(const el of $$('details',box))if(el.dataset.rhFold&&opened.has(el.dataset.rhFold)){
+     el.open=true;if(focus===el.dataset.rhFold&&!document.activeElement?.closest('[data-rh-fold]'))$('summary',el)?.focus({preventScroll:true})
    }
    if(allowCapture){
      const ends=snapshot.hops.map(h=>h.capture_until).filter(Boolean)
@@ -165,9 +180,13 @@ export async function showRouteHealth(id,preferred=''){
   if(!active()){clearCapture();return}
   if(busy)return
   if(action==='export'){if(snapshot)download(snapshot,probe);return}
-  busy=choose.disabled=true
+  const token=++turn,manual=action!=='poll'
+  const pending=()=>active()&&token===turn
   clearTimeout(timer)
-  for(const btn of $$('[data-rh]',host)) btn.disabled=true
+  if(manual){
+    busy=choose.disabled=true
+    for(const btn of $$('[data-rh]',host))btn.disabled=true
+  }
   try{
    if(action!=='poll')message.replaceChildren()
    if(action==='capture'&&!$('[name=rh-consent]',host).checked)throw new Error(t('请先确认授权。'))
@@ -183,36 +202,40 @@ export async function showRouteHealth(id,preferred=''){
     else expires=Date.now()+60000
    }
    const view=await request('/route-health?service='+encodeURIComponent(id)+'&entry='+encodeURIComponent(entry))
-   if(!active())return
+   if(!pending())return
    if(view.revision!==revision)throw new Error(t('配置已有更新，请刷新后重新查看。'))
+   if(action==='run')base.clear()
+   collectDeltas(view,base)
    snapshot=view
    if(!allowCapture) for(const h of snapshot.hops){delete h.rejected;delete h.rejected_at;delete h.capture_until}
    if(action==='run'){
     probe=null
     render()
-    const tcp=view.hops[0]?.protocol!=='udp'
-    if(view.observe && tcp){
-      probe=await request('/observe/tests',{kind:'tcp',service_id:id,entry,revision})
-    }else message.innerHTML=notice(t('已请求真实转发样本。纯 UDP 或未启用监控时跳过 TCP 握手。'))
+    if(view.observe){
+      probe=await request('/observe/tests',{kind:'diagnose',service_id:id,entry,revision})
+    }else message.innerHTML=notice(t('未启用监控，当前仅查看实际业务流量。'))
    }else if(probe&&!probe.finished){
      const rows=await request('/observe/tests?live='+encodeURIComponent(probe.id))
+     if(!pending())return
      probe=rows.find(r=>r.id===probe.id)||probe
    }
-   if(!active())return
-   if(probe)message.innerHTML=notice(t(probe.finished?'分段检查已完成，请结合业务回传判断。':'正在检查各段 TCP 握手…'))
+   if(!pending())return
+   if(probe)paint(message,notice(t(probe.finished?'分段检查已完成，请结合业务回传判断。':'正在按线路协议检查各段…')))
    if(action==='capture')message.innerHTML=notice(t('已申请查看，请在一分钟内重试连接。'))
    render()
   }catch(e){
-   if(active())message.innerHTML=notice(e.message,'bad')
+   if(pending())message.innerHTML=notice(e.message,'bad')
   }finally{
-   busy=choose.disabled=false
-   for(const btn of $$('[data-rh]',host))btn.disabled=false
-   if(active()&&expires>Date.now())timer=setTimeout(()=>load('poll'),probe&&!probe.finished?1800:4000)
+   if(manual){
+     busy=choose.disabled=false
+     for(const btn of $$('[data-rh]',host))btn.disabled=false
+   }
+   if(pending()&&expires>Date.now())timer=setTimeout(()=>load('poll'),probe&&!probe.finished?1800:4000)
   }
  }
  choose.onchange=()=>{
    clearCapture()
-   entry=choose.value;probe=snapshot=null;expires=0
+   entry=choose.value;probe=snapshot=null;expires=0;base.clear()
    clearTimeout(purge);box.replaceChildren();$('[name=rh-consent]',host).checked=false
    load('refresh')
  }

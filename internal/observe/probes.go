@@ -74,6 +74,9 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 		if l.GroupReceiver && c.Speed == nil {
 			break
 		}
+		if c.Speed != nil && !l.ProbePeers(c.Speed.ExtraPeers) {
+			break
+		}
 		if c.Port != ProbePortFor(node, listeners) || c.Port < 1024 || c.Port > 65535 || !l.SpeedSource(c.Peer) ||
 			slices.ContainsFunc(listeners, func(x spec.Listener) bool { return x.NodeID == node && x.Port == c.Port }) {
 			break
@@ -97,6 +100,12 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 }
 func Run(ctx context.Context, c spec.ProbeCommand, node string, listeners []spec.Listener, report func(spec.ProbeResult)) {
 	r := spec.ProbeResult{ID: c.ID}
+	if c.Datagram != nil || c.Kind == spec.DatagramKind {
+		r.Status = "failed"
+		r.Error = "需要已应用的诊断授权"
+		report(r)
+		return
+	}
 	l, e := match(c, node, listeners)
 	if e == nil && c.Speed != nil && (c.Kind == "ping" || c.Kind == "tcp") {
 		e = errors.New("负载设置仅适用于带宽测试")

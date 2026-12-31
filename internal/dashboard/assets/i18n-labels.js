@@ -245,7 +245,7 @@ export function bindLabels(t,prefs,themeControl) {
         ['已启用','已启用应用','当前公开地址'].includes(label)) return true
     if (el.closest('#dns-list')) return ['状态','观察窗口','优先级','取址顺序','成员地址','双栈策略','缺族处理','健康依据'].includes(label)
     if (el.closest('#handoff-source')) return label==='管理员验证'
-    if (el.closest('.observe-addresses')) return ['运行时间','Linux 工具','网卡公网地址','其他网卡地址'].includes(label)
+    if (el.closest('.observe-addresses')) return ['运行时间','Linux 工具','网卡公网地址','其他网卡地址','诊断与测速端口','路由诊断授权'].includes(label)
     if (el.closest('.sheet-body > .fold')) return label==='IPv4' || label==='IPv6'
     if (el.matches('.details > div:nth-child(n+3):not(:last-child) > dd') && document.querySelector('#observe-page')) return true
     return ['执行方式','发布制品','库存计算方式','购买范围','库存上限','单用户规则上限','剩余名额','负载预算'].includes(label)
@@ -308,7 +308,7 @@ export function bindLabels(t,prefs,themeControl) {
       return key=>key.replace(/测速端口(?= \d+(?:　|$))/g,t)
     }
     if (el.matches('.observe-result strong')) {
-      return key=>key.replace(/(中继|接收端|发起端|(?:分段|整链) (?:TCP|UDP) 测速|Traceroute 路由追踪|MTR 路由报告)$/,t)
+      return key=>key.replace(/(中继|接收端|发起端|(?:分段|整链) (?:TCP|UDP) 测速|Traceroute 路由追踪|MTR 路由报告|线路诊断)$/,t)
     }
     if (el.matches('.theme-editor option,.theme-outline p,.theme-controls .notice > div,.theme-check')) {
       return key=>key.split(' › ').map(label=>t(themeSources.get(label) || label)).join(' › ')
