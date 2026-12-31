@@ -59,4 +59,6 @@ python3 -B scripts/bench_realm.py --rounds 5 --ms 1600
 python3 -B scripts/bench_realm.py --image ghcr.io/loong1996/hopaxis:2.4.0 --json > realm-results.json
 ```
 
+新夹具在 UDP 测量窗口前后采集隔离容器的 `/proc/net/udp` 和 `/proc/net/udp6`。JSON 的 `SocketDrops` 分别记录测试客户端、入口监听、回显端和其他套接字的接收丢弃增量。直接回显时收包端归入 `destination`。`other` 可包含转发回程套接字及本机托管链路，不能再推断具体进程。`Lost` 以客户端在截止时间前缺少的回包为准，两个指标不能相加。新样本见[上线评估](native-readiness.md)。
+
 完整采样见 [Python 脚本](../scripts/bench_realm.py) 与 [Linux 驱动夹具](../internal/driver/compare_linux_test.go)。需要比较限速、轮询多落地和自管 GOST 隧道时使用[其他回环路径基准](bench-forward.md)。生产选型还需按实际机器、网卡、协议、时延与并发复测。

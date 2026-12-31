@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"slices"
@@ -66,9 +67,8 @@ func TestCompareWorker(t *testing.T) {
 	}
 }
 
-func compareStart(t *testing.T, mode string) (string, []int) {
+func compareStart(t *testing.T, mode, dest string) (string, []int) {
 	t.Helper()
-	dest := echo(t)
 	if mode == "direct" {
 		return dest, nil
 	}
@@ -175,6 +175,55 @@ func comparisonUsage(t *testing.T, pids []int) (cpu, rss int64) {
 	return
 }
 
+// Sample the loopback namespace before the benchmark client closes its
+// socket. A missing echo is not necessarily a loss at the forwarding node.
+// Only the named ports are attributed. Reply sockets and helpers are "other".
+func udpSocketDrops(t *testing.T, destination, listener, client string) map[string]uint64 {
+	t.Helper()
+	roles := make(map[string]string)
+	for _, pair := range [][2]string{{client, "client"}, {listener, "listener"}, {destination, "destination"}} {
+		if pair[0] == "" {
+			continue
+		}
+		addr, e := netip.ParseAddrPort(pair[0])
+		if e != nil || !addr.Addr().IsLoopback() {
+			t.Fatalf("unexpected benchmark address %q", pair[0])
+		}
+		roles[fmt.Sprintf("%04X", addr.Port())] = pair[1]
+	}
+	result := map[string]uint64{"destination": 0, "listener": 0, "client": 0, "other": 0}
+	for _, file := range []string{"/proc/net/udp", "/proc/net/udp6"} {
+		data, err := os.ReadFile(file)
+		if file == "/proc/net/udp6" && os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if !strings.HasSuffix(strings.TrimSpace(rows[0]), "drops") {
+			t.Fatalf("%s: missing socket drop counters", file)
+		}
+		for _, row := range rows[1:] {
+			f := strings.Fields(row)
+			if len(f) < 13 {
+				t.Fatalf("%s: invalid UDP counters", file)
+			}
+			_, port, ok := strings.Cut(f[1], ":")
+			n, err := strconv.ParseUint(f[len(f)-1], 10, 64)
+			if !ok || err != nil {
+				t.Fatalf("%s: invalid UDP port or drop count", file)
+			}
+			role := roles[port]
+			if role == "" {
+				role = "other"
+			}
+			result[role] += n
+		}
+	}
+	return result
+}
+
 func TestCompareRealm(t *testing.T) {
 	raw := os.Getenv("HOPAXIS_COMPARE_MS")
 	if raw == "" {
@@ -195,18 +244,38 @@ func TestCompareRealm(t *testing.T) {
 	}
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			endpoint, processes := compareStart(t, mode)
+			dest := echo(t)
+			endpoint, processes := compareStart(t, mode, dest)
 			cpuNow := func() time.Duration {
 				ticks, _ := comparisonUsage(t, processes)
 				return time.Duration(float64(ticks) * float64(time.Second) / hz)
 			}
 			for _, network := range []string{"tcp", "tcp16", "udp", "udp20"} {
 				var row forwardSample
+				var drops map[string]uint64
 				switch network {
 				case "tcp16":
 					row = concurrentTCP(t, endpoint, ms, cpuNow)
-				case "udp20":
-					row = benchExchange(t, endpoint, "udp", ms, 20, cpuNow)
+				case "udp", "udp20":
+					batch := benchBatch
+					if network == "udp20" {
+						batch = 20
+					}
+					row = withBenchSession(t, endpoint, "udp", ms, func(c net.Conn) forwardSample {
+						read := func() map[string]uint64 {
+							return udpSocketDrops(t, dest, endpoint, c.LocalAddr().String())
+						}
+						before := read()
+						v := benchUDP(t, c, ms, batch, cpuNow)
+						drops = read()
+						for key, n := range before {
+							if drops[key] < n {
+								t.Fatalf("UDP drop counter reset during measurement: %s", key)
+							}
+							drops[key] -= n
+						}
+						return v
+					})
 				default:
 					row = benchExchange(t, endpoint, network, ms, benchBatch, cpuNow)
 				}
@@ -214,8 +283,9 @@ func TestCompareRealm(t *testing.T) {
 				row.Case, row.Network = mode, network
 				out, err := json.Marshal(struct {
 					forwardSample
-					RSS int64
-				}{row, rss})
+					RSS         int64
+					SocketDrops map[string]uint64 `json:",omitempty"`
+				}{row, rss, drops})
 				if err != nil {
 					t.Fatal(err)
 				}

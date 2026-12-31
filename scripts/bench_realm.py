@@ -84,7 +84,11 @@ def summarize(samples):
                   ("Mbps", "CPUSecondsPerGiB", "RSSMiB", "P50us", "P95us")}
         sent = sum(r["SentPackets"] for r in rows)
         lost = sent - sum(r["ReceivedPackets"] for r in rows)
-        yield dict(Network=network, Case=case, **values, Lost=lost, Sent=sent)
+        summary = dict(Network=network, Case=case, **values, Lost=lost, Sent=sent)
+        if sent and all("SocketDrops" in r for r in rows):
+            summary["SocketDrops"] = {k: sum(r["SocketDrops"][k] for r in rows)
+                                      for k in ("client", "listener", "destination", "other")}
+        yield summary
 
 
 def main():
@@ -107,6 +111,11 @@ def main():
         loss = f"{row['Lost']}/{row['Sent']}" if row["Sent"] else "-"
         print("{Network:6} {Case:14} {Mbps:9.2f} {CPUSecondsPerGiB:10.3f} "
               "{RSSMiB:8.2f} {P50us:7.1f} {P95us:7.1f}".format(**row), loss)
+    print("Linux UDP socket drops, summed across rounds (independent of echo timeouts)")
+    for row in report["medians"]:
+        if row.get("SocketDrops"):
+            counts = " ".join(f"{k}={v}" for k, v in row["SocketDrops"].items())
+            print(f"{row['Network']:6} {row['Case']:14} {counts}")
 
 
 if __name__ == "__main__":

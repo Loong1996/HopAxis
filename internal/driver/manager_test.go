@@ -76,6 +76,11 @@ func freePort(t *testing.T) int {
 func echo(t *testing.T) string {
 	t.Helper()
 	tcp, udp := localPair(t)
+	return echoOn(t, tcp, udp)
+}
+
+func echoOn(t *testing.T, tcp *net.TCPListener, udp *net.UDPConn) string {
+	t.Helper()
 	t.Cleanup(func() { tcp.Close(); udp.Close() })
 	go func() {
 		for {

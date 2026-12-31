@@ -75,6 +75,16 @@ func TestForwardBenchmark(t *testing.T) {
 }
 
 func benchExchange(t *testing.T, addr, network string, ms, batch int, cpuNow func() time.Duration) forwardSample {
+	return withBenchSession(t, addr, network, ms, func(c net.Conn) forwardSample {
+		if network == "tcp" {
+			return benchTCP(t, c, time.Duration(ms)*time.Millisecond, cpuNow)
+		}
+		return benchUDP(t, c, ms, batch, cpuNow)
+	})
+}
+
+func withBenchSession(t *testing.T, addr, network string, ms int, measure func(net.Conn) forwardSample) forwardSample {
+	t.Helper()
 	// Use a fresh session for the load. This also exercises the
 	// second destination in the round-robin case.
 	warm := dial(t, network+"4", addr)
@@ -91,10 +101,7 @@ func benchExchange(t *testing.T, addr, network string, ms, batch int, cpuNow fun
 	if err := c.SetDeadline(time.Now().Add(duration + 5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if network == "tcp" {
-		return benchTCP(t, c, duration, cpuNow)
-	}
-	return benchUDP(t, c, ms, batch, cpuNow)
+	return measure(c)
 }
 
 func benchRoute(t *testing.T, name string) (string, *Manager) {
