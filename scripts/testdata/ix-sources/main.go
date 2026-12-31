@@ -216,22 +216,46 @@ func echo() {
 	}()
 }
 
+func register(n spec.Node) *exec.Cmd {
+	var grant struct {
+		Token string `json:"token"`
+		FP    string `json:"fingerprint"`
+	}
+	call("nodes/"+n.ID+"/enroll", M{}, &grant)
+	file := "/tmp/" + n.ID + ".token"
+	must(os.WriteFile(file, []byte(grant.Token), 0600))
+	return launch("node", "--data", "/tmp/"+n.ID, "--controller", ctl, "--fingerprint", grant.FP, "--id", n.ID, "--token-file", file)
+}
+
+func waitNodes(count int) {
+	wait(fmt.Sprintf("%d registered nodes", count), 24, func() bool {
+		v := state()
+		return len(v.Nodes) == count && !slices.ContainsFunc(v.Nodes, func(n spec.NodeStatus) bool {
+			return !n.Online || !slices.Contains(n.Drivers, spec.IXFeature)
+		})
+	})
+}
+
+func verifyPort(port, network string) bool {
+	c, e := net.DialTimeout(network, "127.0.0.1:"+port, time.Second)
+	if e != nil {
+		return false
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(1200 * time.Millisecond))
+	tx := rand.Text()
+	if _, e = c.Write([]byte(tx)); e != nil {
+		return false
+	}
+	b := make([]byte, len(tx))
+	_, e = io.ReadFull(c, b)
+	return e == nil && string(b) == tx
+}
+
 func verify() bool {
 	for _, p := range []string{"19100", "19101"} {
-		for _, network := range []string{"tcp4", "udp4"} {
-			c, e := net.DialTimeout(network, "127.0.0.1:"+p, time.Second)
-			if e != nil {
-				return false
-			}
-			c.SetDeadline(time.Now().Add(1200 * time.Millisecond))
-			tx := rand.Text()
-			c.Write([]byte(tx))
-			b := make([]byte, len(tx))
-			_, e = io.ReadFull(c, b)
-			c.Close()
-			if e != nil || string(b) != tx {
-				return false
-			}
+		if !verifyPort(p, "tcp4") || !verifyPort(p, "udp4") {
+			return false
 		}
 	}
 	return true
@@ -239,6 +263,11 @@ func verify() bool {
 
 func main() {
 	check(os.Getenv("HOPAXIS_IX_ISOLATED") == "1" && os.Getuid() != 0, "use the isolated test launcher")
+	if len(os.Args) == 2 && os.Args[1] == "--rotation" {
+		rotation()
+		return
+	}
+	check(len(os.Args) == 1, "unexpected test option")
 	dnsServer()
 	echo()
 	c := startCtl()
@@ -250,20 +279,9 @@ func main() {
 	}}
 	commit(cat)
 	for _, n := range cat.Nodes {
-		var grant struct {
-			Token string `json:"token"`
-			FP    string `json:"fingerprint"`
-		}
-		call("nodes/"+n.ID+"/enroll", M{}, &grant)
-		file := "/tmp/" + n.ID + ".token"
-		must(os.WriteFile(file, []byte(grant.Token), 0600))
-		child := launch("node", "--data", "/tmp/"+n.ID, "--controller", ctl, "--fingerprint", grant.FP, "--id", n.ID, "--token-file", file)
-		defer stop(child)
+		defer stop(register(n))
 	}
-	wait("3 registered nodes", 24, func() bool {
-		v := state()
-		return len(v.Nodes) == 3 && !slices.ContainsFunc(v.Nodes, func(n spec.NodeStatus) bool { return !n.Online || !slices.Contains(n.Drivers, spec.IXFeature) })
-	})
+	waitNodes(len(cat.Nodes))
 	for _, name := range []string{"ix4", "ix6"} {
 		cat.Templates = append(cat.Templates, spec.Template{ID: "tpl" + name, Driver: "native", Protocol: "both", Paths: []spec.Path{{Entry: "front", Hops: []string{name}}}, Allow: []string{"127.0.0.1"}})
 	}

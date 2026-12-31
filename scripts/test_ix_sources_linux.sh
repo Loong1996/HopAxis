@@ -1,6 +1,10 @@
 #!/bin/sh
-# Real controller and three Node processes. No DNS, ports, or volumes on the host.
+# Real controller and two or three Node processes. No DNS, ports, or volumes on the host.
 set -eu
+case "$#:${1-}" in
+    0:|1:--rotation) ;;
+    *) echo "usage: $0 [--rotation]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 case "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" in
     unix://*) ;;
@@ -32,5 +36,5 @@ docker run --rm --pull=never --network none --read-only --cap-drop ALL \
     test -z "$(ls -A /tmp)"
     test "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" -le 53
     grep -q "^nameserver 127[.]0[.]0[.]1$" /etc/resolv.conf
-    exec timeout 200 /qa/runner
-'
+    exec timeout 200 /qa/runner "$@"
+' sh "$@"

@@ -17,10 +17,50 @@ from test_modules import check_layout
 from test_ui import Echo, launch, running, spare_port
 
 
+def check_recovery(call, edge, resume, data, wait):
+    def counters():
+        hops = call("route-health?service=web&entry=a")["hops"]
+        assert len(hops) == 2 and all(h["applied"] for h in hops)
+        return [next((r for r in h.get("counters", []) if r["network"] == "tcp"), {}) for h in hops]
+
+    start = time.monotonic()
+    while time.monotonic() - start < 95:
+        with socket.create_connection(("127.0.0.1", edge), timeout=3) as conn:
+            conn.sendall(b"one-way-data")
+            assert not conn.recv(32)
+        rows = counters()
+        if all(r.get("issue") == "oneway" for r in rows):
+            # The controller records whole seconds.
+            assert time.monotonic() - start >= 29
+            assert all(r.get("ready") and r.get("up") and not r.get("down") for r in rows)
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("no sustained one-way alert")
+
+    time.sleep(8)
+    assert all(r.get("issue") == "oneway" for r in counters()), "idle misreported as recovery"
+    resume.set()
+    data()
+    wait(lambda: all(r.get("down") and r.get("last_reply") and not r.get("issue") for r in counters()))
+    print("PASS sustained one-way traffic on both hops, idle hold and recovery on real replies")
+
+
 def run(args):
+    resume = threading.Event()
+    if not args.recovery:
+        resume.set()
+
+    class Target(Echo):
+        def handle(self):
+            if resume.is_set():
+                return super().handle()
+            self.request.settimeout(5)
+            self.request.recv(4096)
+
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="health-path-")))
-        echo = stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1", 0), Echo))
+        echo = stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1", 0), Target))
         threading.Thread(target=echo.serve_forever, daemon=True).start()
         stack.callback(echo.shutdown)
         target = "127.0.0.1:" + str(echo.server_address[1])
@@ -34,7 +74,8 @@ def run(args):
         origin = "https://" + address
         base = origin + "/api/v2/"
         stack.enter_context(running(args.binary, ["controller", "--listen", address, "--data", root/"controller"],
-                                    HOPAXIS_ADMIN_PASSWORD=password, HOPAXIS_ALLOW_OFFICIAL_PACKAGES="0"))
+                                    HOPAXIS_ADMIN_PASSWORD=password, HOPAXIS_ALLOW_OFFICIAL_PACKAGES="0",
+                                    HOPAXIS_MIRROR_ONLY="1", HOPAXIS_AUTO_CHECK="0"))
         for _ in range(120):
             try:
                 with socket.create_connection(("127.0.0.1", control), timeout=.2):
@@ -92,6 +133,8 @@ def run(args):
                        for row in response.get("sources", []))
 
         wait(checked)
+        if args.recovery:
+            check_recovery(call, edge, resume, data, wait)
         data()
         wait(lambda: all(any(row.get("down") for row in h.get("counters", []))
                          for h in call("route-health?service=web&entry=a")["hops"]))
@@ -144,6 +187,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--recovery", action="store_true", help="verify one-way detection and recovery before UI tests")
     parser.add_argument("--browser", choices=["both", "chromium", "webkit"], default="both")
     parser.add_argument("--shots", type=Path)
     run(parser.parse_args())
