@@ -289,7 +289,25 @@ fi
 [ ! -L "$base/mailbox" ] && [ "$(stat -c %u:%a "$base/mailbox")" = 65532:700 ] || fail '更新通信目录权限异常。'
 mkdir -p "$base/private"
 trusted "$base/private"
-printf '{"services":{"%s":{"environment":{"HOPAXIS_UPDATE_BRIDGE":"/run/hopaxis-update"},"volumes":["%s/mailbox:/run/hopaxis-update"]}}}\n' "$role" "$base" | materialize "$overlay"
+bridge_config() {
+    printf '{"services":{"%s":{"environment":{"HOPAXIS_UPDATE_BRIDGE":"/run/hopaxis-update"%s},"volumes":["%s/mailbox:/run/hopaxis-update"]}}}\n' "$role" "$1" "$base"
+}
+# Preserve an existing explicit opt-in from panel_github.py. Enrollment
+# itself must never grant GitHub access or accept arbitrary extra fields.
+saved=$base/private/bridge.before-github.json
+if [ "$role" = controller ] && [ "$project" = hopaxis-panel ] &&
+   [ "$existing" = "$file,$overlay,$base/private/image.override.json" ] &&
+   [ -f "$saved" ] && [ -f "$overlay" ]; then
+    trusted "$saved"
+    trusted "$overlay"
+    online=',"HOPAXIS_MIRROR_ONLY":"0","HOPAXIS_SUMS_VERSION":"v2.6.1"'
+    bridge_config '' | cmp -s - "$saved" || fail '原通信配置备份不符。'
+    if ! bridge_config '' | cmp -s - "$overlay"; then
+        bridge_config "$online" | cmp -s - "$overlay" || fail '更新通信配置已自定义，未改动。'
+    fi
+else
+    bridge_config '' | materialize "$overlay"
+fi
 printf '%s\n' '[Unit]' 'Description=HopAxis local image update service' 'After=docker.service' 'Requires=docker.service' \
     '[Service]' 'Type=exec' 'UMask=0077' 'Environment=DOCKER_HOST=unix:///var/run/docker.sock' \
     "EnvironmentFile=-$base/source.env" "WorkingDirectory=$folder" \

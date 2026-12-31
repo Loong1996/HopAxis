@@ -106,6 +106,28 @@ docker compose -p hopaxis -f /opt/hopaxis/compose.yaml -f /opt/hopaxis/update.ya
   -f /srv/hopaxis/authority/controller/image.override.json up -d --no-deps --pull never controller
 ```
 
+## v2.6.1 Docker 面板升级后仍显示仅手动指定版本
+
+宿主机更新服务负责更换容器，控制器负责查询版本。旧版一键安装脚本在控制器环境里设置了 `HOPAXIS_MIRROR_ONLY=1`。即使宿主机已经把面板升级到 v2.6.3，旧环境仍会保留。没有配置其他索引或离线目录时，页面会继续显示「仅手动指定版本」。填写安装包摘要不会改变此策略。
+
+**仅适用于获准访问 GitHub 的默认部署。** 先备份，在面板宿主机核对项目 `hopaxis-panel`、`/opt/hopaxis/compose.yaml`、更新服务在线、当前 v2.6.3。需要 Linux、Python 3、systemd、Docker Compose v2 和原内置证书。使用包含[迁移脚本](../scripts/panel_github.py)的源码目录。该脚本在 v2.6.3 发布后提供。
+
+```sh
+# 只读预检
+sudo python3 -I -B scripts/panel_github.py
+
+# 允许面板访问 GitHub，短暂重建控制器
+sudo python3 -I -B scripts/panel_github.py --enable
+```
+
+刷新「更新中心」，确认显示「GitHub 正式发布」，点击「检查更新」。按需开启每 12 小时一次的自动检查。节点安装包也可在本机授权范围内按需获取，管理员手动保存的分发设置仍然生效。
+
+脚本核对原始安装记录、运行镜像、数据卷、更新服务和 HTTPS 健康状态，保留当前镜像覆盖文件。它仅在原有 `bridge.json` 中添加控制器环境设置，并把旧清单摘要限定于 v2.6.1。原文件保存在更新服务私有目录的 `bridge.before-github.json`。**不要单独使用初始 Compose 文件重建控制器**，否则可能重新选用旧镜像并丢失更新服务挂载。
+
+如需恢复原来的禁止回源策略，运行 `sudo python3 -I -B scripts/panel_github.py --restore`。恢复时也会短暂重建容器。重复执行已生效的选项只检查状态。旧版 `setup-updates.sh` 无法识别新增设置，无需重复执行旧版首次接入脚本。
+
+严格离线部署应保留原限制。自定义部署可按下节配置离线目录或受信版本索引。
+
 ## 检查版本与国内镜像
 
 - 「检查更新」只获取发布信息。「自动检查」默认关闭，管理员开启后每 12 小时检查一次。新版本会在侧栏和系统设置显示。没有自动安装或定时重启。索引失败会显示上次成功结果和本次错误。

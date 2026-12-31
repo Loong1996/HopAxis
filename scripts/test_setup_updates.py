@@ -91,7 +91,7 @@ case "$name" in
         [ "$DOCKER_HOST" = "unix://$ROOT/var/run/docker.sock" ]
         [ -z "${DOCKER_CONTEXT:-}${DOCKER_TLS_VERIFY:-}${DOCKER_CONFIG:-}${COMPOSE_ENV_FILES:-}${COMPOSE_FILE:-}${COMPOSE_PROJECT_NAME:-}" ]
         case "$*" in
-            'compose -p sample -f '*' ps -q '*)
+            'compose -p sample -f '*' ps -q '*|'compose -p hopaxis-panel -f '*' ps -q '*)
                 echo "$CID"
                 if [ "${MANY:-}" = yes ]; then echo "$CID"; fi ;;
             'inspect --format '*) echo "${EXISTING:-$BASE}" ;;
@@ -303,6 +303,34 @@ class TestUpdateSetup(unittest.TestCase):
                 "volumes": [str(base / "mailbox") + ":/run/hopaxis-update"]}}})
             existing = f"{self.base},{overlay},{base}/private/image.override.json"
             self.assertNotIn(" up ", self.docker(role, "--apply", EXISTING=existing))
+
+    def test_docker_preserves_opt_in_only_with_original_backup(self):
+        # With custom files, neither an enrollment nor a repeated invocation
+        # may grant access to GitHub. Only recognize the exact migration.
+        import panel_github
+        from unittest.mock import patch
+        base = self.state.parent / "hopaxis-panel/controller"
+        (base / "private").mkdir(parents=True)
+        saved = base / "private/bridge.before-github.json"
+        overlay = base / "bridge.json"
+        args = ("docker", "controller", "--project", "hopaxis-panel", "--file", self.base, "--apply")
+        existing = f"{self.base},{overlay},{base}/private/image.override.json"
+        with patch.object(panel_github, "MAIL", base / "mailbox"):
+            original = panel_github.bridge(False)
+            online = panel_github.bridge(True)
+        overlay.write_bytes(online)
+        self.invoke(*args, success=False, EXISTING=existing)
+        saved.write_bytes(original)
+        self.assertNotIn(" up ", self.invoke(*args, EXISTING=existing))
+        self.assertEqual(overlay.read_bytes(), online)
+        saved.write_bytes(b"wrong")
+        self.invoke(*args, success=False, EXISTING=existing)
+        saved.write_bytes(original)
+        overlay.write_bytes(online.replace(b'"0"', b'"other"'))
+        self.invoke(*args, success=False, EXISTING=existing)
+        overlay.write_bytes(original)
+        self.assertNotIn(" up ", self.invoke(*args, EXISTING=existing))
+        self.assertEqual(overlay.read_bytes(), original)
 
     def test_docker_refusal_before_recreate(self):
         for change in [dict(MANY="yes"), dict(EXISTING="another-project"),
