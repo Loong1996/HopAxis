@@ -27,6 +27,17 @@ type handoffState struct {
 	offer   migrationOffer // guarded by Server.mu while accepting requests
 }
 
+// The caller owns the write gate and has already fenced new work with
+// handoff.stopped or updates.draining. A cancelled DNS or route monitor
+// may still need its last read lease to unwind. Wait without the writer,
+// then take it back before checking the snapshot and making any changes.
+func (s *Server) drainFencedWorkers() {
+	s.stop()
+	s.handoff.gate.Unlock()
+	defer s.handoff.gate.Lock()
+	s.workers.Wait()
+}
+
 const retiredDir = "handed-off"
 
 type HandoffRecord struct {
@@ -268,8 +279,7 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	// Event streams do not hold the write fence. Drain their long-lived
 	// management sessions as well so the old socket can be handed to relay.
 	s.CloseManagementEvents()
-	s.stop()
-	s.workers.Wait()
+	s.drainFencedWorkers()
 	cur, e = current(s.db)
 	if e != nil {
 		return e

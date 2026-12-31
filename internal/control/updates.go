@@ -537,19 +537,26 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 	}
 	// Check the supervisor challenge before quiescing or creating any
 	// backup. A stale poll must not consume the transaction's backup name.
-	latest, e := updatecenter.Read(s.options.UpdateBridge, updatecenter.Controller)
-	if e != nil || latest.Phase != updatecenter.Prepare || latest.Task == nil || *latest.Task != *h.Task || latest.Challenge != h.Challenge || !latest.Fresh(time.Now()) {
+	approved := func() bool {
+		latest, e := updatecenter.Read(s.options.UpdateBridge, updatecenter.Controller)
+		return e == nil && latest.Phase == updatecenter.Prepare && latest.Task != nil && *latest.Task == *h.Task && latest.Challenge == h.Challenge && latest.Fresh(time.Now())
+	}
+	if !approved() {
 		return "", errors.New("更新请求已失效，未停止服务")
 	}
-	s.stop()
-	s.workers.Wait()
 	s.updates.draining = true
+	s.drainFencedWorkers()
 	defer func() {
 		if err != nil && parent.Err() == nil {
 			s.startWorkers()
 			s.updates.draining = false
 		}
 	}()
+	// The host may have timed out or withdrawn its request while workers
+	// stopped. Recheck before creating any backup, as well as after it.
+	if !approved() {
+		return "", errors.New("等待后台任务结束时更新授权发生变化，已取消切换")
+	}
 	if ticket.Action == "rollback" || ticket.Action == "downgrade" {
 		if e := guardControllerTarget(s.db, ticket.Target); e != nil {
 			return "", e
@@ -568,8 +575,7 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 	if err != nil {
 		return "", err
 	}
-	current, err := updatecenter.Read(s.options.UpdateBridge, updatecenter.Controller)
-	if err != nil || current.Phase != updatecenter.Prepare || current.Challenge != h.Challenge || !current.Fresh(time.Now()) {
+	if !approved() {
 		return "", errors.New("更新授权已过期")
 	}
 	if err = audit(s.db, "admin", "controller_update_backup", backup); err != nil {

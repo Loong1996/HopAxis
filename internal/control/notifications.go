@@ -72,7 +72,7 @@ func init() {
 		defer noticeDispatch.Unlock()
 		s.handoff.gate.RLock()
 		defer s.handoff.gate.RUnlock()
-		if s.handoff.stopped || !s.appEnabled("notifications") {
+		if s.handoff.stopped || s.updates.draining || !s.appEnabled("notifications") {
 			return
 		}
 		config, err := s.noticeConfig()

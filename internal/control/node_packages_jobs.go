@@ -578,8 +578,8 @@ func (s *Server) runPackageJob(ctx context.Context, j *packageJob, cfg packageSe
 			}
 		}
 	}
-	// A retiring controller holds the write gate while joining workers.
-	// Never block on that gate, otherwise shutdown can deadlock.
+	// Stop before publication if a transition owns the write gate. During
+	// the drain window the flags below continue to fence new publications.
 	if !s.handoff.gate.TryRLock() {
 		return nil, errors.New("控制器正在切换，未提交安装包，请稍后再试")
 	}

@@ -115,10 +115,7 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	// DNS refreshes may need one last gate read to finish after cancellation.
 	// Fence ordinary requests before letting those workers drain.
 	s.handoff.stopped = true
-	s.stop()
-	s.handoff.gate.Unlock()
-	s.workers.Wait()
-	s.handoff.gate.Lock()
+	s.drainFencedWorkers()
 	s.handoff.stopped = false
 	defer func() {
 		if !restart {
