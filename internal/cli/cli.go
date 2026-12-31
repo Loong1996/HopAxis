@@ -45,6 +45,7 @@ func Run(ctx context.Context, version string, args []string) error {
   hopaxis mirror       校验、签名并分发国内镜像
   hopaxis update-host  仅在宿主机监管一个明确授权的 Compose 服务
   hopaxis controller   启动 HTTPS 管理面板和控制器
+  hopaxis ha-status    查看本机控制器主备状态
 ` + workerCommands + `  hopaxis handoff      在线迁移与受控交接
   hopaxis database     外部数据库加密快照与迁移
   hopaxis admin        读取状态、预览、提交目录或备份
@@ -57,8 +58,12 @@ func Run(ctx context.Context, version string, args []string) error {
 
 各命令可加 --help。` + workerNote)
 		return nil
+	case "ha-status":
+		return haStatus(fs, args)
 	case "controller":
 		var o control.Options
+		fs.StringVar(&o.HAID, "ha-id", env("HA_ID", ""), "自动接管的独立实例名，需配合 --ha-pin 和 --advertise")
+		fs.StringVar(&o.HAPin, "ha-pin", env("HA_PIN", ""), "已有外部主库的自动接管指纹，在数据库与备份中查看")
 		updates := fs.Bool("allow-updates", env("ALLOW_UPDATES", "") == "1", "允许更新中心监督 Linux 原生控制器升级与回滚")
 		fs.StringVar(&o.UpdateBridge, "update-bridge", env("UPDATE_BRIDGE", ""), "与本机 Docker 更新服务通信的专用目录")
 		fs.StringVar(&o.UpdateDir, "package-dir", env("PACKAGE_DIR", ""), "仅从本机受信版本目录检查与升级")
@@ -77,6 +82,14 @@ func Run(ctx context.Context, version string, args []string) error {
 		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动管理员密码文件，仅 SQLite 会自动生成")
 		if err := parse(fs, args); err != nil {
 			return err
+		}
+		if o.HAEnabled() {
+			if e := o.ValidateHA(); e != nil {
+				return e
+			}
+			if *updates || *pwd != "" || env("ADMIN_PASSWORD", "") != "" {
+				return errors.New("自动接管不允许单机自动升级或首次管理员密码")
+			}
 		}
 		if *updates && o.UpdateBridge != "" {
 			return errors.New("请只选择原生自升级或容器更新服务中的一种")
@@ -97,6 +110,9 @@ func Run(ctx context.Context, version string, args []string) error {
 		o.Advertise = strings.TrimSuffix(o.Advertise, "/")
 		if err := os.MkdirAll(o.DataDir, 0700); err != nil {
 			return err
+		}
+		if o.HAEnabled() {
+			return serveDatabaseController(ctx, o, *addr)
 		}
 		external := persist.ExternalController(o.DataDir)
 		_, statErr := os.Stat(filepath.Join(o.DataDir, "controller.db"))

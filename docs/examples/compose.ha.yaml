@@ -1,0 +1,24 @@
+# Layer over the project's compose.yaml on each panel host. Use different
+# project names and /data volumes. Never pass the database secret in flags.
+services:
+  controller:
+    image: ${HOPAXIS_IMAGE:?Use the same HA-capable image on all members}
+    command:
+      - controller
+      - --listen
+      - :9810
+      - --ha-id
+      - ${HOPAXIS_HA_ID:?Set an instance name}
+      - --ha-pin
+      - ${HOPAXIS_HA_PIN:?Copy the failover pin from the existing panel}
+    environment:
+      HOPAXIS_ADVERTISE: ${HOPAXIS_ADVERTISE:?Set the stable HTTPS address}
+      HOPAXIS_DB_DRIVER: ${HOPAXIS_DB_DRIVER:?Use mysql or postgres}
+      HOPAXIS_DB_DSN_FILE: /run/hopaxis/primary.dsn
+    volumes:
+      - type: bind
+        source: ${HOPAXIS_HA_DSN:?Set a private absolute DSN file path}
+        target: /run/hopaxis/primary.dsn
+        read_only: true
+        bind:
+          create_host_path: false

@@ -35,6 +35,9 @@ func init() {
 				if !s.primaryAdmin(r) || r.TLS == nil {
 					return nil, problem(403, "请用主管理员登录 HTTPS 面板")
 				}
+				if s.options.HAEnabled() && (pattern == "POST /panel/preview" || pattern == "POST /panel/apply" || pattern == "POST /panel/decision") {
+					return nil, problem(409, haMaintenance)
+				}
 				p := s.panelSession(r)
 				if p == nil {
 					return nil, problem(409, "当前运行方式未接入管理服务重开机制")

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, ac
 `
 
 type Options struct {
+	HAID, HAPin                                              string
 	SSHTargets                                               string
 	NodePackageDir, NodePackageSources                       string
 	AllowOfficialPackages                                    bool
@@ -62,6 +63,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	ha               haRuntime
 	journal          panelJournal
 	database         databaseRuntime
 	access           accessState
@@ -124,7 +126,16 @@ func Open(o Options) (*Server, error) {
 		}
 		host = u.Hostname()
 	}
-	db, e := persist.Open(o.DataDir, "controller", schema+observeSchema+moduleSchema())
+	if err := o.ValidateHA(); err != nil {
+		return nil, err
+	}
+	var db *persist.Store
+	var e error
+	if o.HAEnabled() {
+		db, e = persist.OpenExistingController(o.DataDir, primarySchema(), o.haCheck(host))
+	} else {
+		db, e = persist.Open(o.DataDir, "controller", primarySchema())
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -140,6 +151,21 @@ func Open(o Options) (*Server, error) {
 	if e = s.init(host); e != nil {
 		db.Close()
 		return nil, e
+	}
+	if o.HAEnabled() {
+		s.ha.started = time.Now()
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		e := s.CheckWriter(c)
+		cancel()
+		p, _, pe := s.db.Primary()
+		if e != nil || pe != nil || !identity.Matches(o.HAPin, clusterPin(p, s.auth.Root.Cert, s.fingerprint, o.Advertise)) {
+			db.Close()
+			return nil, errors.New("启动前核对主库写锁或自动接管指纹失败")
+		}
+		if err := audit(s.db, "system", "ha_active", o.HAID); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	if e = s.site.load(db); e != nil {
 		db.Close()
@@ -213,6 +239,9 @@ func (s *Server) Fingerprint() string { return s.fingerprint }
 func (s *Server) init(host string) error {
 	err := persist.Load(s.db, "auth", &s.auth)
 	if errors.Is(err, sql.ErrNoRows) {
+		if s.options.HAEnabled() {
+			return errors.New("自动接管不允许创建新的控制器身份")
+		}
 		if n := len(s.options.Password); n < 12 || n > 72 {
 			return errors.New("首次启动请设置 12 至 72 字节的管理员密码文件")
 		}

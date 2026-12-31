@@ -184,6 +184,9 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	if paired && !s.validReceiver(req) {
 		return problem(403, "迁移审批未完成或已失效")
 	}
+	if s.options.HAEnabled() {
+		return problem(409, haMaintenance)
+	}
 	if !req.Retire || req.Revision == nil || req.Fingerprint != s.fingerprint || len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 {
 		return problem(400, "请确认源控制器指纹、目录版本、独立加密口令和停写操作")
 	}

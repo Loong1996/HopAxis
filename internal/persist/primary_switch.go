@@ -356,7 +356,7 @@ func checkPrimaryIdentity(db DB) error {
 	return nil
 }
 
-func managedDB(path, schema string) (*sql.DB, error) {
+func managedDB(path, schema string, check ControllerCheck) (*sql.DB, error) {
 	b, err := readPrimary(path)
 	if err != nil {
 		return nil, err
@@ -377,7 +377,7 @@ func managedDB(path, schema string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openSession(path, p.Driver, dsn)
+	db, err := openSession(path, p.Driver, dsn, check)
 	if err != nil {
 		return nil, err
 	}

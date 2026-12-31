@@ -33,14 +33,22 @@ func ExternalController(dir string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func controllerDB(path, schema string) (*sql.DB, error) {
+var (
+	ErrWriterBusy         = errors.New("外部主库已有控制器持有写锁")
+	ErrPrimaryUnavailable = errors.New("连接外部主库失败，请核对 DSN、网络与认证")
+)
+
+func controllerDB(path, schema string, check ControllerCheck) (*sql.DB, error) {
 	if exists(path + ".switch") {
+		if check != nil {
+			return nil, errors.New("主库切换待恢复，禁止自动接管")
+		}
 		if err := finishSwitch(path, schema); err != nil {
 			return nil, fmt.Errorf("主库切换待恢复，拒绝启动其他写入端: %w", err)
 		}
 	}
 	if exists(path + ".primary") {
-		return managedDB(path, schema)
+		return managedDB(path, schema, check)
 	}
 	driver, file := os.Getenv("HOPAXIS_DB_DRIVER"), os.Getenv("HOPAXIS_DB_DSN_FILE")
 	if driver == "" && file == "" {
@@ -61,14 +69,23 @@ func controllerDB(path, schema string) (*sql.DB, error) {
 	if schemaID(schema) != schemaSignature {
 		return nil, errors.New("当前控制器表结构未通过外部主库兼容性校验，请升级数据库适配或使用 SQLite")
 	}
-	b, err := os.ReadFile(file)
+	var b []byte
+	var err error
+	if check != nil {
+		b, err = privateFile(file)
+	} else {
+		b, err = os.ReadFile(file)
+	}
 	if err != nil || strings.TrimRight(string(b), "\r\n") == "" {
 		return nil, errors.New("无法读取外部主库 DSN 文件")
 	}
-	return openSession(path, driver, strings.TrimRight(string(b), "\r\n"))
+	return openSession(path, driver, strings.TrimRight(string(b), "\r\n"), check)
 }
 
-func openSession(path, driver, dsn string) (*sql.DB, error) {
+func openSession(path, driver, dsn string, check ControllerCheck) (*sql.DB, error) {
+	if check != nil && !safePrimaryDSN(driver, dsn) {
+		return nil, errProfile
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	pg := driver == "postgres"
@@ -85,10 +102,10 @@ func openSession(path, driver, dsn string) (*sql.DB, error) {
 	conn, err := owner.Conn(ctx)
 	if err != nil {
 		owner.Close()
-		return nil, errors.New("连接外部主库失败，请核对 DSN、网络与认证")
+		return nil, ErrPrimaryUnavailable
 	}
 	s := &session{owner: owner, conn: conn, executor: conn, queries: queries}
-	if err = s.initialize(ctx, path+".external", pg); err != nil {
+	if err = s.initialize(ctx, path+".external", pg, check); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -139,19 +156,22 @@ func (s *session) acquire(ctx context.Context, pg bool) error {
 		}
 	}
 	if !ok {
-		return errors.New("外部主库已有控制器持有写锁")
+		return ErrWriterBusy
 	}
 	return nil
 }
 
-func (s *session) initialize(ctx context.Context, marker string, pg bool) error {
+func (s *session) initialize(ctx context.Context, marker string, pg bool, check ControllerCheck) error {
 	b, err := os.ReadFile(marker)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	bound := err == nil
-	if err = s.acquire(ctx, pg); err != nil {
-		return err
+	// A standby may read identity on a busy writer but must not reach
+	// schema initialization, index creation or the application session.
+	acquireErr := s.acquire(ctx, pg)
+	if acquireErr != nil && (check == nil || !errors.Is(acquireErr, ErrWriterBusy)) {
+		return acquireErr
 	}
 	schema, engine := mysqlSchema, "mysql"
 	countSQL := "SELECT count(*) FROM information_schema.tables WHERE table_schema=DATABASE()"
@@ -165,6 +185,9 @@ func (s *session) initialize(ctx context.Context, marker string, pg bool) error 
 	}
 	var id, version string
 	if n == 0 {
+		if check != nil {
+			return errors.New("空库不能自动接管，请先单机初始化外部主库")
+		}
 		if bound {
 			return errors.New("已绑定的外部主库为空，拒绝创建新身份")
 		}
@@ -181,6 +204,18 @@ func (s *session) initialize(ctx context.Context, marker string, pg bool) error 
 	identity := engine + " " + id + "\n"
 	if bound && string(b) != identity {
 		return errors.New("此数据目录已绑定另一外部主库")
+	}
+	if check != nil {
+		var auth []byte
+		if !validInstallation.MatchString(id) || s.conn.QueryRowContext(ctx, "SELECT v FROM kv WHERE k='auth'").Scan(&auth) != nil || len(auth) == 0 {
+			return errors.New("自动接管要求有效的主库身份记录")
+		}
+		if err = check(PrimaryProfile{Driver: engine, ID: id}, auth); err != nil {
+			return err
+		}
+		if acquireErr != nil {
+			return acquireErr
+		}
 	}
 	if err = s.checkRuntime(ctx, pg); err != nil {
 		return err

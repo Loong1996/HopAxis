@@ -1,7 +1,32 @@
 import {html, $, title, status, details, button, notice, check, input, select, stamp, size} from './ui.js'
 import {request, ui} from './state.js'
 import {open, close, copyField} from './sheet.js'
+import {english} from './i18n-en.js'
+import {t} from './console-preferences.js'
 import {setupActions} from './panel-setup.js'
+
+Object.assign(english,{
+ '面板主备':'Controller failover','当前写入实例':'Active writer','最近写锁检查':'Last writer check','本次接管时间':'Active since',
+ '自动接管指纹':'Failover pin','固定管理地址':'Stable controller address','主备部署参数':'Failover settings',
+ '接管需先在启动配置中设置固定的 HTTPS 管理地址。':'Set a stable HTTPS management address at startup before enabling failover.',
+ '两个实例须各自保留独立目录，使用同一外部主库、固定管理地址和接管指纹。':'Use separate data directories, the same external database, a stable management address and the same failover pin.',
+ '自动接管已启用。维护主库、交接或更换面板证书前，先停用所有备用实例，再切回单机运行。':'Automatic failover is enabled. Before database maintenance, handoff or certificate changes, stop all standby instances and switch to single-instance mode.',
+})
+function highAvailability(ha){
+ if (!ha) return ''
+ return html`<section id="database-ha">
+  <h3>${t('面板主备')}</h3>
+  ${ha.active&&details([[t('当前写入实例'),html`<span data-i18n-skip>${ha.member}</span>`],
+    [t('本次接管时间'),stamp(ha.since)],[t('最近写锁检查'),stamp(ha.checked)]])}
+  ${ha.active&&notice(t('自动接管已启用。维护主库、交接或更换面板证书前，先停用所有备用实例，再切回单机运行。'))}
+  <details class="fold"><summary>${t('主备部署参数')}</summary>
+   ${ha.pin?html`<p>${t('两个实例须各自保留独立目录，使用同一外部主库、固定管理地址和接管指纹。')}</p>
+    ${copyField('database-origin',t('固定管理地址'),ha.origin)}
+    ${copyField('database-pin',t('自动接管指纹'),ha.pin)}
+    <p><code data-i18n-skip>HOPAXIS_HA_ID</code> · <code data-i18n-skip>HOPAXIS_HA_PIN</code></p>`:
+    notice(t('接管需先在启动配置中设置固定的 HTTPS 管理地址。'))}
+  </details></section>`
+}
 
 const engines = {sqlite:'SQLite', mysql:'MySQL 8.4', postgres:'PostgreSQL 17+'}
 const actions = {copy:'复制并切换主库', restore:'从备份恢复并切换', export:'导出加密备份'}
@@ -82,11 +107,13 @@ async function mount() {
   }
   const info=await request('/database/health')
   if (!box.isConnected) return
+  for (const button of box.parentElement.querySelectorAll('[data-do="database-action"]:not([data-id="export"])')) button.disabled=!!info.ha?.active
   box.innerHTML=html`${details([
     ['运行主库',engines[info.driver]||'绑定待检查'],['连接配置',info.profile==='sqlite'?'本机数据库':info.profile||'部署环境'],
     ['连接状态',status(info.health.code==='ok'?'正常':info.health.code,info.health.code==='ok'?'ok':'bad')],
     ['检查耗时',info.latency_ms+' ms'],['程序版本',info.version],['目录版本',info.revision],
   ])}
+  ${highAvailability(info.ha)}
   ${info.health.code!=='ok' && notice(info.health.advice,'warn')}
   ${info.profiles_issue && notice(info.profiles_issue.advice,'warn')}
   <details class="fold"><summary>复制脱敏支持信息</summary>

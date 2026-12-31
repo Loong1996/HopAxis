@@ -113,6 +113,7 @@ docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 
 - **内核**　内置 TCP/UDP、GOST Relay + TLS 共享中转。可选外置 Realm、GOST、Nginx Stream 和 socat。Linux nftables 和 iptables NAT 需单独授权，仅支持固定 IPv4。标准容器附带 Realm 和 GOST。
 - **[限速](docs/shaping.md)**　按前置整机和单条线路分别限制上传、下载。节点上限由同机的受管转发共享，线路上限由该线路在每个入口上的连接共享。0 表示不限速。TCP 平滑发送，UDP 超限丢包。应给协议开销和其他网络流量预留余量。
+- **[面板主备](docs/ha.md)**　原生和 Docker 实例可共用一个外部主库，自动接管并保持单个写入端。
 - **[失联保护](docs/continuity.md)**　按节点选择继续转发、限速或暂停入口，在管理通信中核对本地落盘周期和待确认用量。
 - **流量**　默认读取网卡。入口与中转可按模板开启计量，业务总量只计算入口一次。用户态计量按有效载荷，nftables 与 iptables 按 IP 字节。支持月用量预警。线路统计无法识别共享端口中的个人账号，个人计费由认证系统负责。
 - **离线与恢复**　节点保留最近成功配置，可在控制器离线期间重启转发。控制器数据库备份含私钥，须加密保管。详见[备份与运维](docs/operations.md)。

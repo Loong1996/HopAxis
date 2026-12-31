@@ -120,6 +120,9 @@ func init() {
 }
 
 func (s *Server) pairDecision(r *http.Request) (any, error) {
+	if s.options.HAEnabled() {
+		return nil, problem(409, haMaintenance)
+	}
 	var q struct {
 		lifecycleApproval
 		Action    string   `json:"action"`

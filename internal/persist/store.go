@@ -24,6 +24,21 @@ type Store struct {
 func (s *Store) External() bool { return s.external }
 
 func Open(dir, role, schema string) (*Store, error) {
+	return openStore(dir, role, schema, nil)
+}
+
+// ControllerCheck verifies the installation and the existing controller's
+// identity before binding a data directory or making any database change.
+type ControllerCheck func(PrimaryProfile, []byte) error
+
+func OpenExistingController(dir, schema string, check ControllerCheck) (*Store, error) {
+	if check == nil {
+		return nil, fmt.Errorf("自动接管须核对既有主库身份")
+	}
+	return openStore(dir, "controller", schema, check)
+}
+
+func openStore(dir, role, schema string, check ControllerCheck) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -40,13 +55,17 @@ func Open(dir, role, schema string) (*Store, error) {
 		return nil, fmt.Errorf("%s 已在此数据目录运行: %w", role, err)
 	}
 	if role == "controller" {
-		db, err := controllerDB(path, schema)
+		db, err := controllerDB(path, schema, check)
 		if err != nil {
 			f.Close()
 			return nil, err
 		}
 		if db != nil {
 			return &Store{DB: db, lock: f, external: true}, nil
+		}
+		if check != nil {
+			f.Close()
+			return nil, fmt.Errorf("自动接管只支持已初始化的外部主库")
 		}
 	}
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)

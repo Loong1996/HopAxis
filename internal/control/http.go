@@ -169,7 +169,7 @@ func (s *Server) Handler() http.Handler {
 	apps := s.mountApps(mux)
 	shell := s.withMetrics(dashboard.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.withHome(w, r, shell) })
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { write(w, nil, s.db.PingContext(r.Context())) })
+	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { write(w, nil, problem(404, "未知接口")) })
 	for _, path := range []string{"POST /login", "POST /logout", "GET /state", "GET /backup", "POST /backup/encrypted", "GET /audit", "GET /jobs/{id}", "GET /services/{id}/endpoints", "POST /plans", "POST /plans/{id}/apply", "POST /history/{id}/preview", "POST /jobs/{id}/cancel", "POST /nodes/{id}/enroll", "POST /nodes/{id}/revoke", "POST /keys", "DELETE /keys/{id}", "POST /node/enroll", "POST /node/exchange", "POST /node/renew"} {
 		method, endpoint, _ := strings.Cut(path, " ")

@@ -69,6 +69,9 @@ func (s *Server) databaseHealth(r *http.Request) (any, error) {
 	last := d.job
 	d.mu.Unlock()
 	result := map[string]any{"driver": p.Driver, "profile": p.Name, "last_switch": job, "version": s.options.Version, "revision": revision, "fingerprint": s.fingerprint, "health": issue, "latency_ms": time.Since(start).Milliseconds(), "profiles": profiles, "restart": restart, "job": last, "limit": databaseArchiveLimit}
+	if ha := s.haInfo(p); ha != nil {
+		result["ha"] = ha
+	}
 	if profileErr != nil {
 		result["profiles_issue"] = persist.PrimaryIssue(profileErr)
 	}
@@ -91,6 +94,9 @@ func (s *Server) databaseTest(r *http.Request) (any, error) {
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
+	}
+	if s.options.HAEnabled() && req.Action != "export" {
+		return nil, problem(409, haMaintenance)
 	}
 	if req.Action != "copy" && req.Action != "restore" && req.Action != "export" || req.Action == "restore" && !databaseSHA.MatchString(req.SHA256) {
 		return nil, problem(422, "请指定主库操作，恢复须提供可信的完整密文 SHA-256")
@@ -213,6 +219,9 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
+	}
+	if s.options.HAEnabled() && req.Action != "export" {
+		return nil, problem(409, haMaintenance)
 	}
 	if !req.Confirm || req.Ticket == "" {
 		return nil, problem(422, "请明确批准本次主库操作")
