@@ -2,6 +2,22 @@
 
 转发只由 Node 进程执行。即使控制器和转发机位于同一台服务器，仍应另起 Node，使用独立的持久化目录。一般选 `native`。仅当需要兼容现有转发程序或复用 IX 隧道时，再在[线路模板](routing.md)中选择对应驱动。
 
+## 入口可以转发哪些协议
+
+选择入口协议时按业务实际使用的传输层选择。使用内置 `native` 驱动、普通直连和默认透明设置时，可以按下表配置。启用来源限制、PROXY 头或特定承载后，还要检查落地是否接受这种配置。
+
+| 入口设置 | 典型业务 | 需要注意 |
+| --- | --- | --- |
+| `tcp` | HTTP、HTTPS、SSH、WebSocket、WSS、数据库连接、DNS over TLS | TLS 证书与应用握手由落地服务处理。普通转发不会自动改写 Host 或 SNI。 |
+| `udp` | DNS、QUIC、HTTP/3、WireGuard 的 UDP 报文 | 需要落地和中间网络允许 UDP。受报文长度、MTU 与会话空闲时间限制。 |
+| `both` | 同端口上的 TCP 和 UDP，例如 HTTPS 与 QUIC，或完整的传统 DNS 服务 | 两种流量各走自己的传输层，协议不会互相转换。 |
+
+IPv4 和 IPv6 是地址族。GOST、TLS、WebSocket、WireGuard 等可以用于节点间承载。一条经专网传输的 TCP 规则仍只接收 TCP 连接。面板的 Ping 探测不提供 ICMP 转发。当前线路模板没有原始 IP、ICMP、GRE、ESP 或 SCTP 的直接转发入口，也不承担网段路由。
+
+可用 `go test ./internal/driver -run '^TestNative(HTTPSWebSocketAndQUIC|DNSAAAAOverUDP)$'` 复测同端口 HTTPS、WSS、QUIC 双向数据和 UDP 的 DNS AAAA 响应。测试通过本机回环验证服务证书和实际载荷。QUIC 测试使用独立的测试应用协议，没有运行 HTTP/3 服务。
+
+## 驱动选择
+
 | 模板驱动 | Node 必须上报的能力 | 适用范围 |
 | --- | --- | --- |
 | `native` | `native` | 内置 TCP、UDP、多跳，支持 IPv4、IPv6 和目标域名 |
