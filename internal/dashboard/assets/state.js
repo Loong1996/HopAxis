@@ -88,12 +88,13 @@ export function routeHealth(service, template = find('templates',service.templat
   }
   const ids = pathNodes(template)
   const exits = template.policy?.exits || []
+  if (ids.some(id => getNode(id).diverged)) return ['版本分歧','warn','attention']
   if (ids.some(id => getNode(id).error)) return ['有异常','bad','attention']
   if (ids.some(id => !getNode(id).enrolled)) return ['待接入','muted','attention']
   if (ids.some(id => !getNode(id).online)) return ['节点离线','warn','attention']
   if (exits.length) {
     // Management reachability is independent from any particular user session.
-    const issues = exits.map(getNode).filter(n=>!n.online || !n.enrolled || n.error)
+    const issues = exits.map(getNode).filter(n=>!n.online || !n.enrolled || n.error || n.diverged)
     const offline = issues.filter(n=>!n.online || !n.enrolled)
     if (offline.length===exits.length) return ['出口离线','bad','attention']
     if (issues.length===exits.length) return ['出口异常','bad','attention']

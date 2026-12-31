@@ -15,6 +15,8 @@
 .portal-login .icon{width:15px}
 .event-lines {white-space:pre-wrap}
 .module-group+.module-group {margin-top:15px}
+.maintenance-work>.actions {justify-content:center;flex-wrap:wrap}
+.maintenance-work .fold>.actions {margin-block:10px;flex-wrap:wrap}
 .module-group h2 {margin-bottom:13px;font-size:18px}
 .module-link {display:flex;align-items:center;gap:12px;width:100%;padding:12px 0;font-weight:580}
 .module-link+.module-link {border-top:var(--line)}

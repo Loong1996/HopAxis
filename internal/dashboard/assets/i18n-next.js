@@ -1,6 +1,18 @@
 // Additional console labels. Theme, market, stock and portal dictionaries
 // are registered by their own modules. Keep this file free of DOM dependencies.
 export const nextEnglish = {
+  '添加服务商':'Add provider','保存并填写记录':'Save and set up record',
+  '保存服务商凭据后，即可为域名创建同步记录。':'Save a provider profile to start configuring DNS records.',
+  '先接入提供地址的节点，再创建同步记录。':'Connect a node to provide the address for your DNS record.',
+  '通过控制器文件配置':'Configure with a controller file',
+  '也可在控制器配置 HOPAXIS_DNS_FILE。Webhook 的目标地址需要先在文件中授权。':'You can also set HOPAXIS_DNS_FILE on the controller. Webhook destinations must be authorized in that file.',
+  '升级或回退时可选择一次提交或分波执行。':'Deploy upgrades and rollbacks together or in waves.',
+  '一次提交':'All at once','分波执行':'In waves','预计波次':'Estimated waves',
+  '更多接入方式与更新说明':'More enrollment options and update details',
+  '暂无可升级的在线节点，请检查节点版本、任务和更新授权。':'No online nodes are ready for updates. Check their versions, tasks and permissions.',
+  '接入后可管理版本、代理和主机更换。':'Add a node to manage versions, proxies and host replacements.',
+  '分波执行仅列出已上报版本的节点。':'Only nodes with a reported version can join a wave.',
+  '所选节点的版本不可用，请刷新后重选。':'The selected node version is unavailable. Refresh and select again.',
   '服务商配置':'Provider profiles','面板配置':'Controller profiles','本机授权':'Local authorization','更换凭据':'Replace credentials','新建 DNS 配置':'New DNS profile','更换 DNS 凭据':'Change DNS credentials',
   '移除 DNS 配置':'Remove DNS profile','服务商配置已保存':'Provider profile saved','服务区域（可选）':'Region (optional)','密钥或 API Token':'Secret or API token','已授权的目标':'Authorized endpoint','请求方式':'Request method','自定义请求头（可选）':'Extra headers (optional)',
   'TTL 与解析线路':'TTL and DNS view','TTL（秒）':'TTL (seconds)','解析线路':'DNS view','解析线路 ID':'DNS view ID','仅节点在线状态':'Node availability only','独立发布节点地址，无需绑定线路':'Publish node addresses independently of services',

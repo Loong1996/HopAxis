@@ -3,7 +3,54 @@
 import secrets
 
 from playwright.sync_api import expect
-from isolated_next import run
+from isolated_next import LOOP, port, run
+
+
+def dns_onboarding(lab):
+    # Real local profile storage, only test values. Never submit a record
+    # or enable scheduled synchronization in this test.
+    loc = lab.loc
+    writes = []
+    lab.page.on("request", lambda r: writes.append(r.url) if r.method != "GET" and "/api/v2/dns" in r.url else None)
+    expect(loc('[data-do=new-dns]')).to_have_count(0)
+    expect(loc('[data-do=dns-profiles]')).to_have_count(0)
+
+    def save_profile(name, proceed):
+        lab.button("dns-start")
+        expect(lab.field("provider").locator('option[value=webhook]')).to_have_count(0)
+        expect(loc('#sheet [type=submit]')).to_have_text("保存并填写记录" if proceed else "确认并保存")
+        lab.field("profile_name").fill(name)
+        lab.field("provider").select_option("cloudflare")
+        lab.field("secret").fill("example-offline-token")
+        lab.submit()
+        assert "example-offline-token" not in str(lab.call("dns"))
+
+    save_profile("first", False)
+    expect(loc("#sheet")).to_be_hidden()
+    expect(loc("#dns-list [data-do=new-nodes]")).to_be_visible()
+    expect(loc('[data-do=new-dns]')).to_have_count(0)
+    lab.button("dns-profiles")
+    lab.button("edit-dns-profile", "panel/first")
+    expect(lab.field("secret")).to_have_value("")
+    lab.field("secret").fill("example-offline-replacement")
+    lab.submit()
+    expect(loc("#sheet")).to_be_hidden()
+    expect(loc("#toast.visible.problem")).to_have_count(0)
+    version = lab.call("dns")["profile_revision"]
+    lab.call("dns/profiles", dict(name="first", version=version, delete=True, confirm=True))
+    lab.commit(dict(nodes=[dict(id="test", name="本地", address=LOOP, bind=LOOP, pool=str(port()))]))
+    lab.page.set_viewport_size({"width": 390, "height": 844})
+    lab.page.reload(wait_until="networkidle")
+    save_profile("second", True)
+    expect(lab.field("profile")).to_have_value("panel/second")
+    expect(lab.field("enabled")).not_to_be_checked()
+    expect(lab.field("zone")).to_have_value("")
+    expect(lab.field("record")).to_have_value("@")
+    lab.page.keyboard.press("Escape")
+    expect(loc("#sheet")).to_be_hidden()
+    expect(loc('[data-do=new-dns]')).to_be_visible()
+    assert not lab.call("dns").get("rules")
+    assert writes == [lab.api + "dns/profiles"] * 3, writes
 
 
 def exercise(lab):
@@ -106,6 +153,18 @@ def exercise(lab):
         verify_disclosures(page)
         search.fill("")
         expect(results).to_have_count(0)
+    for term, key in [("失联保护", "management-traffic"), ("分波升级", "maintenance"),
+                      ("Ｃｌｏｕｄｆｌａｒｅ", "dns"), ("ＤＤＮＳ", "dns"), ("主备 HA", "database")]:
+        search.fill(term)
+        expect(results).to_have_count(1)
+        expect(results).to_have_attribute("data-id", key)
+        search.press("ArrowDown")
+        expect(results).to_be_focused()
+        results.press("ArrowUp")
+        expect(search).to_be_focused()
+        search.press("Escape")
+        expect(search).to_have_value("")
+        expect(results).to_have_count(0)
     search.fill("Xboard")
     search.press("Enter")
     expect(loc("#theme-market article").first).to_be_visible()
@@ -127,6 +186,26 @@ def exercise(lab):
     assert set(pages) <= set(destinations)
     capture("features")
 
+    # A refreshed state should preserve a search and its selection. A deep
+    # link reached from search should only open its own group in a long rail.
+    search.fill("分波升级")
+    search.evaluate("el=>el.setSelectionRange(1,3)")
+    page.evaluate("async()=>{const {render}=await import('/assets/console.js');render(true)}")
+    expect(search).to_be_focused()
+    assert search.evaluate("el=>[el.selectionStart, el.selectionEnd]") == [1, 3]
+    expect(search).to_have_value("分波升级")
+    search.press("ArrowUp")
+    expect(results).to_be_focused()
+    results.press("Enter")
+    expect(loc(".maintenance-work")).to_be_visible()
+    expect(rail.locator(".menu-toggle[aria-expanded=true]")).to_have_count(1)
+    expect(rail.locator("[data-id=maintenance]")).to_be_visible()
+    lab.visit("dns")
+    expect(loc("[data-do=dns-start]")).to_be_visible()
+    expect(rail.locator(".menu-toggle[aria-expanded=true]")).to_have_count(1)
+    expect(rail.locator("[data-id=dns]")).to_be_visible()
+    dns_onboarding(lab)
+
     # Use a real customer login, with the unread count supplied locally.
     creds = dict(email="navigation@local.test", password=secrets.token_urlsafe(22))
     lab.call("commerce/accounts", creds)
@@ -136,7 +215,26 @@ def exercise(lab):
     payload["customer_notices"] = {**(payload.get("customer_notices") or {}), "unread": 3}
     customer.route("**/api/v2/portal/state", lambda route: route.fulfill(json=payload))
     customer.goto(lab.origin + "/portal", wait_until="networkidle")
+    expect(customer.locator(".portal-start [data-do=browse]")).to_have_count(0)
     menu = customer.locator("#theme-menu")
+    back = customer.locator(".portal-heading [data-do=portal-menu]")
+    expect(back).to_be_hidden()
+    # Simulate a lengthy list while exercising the real shell's scrolling.
+    customer.locator("#portal-content").evaluate("el=>el.style.minHeight='2500px'")
+    customer.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    expect(menu).to_be_in_viewport()
+    menu.click()
+    expect(customer.locator("#portal-nav")).to_be_in_viewport()
+    customer.locator("#portal-group-bell").press("Escape")
+    expect(menu).to_be_focused()
+    expect(menu).to_have_attribute("aria-expanded", "false")
+    customer.locator("#portal-content").evaluate("el=>el.style.minHeight=''")
+    customer.set_viewport_size({"width": 720, "height": 350})
+    expect(back).to_be_visible()
+    back.click()
+    expect(menu).to_have_attribute("aria-expanded", "true")
+    menu.click()
+    customer.set_viewport_size({"width": 320, "height": 760})
     menu.click()
     notice = customer.locator("#portal-group-bell")
     expect(notice.locator(".fold-badge")).to_have_text("3")
@@ -150,7 +248,7 @@ def exercise(lab):
     expect(customer.locator("#portal-content")).to_have_attribute("data-section", "notices")
     assert not failures and not lab.errors, (failures, lab.errors)
     lab.evidence("navigation", dict(groups=7, destinations=len(destinations), hub=pages,
-                                    history=True, keyboard=True, unread=True))
+                                    history=True, keyboard=True, unread=True, dns=True))
 
 
 if __name__ == "__main__":

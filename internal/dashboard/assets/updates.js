@@ -1,5 +1,4 @@
 import {browse,historyWave} from './updates-history.js'
-import {rollout} from './maintenance-actions.js'
 import {versionNodes,versionHint,chooseVersion} from './node-versions.js'
 import {html, $, icon, symbol, title, button, input, check, notice, status, stamp, details} from './ui.js'
 import {ui, request, name} from './state.js'
@@ -76,7 +75,7 @@ function render(box,d){
  <section class="surface block">
    <div class="between"><h2>转发节点</h2>${button('page','维护记录','next','plain small','maintenance')}</div>
    <p>${ready.length} / ${ui.state.nodes.length} 个节点在线且已授权升级。更新会短暂中断所选节点的转发。</p>
-   ${ready.length>0&&html`<div class="actions">${button('updates-waves','分波升级','up','small')}${button('updates-nodes','升级节点','up','small primary','upgrade')}${versionNodes(true).length>0&&button('updates-nodes','回滚节点','history','small','rollback')}</div>`}
+   ${ready.length>0&&html`<div class="actions">${button('updates-nodes','升级节点','up','small primary','upgrade')}${versionNodes(true).length>0&&button('updates-nodes','回滚节点','history','small','rollback')}</div>`}
    ${ready.slice(0,8).map(n=>row(name('nodes',n.id),n.drivers.includes('docker-updates-v1')?'Docker Compose':'Linux 原生',html`<small data-i18n-skip>${n.version}${n.update?' · '+versionHint(n):''}</small>`))}
    ${ready.length>8&&html`<small>另有 ${ready.length-8} 个节点可在节点维护中查看。</small>`}
  </section>
@@ -156,7 +155,7 @@ function updateNodes(kind){
 export default {id:'updates',label:'更新中心',group:'系统运维',icon:'up',view,mount,
  actions:{'history-page':page=>browse(+page,records.get(section())?.index==='manual'),
  'history-panel':v=>{$('#sheet [name=panel]').value=v},'history-node':v=>{$('#sheet [name=node]').value=v},
- 'history-back':v=>preview('downgrade',v),'history-wave':historyWave,'updates-waves':()=>rollout(),
+ 'history-back':v=>preview('downgrade',v),'history-wave':historyWave,
  'updates-check':checkNow,'updates-auto':automatic,'updates-target':target,'updates-nodes':updateNodes,
  'updates-compat':async()=>{const d=await request('/updates/compatibility');open({title:'回退兼容性',body:html`<p>${d.target}</p>${d.blocking.length?d.blocking.map(x=>notice(x,'warn')):notice('当前未发现阻断项。切换前仍需备份并核对节点版本。')}`})},
  'updates-preview':v=>preview('upgrade',v),'updates-rollback':v=>preview('rollback',v),

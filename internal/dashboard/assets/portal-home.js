@@ -16,7 +16,7 @@ const browse=primary=>button('browse','查看可购套餐','package',primary?'pr
 export const pending=(data,plan)=>data.orders.some(o=>(o.state==='pending'||plan&&o.state==='awaiting')&&(!plan||o.plan===plan))
 export const ticketsEnabled=data=>data.settings.tickets&&data.apps?.tickets!==false
 const listed=(data,p)=>p?.enabled&&p.valid&&(p.purchase?p.purchase.show&&p.purchase.allowed:p.body.public||data.grants.some(g=>g.account===data.accounts[0].id&&g.plan===p.id))
-export const canBuy=(data,p)=>listed(data,p)&&(p.inventory?.remaining!==0||
+export const canBuy=(data,p)=>!data.store_closed&&listed(data,p)&&(p.inventory?.remaining!==0||
  data.subscriptions.some(s=>s.account===data.accounts[0].id&&s.plan===p.id&&(p.inventory.mode==='subscription'?s.expires>0:p.inventory.mode==='active'&&s.expires>currentTime())))
 
 // Reject mixed snapshots, including grants and history, before mounting a view.
@@ -78,10 +78,12 @@ function collection(box,{name,field,options,items,match,render,emptyText,limit=2
  update(Number(box.dataset.page||0))
 }
 
-const support=data=>ticketsEnabled(data)?jump('tickets','工单','bell'):''
+const support=data=>!data.support&&ticketsEnabled(data)?jump('tickets','工单','bell'):''
 function firstSteps(data){
  const waiting=pending(data)
  const offers=data.plans.some(p=>canBuy(data,p))
+ const message=data.store_closed?'商店暂时关闭，已购权益仍可在我的入口查看。':
+  data.plans.some(p=>listed(data,p))?'当前可选套餐已售罄。':'没有可购买的套餐，请联系管理员。'
  const failed=data.orders[0]?.state==='failed'
  return html`<div class="portal-guide portal-empty">
    ${icon('routes')}<h3 data-i18n>暂无订阅。</h3>
@@ -91,8 +93,7 @@ function firstSteps(data){
       <li data-i18n>选择套餐，核对期限、速率和每个入口的额度。</li>
       <li data-i18n>核对账户和价格，用余额确认购买。余额不足时可先兑换充值码。</li>
       <li data-i18n>订单完成后，复制入口到客户端，从获准的网络连接。</li>
-     </ol>`:html`<p data-i18n>没有可购买的套餐，请联系管理员。</p>${support(data)}`}
-     ${browse(offers)}`}
+     </ol>${browse(true)}`:html`<p data-i18n>${message}</p>${support(data)}`}`}
    <div class="actions">${jump('selfservice','自助转发','route')}${jump('metered','按量账单','card')}</div>
  </div>`
 }
@@ -159,7 +160,8 @@ function subscriptions(data,box){
    <div class="portal-list" data-theme-slot="entries"></div>
    <small data-theme-slot="help" data-i18n>用量按 UTC 自然月汇总已上报数据，可能有缺口。各入口额度独立计算。</small>
    <small data-theme-slot="help" data-i18n>请从获准的网络连接。登录用户中心不会改变入口的访问权限。</small>
-   <div class="actions" data-theme-slot="help">${browse(false)}</div>`
+   <div class="actions" data-theme-slot="help" data-subscription-shop>${browse(false)}</div>`
+ $('[data-subscription-shop]',box).hidden=!data.plans.some(p=>canBuy(data,p))
  orderPortal(box)
  const now=currentTime()
  const offers=new Map(data.plans.map(p=>[p.id,p]))

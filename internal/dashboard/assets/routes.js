@@ -1,3 +1,4 @@
+import {t} from './i18n.js'
 import {accessName} from './access-fields.js'
 import { themeParts } from './theme-runtime.js'
 import {serverDirectory} from './batch-directory.js'
@@ -264,14 +265,30 @@ function welcome(hasNodes) {
   </section>`
 }
 const filters = {all:'全部',enabled:'已启用',attention:'需关注',disabled:'已停用'}
+// Never guess between multiple entries or offer a restricted / pending
+// endpoint. The full topology keeps per-path selection and explanations.
+function singleEndpoint({category,paths,template}){
+  if(category!=='enabled'||paths?.length!==1||template?.paths?.length!==1)return ''
+  return paths[0].entry===template.paths[0].entry?paths[0].endpoint:''
+}
+function portCell(row){
+  const endpoint=singleEndpoint(row)
+  const port=endpoint?html`<button type="button" class="copy-port" data-do="copy-address" data-id="${endpoint}"
+    aria-label="${t('复制入口地址')} ${endpoint}" title="复制入口地址">${row.port}${icon('copy')}</button>`:row.port||'自动'
+  return html`${port}<small>${protocolName(row.template?.protocol)}</small>`
+}
 function serviceIndex(groups,selected) {
   return html`<div class="service-list">${groups.map(items=>html`
     <section class="list-section">
       <h3>${icon('layers')}<span>${items[0].template?.name || '未命名模板'}</span><small>${items.length}</small></h3>
-      ${items.map(({item,text,tone,port})=>html`<button type="button" class="service-item" data-do="select-service" data-id="${item.id}" aria-current="${String(selected.id===item.id)}">
+      ${items.map(row=>{
+        const {item,text,tone,port}=row
+        const endpoint=singleEndpoint(row)
+        return html`<div class="service-pick"><button type="button" class="service-item" data-do="select-service" data-id="${item.id}" aria-current="${String(selected.id===item.id)}">
         <span><strong>${item.name || item.target}</strong>${status(text,tone)}</span>
         <small><b>${port || '自动'}</b>${icon('forward')}<span>${item.target}</span></small>
-      </button>`)}
+      </button>${endpoint&&tool('copy-address',t('复制入口地址')+' '+endpoint,'copy',endpoint,'quick-copy')}</div>`
+      })}
     </section>`)}
     </div>`
 }
@@ -279,7 +296,7 @@ function listView(sorted) {
   return routeTable(sorted,{
     name:({item,text,tone})=>html`<button type="button" class="open-line" data-do="select-service" data-id="${item.id}">${item.name || item.target}</button>${status(text,tone)}`,
     template:({template})=>html`${template?.name || '—'}<small>${template?.paths?.length||0} 个入口 · ${driverName(template?.driver)}</small>`,
-    port:({port,template})=>html`${port || '自动'}<small>${protocolName(template?.protocol)}</small>`,
+    port:portCell,
     target:({item})=>item.targets?html`${item.target}<small>共 ${item.targets.addresses.length} 个落地</small>`:item.target,
     rate:({item})=>item.up_mbps || item.down_mbps ? html`${item.up_mbps || '不限'} / ${item.down_mbps || '不限'}<small>Mbit/s</small>` : '不限速',
     usage:({item,template,usage,missing})=>!canOpen('traffic') ? '—' : !template?.meter ? '未采集' : usage===undefined ? (item.disabled?'暂无用量':'待上报') : (missing?'≥ ':'') + size(usage),

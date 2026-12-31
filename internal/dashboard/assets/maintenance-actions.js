@@ -1,12 +1,14 @@
 import {html, button, check, input, select, notice, stamp, details} from './ui.js'
 import {request, ui, name} from './state.js'
 import {open, close, notify} from './sheet.js'
-import {versionNodes} from './node-versions.js'
+
+export function approvalCredentials() {
+  return html`${input('主管理员密码','password','',html`type="password" required autocomplete="current-password"`)}
+    ${input('动态码或恢复码（已启用两步验证时必填）','otp','',html`autocomplete="one-time-code"`)}`
+}
 
 export function approval(label) {
-  return html`${input('主管理员密码','password','',html`type="password" required autocomplete="current-password"`)}
-    ${input('动态码或恢复码（已启用两步验证时必填）','otp','',html`autocomplete="one-time-code"`)}
-    ${check(label,'confirm',false)}`
+  return html`${approvalCredentials()}${check(label,'confirm',false)}`
 }
 
 export async function approved(path,payload,d,form) {
@@ -57,26 +59,6 @@ export async function removal(id) {
       close();await ui.refresh()
       notify(x.action==='cleanup'?'已派发清理，请核对回执后完成移除。':'已撤销并移除节点。')
     }:null})
-}
-
-export function rollout(action='upgrade',version='',eligible) {
-  const available=versionNodes(action==='rollback').filter(n=>n.version&&(!eligible||eligible.includes(n.id)))
-  const snap=new Map(available.map(n=>[n.id,{current:n.version,previous:n.update?.previous||''}]))
-  if(!available.length)return open({title:'分波维护',body:notice('没有可用的已授权节点。')})
-  const back=action==='rollback'
-  open({title:back?'分波回滚上一版':action==='downgrade'?'分波回退到历史版本':'分波升级',apply:'批准并开始',body:html`
-    ${!back&&input('目标正式版','version',version,action==='downgrade'?html`readonly`:html`required placeholder="v2.x.y"`)}
-    ${input('每波节点数','size',5,html`type="number" required min="1" max="100"`)}
-    ${input('通过上一波检查后等待（秒）','interval',15,html`type="number" required min="1" max="600"`)}
-    ${notice('按列表顺序执行，最多 100 台。切换会短暂中断服务。回执失败、超时或身份变化会停止后续波次。','warn')}
-    <div class="checks">${available.map(n=>html`<label class="check"><input type="checkbox" name="ids" value="${n.id}"><span>${name('nodes',n.id)} · ${n.version} ${back?'→ '+(n.update?.previous||'本机上一版'):''}</span></label>`)}</div>
-    ${approval('已核对选择范围、版本及维护窗口')}`,confirm:async(d,form)=>{
-      const nodes=d.getAll('ids')
-      if(!nodes.length||nodes.length>100)throw new Error('请选择 1 至 100 台节点。')
-      const expected=Object.fromEntries(nodes.map(id=>[id,snap.get(id)]))
-      await approved('/maintenance/waves',{size:+d.get('size'),interval:+d.get('interval'),request:{action,version:d.get('version')?.trim()||'',expected,nodes}},d,form)
-      close();ui.navigate('maintenance');notify('已开始分波维护，可在波次进度中核对结果。')
-    }})
 }
 
 export async function waveStatus() {

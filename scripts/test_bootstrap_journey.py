@@ -327,7 +327,7 @@ esac""", before='role=node\n')
                                            node_key="b"*64 if self.phase == "online" else "", **secret))
         if url.path == "/api/v2/nodes/edge/ports":
             return route.fulfill(json=self.pools[url.query])
-        if url.path == "/api/v2/maintenance":
+        if url.path in ("/api/v2/maintenance", "/api/v2/maintenance/waves"):
             return route.fulfill(json=[])
         if url.path.startswith("/api/v2/updates"):
             return self.updates(route)
@@ -743,6 +743,46 @@ esac""")
         self.assertTrue(self.run_probe("proxy", post["proxy"]))
         self.assertFalse(self.run_probe("proxy", "http://127.0.0.1:65536"))
         self.assertNotIn(PROXY, self.loc("body").inner_text())
+        # Wave credentials are required only for waves, never carried to an
+        # immediate action. The operator reviews any changed scope again.
+        self.loc('[data-do=maintain][data-id=upgrade]').click()
+        version = self.loc('#sheet [name=version]')
+        version.fill("v2.11.0")
+        ids.first.check()
+        confirm = self.loc('#sheet [name=confirm]')
+        confirm.check()
+        mode = self.loc('#sheet [name=deployment]')
+        mode.select_option("waves")
+        expect(confirm).not_to_be_checked()
+        expect(ids.first).to_be_checked()
+        password = self.loc('#sheet [name=password]')
+        otp = self.loc('#sheet [name=otp]')
+        password.fill("mock-only")
+        otp.fill("mock-otp")
+        mode.select_option("direct")
+        expect(password).to_have_count(0)
+        expect(otp).to_have_count(0)
+        expect(version).to_have_value("v2.11.0")
+        mode.select_option("waves")
+        expect(password).to_have_value("")
+        expect(otp).to_have_value("")
+        password.fill("mock-only")
+        otp.fill("mock-otp")
+        confirm.check()
+        ids.nth(1).check()
+        expect(confirm).not_to_be_checked()
+        self.loc('#sheet [name=size]').fill("1")
+        expect(self.loc("#version-count")).to_contain_text("预计波次 2")
+        confirm.check()
+        self.page.evaluate("demo.ui.state.nodes[1].version='v2.9.1'")
+        self.loc("#sheet [type=submit]").click()
+        expect(self.loc("#sheet")).to_be_hidden()
+        self.assertEqual(self.requests[-1], ("POST", "/api/v2/maintenance/waves", dict(
+            size=1, interval=15, password="mock-only", otp="mock-otp", confirm=True,
+            request=dict(action="upgrade", version="v2.11.0", nodes=["edge", "fresh"], expected={
+                "edge": dict(current=VERSION, previous="v2.0.0"), "fresh": dict(current=VERSION, previous="")
+            })
+        )))
         # A later heartbeat may change the available rollback target. The
         # request must still be bound to the version the operator reviewed.
         self.loc('[data-do=maintain][data-id=rollback]').click()

@@ -224,7 +224,8 @@ def exercise(args, engine, pw):
                         if device == "phone":
                             menu = page.locator("#theme-menu")
                             expect(menu).to_have_attribute("aria-expanded", "false")
-                            page.locator("[data-do=portal-menu]").click()
+                            expect(page.locator("[data-do=portal-menu]")).to_be_hidden()
+                            menu.click()
                             expect(menu).to_have_attribute("aria-expanded", "true")
                             fits(page, "mobile-nav")
                             page.locator("#portal-nav [data-id=plans]").click()

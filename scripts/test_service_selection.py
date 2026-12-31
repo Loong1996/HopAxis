@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_ui import launch
+from test_ui import launch, menu_item
 
 
 ROOT = Path(__file__).resolve().parents[1] / "internal/dashboard"
@@ -96,8 +96,14 @@ def exercise(browser):
     def close():
         click('#sheet [data-do=close]')
 
+    page.add_init_script("""Object.defineProperty(navigator,'clipboard',{
+      value:{writeText:async text=>{window.copied=text}}
+    })""")
     page.goto(ORIGIN)
     click('[data-do=route-view][data-id=list]')
+    expect(loc('.copy-port[data-id="b.test:2222"]')).to_have_count(0)
+    click('.copy-port[data-id="a.test:5555"]')
+    assert page.evaluate("window.copied") == "a.test:5555"
     loc("#search").fill("0")
     expect(loc(".route-table .open-line")).to_have_text(["固定"])
     assert open_picker() == ["fixed"]
@@ -149,8 +155,14 @@ def exercise(browser):
     click('#batch-protected [data-do=biz-subscriptions]')
     expect(loc('#commerce [data-id=orders]')).to_have_attribute("aria-pressed", "true")
     expect(loc('#sheet')).not_to_be_visible()
-    click('.sidebar [data-do=page][data-id=routes]')
+    menu_item(page, "routes").click()
+    expect(loc("body.busy")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 810})
+    expect(loc('.service-item[data-id=offline]+.quick-copy')).to_have_count(0)
+    expect(loc('.service-item[data-id=disabled]+.quick-copy')).to_have_count(0)
+    click('.service-item[data-id=fixed]+.quick-copy')
+    assert page.evaluate("window.copied") == "a.test:1001"
+    expect(loc('.service-item[data-id=cs-first]')).to_be_visible()
     click('.service-item[data-id=cs-first]')
     expect(loc('.service-actions button')).to_have_count(1)
     click('.service-actions [data-do=biz-subscriptions]')
@@ -171,6 +183,27 @@ def exercise(browser):
         })
     }""", state["catalog"])
     assert len(blocked) == 9, blocked
+
+    # Shortcuts must not choose an arbitrary path, or copy an unavailable
+    # address from a stale but superficially healthy management snapshot.
+    page.goto(ORIGIN + "/#routes")
+    page.reload(wait_until="networkidle")
+    active = loc('.service-item[data-id=fixed]+.quick-copy')
+    expect(active).to_be_visible()
+    expect(active).to_have_accessible_name("复制入口地址 a.test:1001")
+    state["nodes"][0]["diverged"] = True
+    page.reload(wait_until="networkidle")
+    expect(loc('.service-item[data-id=fixed]')).to_contain_text("版本分歧")
+    expect(active).to_have_count(0)
+    state["nodes"][0]["diverged"] = False
+    state["nodes"][1]["online"] = True
+    state["catalog"]["templates"][0]["paths"].append(dict(entry="b"))
+    state["plan"]["routes"].append(dict(service_id="fixed", entry="b", port=1001,
+        endpoint="b.test:1001", target="origin.test:443"))
+    page.reload(wait_until="networkidle")
+    expect(loc('.service-item[data-id=fixed]')).to_contain_text("已启用")
+    expect(active).to_have_count(0)
+    expect(loc('.service-item[data-id=auto]+.quick-copy')).to_have_count(0)
     assert not errors, errors
 
 

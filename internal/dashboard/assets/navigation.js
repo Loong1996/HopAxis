@@ -53,6 +53,9 @@ const settings = ['page','settings','系统设置','settings']
 const keywords = {
   'ssh-installs':'SSH 自动接入 安装 远程 凭据 跳板 批量部署 CSV',
   kernels:'转发内核管理 升级 检测 修复 卸载 版本 Realm GOST Native NAT kernel',
+  'management-traffic':'失联保护 离线策略 断线 限速 待补报用量 对账 采样 落盘 管理流量 心跳 offline policy heartbeat queue',
+  'managed-wg':'WireGuard 专网 WG 隧道 对等连接 peer network',
+  database:'主备 自动接管 HA 备份 数据库 恢复 迁移 主库 mysql postgres sqlite failover',
   'management-relays':'管理中继 前置 IX 专线 内网 SSH 主备回连 relay',
   'node-packages':'准备节点安装包 安装器 镜像 国内 下载 缓存 离线 分发 mirror cache',
   'external-services':'外置服务 固定回环 传输检查 external', handoff:'控制器交接 迁移 数据库 备份 handoff',
@@ -64,13 +67,13 @@ const keywords = {
   activity:'诊断 状态 离线 健康 异常', traffic:'用量 计量 统计 流速 预警 quota',
   observe:'延迟 资源 CPU 内存 磁盘 网络质量 丢包 ping speed',
   jobs:'任务 撤销 取消 失败', history:'版本 回滚 回退 rollback',
-  notifications:'告警 邮件 Telegram Webhook Discord SMTP',dns:'域名 DDNS Cloudflare',
-  statusboard:'公开 匿名 在线率 可用性 uptime', maintenance:'代理 升级 版本 批量接入 proxy upgrade',
-  access:'来源 规则组 允许 拒绝 黑名单 白名单 域名 DDNS IPv4 IPv6 地域 运营商 ASN ACL', groups:'可复用 入口组 出口组 成员 多入口 多出口', 'member-rollout':'扩容 增量 重试',
+  notifications:'告警 邮件 Telegram Webhook Discord SMTP',dns:'域名 动态DNS DDNS 服务商 配置 凭据 解析 Cloudflare DNSPod 阿里云 华为云 provider',
+  statusboard:'公开 匿名 在线率 可用性 uptime', maintenance:'代理 版本升级 版本回退 分波升级 分波回滚 滚动维护 批量接入 移除预检 proxy upgrade waves',
+  access:'来源 规则组 允许 拒绝 黑名单 白名单 域名 IPv4 IPv6 地域 运营商 ASN ACL', groups:'可复用 入口组 出口组 成员 多入口 多出口', 'member-rollout':'扩容 增量 重试',
   apps:'轻量 完整 菜单 组件 应用 市场 扩展 安装 app modules', 'account-limits':'用户 共享 总量 额度 动态限速',
   market:'应用市场 签名目录 业务模块 独立模块 导入 market catalog', themes:'主题市场 Xboard 品牌 布局 theme appearance',
   assistant:'MCP 模型 AI', plugins:'插件商店 插件市场 随附应用 BBR plugin', settings:'备份 恢复 日志 审计 API 密钥 主题 语言 品牌 backup',
-  staff:'管理员 权限 验证器 账号 role',selfservice:'授权 自助 端口 用户 规则',metered:'流量 账单 阶梯 按量 扣费',renewals:'自动续费 一次性流量包 叠加',
+  staff:'管理员 权限 验证器 账号 role',selfservice:'授权 自助 端口 用户 规则',metered:'流量 账单 阶梯 按量 扣费 离线预留 额度 复核 解冻 metered reserve',renewals:'自动续费 一次性流量包 叠加',
   accounting:'运营 经营 收支 余额 排名 流量排行 报表 账务 充值 扣费 退款 overview',
   commerce:'工单 订阅 订单 返佣 提现 账户 积分 优惠券 赠送 充值 余额 ticket',
   payments:'支付宝 微信 Stripe USDT PayPal 易支付 微信支付',
@@ -86,7 +89,7 @@ export function morePage() {
     </label>
     <div class="feature-groups">
       ${groups.map(([g,items])=>{
-        const links=items.map(([action,id,label,glyph])=>html`<button class="module-link" data-do="${action}" data-id="${id}" type="button" data-keywords="${label} ${g} ${keywords[id] || ''} ${id==='apps'&&!canOpen('themes')&&keywords.themes}">${symbol(glyph)}${label}${icon('next')}</button>`)
+        const links=items.map(([action,id,label,glyph])=>html`<button class="module-link" data-do="${action}" data-id="${id}" type="button" data-keywords="${label} ${g} ${keywords[id] || ''} ${id==='apps'&&!canOpen('themes')?keywords.themes:''}">${symbol(glyph)}${label}${icon('next')}</button>`)
         return html`<section class="surface block module-group">${menuFold('all-'+groupIcons[g],g,groupIcons[g],links,{expanded})}</section>`
       })}
       ${canOpen('plugins')&&html`<hopaxis-plugin-links mobile></hopaxis-plugin-links>`}
@@ -96,12 +99,13 @@ export function morePage() {
 }
 
 export function filterFeatures(query) {
-  const terms=query.toLowerCase().trim().split(/\s+/)
+  const normalized=value=>value.normalize('NFKC').toLowerCase().trim()
+  const terms=normalized(query).split(/\s+/)
   let any=false
   for (const group of $$('.feature-groups .module-group')) {
     let found=false
     for (const item of $$('.module-link',group)) {
-      const index=[item.dataset.keywords,item.dataset.id,item.textContent,$('h2',group).textContent].join(' ').toLowerCase()
+      const index=normalized([item.dataset.keywords,item.dataset.id,item.textContent,$('h2',group).textContent].join(' '))
       item.hidden=!terms.every(t=>index.includes(t))
       if (!item.hidden) found=true
     }
@@ -179,17 +183,21 @@ export function navigation(themeTool,failed) {
   }
   const groups=visibleSections(true)
   const short=groups.reduce((n,[,items])=>n+items.length,0)<=10
+  // A deep link or search can change groups without clicking a fold.
+  // Reconcile the accordion once per navigation, never on ordinary polling.
+  const reset=!short&&$('.nav-scroll')?.dataset.active!==selected&&
+    groups.some(([,items])=>items.some(([,id])=>id===selected))
   return html`<aside class="side-panel">
     ${brand}
     <nav class="sidebar" aria-label="控制台">
       <button type="button" class="feature-jump" aria-current="${ui.page==='more'?'page':'false'}" data-do="page" data-id="more" aria-keyshortcuts="Control+k Meta+k">
         ${icon('search')}<span data-i18n>全部功能</span><kbd>${/Mac|iPad|iPhone/i.test(navigator.platform)?'⌘ K':'Ctrl K'}</kbd>
       </button>
-      <div class="nav-scroll" ${!short&&'data-accordion'}>
+      <div class="nav-scroll" data-active="${selected}" ${!short&&'data-accordion'}>
       ${groups.map(([heading,items])=>{
         const glyph=groupIcons[heading],has=id=>items.some(([,key])=>key===id)
         const badge=has('activity')&&errors?errors:has('jobs')&&activeJob()?html`<i class="live-job" aria-label="有作业执行中"></i>`:''
-        return html`<div class="nav-group">${menuFold('rail-'+glyph,heading,glyph,items.map(item),{current:has(current)?current:'',expanded:short,badge})}</div>`
+        return html`<div class="nav-group">${menuFold('rail-'+glyph,heading,glyph,items.map(item),{current:has(current)?current:'',expanded:short,badge,reset})}</div>`
       })}
       ${canOpen('plugins')&&!ui.state.hidden_pages?.includes('plugins')&&html`<hopaxis-plugin-links></hopaxis-plugin-links>`}
       ${pageLinks(ui.state.site_pages,'desktop')}

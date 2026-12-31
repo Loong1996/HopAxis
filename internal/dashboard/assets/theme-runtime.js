@@ -135,6 +135,7 @@ function portalMenu(){
   if (!nav||publication?.layout!=='xboard') {
     existing?.remove()
     document.removeEventListener('click',portalToggle,true)
+    document.removeEventListener('keydown',portalEscape)
     return
   }
   if(existing)return
@@ -146,12 +147,30 @@ function portalMenu(){
   menu.innerHTML=html`${icon('rows')}<span data-i18n>用户中心菜单</span>${icon('down')}`
   nav.before(menu)
   document.addEventListener('click',portalToggle,true)
+  document.addEventListener('keydown',portalEscape)
+}
+function portalEscape(event){
+  if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||$('dialog[open]'))return
+  const menu=$('#theme-menu')
+  if(menu?.offsetWidth&&menu.getAttribute('aria-expanded')==='true'&&
+    (menu===event.target||event.target.closest?.('#portal-nav'))){
+    menu.setAttribute('aria-expanded','false')
+    menu.focus({preventScroll:true})
+  }
 }
 function portalToggle(event){
   const menu=$('#theme-menu')
   if(!menu?.offsetWidth)return
   const trigger=event.target.closest('button')
-  if(trigger===menu)menu.setAttribute('aria-expanded',String(menu.getAttribute('aria-expanded')!=='true'))
+  if(trigger===menu){
+    const open=menu.getAttribute('aria-expanded')!=='true'
+    menu.setAttribute('aria-expanded',String(open))
+    if(open){
+      const nav=$('#portal-nav')
+      const top=nav.getBoundingClientRect().top
+      if(top<menu.getBoundingClientRect().bottom-1||top>innerHeight-90)nav.scrollIntoView({block:'start'})
+    }
+  }
   else if(trigger?.dataset.do==='portal-menu')menu.setAttribute('aria-expanded','true')
   else if(trigger?.closest('#portal-nav') && trigger.dataset.do!=='menu-toggle' && !trigger.disabled)menu.setAttribute('aria-expanded','false')
 }

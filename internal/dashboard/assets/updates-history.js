@@ -1,7 +1,7 @@
 import {html,button,input,notice,details,stamp} from './ui.js'
 import {request,name} from './state.js'
 import {open} from './sheet.js'
-import {rollout} from './maintenance-actions.js'
+import {historicalRollback} from './node-versions.js'
 
 function later(a,b) {
   const parts=v=>/^v2[.][0-9]{1,4}[.][0-9]{1,4}$/.test(v)?v.slice(3).split('.').map(Number):[]
@@ -40,5 +40,5 @@ async function compare(panel,node){
 }
 export function historyWave(v){
   if(selection?.node!==v)throw new Error('请重新比较目标版本。')
-  rollout('downgrade',v,selection.nodes.filter(n=>n.eligible).map(n=>n.node))
+  historicalRollback(v,selection.nodes.filter(n=>n.eligible).map(n=>n.node))
 }

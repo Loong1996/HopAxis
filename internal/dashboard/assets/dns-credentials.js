@@ -6,7 +6,7 @@ const providers=[['alidns','阿里云 DNS'],['dnspod','腾讯云 DNSPod'],['huaw
 const label=key=>providers.find(([id])=>id===key)?.[1]||key
 const secret=html`type="password" autocomplete="new-password" maxlength="4096"`
 
-export function profileActions(current,reload){
+export function profileActions(current,reload,nextRecord){
  function list(){
   const data=current()
   if(!data)throw new Error('请等待 DNS 设置载入')
@@ -21,12 +21,13 @@ export function profileActions(current,reload){
    <h3>本机授权</h3><p>来自 HOPAXIS_DNS_FILE，仅在主机上维护。Webhook 目的地址须在文件中预先指定。</p>
    ${local.map(([id,type])=>html`<div class="between"><b data-i18n-skip>${id}</b><span>${label(type)}</span></div>`)}`})
  }
- function edit(id=''){
+ function edit(id='',proceed=null){
   const data=current()
+  if(!data)throw new Error('请等待 DNS 设置载入')
   const bases=Object.entries(data.profiles).filter(([k,v])=>v==='webhook'&&!k.startsWith('panel/')).map(([k])=>[k,k])
-  open({title:id?'更换 DNS 凭据':'新建 DNS 配置',push:true,apply:'确认并保存',body:html`
+  open({title:id?'更换 DNS 凭据':'新建 DNS 配置',push:true,apply:proceed?'保存并填写记录':'确认并保存',body:html`
    ${input('配置名称','profile_name',id.slice(6),html`required maxlength="48" ${id?'readonly':''}`,'可用中文、字母、数字、点、短横线和下划线。')}
-   ${select('类型','provider',providers,data.profiles[id])}
+   ${select('类型','provider',providers.filter(([key])=>key!=='webhook'||bases.length||data.profiles[id]==='webhook'),data.profiles[id])}
    ${input('Access Key / Secret ID','key','',secret)}
    ${input('密钥或 API Token','secret','',secret)}
    ${input('服务区域（可选）','region','',html`maxlength="63"`)}
@@ -51,8 +52,13 @@ export function profileActions(current,reload){
        if(!value||typeof value!=='object'||Array.isArray(value)||Object.values(value).some(v=>typeof v!=='string'))throw new Error('请求头须是字段和值均为字符串的 JSON 对象')
        credential.headers=value
      }
-     await request('/dns/profiles',{name:d.get('profile_name').trim(),credential,webhook_base:d.get('webhook_base')||'',version:data.profile_revision||0,confirm:true})
-     close();notify('服务商配置已保存');await reload()
+     const name=d.get('profile_name').trim()
+     await request('/dns/profiles',{name,credential,webhook_base:d.get('webhook_base')||'',version:data.profile_revision||0,confirm:true})
+     close()
+     notify('服务商配置已保存')
+     const fresh=await reload()
+     const profile='panel/'+name
+     if(proceed&&fresh===current()&&fresh?.profiles?.[profile]===provider)proceed(profile)
     }})
   const field=n=>$('#sheet [name="'+n+'"]')
   const toggle=()=>{
@@ -77,5 +83,5 @@ export function profileActions(current,reload){
    close();notify('配置已移除');await reload()
   })
  }
- return {'dns-profiles':list,'new-dns-profile':()=>edit(),'edit-dns-profile':edit,'delete-dns-profile':remove}
+ return {'dns-start':()=>edit('',nextRecord?.()),'dns-profiles':list,'new-dns-profile':()=>edit(),'edit-dns-profile':id=>edit(id),'delete-dns-profile':remove}
 }

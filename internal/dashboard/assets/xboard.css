@@ -139,6 +139,13 @@
   :root[data-theme-layout=xboard] .tab-bar button {border-radius:6px}
   :root[data-theme-layout=xboard] .tab-bar button[aria-current=page] {background:var(--picked);color:var(--accent)}
 }
+/* A single reachable menu is enough on a phone. Retain the jump link
+   in very short windows where a sticky bar would cover the form. */
+@media(max-width:760px) and (min-height:460px) {
+  :root[data-theme-layout=xboard] #theme-menu {position:sticky;top:env(safe-area-inset-top,0px);z-index:4}
+  :root[data-theme-layout=xboard] #portal:has(#theme-menu) .portal-heading [data-do=portal-menu] {display:none}
+  :root[data-theme-layout=xboard] :is(#portal-nav,#portal-content h1,#portal-content :focus-visible) {scroll-margin-top:calc(60px + env(safe-area-inset-top,0px))}
+}
 @media(max-width:760px) {
   :root[data-theme-layout=xboard] {--pad:15px;--gap:12px}
   :root[data-theme-layout=xboard] .portal-shell {gap:12px}

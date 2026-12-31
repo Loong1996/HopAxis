@@ -185,9 +185,11 @@ def visit(page, key, mobile):
             expect(loc('#sheet [name="pool"]')).to_have_value("21000-21012")
     elif key == "dns":
         if not mobile:
-            click("new-dns")
-            expect(loc("#toast.visible.problem")).to_contain_text("请先添加服务商配置。")
-            click("hide-toast", scope="#toast")
+            expect(loc("[data-do=new-dns]")).to_have_count(0)
+            with sheet("dns-start", "新建 DNS 配置"):
+                expect(loc("#sheet [name=profile_name]")).to_be_visible()
+                expect(loc("#sheet [name=provider] option[value=webhook]")).to_have_count(0)
+                expect(loc("#toast.visible.problem")).to_have_count(0)
         else:
             with sheet("new-dns", "动态 DNS 记录"):
                 picker = loc('#dns-priority select')
@@ -210,10 +212,11 @@ def visit(page, key, mobile):
             expect(loc("#smtp-settings")).to_be_hidden()
             expect(loc("#notify-recipient")).to_be_hidden()
     elif key == "maintenance":
+        loc(".maintenance-work summary").click()
         with sheet("discovery-open", "批量接入新节点"):
             expect(loc('#sheet [name="count"]')).to_have_value("5")
-        with sheet("maintain", "版本升级", "upgrade"):
-            expect(loc('#sheet [type="submit"]')).to_have_count(0)
+        expect(loc("[data-do=maintain]")).to_have_count(0)
+        expect(loc(".maintenance-work")).to_contain_text("暂无可升级的在线节点")
     elif key == "statusboard":
         with sheet("sb-config", "公开状态页"):
             expect(loc('#sheet [name="enabled"]')).not_to_be_checked()

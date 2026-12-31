@@ -2,8 +2,8 @@ import {html,icon} from './ui.js'
 
 // Keep expansion in the current document only. A refresh of live data
 // must not reopen a group the user closed, or leak preferences on logout.
-export function menuFold(id,label,glyph,items,{current='',expanded=false,badge='',portal=false}={}){
- const previous=document.getElementById(id)
+export function menuFold(id,label,glyph,items,{current='',expanded=false,badge='',portal=false,reset=false}={}){
+ const previous=reset?null:document.getElementById(id)
  const retained=previous?.dataset.previous??previous?.getAttribute('aria-expanded')
  const open=previous ? retained==='true'||(!!current&&previous.dataset.current!==current) : !!current||expanded
  const trigger=html`<button type="button" data-do="menu-toggle" class="menu-toggle ${portal?'portal-caption':''}"

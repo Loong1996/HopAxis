@@ -16,8 +16,9 @@ export function getLocation(d){
 }
 let cfg
 function dnsView(){
- return html`${title('动态 DNS','按优先级发布入口地址。绑定线路后，依据已应用的监听、现有探测结果和额度筛选节点。',html`<div class="actions">${button('dns-profiles','服务商配置','settings')}${button('new-dns','新建记录','add','primary')}</div>`)}
- <section class="surface block" id="dns-list">正在载入…</section>`
+ cfg=null
+ return html`${title('动态 DNS','按优先级发布入口地址。绑定线路后，依据已应用的监听、现有探测结果和额度筛选节点。',html`<div class="actions" id="dns-actions"></div>`)}
+ <section class="surface block" id="dns-list" aria-live="polite">正在载入…</section>`
 }
 function dnsRecord({rule:r,last,checked,address,error,results,active_member}){
  const group=(catalog().entry_groups||[]).find(g=>g.id===r.entry_group)
@@ -52,21 +53,33 @@ function dnsRecord({rule:r,last,checked,address,error,results,active_member}){
 }
 async function mountDNS(){
  const el=$('#dns-list')
- if (!el)return
+ if(!el)return
  const data=await request('/dns')
  if(!el.isConnected)return
  cfg=data
- el.innerHTML=html`${Object.keys(data.profiles).length===0&&notice('请到「服务商配置」添加凭据，或在控制器配置 HOPAXIS_DNS_FILE。','warn')}
- ${data.rules?.length?data.rules.map(dnsRecord):empty('globe','暂无记录','为专用域名创建单值、双栈或多值同步任务。')}`
+ const profiles=Object.values(data.profiles)
+ const ready=profiles.some(Boolean)
+ const hosts=catalog().nodes.length>0
+ const next=!ready?button('dns-start','添加服务商','add','primary'):
+   !hosts?button('new-nodes','接入节点','add','primary'):button('new-dns','新建记录','add','primary')
+ const hasRules=!!data.rules?.length
+ const setup=!ready||!hosts
+ $('#dns-actions').innerHTML=html`${profiles.length>0&&button('dns-profiles','服务商配置','settings')}${(!setup||hasRules)&&next}`
+ const prompt=!ready?'保存服务商凭据后，即可为域名创建同步记录。':'先接入提供地址的节点，再创建同步记录。'
+ el.innerHTML=html`${hasRules?html`${setup&&notice(prompt,'warn')}${data.rules.map(dnsRecord)}`:
+   empty('globe','暂无记录',setup?prompt:'为专用域名创建单值、双栈或多值同步任务。',setup&&next)}
+  ${!ready&&html`<details class="fold"><summary data-i18n>通过控制器文件配置</summary>
+    <p data-i18n>也可在控制器配置 HOPAXIS_DNS_FILE。Webhook 的目标地址需要先在文件中授权。</p></details>`}`
+ return data
 }
-function editDNS(id){
- if(!cfg||!Object.keys(cfg.profiles).length)throw new Error('请先添加服务商配置。')
+function editDNS(id,preferred){
+ if(!cfg||!Object.values(cfg.profiles).some(Boolean))throw new Error('请先添加服务商配置。')
  const item=cfg.rules?.find(x=>x.rule.id===id)?.rule||{}
  const nodes=catalog().nodes
  const groups=catalog().entry_groups||[]
  const services=catalog().services.filter(s=>!s.disabled||s.id===item.service_id)
- const profiles=Object.entries(cfg.profiles).map(([k,v])=>[k,k+' · '+v])
- if(item.profile&&!Object.hasOwn(cfg.profiles,item.profile))profiles.unshift([item.profile,item.profile+' · 凭据不可用'])
+ const profiles=Object.entries(cfg.profiles).filter(([,v])=>v).map(([k,v])=>[k,k+' · '+v])
+ if(item.profile&&!cfg.profiles[item.profile])profiles.unshift([item.profile,item.profile+' · 凭据不可用'])
  if (!nodes.length) throw new Error('请先登记提供地址的节点。')
  const picked=[...item.nodes||[]]
  const row = n => {
@@ -103,7 +116,7 @@ function editDNS(id){
    }
  }
  open({title:'动态 DNS 记录',apply:'保存',body:html`
- ${select('服务商配置','profile',profiles,item.profile)}
+ ${select('服务商配置','profile',profiles,item.profile||preferred)}
  <div class="fields">${input('区域','zone',item.zone,html`placeholder="example.com" required`)}
  ${input('记录名','record',item.name||'@',html`required`)}</div>
  <div class="fields">${select('记录类型','family',[['A','IPv4 · A'],['AAAA','IPv6 · AAAA'],['A+AAAA','双栈 · A + AAAA']],item.family)}
@@ -191,9 +204,15 @@ function editDNS(id){
  })
  choices()
 }
+function startRecord(){
+ if(!catalog().nodes.length)return null
+ return profile=>{
+  if(catalog().nodes.length)editDNS('',profile)
+ }
+}
 export const dns={id:'dns',label:'动态 DNS',icon:'dns',group:'网络资源',view:dnsView,mount:mountDNS,actions:{
- ...profileActions(()=>cfg,mountDNS),
- 'new-dns':()=>editDNS(),'edit-dns':editDNS,
+ ...profileActions(()=>cfg,mountDNS,startRecord),
+ 'new-dns':()=>editDNS(),'edit-dns':id=>editDNS(id),
  'delete-dns':id=>ask('移除同步任务','这会停止后续同步，已有 DNS 记录保持不变。','确认移除',async()=>{await request('/dns/'+id,undefined,'DELETE');close();notify('任务已移除');await mountDNS()}),
  'sync-dns':id=>ask('同步 DNS',cfg?.rules?.find(x=>x.rule.id===id)?.rule?.clear_missing?
    '按当前健康状态和观察窗口选择活动成员。确认新地址后，允许清理该成员未监听地址族的本任务旧记录。':

@@ -166,6 +166,20 @@ footer .status {display:none}
   width:100%; padding:13px; display:grid; grid-template-columns:minmax(0,1fr); gap:5px;
   text-align:left; border-radius:15px; color:var(--ink); margin:1px 0;
 }
+.service-pick {position:relative;min-width:0}
+.service-pick:has(.quick-copy) .service-item {padding-inline-end:53px}
+.service-pick .quick-copy {position:absolute;inset-inline-end:5px;inset-block:0;margin-block:auto;width:42px;height:42px;color:var(--hint)}
+.service-pick .quick-copy:is(:hover,:focus-visible),.route-table .copy-port:is(:hover,:focus-visible){color:var(--accent-ink)}
+.service-pick .quick-copy .icon {width:17px;height:17px}
+@media(min-width:801px) {
+ .service-pick .service-item[aria-current=true]+.quick-copy {display:none}
+ .service-pick:has(.quick-copy) .service-item[aria-current=true] {padding-inline-end:13px}
+}
+@media(hover:hover) and (pointer:fine) and (min-width:801px) {
+ .service-pick:not(:hover):not(:focus-within) .quick-copy {opacity:0}
+}
+.route-table .copy-port {display:inline-flex;align-items:center;gap:6px;min-height:26px;font:inherit;color:var(--accent-ink)}
+.route-table .copy-port .icon {width:14px;height:14px}
 .service-item:hover {background:var(--hover)}
 .service-item[aria-current=true] {background:var(--picked); color:var(--accent-ink)}
 .service-item>span,.service-item>small {display:flex; align-items:center; gap:6px; min-width:0; white-space:nowrap}

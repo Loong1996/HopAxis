@@ -2,6 +2,7 @@
 import {english} from './i18n-en.js'
 
 const messages={
+ '当前可选套餐已售罄。':'All plans available to you are sold out.',
  '欢迎回来':'Welcome back',
  '返回菜单':'Menu',
  '跳到内容':'Skip to content',

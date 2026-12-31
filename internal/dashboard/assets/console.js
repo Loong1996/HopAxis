@@ -58,7 +58,7 @@ export function render(keep = false, active = document.activeElement) {
   const navTop=$('.nav-scroll')?.scrollTop
   const featureQuery=keep ? $('#feature-search')?.value : ''
   const scroll = keep ? $$('.service-list,.map-scroll,.table-scroll').map(el=>[el.scrollLeft,el.scrollTop]) : []
-  const search = keep && active?.id==='search' && [active.selectionStart,active.selectionEnd]
+  const search = keep && ['search','feature-search'].includes(active?.id) && [active.selectionStart,active.selectionEnd]
   const { version, revision, nodes } = ui.state
   const online = nodes.filter(n=>n.online).length
   const [label,,view] = pages[ui.page]
@@ -91,9 +91,10 @@ export function render(keep = false, active = document.activeElement) {
     filterFeatures(featureQuery)
   }
   $$('.service-list,.map-scroll,.table-scroll').forEach((el,i)=>{if (scroll[i]) el.scrollTo(...scroll[i])})
-  if (search && $('#search')) {
-    $('#search').focus({preventScroll:true})
-    $('#search').setSelectionRange(...search)
+  if (search && $('#'+active.id)) {
+    const field=$('#'+active.id)
+    field.focus({preventScroll:true})
+    field.setSelectionRange(...search)
   } else if (keep && active?.dataset.filter && !ui.editing) {
     $$('select[data-filter]').find(el=>el.dataset.filter===active.dataset.filter)?.focus({preventScroll:true})
   } else if (keep && !ui.editing) restoreAction(active,shell)
@@ -228,9 +229,26 @@ document.addEventListener('keydown', event=>{
     event.preventDefault()
     if (ui.page!=='more') changePage('more')
     $('#feature-search')?.select()
-  } else if (event.target.id==='feature-search' && event.key==='Enter') {
-    event.preventDefault()
-    $$('.feature-groups .module-link:not([hidden])').find(el=>el.offsetWidth)?.click()
+  } else if(ui.page==='more'&&(event.target.id==='feature-search'||event.target.closest?.('.feature-groups .module-link'))){
+    const field=$('#feature-search')
+    if(!field||event.metaKey||event.ctrlKey||event.altKey)return
+    if(event.key==='Escape'){
+      event.preventDefault()
+      field.value=''
+      filterFeatures('')
+      field.focus()
+    }else if(event.key==='Enter'&&event.target===field){
+      event.preventDefault()
+      $$('.feature-groups .module-link:not([hidden])').find(el=>el.offsetWidth)?.click()
+    }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+      const items=$$('.feature-groups .module-link:not([hidden])').filter(el=>el.offsetWidth)
+      if(!items.length)return
+      event.preventDefault()
+      const i=event.target===field?-1:items.indexOf(event.target)
+      const next=event.key==='ArrowDown'?items[i+1]:i<0?items.at(-1):items[i-1]
+      const target=next||field
+      target.focus()
+    }
   }
 })
 document.addEventListener('input',event=>{
