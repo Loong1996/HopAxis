@@ -48,6 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 
 | 面板状态 | 下一步 |
 | --- | --- |
+| 要求填写 HTTPS 下载地址 | 新机能直连 GitHub 且已获授权时选「节点直连 GitHub」。使用缓存时填[面板 HTTPS 基地址](node-packages.md#节点可达的-https-下载基地址怎么填)，不要使用管理员本机的回环地址 |
 | 复制按钮不可用 | 按按钮旁提示核对管理地址、版本、清单、架构和驱动。缺文件时选「准备节点安装包」 |
 | 等待登记 | 检查服务、时钟、端口、管理路径、指纹和令牌有效期 |
 | 已登记，等待首次上报 | 保留密钥和数据，等待 Node 持证连接。不要重复签发 |

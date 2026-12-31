@@ -140,3 +140,54 @@ test('a cache is used for covered platforms, only missing architectures use GitH
   const strict=recipe(direct,{...cfg,settings:{...cfg.settings,mirror_only:true,allow_official:false}},loader)
   assert.doesNotMatch(strict.command,/github|release-pins/i)
 })
+
+test('a hosted package falls back only to usable controller addresses',()=>{
+  const loop='https://127.0.0.1:9800'
+  for(const [kind,suffix] of [['cache','/node-packages/'+pin],['local','/releases']]){
+    const stale=managed(kind,loop+suffix)
+    const previous={...settings,public_url:loop}
+    // The SSH tunnel on the administrator's machine does not exist on
+    // the new node. Fall back to the detected panel, then the direct route.
+    const auto=check(true,[stale],{download:host,manager:'https://different.test'},previous)
+    assert.deepEqual(auto.roots,[host+suffix])
+    assert.doesNotMatch(auto.command,/127\.0\.0\.1|github/i)
+    const manager=check(false,[stale],{manager:'https://[2001:db8::5]:9800'},previous)
+    assert.deepEqual(manager.roots,['https://[2001:db8::5]:9800'+suffix])
+    const explicit=check(false,[stale],{download:host,override:mirror},previous)
+    assert.deepEqual(explicit.roots,[mirror+suffix])
+    const tunnel=check(false,[stale],{download:host,tunnel:true},previous)
+    assert.deepEqual(tunnel.roots,[loop+suffix])
+    const manual=check(false,[managed(kind,mirror+suffix)],{download:host},{...settings,public_url:mirror})
+    assert.deepEqual(manual.roots,[mirror+suffix])
+  }
+})
+
+test('a management relay, a proxy and a remote-only probe cannot become a download site',()=>{
+  const rows=[{...release,kind:'cache',mirrors:[]}]
+  const unavailable={...settings,public_url:''}
+  const relay={ready:true,endpoint:'https://relay.example.org:9899',mode:'listen'}
+  const reverse={...relay,endpoint:'https://127.0.0.1:9393',mode:'reverse_ssh'}
+  for(const via of [relay,reverse]){
+    const params={relay:via,manager:via.endpoint}
+    assert.throws(()=>check(false,rows,params,unavailable),{sourceIssue:'panel'})
+    assert.throws(()=>check(false,rows,{...params,download:via.endpoint},unavailable),{sourceIssue:'panel'})
+    const selected=check(true,rows,{...params,download:host},unavailable)
+    assert.deepEqual(selected.roots,[cache])
+  }
+  assert.throws(()=>check(false,rows,{proxy:true},unavailable),{sourceIssue:'panel'})
+  assert.throws(()=>check(false,[remote()],{override:host}),{sourceIssue:'mirror'})
+  for(const override of ['http://panel.test','https://user:pass@host','https://host?a=1','https://localhost','https://github.com/org']){
+    assert.throws(()=>check(false,rows,{override},unavailable),{sourceIssue:'override'})
+  }
+  assert.throws(()=>check(false,rows,{mode:'native',arch:'amd64'},unavailable),/缺少/)
+})
+
+test('a one-time controller override cannot be ignored by a preferred remote mirror',()=>{
+  const alternative='https://edge-files.test/repo'
+  const rows=[remote(mirror,cache),managed('cache',cache)]
+  const chosen=check(false,rows,{override:alternative})
+  assert.deepEqual(chosen.roots,[alternative+'/node-packages/'+pin])
+  assert.equal(chosen.kind,'cache')
+  assert.throws(()=>check(false,[rows[0]],{override:alternative}),{sourceIssue:'mirror'})
+  assert.throws(()=>recipe({...direct,override:alternative},github,loader),{sourceIssue:'unavailable'})
+})

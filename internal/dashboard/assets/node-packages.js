@@ -4,7 +4,7 @@ import {open,close,notify,report,copyField} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
 import {packageLabels} from './node-packages-en.js'
-import {directGitHub} from './install-command.js'
+import {directGitHub,loopback,mirror} from './install-command.js'
 
 Object.assign(english,packageLabels)
 
@@ -176,13 +176,16 @@ function watch(box,id){
 async function settings(){
   const data=await request(endpoint),cfg=data.settings
   const mirrors=data.sources.filter(s=>!external(s.url))
+  const here=mirror(location.origin,false)
   open({title:'分发设置',wide:true,apply:'保存设置',body:html`
     ${github(data)&&notice(text('常规接入无需更改这里的设置。节点可直连 GitHub，面板也可按需缓存。'))}
     ${input('固定发布版本','version',cfg.version,html`required spellcheck="false" maxlength="12"`,'与要安装的发布包一致。开发版只能使用严格镜像或离线导入。')}
     ${input('SHA256SUMS 文件的 SHA-256','digest',cfg.digest,html`minlength="64" maxlength="64" spellcheck="false" autocomplete="off"`,
       '请从独立可信渠道取得。不要把未验证镜像同时提供的文件和摘要作为信任依据。')}
-    ${input('节点可达的 HTTPS 下载基地址','public_url',cfg.public_url,html`spellcheck="false" autocomplete="off" maxlength="512"`,
-      '仅填写基地址，系统会追加分发路径。可与管理地址不同。留空时使用控制器公告地址，避免填写本机隧道地址。')}
+    ${input('节点可达的 HTTPS 下载基地址','public_url',cfg.public_url,html`spellcheck="false" autocomplete="off" maxlength="512" autocapitalize="off" placeholder="${here||'https://panel.example.com:9800'}"`,
+      '仅供面板缓存和只读目录使用。留空时自动选择面板地址，直连 GitHub 无需填写。不要加版本号或文件名。')}
+    ${here&&html`<button type="button" class="btn small plain" id="pkg-here" data-i18n>使用当前面板地址</button>`}
+    <div id="pkg-loopback" hidden>${problem('回环地址只适用于新节点上已配置的下载隧道。远程节点请填写可访问的面板地址。')}</div>
     <h3 data-i18n>授权镜像与回源策略</h3>
     <p data-i18n>用箭头调整优先级。只允许控制器本机通过 --node-package-sources 授权的根地址。</p>
     <div id="pkg-roots">${mirrors.map(s=>html`<div class="pkg-source-row">
@@ -203,6 +206,15 @@ async function settings(){
       await mount()
       notify(t('分发设置已保存'))
     }})
+  const field=$('#sheet [name=public_url]'),useHere=$('#pkg-here')
+  const checkAddress=()=>{$('#pkg-loopback').hidden=!loopback(field.value.trim())}
+  field.addEventListener('input',checkAddress)
+  if(useHere)useHere.onclick=()=>{
+    field.value=here
+    checkAddress()
+    field.focus()
+  }
+  checkAddress()
   const strict=$('#sheet [name=mirror_only]'),version=$('#sheet [name=version]')
   function sync(){
     strict.disabled=!data.capabilities.official||version.value.trim()==='dev'

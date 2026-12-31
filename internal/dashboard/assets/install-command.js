@@ -100,18 +100,38 @@ export function manualCommands(p){
     docker:'docker run --pull never -d --name hopaxis-node --restart unless-stopped --network host --cap-drop ALL'+dockerEnv+' --security-opt no-new-privileges --read-only --mount type=volume,dst=/data --mount type=bind,src=/etc/hopaxis/node.token,dst=/run/secrets/token,readonly '+image+' node --data /data'+args+' --token-file /run/secrets/token'}
 }
 
+const hosted = r => r.kind==='cache'||r.kind==='local'
+function sourceError(issue,message){
+  return Object.assign(new Error(message),{sourceIssue:issue})
+}
 function rootsFor(r,config,p) {
-  const roots=p.override && ['local','cache'].includes(r.kind)?[]:[...r.mirrors||[]]
-  if(!roots.length && ['local','cache'].includes(r.kind)){
-    const host=p.override || config.settings?.public_url || p.download
-    if(host) roots.push(host.replace(/\/+$/,'')+(r.kind==='local'?'/releases':'/node-packages/'+r.digest))
+  // A public URL can only serve an actual controller copy. A successful
+  // remote probe does not turn the controller into a download proxy.
+  const roots=(r.mirrors||[]).map(v=>mirror(v,p.tunnel)).filter(Boolean)
+  if(!hosted(r)||(roots.length&&!p.override))return [...new Set(roots)]
+  const saved=config.settings?.public_url
+  const suffix=r.kind==='local'?'/releases':'/node-packages/'+r.digest
+  if(p.override)return [mirror(p.override,p.tunnel)+suffix]
+  const published=mirror(saved||'',p.tunnel)
+  if(published)return [published+suffix]
+  // Do not silently replace a custom URL. A loopback address on the
+  // administrator's computer, however, is not a route from the new node.
+  if(saved&&!loopback(saved))return []
+  const candidates=[p.download]
+  if(!p.relay&&!p.proxy)candidates.push(p.manager)
+  for(const value of candidates){
+    const base=mirror(value||'',p.tunnel)
+    if(base&&(!p.relay||new URL(base).origin!==origin(p.relay.endpoint)))return [base+suffix]
   }
-  return [...new Set(roots.map(v=>mirror(v,p.tunnel)).filter(Boolean))]
+  return []
+}
+export function githubAllowed(config,version){
+  return !!(config.capabilities?.official&&config.settings?.allow_official&&!config.settings.mirror_only&&
+    version!=='dev'&&validVersion(version))
 }
 export function directGitHub(config,version){
   const cfg=config.settings
-  return !!(config.capabilities?.official && cfg?.allow_official && !cfg.mirror_only &&
-    !cfg.mirrors?.length && cfg.version===version && version!=='dev' && validVersion(version))
+  return githubAllowed(config,version)&&!cfg.mirrors?.length&&cfg.version===version
 }
 function selectRelease(p,config){
   const options=config.releases||[]
@@ -120,21 +140,29 @@ function selectRelease(p,config){
   const kind=native?(p.drivers?'drivers':'native'):'docker'
   const supported=p.arch==='auto'?architectures:[p.arch]
   const mismatch=[]
+  let needsBase=false,needsMirror=false
+  if(p.override&&!mirror(p.override,p.tunnel)){
+    throw sourceError('override','本次下载地址无效。请填写新节点能访问的 HTTPS 基地址，或清空后自动选择。')
+  }
   for (const r of options) {
     if(r.version!==version||config.settings?.version===version&&config.settings.digest&&config.settings.digest!==r.digest||!sha(r.digest)||!sha(r.files?.['join-node.sh'])) continue
-    const roots=rootsFor(r,config,p)
-    const allow=p.allowOfficial && r.allow_official && version!=='dev' && config.capabilities?.official &&
-      config.settings?.allow_official && !config.settings.mirror_only
-    if(!roots.length&&!allow){
-      mismatch.push('请在分发设置中填写新节点可达的 HTTPS 下载地址。')
-      continue
-    }
     const archs=supported.filter(a=>r[kind]?.includes(a))
     if(!archs.length||!r.mirror_scripts?.includes(native?'install.sh':'load-image.sh')){
       mismatch.push('缺少 '+(r.missing?.slice(0,5).join('、')||(native?(p.drivers?'Realm / GOST 驱动包':'原生安装器或服务文件'):'Docker 归档或安装器')))
       continue
     }
-    const otherArch=p.arch==='auto'&&archs.length<supported.length&&['local','cache'].includes(r.kind)&&
+    if(p.override&&!hosted(r)){
+      needsMirror=true
+      continue
+    }
+    const roots=rootsFor(r,config,p)
+    const allow=!!(!p.override&&p.allowOfficial&&r.allow_official&&githubAllowed(config,version))
+    if(!roots.length&&!allow){
+      if(hosted(r))needsBase=true
+      else needsMirror=true
+      continue
+    }
+    const otherArch=p.arch==='auto'&&archs.length<supported.length&&hosted(r)&&
       !p.override&&!p.ca&&directGitHub(config,version)&&r.digest===config.settings.digest
     return {digest:r.digest,version,roots,archs,allow,kind:r.kind,otherArch}
   }
@@ -143,7 +171,13 @@ function selectRelease(p,config){
   if(directGitHub(config,version)&&!p.override){
     return {digest:config.settings.digest||'',version,roots:[],archs:supported,allow:true,kind:'official'}
   }
+  if(needsBase){
+    if(p.relay)throw sourceError('panel','管理中继只转送管理通信。请单独填写新节点能访问的面板 HTTPS 下载地址。')
+    throw sourceError('panel','安装包已在面板上。请填写新节点能访问的面板 HTTPS 地址，例如 https://panel.example.com:9800。')
+  }
+  if(needsMirror)throw sourceError('mirror','当前只有远端安装包。请选择节点可达的下载源，或先将安装包缓存到面板。')
   if(mismatch.length) throw new Error(mismatch[0])
+  if(p.override)throw sourceError('unavailable','面板没有匹配的安装包。请清空覆盖地址后选择下载源，或先准备同版安装包。')
   const match=options.find(r=>r.version===version)
   if(match&&!match.files?.['join-node.sh'])throw new Error('该版本缺少 join-node.sh，请准备支持一键接入的发布包。')
   throw new Error('缺少已核验且可下载的同版安装包。请先准备安装包，或选择自建镜像。')
@@ -179,7 +213,7 @@ export function recipe(p,config,launch) {
   if(!['auto','mirror','offline','official'].includes(p.source))throw new Error('请选择安装来源。')
   const local=p.source==='offline'
   const explicit=p.source==='official'
-  if(explicit&&(!config.capabilities?.official||!config.settings?.allow_official||config.settings.mirror_only||p.version==='dev'))throw new Error('未授权使用官方直连或版本不兼容。')
+  if(explicit&&!githubAllowed(config,p.version))throw new Error('未授权使用官方直连或版本不兼容。')
   let sel
   if(p.source==='auto')sel=selectRelease(p,config)
   else {

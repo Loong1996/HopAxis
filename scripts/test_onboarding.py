@@ -46,6 +46,8 @@ class TestOnboarding(unittest.TestCase):
         self.serial = 0
         self.errors = []
         self.installers = ["install.sh", "load-image.sh"]
+        self.origin = ORIGIN
+        self.settings = dict(allow_official=True)
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
         browser = pw.webkit.launch(headless=True)
@@ -60,7 +62,7 @@ class TestOnboarding(unittest.TestCase):
     def route(self, route):
         req = route.request
         url = urlsplit(req.url)
-        self.assertEqual(url.netloc, "127.0.0.1:19443")
+        self.assertEqual(url.netloc, urlsplit(self.origin).netloc)
         self.assertNotIn(TOKEN, req.url + (req.post_data or ""))
         if url.path == "/":
             return route.fulfill(body=PAGE, content_type="text/html")
@@ -68,7 +70,7 @@ class TestOnboarding(unittest.TestCase):
             return route.fulfill(json={"program":(ASSETS.parents[1]/"bootstrap/launch.sh").read_text(),
                                        "trace": self.trace, "relays": self.relays, "issued":1705000000})
         if url.path == "/api/v2/node-packages":
-            return route.fulfill(json=dict(settings=dict(allow_official=True),capabilities=dict(official=True),
+            return route.fulfill(json=dict(settings=self.settings,capabilities=dict(official=True),sources=[],
                 releases=[dict(version=VERSION,kind="local",mirror_scripts=self.installers,digest=DIGEST,
                     native=["arm64"],drivers=["arm64"],docker=["arm64"],mirrors=[ORIGIN+"/releases"],
                     files={"join-node.sh":hashlib.sha256(JOIN).hexdigest()})]))
@@ -192,6 +194,29 @@ cp "$TMPDIR/$src" "$2"
         self.assertNotIn("HOPAXIS_ENABLE_NFT=0", self.recipe())
         self.assertEqual(self.errors, [])
 
+    def test_panel_base_action_and_stale_loopback(self):
+        # No DNS requests: the panel URL and every asset are intercepted.
+        self.origin = "https://admin.example.org:9800"
+        self.settings = dict(version=VERSION, allow_official=False, mirror_only=True,
+                             mirrors=[], public_url=ORIGIN, digest=DIGEST)
+        self.pg.goto(self.origin + "/")
+        self.pg.wait_for_function("window.demo")
+        loc = self.pg.locator
+        self.pg.evaluate("async () => (await import('./node-packages.js')).default.actions['pkg-settings']()")
+        expect(loc("#pkg-loopback")).to_be_visible()
+        loc("#pkg-here").click()
+        expect(loc("[name=public_url]")).to_have_value(self.origin)
+        expect(loc("#pkg-loopback")).to_be_hidden()
+        self.pg.evaluate("demo.close()")
+        self.pg.evaluate("demo.enroll('a')")
+        expect(loc("[name=manager]")).to_have_value(self.origin)
+        command = self.recipe()
+        self.assertIn("HOPAXIS_MIRRORS='" + self.origin + "/releases'", command)
+        self.assertNotIn(ORIGIN, command)
+        self.assertNotIn("github.com", command)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.errors)
+
     def test_relay_preference_does_not_trust_download_loopback(self):
         self.trace = "a"*32
         primary = {"id":"A"*26, "mode":"listen", "front":"front-a",
@@ -205,6 +230,17 @@ cp "$TMPDIR/$src" "$2"
         expect(loc("[name=viaProxy]")).to_be_disabled()
         expect(loc("#join-recipe")).to_have_count(0)
         expect(loc("[name=localTunnel]")).not_to_be_checked()
+        expect(loc("#join-command")).to_contain_text("管理中继只转送管理通信")
+        expect(loc("[data-join-source=manager]")).to_have_count(0)
+        loc("[data-join-source=edit]").click()
+        expect(loc("[name=joinDownload]")).to_be_focused()
+        loc("[name=joinDownload]").fill("https://files.invalid/panel")
+        self.assertIn("HOPAXIS_MIRRORS='https://files.invalid/panel/releases'", self.recipe())
+        loc("[name=joinDownload]").fill("")
+        expect(loc("#join-recipe")).to_have_count(0)
+        loc("[data-join-source=official]").click()
+        expect(loc("[name=source]")).to_have_value("official")
+        self.assertIn("https://github.com/Loong1996/HopAxis/releases/download", self.recipe())
         loc("[name=source]").select_option("mirror")
         loc("[name=mirrorRoot]").fill("https://mirror.invalid/distribution")
         loc("[name=manifest]").fill(DIGEST)

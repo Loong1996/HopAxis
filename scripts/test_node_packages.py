@@ -247,8 +247,6 @@ def exercise(args, engine, pw):
             click("refresh")
             click("page", "resources")
             click("enroll", "ix")
-            loc("#sheet [name=manager]").fill(origin)
-            loc("#sheet [name=localTunnel]").check()
             pem = (work / "data/controller-ca.pem").read_text().strip()
             mirror_pem = ca.read_text().strip()
 
@@ -259,8 +257,31 @@ def exercise(args, engine, pw):
                 assert "export HOPAXIS_PANEL_ORIGIN='" + (origin if authorized else "") + "'" in command
                 assert "PRIVATE KEY" not in command and mirror_pem not in command
 
-            recipe(True, roots)
+            # Both saved URLs point back to the local test browser. An
+            # unrelated new node can use the direct management hostname,
+            # but its HTTPS download must not inherit the loopback CA.
+            direct = "https://edge-panel.example.org:9800"
+            cdn = "https://files.example.org/dist"
+            suffix = "/node-packages/" + pin
+            loc("#sheet [name=manager]").fill(direct)
+            recipe(False, [direct + suffix])
+            expect(loc("#sheet [name=localTunnel]")).not_to_be_checked()
             loc("#join-advanced summary").click()
+            loc("#sheet [name=joinDownload]").fill("http://invalid.test")
+            expect(loc("#join-recipe")).to_have_count(0)
+            expect(loc("#join-command")).to_contain_text("本次下载地址无效")
+            expect(loc("[data-join-source=official]")).to_have_count(0)
+            loc("[data-join-source=manager]").click()
+            recipe(False, [direct + suffix])
+            loc("#sheet [name=joinDownload]").fill(cdn)
+            recipe(False, [cdn + suffix])
+            loc("#sheet [name=joinDownload]").fill("https://localhost")
+            loc("[data-join-source=clear]").click()
+            recipe(False, [direct + suffix])
+            assert data()["settings"]["public_url"] == origin
+            loc("#sheet [name=manager]").fill(origin)
+            loc("#sheet [name=localTunnel]").check()
+            recipe(True, roots)
             loc("#sheet [name=joinSystemCA]").check()
             recipe(False, roots)
             loc("#sheet [name=joinSystemCA]").uncheck()
@@ -279,7 +300,10 @@ def exercise(args, engine, pw):
         click("pkg-settings")
         loc("#sheet [name=version]").fill("dev")
         loc("#sheet [name=digest]").fill(pin)
+        # The browser and the incoming node are different machines.
+        expect(loc("#pkg-here")).to_have_count(0)
         loc("#sheet [name=public_url]").fill(origin)
+        expect(loc("#pkg-loopback")).to_be_visible()
         loc('#pkg-roots [data-do="pkg-up"]').last.click()
         expect(loc('#sheet [name=mirror_only]')).to_be_disabled()
         loc("#sheet [name=confirm]").check()

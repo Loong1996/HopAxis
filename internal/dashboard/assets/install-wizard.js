@@ -1,7 +1,7 @@
 import {html,$,icon,button,check,input,select,stamp,notice,status} from './ui.js'
 import {ui,request,name} from './state.js'
 import {open,copyField,guarded} from './sheet.js'
-import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub} from './install-command.js'
+import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub,githubAllowed,mirror} from './install-command.js'
 import {t} from './i18n.js'
 import {joinTarget,addressField,bindAddress} from './join-address.js'
 
@@ -84,7 +84,7 @@ function planFields(data,discovery,config,target,proxy,active){
     ${input('目标机上的下载站 CA 文件','joinCA','',html`spellcheck="false" placeholder="/etc/hopaxis/download-ca.pem"`,'仅用于下载，留空使用系统 CA。请通过可信渠道预置私有 CA。Node 登记另行核对控制器公钥。')}
     ${check('仅使用系统信任库或指定的下载 CA','joinSystemCA',false,'不在本次命令中携带控制器签发的公开 CA。')}
     ${check('所有镜像失败后允许官方回源','joinFallback',false)}
-    ${input('控制器分发地址覆盖','joinDownload','',html`spellcheck="false"`,'仅需填写目标机可达的 HTTPS 根地址，无需追加 /releases。')}
+    ${input('控制器分发地址覆盖','joinDownload','',html`spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="https://panel.example.com:9800"`,'仅本次使用。填面板 HTTPS 基地址，无需追加 /releases、/node-packages 或版本号。')}
   </details>
   <details class="fold join-grants" id="join-grants">
       <summary data-i18n>安装后的本机授权</summary>
@@ -120,11 +120,24 @@ function read(form,info,discovery,download,relay){
   source:f.source.value,arch:f.joinArch.value,version:f.releaseVersion.value.trim(),digest:f.manifest.value.trim().toLowerCase(),
   systemCA:f.joinSystemCA.checked,ca:f.joinCA.value.trim(),offline:f.joinOffline.value.trim(),mirrors:f.mirrorRoot.value,
   tunnel:f.localTunnel.checked,drivers:f.withDrivers.checked,proxy:f.viaProxy.checked,
-  download:clean(f.joinDownload.value)||download||(!relay&&clean(f.manager.value))||'',override:clean(f.joinDownload.value),
+  download,override:clean(f.joinDownload.value),
   kernelActions:[f.joinKernelInstall.checked&&'install',f.joinKernelUpgrade.checked&&'upgrade',f.joinKernelRemove.checked&&'remove'].filter(Boolean),
   relayFront:!relay&&f.joinRelayFront.checked,
   disabledGrants:nodeGrants.filter(([key])=>!f['grant_'+key].checked||f['grant_'+key].disabled).map(([key])=>key),
   allowOfficial:f.joinFallback.checked && !f.joinFallback.disabled}
+}
+
+function sourceActions(issue,p,config){
+ if(!issue)return ''
+ const fix=(key,label)=>html`<button type="button" class="btn small" data-join-source="${key}" data-i18n>${label}</button>`
+ const canEdit=issue==='panel'||issue==='override'
+ const offerManager=canEdit&&!p.relay&&!p.proxy&&mirror(p.manager,false)
+ return html`<div class="join-actions">
+   ${canEdit?fix('edit','填写本次下载地址'):fix('mirror','填写镜像地址')}
+   ${offerManager&&fix('manager','使用节点接入地址')}
+   ${p.override&&fix('clear','清空覆盖地址')}
+   ${githubAllowed(config,p.version)&&fix('official','节点直连 GitHub')}
+ </div>`
 }
 
 function renderCommand(form,p,config,launch){
@@ -180,7 +193,8 @@ function renderCommand(form,p,config,launch){
    </section>`
  } catch(err){
    box.innerHTML=html`<div class="join-incomplete">
-    ${notice(err.message||noAuto,'warn')}
+    ${notice(html`<span data-i18n>${err.message||noAuto}</span>`,'warn')}
+    ${sourceActions(err.sourceIssue,p,config)}
     ${config.warnings?.length>0 && html`<small>${config.warnings.join(' ')}</small>`}
     <button type="button" class="btn primary" data-do="copy" data-id="join-recipe" disabled>${icon('copy')}${t(title)}</button>
    </div>`
@@ -204,7 +218,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  })])
  const target=joinTarget(launch.join_address)
  const manager=target.value
- const download=clean(config.settings?.public_url)||target.detected
+ const download=target.detected
  const initial=discovery?'批量接入新节点':name('nodes',data.id)+' · 安装与接入'
  let active=!!(oldKey?.remaining>0&&Date.parse(oldKey.expires)>Date.now())
  open({title:initial,wide:true,body:html`
@@ -304,7 +318,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
   lastParameters=key
   const loop=loopback(p.manager)&&relay?.mode!=='reverse_ssh'||loopback(p.override)||
     p.source==='mirror'&&p.mirrors.split(/[,，\n]/).some(v=>loopback(v.trim()))||
-    p.source==='auto'&&(loopback(p.download)||config.releases?.some(r=>r.mirrors?.some(loopback)))
+    p.source==='auto'&&(loopback(config.settings?.public_url)||config.releases?.some(r=>r.mirrors?.some(loopback)))
   $('#join-local',form).hidden=!loop&&!!p.manager
   const activeTrace=!!launch.trace&&!p.relay&&!p.proxy&&p.source!=='offline'
   if(lastID!==p.id||reporting!==activeTrace){
@@ -337,6 +351,27 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  form.addEventListener('input',refresh)
  form.addEventListener('change',refresh)
  form.addEventListener('click',event=>{
+  const fix=event.target.closest('[data-join-source]')?.dataset.joinSource
+  if(fix){
+    event.preventDefault()
+    if(!['edit','manager','clear','mirror','official'].includes(fix))return
+    if(fix==='edit'){
+      $('#join-advanced',form).open=true
+      fields.joinDownload.focus()
+      fields.joinDownload.select()
+      return
+    }
+    if(fix==='manager'||fix==='clear'){
+      fields.joinDownload.value=fix==='manager'?clean(fields.manager.value):''
+    }else{
+      fields.source.value=fix
+      $('#join-files',form).open=true
+    }
+    refresh()
+    const next=fix==='mirror'?fields.mirrorRoot:$('#join-command button:enabled',form)||fields.source
+    next.focus()
+    return
+  }
   if(event.target.closest('button[data-do=copy][data-id=join-recipe]')&&$('#join-recipe',form)){
     selected={id:lastID,version:fields.releaseVersion.value.trim(),drivers:fields.deploy.value!=='native'||fields.withDrivers.checked}
   }
