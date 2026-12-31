@@ -45,3 +45,17 @@ go test -race -count=1 ./internal/planner ./internal/node ./internal/control -ru
 go build -o bin/ix-console ./cmd/hopaxis
 python3 -B scripts/test_ix_sources.py --binary "$PWD/bin/ix-console"
 ```
+
+## Linux 双栈回归
+
+在本机已有 Docker Engine、本地 `alpine:3.24` 镜像、项目 Go 工具链和离线模块缓存时运行以下脚本。容器需启用 IPv6 回环，且允许普通用户在容器内绑定 53 端口。脚本不会修改宿主机的 DNS 或内核参数。
+
+```sh
+sh scripts/test_ix_sources_linux.sh
+```
+
+脚本在禁用外部网络、只读且无额外权限的临时容器中启动控制器、一个入口、两个 IX、双协议回显服务和测试 DNS。通过实际管理接口创建节点、模板与线路，等待正常刷新周期。只挂载只读测试程序，测试数据随容器销毁。
+
+在 Linux ARM64 上，上游域名最初返回两条 A 和两条 AAAA，两个 IX 各自另核实一个回环出口。约 62 秒后 A 变更、AAAA 返回失败，IPv4 监听更新为两条新记录加实测地址，IPv6 监听保留原集合。两个入口、两个中转的端口和客户来源限制未变。停掉控制器、令 DNS 全部失败、再从同一目录启动控制器，两个方向的 TCP 和 UDP 回显均通过。这是本机隔离验证，未经过真实云厂商 NAT、专线或公网 DNS 缓存。
+
+另一次兼容性复测保留 v2.8.0 控制器，三台 Node 都使用核对过发布摘要的 v2.7.1 ARM64 程序。测试 DNS 额外包含实际回环出口，旧节点没有上报实测值。两族各三条记录能正确下发，约 62 秒后同样完成单族轮换，并通过断控、DNS 故障和控制器重启后的转发检查。
