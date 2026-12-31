@@ -107,6 +107,17 @@ func NewFetcher(allowed, selected []string, official bool, version, digest strin
 	if len(roots) == 0 {
 		return nil, errors.New("请先配置至少一个经本机授权的镜像")
 	}
+	tr, err := nodeTransport()
+	if err != nil {
+		return nil, err
+	}
+	if report == nil {
+		report = func(Progress) {}
+	}
+	return &Fetcher{roots: roots, version: version, digest: digest, tr: tr, report: report}, nil
+}
+
+func nodeTransport() (*http.Transport, error) {
 	tr := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
@@ -126,10 +137,46 @@ func NewFetcher(allowed, selected []string, official bool, version, digest strin
 		}
 		tr.TLSClientConfig.RootCAs = pool
 	}
-	if report == nil {
-		report = func(Progress) {}
+	return tr, nil
+}
+
+// OfficialDigest retrieves the repository's pin, never an arbitrary mirror's
+// claim about its own content. Only a confirmed GitHub job may call this.
+func OfficialDigest(ctx context.Context, version string) (string, error) {
+	tr, err := nodeTransport()
+	if err != nil {
+		return "", err
 	}
-	return &Fetcher{roots: roots, version: version, digest: digest, tr: tr, report: report}, nil
+	defer tr.CloseIdleConnections()
+	return officialDigest(ctx, version, tr)
+}
+
+func officialDigest(ctx context.Context, version string, tr http.RoundTripper) (string, error) {
+	if mode := os.Getenv("HOPAXIS_MIRROR_ONLY"); mode != "" && mode != "0" || version == "dev" || !ValidVersion(version) {
+		return "", errors.New("该版本或本机设置不允许从 GitHub 获取发布摘要")
+	}
+	const pins = "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/"
+	client := &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pins+version+".sha256", nil)
+	if err != nil {
+		return "", errors.New("无法创建发布摘要请求")
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return "", safeNetworkError(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", errors.New("无法获取同版发布摘要，请稍后重试或在分发设置中手动核对")
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 129))
+	pin := strings.TrimSuffix(string(body), "\n")
+	if err != nil || len(body) > 128 || !ValidDigest(pin) || strings.ToLower(pin) != pin {
+		return "", errors.New("官方发布摘要格式无效，未下载安装文件")
+	}
+	return pin, nil
 }
 
 func (f *Fetcher) Close() { f.tr.CloseIdleConnections() }

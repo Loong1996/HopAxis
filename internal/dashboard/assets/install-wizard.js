@@ -1,7 +1,7 @@
 import {html,$,icon,button,check,input,select,stamp,notice,status} from './ui.js'
 import {ui,request,name} from './state.js'
 import {open,copyField,guarded} from './sheet.js'
-import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants} from './install-command.js'
+import {recipe,manualCommands,architectures,loopback,validID,nodeDefaults,nodeGrants,directGitHub} from './install-command.js'
 import {t} from './i18n.js'
 import {joinTarget,addressField,bindAddress} from './join-address.js'
 
@@ -16,6 +16,7 @@ const trusted=(cfg,r)=>!cfg.digest||r.version!==cfg.version||r.digest===cfg.dige
 const prefer=(controller,config)=>{
  const cfg=config.settings||{}
  const releases=(config.releases||[]).filter(r=>trusted(cfg,r)&&r.files?.['join-node.sh']&&(r.native?.length||r.docker?.length))
+ if(directGitHub(config,cfg.version))return cfg.version
  const fixed=cfg.version&&cfg.digest?cfg.version:controller
  return releases.some(r=>r.version===fixed) || cfg.digest ?fixed:
     releases.find(r=>r.native?.length)?.version || releases[0]?.version || fixed || 'dev'
@@ -38,11 +39,12 @@ function summary(state,hint,reporting=true,selected){
      html`<small>${reporting?'终端上报前四步的进度。登记和上线以控制器收到的有效凭据与认证心跳为准。':'下载提示与进度仅显示在终端。控制器会在登记后检查认证心跳。'}</small>`)}`
 }
 
-function planFields(data,discovery,config,target,proxy){
+function planFields(data,discovery,config,target,proxy,active){
  const version=prefer((ui.state.version||'').replace(/^2\./,'v2.'),config)
  const auto=nodeDefaults(version)
- const sources=[['auto','自动 · 已核验的在线源'],['mirror','自建 HTTPS 镜像']]
- if(config.capabilities?.official&&config.settings?.allow_official)sources.push(['official','官方直连 · 仅正式版'])
+ const direct=directGitHub(config,version)
+ const sources=[['auto',direct?'自动 · 优先面板缓存，其次 GitHub':'自动 · 已核验的在线源'],['mirror','自建 HTTPS 镜像']]
+ if(config.capabilities?.official&&config.settings?.allow_official)sources.push(['official','节点直连 GitHub'])
  sources.push(['offline','离线 · 使用已准备的目录'])
  const pin=config.settings?.digest||config.releases?.find(r=>r.version===version)?.digest||''
  return html`<div id="join-install">
@@ -57,7 +59,9 @@ function planFields(data,discovery,config,target,proxy){
    ${addressField('manager',target)}
    ${select('部署方式','deploy',deployments,'native')}
   </div>
-  <div class="join-grid">
+  <details class="fold" id="join-files" ${direct&&!proxy?'':'open'}>
+   <summary data-i18n>驱动、管理代理与下载设置</summary>
+   <div class="join-grid">
     ${select('文件来源','source',sources,'auto')}
     ${select('Linux 架构','joinArch',[['auto','自动检测'],...architectures.map(x=>[x,x])],'auto')}
     ${input('发布版本','releaseVersion',version,html`spellcheck="false"`)}
@@ -71,7 +75,11 @@ function planFields(data,discovery,config,target,proxy){
     ${check('同时安装外置 Realm 和 GOST','withDrivers',false,'Docker 发行镜像已内置。')}
     ${check('经代理连接管理端','viaProxy',proxy,'只在终端的隐藏提示中输入代理，不影响业务流量。')}
   </div>
+  </details>
   <div id="join-local">${check('我已在目标机配置可用的本机回环隧道','localTunnel',false,'浏览器通过 SSH 隧道使用的 localhost，通常不是新服务器能访问的地址。')}</div>
+  <div id="join-command" aria-live="polite"></div>
+  <div class="join-fingerprint"><small>核对控制器公钥指纹</small><code data-i18n-skip>${data.fingerprint}</code></div>
+  <div id="join-secret" class="field">${prompt(data,discovery,active)}</div>
   <details class="fold" id="join-advanced"><summary>下载证书和高级选项</summary>
     ${input('目标机上的下载站 CA 文件','joinCA','',html`spellcheck="false" placeholder="/etc/hopaxis/download-ca.pem"`,'仅用于下载，留空使用系统 CA。请通过可信渠道预置私有 CA。Node 登记另行核对控制器公钥。')}
     ${check('仅使用系统信任库或指定的下载 CA','joinSystemCA',false,'不在本次命令中携带控制器签发的公开 CA。')}
@@ -97,11 +105,9 @@ function planFields(data,discovery,config,target,proxy){
   <div class="join-actions">
     ${!discovery&&button('ssh-open','SSH 自动接入','key','small plain',data.id)}
     ${!discovery&&button('node-relays','管理中继','route','small plain',data.id)}
-    ${button('page','准备节点安装包','package','small plain','node-packages')}
+    ${button('page',direct?'节点无法访问 GitHub？准备缓存':'准备节点安装包','package','small plain','node-packages')}
   </div>
   ${!discovery&&html`<small class="join-relay-help" data-i18n>能直连面板就无需管理中继。IX 连不上面板时，可由已上线的前置转送管理通信。</small>`}
-  <div id="join-command" aria-live="polite"></div>
-  <div class="join-fingerprint"><small>核对控制器公钥指纹</small><code data-i18n-skip>${data.fingerprint}</code></div>
   <div id="join-manual"></div>
  </div>`
 }
@@ -125,18 +131,19 @@ function renderCommand(form,p,config,launch){
  const f=form.elements,manual=$('#join-manual',form),box=$('#join-command',form)
  const show=(el,enabled)=>{el.closest('label').hidden=!enabled;el.disabled=!enabled}
  const native=p.mode==='native',online=p.source!=='offline'
+ const direct=directGitHub(config,p.version)
  show(f.mirrorRoot,p.source==='mirror')
- show(f.manifest,p.source!=='auto')
+ show(f.manifest,p.source!=='auto'&&!(p.source==='official'&&direct))
  show(f.joinOffline,!online)
  show(f.joinCA,online)
  show(f.joinSystemCA,p.source==='auto'&&!!launch.download_ca&&!p.ca)
  show(f.joinDownload,p.source==='auto')
- show(f.joinFallback,p.source==='auto'&&p.version!=='dev'&&!!config.settings?.allow_official)
+ show(f.joinFallback,p.source==='auto'&&p.version!=='dev'&&!!config.settings?.allow_official&&!!config.settings?.mirrors?.length)
  show(f.withDrivers,native)
  const title=native?'复制 Linux 一键安装并接入命令':p.mode==='compose'?'复制 Docker Compose 新装命令':'复制独立 Docker 新装命令'
  try {
    if(p.occupied)throw new Error(duplicateID)
-  const cmd=manualCommands(p)
+   const cmd=manualCommands(p)
    const wasOpen=manual.querySelector('details')?.open
    manual.innerHTML=html`<details class="fold" ${wasOpen?'open':''}><summary>已安装程序或镜像，手动启动</summary>
      <p>仅适用于已安装的程序或本机已有镜像，需预置私有 node.token 文件。新服务器请用上方新装命令。</p>
@@ -147,22 +154,29 @@ function renderCommand(form,p,config,launch){
   if(p.occupied)throw new Error(duplicateID)
   const chosen=recipe(p,config,launch)
   const urls=[...chosen.roots,...(chosen.allow?['GitHub · 已授权']:[])]
+  const github=chosen.kind==='official'
   const place=online?urls.join(' → '):p.offline
+  const copy=button('copy',title,'copy','primary','join-recipe')
   const showCode=box.querySelector('details')?.open
   box.innerHTML=html`<section class="join-ready">
-   <div class="between"><strong>${native?'Linux · systemd · root':'Linux · Docker Engine · root'}</strong>
-    <small data-i18n-skip>${chosen.version} · ${chosen.archs.join(' / ')}</small></div>
-   <div class="join-src"><span>下载来源</span><code data-i18n-skip>${place}</code></div>
+   ${github?html`<div class="between"><strong data-i18n>节点直连 GitHub</strong>
+      <small>${chosen.version} · <span data-i18n>${p.arch==='auto'?'自动检测':p.arch}</span></small></div>
+     ${copy}
+     <small data-i18n>在新机 root 终端粘贴。节点会下载并校验同版文件，无需预先准备安装包。</small>`:
+    html`<div class="between"><strong>${native?'Linux · systemd · root':'Linux · Docker Engine · root'}</strong>
+     <small data-i18n-skip>${chosen.version} · ${chosen.archs.join(' / ')}</small></div>
+     <div class="join-src"><span>下载来源</span><code data-i18n-skip>${place}</code></div>`}
    <div class="join-src"><span>转发内核</span><span data-i18n-skip>${native&&!p.drivers?'Native · GOST Relay':'Native · GOST Relay · Realm · GOST'}</span></div>
    ${nodeDefaults(p.version)?html`<div class="join-src"><span data-i18n>安装后的本机授权</span><span data-i18n>${p.disabledGrants.length||!p.relayFront||p.kernelActions.length!==3?'已自定义授权范围':'默认允许按需管理'}</span></div>`:(p.relayFront||p.kernelActions.length>0)&&html`<div class="join-src"><span>持续授权</span><span data-i18n-skip>${[...p.kernelActions,p.relayFront&&t('管理中继')].filter(Boolean).join(' · ')}</span></div>`}
+   ${chosen.otherArch&&html`<small data-i18n>仅当缓存不含目标机架构时，节点改从 GitHub 下载同版文件。</small>`}
    ${chosen.pinned&&html`<small data-i18n>命令含控制器的公开 CA，仅临时核对此下载地址，安装后清理。不会修改系统信任库。</small>`}
-   ${button('copy',title,'copy','primary','join-recipe')}
-   <small>在目标机的 root 终端一次粘贴，核对指纹后，按提示单独输入登记凭据。</small>
+   ${!github&&html`${copy}
+    <small>在目标机的 root 终端一次粘贴，核对指纹后，按提示单独输入登记凭据。</small>`}
    <details class="fold" ${showCode?'open':''}><summary>查看完整命令与清单摘要</summary>
-    <code data-i18n-skip>${chosen.digest}</code>
+    ${chosen.digest?html`<code data-i18n-skip>${chosen.digest}</code>`:html`<small data-i18n>运行时读取官方仓库的同版清单摘要并核验。</small>`}
     <textarea id="join-recipe" readonly rows="6" spellcheck="false" aria-label="安装命令" data-i18n-skip>${chosen.command}</textarea></details>
    ${!online&&notice('离线命令需要已核验的完整目录。不会从网络获取安装文件。')}
-   ${!native&&notice(p.mode==='compose'?'使用新 Compose 项目、独立卷和本机镜像，默认关闭宿主机更新权限。':'独立容器使用全新的独立数据卷。需要后续一键更新时请在新机选择 Compose。')}
+   ${!native&&notice(p.mode==='compose'?'新建独立的 Compose 项目和数据卷。上线后可在节点详情核对更新方式。':'新建独立容器和数据卷。如需由面板更换镜像，请在新机选择 Compose。')}
    </section>`
  } catch(err){
    box.innerHTML=html`<div class="join-incomplete">
@@ -195,8 +209,7 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  let active=!!(oldKey?.remaining>0&&Date.parse(oldKey.expires)>Date.now())
  open({title:initial,wide:true,body:html`
   <div id="join-progress" aria-live="polite">${summary(data)}</div>
-  ${planFields(data,discovery,config,target,proxy)}
-  <div id="join-secret" class="field">${prompt(data,discovery,active)}</div>
+  ${planFields(data,discovery,config,target,proxy,active)}
   <div id="join-updates"></div>`,
   secondary:discovery?button('discovery-clear','撤销密钥','close','red'):
    button('revoke','撤销凭据','lock','red',data.id)})
@@ -248,8 +261,14 @@ export async function showInstall(data,discovery=false,oldKey=null,composeUpdate
  }
  setRelays(launch.relays)
  if(choices.length&&document.activeElement===fields.manager)fields.joinRelay.focus({preventScroll:true})
+ let previousVersion=fields.releaseVersion.value.trim()
  const refresh=()=>{
   const version=fields.releaseVersion.value.trim()
+  if(version!==previousVersion){
+    previousVersion=version
+    fields.manifest.value=(version===config.settings?.version&&config.settings.digest)||config.releases?.find(r=>r.version===version)?.digest||''
+  }
+  if(fields.source.value==='official'&&directGitHub(config,version))fields.manifest.value=config.settings.digest||''
   // Ignore partial input. In particular, editing the patch number must
   // not discard explicit local opt-outs.
   if((/^v2\.\d+\.\d+$/.test(version)||version==='dev')&&modern!==nodeDefaults(version)){

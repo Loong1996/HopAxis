@@ -12,6 +12,7 @@
 #join-install .check{align-self:start}
 #join-install [hidden],#join-install[hidden],#join-sources:not(:has(label:not([hidden]))),#join-secret:empty,#join-manual:empty{display:none}
 #join-secret:not(:empty){margin-top:16px;border-top:var(--line);padding-top:16px}
+#join-files .join-grid,#join-files .checks,#join-sources:not(:empty){margin-top:12px}
 .join-grid{display:grid;grid-template-columns:minmax(0,1.7fr) repeat(2,minmax(0,1fr));gap:12px}
 .join-ready{padding:17px;background:linear-gradient(115deg,var(--picked),var(--veil));border:var(--line);border-radius:20px}
 .join-src{display:grid;grid-template-columns:6em minmax(0,1fr);gap:12px;font-size:13px;overflow-wrap:anywhere}

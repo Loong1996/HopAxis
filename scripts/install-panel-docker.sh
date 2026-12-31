@@ -217,11 +217,20 @@ services:
       HOPAXIS_ADVERTISE: "$advertise"
 EOF
     if ((cache)); then
-        printf '      HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"\n      HOPAXIS_MIRROR_ONLY: "1"\n      HOPAXIS_SUMS_SHA256: "%s"\n' "$pin"
+        printf '      HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"\n'
     else
         # The empty environment setting is understood by earlier controllers, too.
         printf '      HOPAXIS_NODE_PACKAGE_DIR: ""\n'
     fi
+    # Keep offline and mirror installations isolated even without a cache.
+    # Only the ordinary online install offers GitHub directly on user action.
+    if [[ -n $offline || $version == dev || ${#mirrors[@]} != 0 || $mode == 1 ]]; then
+        printf '      HOPAXIS_MIRROR_ONLY: "1"\n'
+    fi
+    if [[ -n ${HOPAXIS_ALLOW_OFFICIAL_PACKAGES:-} && ${HOPAXIS_ALLOW_OFFICIAL_PACKAGES:-} != 1 ]]; then
+        printf '      HOPAXIS_ALLOW_OFFICIAL_PACKAGES: "0"\n'
+    fi
+    printf '      HOPAXIS_SUMS_SHA256: "%s"\n      HOPAXIS_SUMS_VERSION: "%s"\n' "$pin" "$version"
     printf '    volumes:\n      - controller:/data\n'
     if ((cache)); then printf '      - packages:/node-packages\n'; fi
     printf 'volumes:\n  controller:\n    name: %s-data\n    labels:\n      io.hopaxis.install: "%s"\n' "$project" "$marker"

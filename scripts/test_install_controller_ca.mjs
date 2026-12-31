@@ -2,6 +2,7 @@
 // shell or connect to any site. The Go endpoint tests check the actual PEM.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {readFileSync} from 'node:fs'
 import {recipe} from '../internal/dashboard/assets/install-command.js'
 
 const host='https://controller.test:9810'
@@ -79,4 +80,63 @@ test('new node grants allow fixed opt-outs only and preserve old release behavio
     assert.match(v24.command,/--kernel-actions 'install,remove' --allow-management-relays/)
     assert.doesNotMatch(v24.command,/HOPAXIS_ALLOW_SUPPORT/)
   }
+})
+
+const loader={...launch,program:readFileSync(new URL('../internal/bootstrap/launch.sh',import.meta.url),'utf8')}
+const githubVersion='v2.6.1'
+const direct={...base,version:githubVersion,digest:'',arch:'auto'}
+const github={capabilities:{official:true},settings:{version:githubVersion,allow_official:true,mirror_only:false,mirrors:[],digest:''}}
+
+test('fresh online installs select the same GitHub release with no package or user pin',()=>{
+  for(const mode of ['native','compose','docker']){
+    const out=recipe({...direct,mode},github,loader)
+    assert.equal(out.kind,'official')
+    assert.equal(out.pinned,false)
+    assert.deepEqual(out.archs,['amd64','arm64','armv7'])
+    assert.ok(out.command.includes('/scripts/release-pins/v2.6.1.sha256'))
+    assert.ok(out.command.includes("export HOPAXIS_VERSION='v2.6.1'"))
+    assert.ok(out.command.includes("export HOPAXIS_MIRROR_ONLY=0"))
+    assert.ok(!out.command.includes(pem))
+    assert.ok(!out.command.includes('latest'))
+  }
+  const fixed={...github,settings:{...github.settings,digest:pin}}
+  const pinned=recipe(direct,fixed,loader)
+  assert.ok(pinned.command.includes("export HOPAXIS_SUMS_SHA256='"+pin+"'"))
+  assert.ok(!pinned.command.includes('raw.githubusercontent.com'))
+  assert.throws(()=>recipe(direct,github,launch))
+  assert.throws(()=>recipe({...direct,version:'v2.6.0'},github,loader))
+  assert.throws(()=>recipe({...direct,override:host},github,loader))
+})
+
+test('mirror, dev, offline and disabled policies never implicitly grant GitHub',()=>{
+  for(const config of [
+    {...github,capabilities:{official:false}},
+    {...github,settings:{...github.settings,mirror_only:true}},
+    {...github,settings:{...github.settings,allow_official:false}},
+    {...github,settings:{...github.settings,mirrors:[mirror]}},
+    {...github,settings:{...github.settings,version:'dev'}}
+  ]){
+    assert.throws(()=>recipe({...direct,version:config.settings.version},config,loader))
+    const offline=recipe({...direct,source:'offline',offline:'/opt/dist',digest:pin},config,loader)
+    assert.doesNotMatch(offline.command,/github|release-pins/i)
+  }
+})
+
+test('a cache is used for covered platforms, only missing architectures use GitHub',()=>{
+  const cfg={...github,settings:{...github.settings,digest:pin},releases:[
+    {...managed('cache',cache),version:githubVersion}
+  ]}
+  const auto=recipe(direct,cfg,loader)
+  assert.equal(auto.pinned,true)
+  assert.deepEqual(auto.archs,['arm64'])
+  assert.match(auto.command,/other_arch_source='https:\/\/github\.com\//)
+  assert.match(auto.command,/HOPAXIS_MIRROR_ONLY=1/)
+  const covered=recipe({...direct,arch:'arm64'},cfg,loader)
+  assert.doesNotMatch(covered.command,/github|release-pins/i)
+  assert.equal(covered.pinned,true)
+  const other=recipe({...direct,arch:'amd64'},cfg,loader)
+  assert.equal(other.kind,'official')
+  assert.ok(!other.command.includes(pem))
+  const strict=recipe(direct,{...cfg,settings:{...cfg.settings,mirror_only:true,allow_official:false}},loader)
+  assert.doesNotMatch(strict.command,/github|release-pins/i)
 })

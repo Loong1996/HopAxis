@@ -250,6 +250,9 @@ cp "$TMPDIR/$src" "$2"
         loc = self.pg.locator
         loc("[name=source]").select_option("offline")
         loc("[name=releaseVersion]").fill("dev")
+        # A checksum for the previous release must not silently cross over.
+        expect(loc("[name=manifest]")).to_have_value("")
+        loc("[name=manifest]").fill(DIGEST)
         loc("[name=joinOffline]").fill("/srv/test packages")
         loc("[name=deploy]").select_option("compose")
         self.assertIn("join-node.sh docker --compose", self.recipe())

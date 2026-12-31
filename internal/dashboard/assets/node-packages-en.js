@@ -1,6 +1,23 @@
 // Keep HopAxis' label observer in charge of updating an open sheet when the
 // language changes. Filenames, hashes, addresses and user data stay untouched.
 export const packageLabels={
+  '仅当缓存不含目标机架构时，节点改从 GitHub 下载同版文件。':'The node uses GitHub for the matching release only if its architecture is missing from the cache.',
+  '从 GitHub 准备':'Download from GitHub',
+  '开始下载':'Start download',
+  '可直接接入':'Ready for direct installation',
+  '节点直连 GitHub':'Download directly from GitHub on the node',
+  '自动 · 优先面板缓存，其次 GitHub':'Auto · Controller cache first, then GitHub',
+  '驱动、管理代理与下载设置':'Drivers, management proxy and downloads',
+  '节点无法访问 GitHub？准备缓存':'Node cannot reach GitHub? Cache files',
+  '在新机 root 终端粘贴。节点会下载并校验同版文件，无需预先准备安装包。':'Paste in the new server’s root terminal. The node downloads and verifies the matching release. No package preparation is required.',
+  '运行时读取官方仓库的同版清单摘要并核验。':'The installer retrieves the matching manifest digest from the official repository and verifies the release.',
+  '节点能访问 GitHub 时，可直接复制接入命令。只有节点下载不便时，才需要面板提前缓存。':'If the node can reach GitHub, copy the install command directly. Cache packages here if downloads are difficult on the node.',
+  '查看清单摘要':'View manifest digest',
+  '尚未缓存。节点可直接从 GitHub 下载。':'No cache yet. Nodes can download directly from GitHub.',
+  '默认使用当前面板地址下载。节点无法直连时，可在分发设置中指定下载地址。':'Downloads use the current panel address by default. Set a different address in Distribution settings if necessary.',
+  '常规接入无需更改这里的设置。节点可直连 GitHub，面板也可按需缓存。':'For a standard install, leave these settings unchanged. The node can download from GitHub or use the controller cache.',
+  '控制器从 GitHub 下载所选文件。核验通过后，节点可通过 HTTPS 免登录下载这些公开文件。':'The controller downloads the selection from GitHub. Once verified, these public files are served over HTTPS without sign-in.',
+  '分发设置已更新，请重新核对':'Distribution settings changed. Review your selection again.',
   '本机缓存已关闭或不可用。仍可使用只读分发目录和已核验的镜像。':'Cache is disabled or unavailable. Read-only packages and verified mirrors are still available.',
   '缓存已启用。只会保存通过清单校验的节点安装文件。':'Cache enabled. Only node files verified against a trusted manifest are stored.',
   '自动缓存目录不可用，请检查数据目录下的 .node-packages 或指定独立的 --node-package-dir。':'Check .node-packages in the data directory or specify a separate --node-package-dir.',

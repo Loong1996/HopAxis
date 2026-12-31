@@ -38,7 +38,7 @@ type Options struct {
 	HAID, HAPin                                              string
 	SSHTargets                                               string
 	NodePackageDir, NodePackageSources                       string
-	AllowOfficialPackages                                    bool
+	AllowOfficialPackages, DisableOfficialPackages           bool
 	UpdateBridge, UpdateDir                                  string
 	ReleaseDir                                               string
 	Profile                                                  string

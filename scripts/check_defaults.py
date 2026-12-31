@@ -108,7 +108,7 @@ def compose():
     release = re.search(r"hopaxis:(\d+\.\d+\.\d+)\}", shared)
     check(release, "Compose 缺少固定镜像版本")
     for file in ("install.sh", "deploy/docker/load-image.sh", "scripts/fetch-drivers.sh", "scripts/join-node.sh",
-                 "scripts/install-panel-docker.sh"):
+                 "scripts/install-panel-docker.sh", "scripts/install-node.sh"):
         require(read(file), file, "HOPAXIS_VERSION:-v" + release.group(1) + "}")
     print("通过  Compose 权限、发布地址、独立数据卷和安装版本")
 
@@ -120,6 +120,9 @@ def installation():
     require(read("scripts/install-panel-docker.sh"), "面板安装", "bind=127.0.0.1 port=9800", "profile=light cache=1", "--no-node-cache",
             "umask 077", "read_only: true", "cap_drop: [ALL]", "no-new-privileges:true",
             "--pull never", "--no-recreate", "--cacert", "HOPAXIS_SUMS_SHA256")
+    bootstrap = read("scripts/install-node.sh")
+    require(bootstrap, "节点一键接入", "exec </dev/tty", "sha256sum -c -",
+            "/scripts/release-pins/$version.sha256", "HOPAXIS_MIRROR_ONLY", 'sh ./join-node.sh "$@"')
     installer = read("install.sh")
     require(installer, "install.sh", 'install -d -m 0700 "$config"', '= 0:700 ]', 'install -m 0600')
     check(not re.search(r"\bsystemctl\s+(?:enable|start|restart|stop)\b", installer),

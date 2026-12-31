@@ -4,10 +4,13 @@ import {open,close,notify,report,copyField} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
 import {packageLabels} from './node-packages-en.js'
+import {directGitHub} from './install-command.js'
 
 Object.assign(english,packageLabels)
 
 const endpoint='/node-packages'
+const github=data=>directGitHub(data,data.settings.version)
+const githubLabel='从 GitHub 准备'
 const arches=['amd64','arm64','armv7']
 const actions={prepare:'准备节点安装包',import:'离线导入',test:'测试下载源',verify:'重新核验',clean:'清理缓存'}
 const labels={cache:'控制器缓存',local:'本机只读目录',remote:'外部镜像'}
@@ -46,7 +49,7 @@ function release(item,i){
       <div class="actions"><small>${size(item.bytes)}</small>${button('pkg-details','文件详情','eye','small',String(i))}</div></div>
     ${ready?platforms(item):problem('缺少有效安装文件，请查看文件详情后补齐。')}
     ${item.mirrors.length?html`<ol class="pkg-sources">${item.mirrors.map((root,n)=>html`<li><small>${n+1}</small>${code(root)}</li>`)}</ol>`:
-      item.allow_official?notice(text('仅可使用管理员授权的官方直连。')):problem('未指定节点可达的 HTTPS 下载地址，请在分发设置中填写。')}
+      item.allow_official?notice(text('仅可使用管理员授权的官方直连。')):notice(text('默认使用当前面板地址下载。节点无法直连时，可在分发设置中指定下载地址。'))}
     ${checksum(item.digest)}
   </article>`
 }
@@ -78,7 +81,7 @@ function jobView(job){
 }
 
 function render(data){
-  const cfg=data.settings,cap=data.capabilities
+  const cfg=data.settings,cap=data.capabilities,direct=github(data)
   const selected=data.sources.filter(s=>cfg.mirrors.includes(s.url)||external(s.url)&&cfg.allow_official)
   const ready=data.releases.some(item=>item.version===cfg.version && (!cfg.digest||item.digest===cfg.digest) && (item.native.length || item.docker.length))
   const bytes=data.cache.reduce((n,r)=>n+r.bytes+r.partial,0)
@@ -95,23 +98,27 @@ function render(data){
     ${data.warnings.map(problem)}
     <section class="surface block pkg-stack">
       <div class="between"><div class="actions"><h2>${cfg.version}</h2>
-        ${status(ready?'可用于接入':'尚未就绪',ready?'ok':'warn')}
-        ${status(cfg.mirror_only?'仅使用指定镜像':'允许官方直连',cfg.mirror_only?'muted':'warn')}</div>
+        ${status(ready?'可用于接入':direct?'可直接接入':'尚未就绪',ready||direct?'ok':'warn')}
+        ${!direct&&status(cfg.mirror_only?'仅使用指定镜像':'允许官方直连',cfg.mirror_only?'muted':'warn')}</div>
         <div class="actions">${selected.length>0&&button('pkg-action',actions.test,'pulse','small','test')}${cap.cache&&button('pkg-action',actions.import,'up','small','import')}</div></div>
-      ${cfg.digest?checksum(cfg.digest):!ready&&problem('请先在分发设置中填写从可信渠道独立取得的清单摘要。')}
-      ${ready?html`<div class="between"><p data-i18n>安装文件已核验。请确认新节点能访问下载地址并信任下载站证书。</p>
+      ${direct?html`<div class="between">
+        <p data-i18n>节点能访问 GitHub 时，可直接复制接入命令。只有节点下载不便时，才需要面板提前缓存。</p>
+        ${button('page','接入节点','next','primary','resources')}</div>`:
+        cfg.digest?checksum(cfg.digest):!ready&&problem('请先在分发设置中填写从可信渠道独立取得的清单摘要。')}
+      ${direct?'':ready?html`<div class="between"><p data-i18n>安装文件已核验。请确认新节点能访问下载地址并信任下载站证书。</p>
         ${button('page','接入节点','next','small','resources')}</div>`:
         html`<p data-i18n>选择受信镜像准备安装包，或从管理机离线导入。只读分发目录由控制器本机授权。</p>`}
+      ${direct&&cfg.digest&&html`<details class="fold"><summary data-i18n>查看清单摘要</summary>${checksum(cfg.digest)}</details>`}
       ${cap.cache?html`<small data-i18n>缓存已启用。只会保存通过清单校验的节点安装文件。</small>`:
         notice(text('本机缓存已关闭或不可用。仍可使用只读分发目录和已核验的镜像。'))}
     </section>
     <div id="pkg-job-slot">${jobView(data.job)}</div>
     <section class="surface block pkg-stack">
       <div class="between"><h2 data-i18n>可用安装包</h2>${button('pkg-action',actions.verify,'refresh','small','verify')}</div>
-      ${matched.length?matched.map(r=>release(r,data.releases.indexOf(r))):html`<p data-i18n>未找到匹配此版本和摘要的安装包。</p>`}
+      ${matched.length?matched.map(r=>release(r,data.releases.indexOf(r))):html`<p data-i18n>${direct?'尚未缓存。节点可直接从 GitHub 下载。':'未找到匹配此版本和摘要的安装包。'}</p>`}
       ${others.length>0&&html`<details class="fold"><summary>其他版本或摘要</summary>${others.map(r=>release(r,data.releases.indexOf(r)))}</details>`}
     </section>
-    <section class="surface block pkg-stack">
+    ${(!direct||selected.some(s=>s.release||s.error))&&html`<section class="surface block pkg-stack">
       <h2 data-i18n>镜像优先级</h2>
       <p data-i18n>检测会从控制器逐项下载并校验所选文件，不写入缓存。新节点的网络和 CA 信任可能不同。</p>
       ${selected.map((s,i)=>html`<div class="pkg-entry">
@@ -121,7 +128,7 @@ function render(data){
         ${s.checked && !s.checked.startsWith('0001') && html`<small>${stamp(s.checked)}</small>`}
       </div>`)}
       ${!selected.length && html`<p data-i18n>未选择外部镜像。请用 --node-package-sources 在控制器本机授权 HTTPS 根地址，再到分发设置中选择。</p>`}
-    </section>
+    </section>`}
     ${cap.cache && html`<section class="surface block pkg-stack">
       <div class="between"><h2 data-i18n>缓存占用</h2><strong>${size(bytes)}</strong></div>
       ${!data.cache.length&&html`<p data-i18n>暂无缓存。</p>`}
@@ -140,7 +147,7 @@ async function mount(){
   const data=await request(endpoint)
   if(!box.isConnected)return
   const primary=$('#pkg-prepare')
-  if(primary)primary.innerHTML=data.capabilities.cache?button('pkg-action',actions.prepare,'package','primary','prepare'):''
+  if(primary)primary.innerHTML=data.capabilities.cache?button('pkg-action',github(data)?githubLabel:actions.prepare,'package','primary','prepare'):''
   box.innerHTML=render(data)
   box.packages=data
   if(active(data.job))watch(box,data.job.id)
@@ -170,6 +177,7 @@ async function settings(){
   const data=await request(endpoint),cfg=data.settings
   const mirrors=data.sources.filter(s=>!external(s.url))
   open({title:'分发设置',wide:true,apply:'保存设置',body:html`
+    ${github(data)&&notice(text('常规接入无需更改这里的设置。节点可直连 GitHub，面板也可按需缓存。'))}
     ${input('固定发布版本','version',cfg.version,html`required spellcheck="false" maxlength="12"`,'与要安装的发布包一致。开发版只能使用严格镜像或离线导入。')}
     ${input('SHA256SUMS 文件的 SHA-256','digest',cfg.digest,html`minlength="64" maxlength="64" spellcheck="false" autocomplete="off"`,
       '请从独立可信渠道取得。不要把未验证镜像同时提供的文件和摘要作为信任依据。')}
@@ -274,20 +282,23 @@ async function choose(action,digest){
     return open({title:actions.prepare,body:notice(text('尚未选择在线源。已有同版发布文件可直接离线导入，或在分发设置中选择获准的镜像。')),
       secondary:html`${button('pkg-settings','分发设置','settings','small')}${button('pkg-action',actions.import,'up','primary','import')}`})
   }
-  if(!cfg.digest||action!=='import'&&!cfg.mirrors.length&&!cfg.allow_official){
+  const direct=github(data)&&action!=='import'
+  if(!cfg.digest&&!direct||action!=='import'&&!cfg.mirrors.length&&!cfg.allow_official){
     return open({title:actions[action],body:problem(!cfg.digest?'请先在分发设置中填写从可信渠道独立取得的清单摘要。':'请先选择本机已授权的 HTTPS 镜像。'),
       secondary:button('pkg-settings','分发设置','settings','primary')})
   }
-  open({title:actions[action],apply:'预览操作',body:html`
+  const quick=direct&&action==='prepare'
+  open({title:quick?githubLabel:actions[action],apply:quick?'开始下载':'预览操作',body:html`
     <div class="between"><h3>${cfg.version}</h3>${status(cfg.mirror_only?'仅使用指定镜像':'允许官方直连','muted')}</div>
-    ${checksum(cfg.digest)}
+    ${cfg.digest?checksum(cfg.digest):notice(text('运行时读取官方仓库的同版清单摘要并核验。'))}
     <h3 data-i18n>Linux 架构</h3>
     <div class="checks">${arches.map(a=>check(a,a,a==='amd64'))}</div>
     <h3 data-i18n>选择安装内容</h3>
     ${check('Linux 原生 · systemd','native',true)}
     ${check('同时安装外置 Realm 和 GOST','drivers',false,'优先使用对应架构的小包。旧版本会使用包含驱动和许可证的完整离线归档。')}
-    ${check('Docker 离线镜像','docker',false,'Compose 和独立 Docker 使用同一镜像归档。')}
+    ${check('Docker 离线镜像','docker',quick,'Compose 和独立 Docker 使用同一镜像归档。')}
     ${action==='import'?uploadPicker:action==='test'?notice(text('检测会从控制器逐项下载并校验所选文件，不写入缓存。新节点的网络和 CA 信任可能不同。')):
+      quick?notice(text('控制器从 GitHub 下载所选文件。核验通过后，节点可通过 HTTPS 免登录下载这些公开文件。')):
       notice(text('控制器将复用已核验的文件，缺失文件按镜像顺序下载。'))}
     `,confirm:async d=>{
       req.selection={architectures:arches.filter(a=>d.has(a)),native:d.has('native'),docker:d.has('docker'),drivers:d.has('drivers')}
@@ -301,6 +312,19 @@ async function choose(action,digest){
           files.delete('SHA256SUMS')
         } else delete req.manifest
         req.files=Array.from(files,([name,file])=>({name,size:file.size}))
+      }
+      if(quick){
+        // The selection, version, origin and publication scope are all
+        // visible in this dialog. Still require the server's single-use
+        // approval tied to this session, configuration and exact selection.
+        const checked=await request(endpoint+'/preview',req)
+        if(checked.job.version!==cfg.version||checked.job.digest!==cfg.digest||
+           !checked.settings.allow_official||checked.settings.mirror_only||checked.settings.mirrors.length)
+          throw new Error(t('分发设置已更新，请重新核对'))
+        await request(endpoint+'/jobs',{...req,approval:checked.approval})
+        close()
+        await mount()
+        return
       }
       await preview(req,files,true)
     }})

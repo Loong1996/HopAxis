@@ -16,7 +16,7 @@
 
 **购买后自行建线**　在「用户与套餐」新建[自助转发权益套餐](docs/selfservice.md)，一次设置入口模板、可用目标和端口、规则上限与随机选号。公开上架后，用户购买即获权限，可在 `/portal` 填写落地 IP 和端口、换号并确认，无须管理员逐户授权。固定线路套餐继续交付指定线路。
 
-**新机接入**　先在[节点安装包](docs/node-packages.md)核验一次版本和下载源。新增节点时复制[一键安装命令](docs/onboarding.md)，或通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[查看实测和限制](docs/node-installation-validation.md)。
+**新机接入**　新机能访问 GitHub 时，直接用[节点一键接入命令](#一键接入-linux-节点)。访问不便时可用[面板缓存或离线包](docs/node-packages.md)，也可通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[查看实测和限制](docs/node-installation-validation.md)。
 
 **维护与使用**　[更新中心](docs/update-center.md)支持已授权的 Linux 原生服务和 Docker Compose 升级、回滚。可在本机[演练升级与回滚](docs/update-center.md#在本地试用升级与回滚)。[客户门户](docs/portal.md)提供订阅概览、账单导出和自助转发。
 
@@ -73,6 +73,26 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 - 使用更新后的控制器时，在「系统设置 → 节点接入地址」可统一指定新节点使用的 HTTPS 地址。默认优先采用控制器对外地址，再尝试当前面板地址。不能直连的 IX 可使用[管理中继](docs/management-relay.md)。已有节点和原先明确指定的端口不会随此设置改变。
 - 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，核对证书后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
 - 管道会执行下载的脚本。可先审阅源码或核验发布页的脚本与清单，再执行。已有部署使用[更新中心](docs/update-center.md)。[国内镜像、离线包和远程安装](docs/install-panel.md)另有完整示例。
+
+## 一键接入 Linux 节点
+
+先在「节点管理 → 接入节点」保存节点。新版在线面板可直接选择原生或 Docker，复制向导生成的命令。新机能访问 GitHub 时无需准备安装包、填写版本或下载基地址。
+
+也可以在新机的交互式 root 终端运行下方命令。这个入口可配合已有 v2.6.1 面板使用。脚本会询问节点可达的面板 HTTPS 地址、节点 ID 和控制器公钥指纹，自动检测处理器架构。
+
+**Linux 原生**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-node.sh | sh -s -- native
+```
+
+**Docker Compose**（已安装 Docker Engine 和 Compose v2）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-node.sh | sh -s -- docker
+```
+
+管道会直接执行仓库脚本，可先下载审阅。核对面板指纹，等终端提示再签发一次性令牌，粘贴到隐藏输入处。已有节点、受限网络或需要管理中继时，参阅[接入与恢复说明](docs/onboarding.md)。
 
 ## 从当前源码试用开发版
 

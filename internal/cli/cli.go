@@ -76,7 +76,7 @@ func Run(ctx context.Context, version string, args []string) error {
 		}
 		fs.StringVar(&o.NodePackageDir, "node-package-dir", cacheDir, "已核验节点安装包缓存，auto 使用专用子目录，off 关闭，也可指定独立绝对路径")
 		fs.StringVar(&o.NodePackageSources, "node-package-sources", env("NODE_PACKAGE_SOURCES", env("MIRRORS", "")), "允许控制器获取节点安装包的 HTTPS 镜像根目录")
-		fs.BoolVar(&o.AllowOfficialPackages, "allow-official-packages", env("ALLOW_OFFICIAL_PACKAGES", "") == "1", "允许管理员按需从官方站点获取正式安装包")
+		fs.BoolVar(&o.AllowOfficialPackages, "allow-official-packages", env("ALLOW_OFFICIAL_PACKAGES", "") == "1", "授权官方包来源，设为 false 禁用正式版的 GitHub 接入与缓存")
 		fs.StringVar(&o.ReleaseDir, "release-dir", env("RELEASE_DIR", ""), "公开分发目录的绝对路径（默认关闭，仅用于 mirror prepare 产物）")
 		fs.StringVar(&o.Profile, "profile", env("PROFILE", "light"), "全新控制器的初始模式 light 或 full，已有数据库保持已保存的应用设置")
 		o.Version = version
@@ -89,6 +89,14 @@ func Run(ctx context.Context, version string, args []string) error {
 		if err := parse(fs, args); err != nil {
 			return err
 		}
+		// Explicit opt-outs also cover the interactive release installer.
+		// Do not grant unrelated components the broader package permission.
+		o.DisableOfficialPackages = !o.AllowOfficialPackages && os.Getenv("HOPAXIS_ALLOW_OFFICIAL_PACKAGES") != ""
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "allow-official-packages" {
+				o.DisableOfficialPackages = !o.AllowOfficialPackages
+			}
+		})
 		if o.HAEnabled() {
 			if e := o.ValidateHA(); e != nil {
 				return e

@@ -4,9 +4,11 @@ Each forwarding host runs a Node. Its business address is used by clients and ad
 
 In System settings, choose Node connection address to use automatic detection or set a fixed HTTPS origin. Expand the address in the wizard for a one-time override. If an IX cannot reach the panel, an online front node can relay management messages.
 
-## Prepare a package source
+## Choose a download source
 
-The package cache is enabled by default. In the Node packages view, select the version, CPU architecture and installation type. Use a verified mirror, controller cache or offline archive. The new host must be able to reach the download URL. For isolated networks, see [local distribution](../../docs/distribution.md).
+On a standard online deployment, a new host with GitHub access can run the wizard command directly. It uses the matching controller release, detects the host architecture and verifies the files. Leave the download URL blank and skip the upload.
+
+If only the controller can reach GitHub, open **Node packages → Download from GitHub**, choose the target architecture and installation type, and start the download. Copy a fresh command once the controller has verified the files. Isolated networks can use [a trusted mirror or an offline package](../../docs/node-packages.md).
 
 ## Enroll from the console
 
@@ -14,6 +16,12 @@ The package cache is enabled by default. In the Node packages view, select the v
 2. Confirm the HTTPS address reachable from this host. Choose a native service or Docker Compose and grant only the maintenance permissions needed.
 3. Preview, save and run the generated command in a trusted terminal on this host. Compare the full controller public key fingerprint against a trusted startup log.
 4. Wait for the token prompt, then issue a single-use enrollment token in the console. Paste it into the hidden prompt within ten minutes. Keep it out of commands, screenshots, URLs and support tickets.
+
+After creating the node record you can also run this command in an interactive Linux root terminal. Use `docker` instead of `native` for a host with Docker Engine and Compose v2. Review the [script](../../scripts/install-node.sh) before running it. It prompts for the panel URL, node ID and full controller fingerprint.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-node.sh | sh -s -- native
+```
 
 ## Verify the connection
 

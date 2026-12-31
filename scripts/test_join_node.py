@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """PTY tests for private, relocated installer copies. No root, network, Docker or systemd."""
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import termios
 import time
 import unittest
 
@@ -299,8 +301,16 @@ class TestJoinNode(unittest.TestCase):
                        COMPOSE_FILE="other.yaml", COMPOSE_PROJECT_NAME="other", COMPOSE_PROFILES="bad",
                        COMPOSE_ENV_FILES="wrong.env")
         master, slave = pty.openpty()
-        p = subprocess.Popen(["/bin/sh", self.release / script, *args], cwd=self.root,
-                             env=env, stdin=slave, stdout=slave, stderr=slave)
+        def terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        pipeline = script == "install-node.sh"
+        cmd = ["/bin/sh", self.release / script, *args]
+        if pipeline:
+            cmd = ["/bin/sh", "-c", 'cat "$0" | sh -s -- "$@"', self.release / script, *args]
+        p = subprocess.Popen(cmd, cwd=self.root, env=env, stdin=slave, stdout=slave, stderr=slave,
+                             preexec_fn=terminal if pipeline else None)
         os.close(slave)
         out = b""
         pending = list(answers)
@@ -361,6 +371,56 @@ class TestJoinNode(unittest.TestCase):
             self.assertNotIn(secret, result.stdout + result.stderr + trace)
         self.assertFalse(list((self.root / "tmp").iterdir()))
         return [line for line in result.stdout.splitlines() if line.startswith("HOPAXIS_")]
+
+    def github(self):
+        self.relocate("scripts/install-node.sh")
+        write(self.tools / "curl", r'''
+ROOT=${0%/tools/*}
+printf '%s\n' "$*" >> "$ROOT/trace"
+[ "$1" = "-q" ] || exit 9
+for item in "$@"; do
+    case "$item" in
+        https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/"$HOPAXIS_VERSION".sha256)
+            src="$ROOT/pin" ;;
+        https://github.com/Loong1996/HopAxis/releases/download/"$HOPAXIS_VERSION"/*)
+            src="$ROOT/release/${item##*/}" ;;
+        http:*|https:*) exit 5 ;;
+    esac
+done
+while [ "$1" != -o ]; do shift; done
+cp "$src" "$2"
+''')
+        (self.root / "pin").write_text(self.mirror["HOPAXIS_SUMS_SHA256"] + "\n")
+
+    def test_github_pipe_native(self):
+        self.github()
+        log = self.invoke(["native"], [("面板地址", PUBLIC[1]), ("节点 ID", "edge"),
+                                      ("完整 64 位", PUBLIC[-1]), CHOOSE, SECRET], script="install-node.sh")
+        self.assertIn("/scripts/release-pins/" + VERSION + ".sha256", log)
+        self.assertIn("/" + VERSION + "/hopaxis-linux-amd64", log)
+        self.assertIn("已上线", self.out)
+
+    def test_github_pipe_docker(self):
+        self.github()
+        log = self.invoke(["docker", *PUBLIC], [CHOOSE, SECRET], script="install-node.sh",
+                          HOPAXIS_SUMS_SHA256=self.mirror["HOPAXIS_SUMS_SHA256"])
+        self.assertNotIn("/release-pins/", log)
+        self.assertIn("/" + VERSION + "/hopaxis-docker-linux-amd64.tar.gz", log)
+        self.assertIn("docker container start", log)
+        self.assertIn("已上线", self.out)
+
+    def test_github_pipe_refusals(self):
+        self.github()
+        for env in (dict(HOPAXIS_MIRROR_ONLY="1"), dict(HOPAXIS_MIRRORS="https://download.example.cn"),
+                    dict(HOPAXIS_SUMS_SHA256="invalid"), dict(version="dev")):
+            log = self.invoke(["native", *PUBLIC], ok=False, script="install-node.sh", **env)
+            self.assertNotIn("github.com", log)
+        log = self.invoke(["native", *PUBLIC], ok=False, script="install-node.sh", HOPAXIS_SUMS_SHA256="0"*64)
+        self.assertNotIn("/join-node.sh", log)
+        (self.release / "join-node.sh").write_text("touch marker\n")
+        log = self.invoke(["native", *PUBLIC], ok=False, script="install-node.sh")
+        self.assertIn("接入脚本摘要不符", self.out)
+        self.assertNotIn("systemctl ", log)
 
     def test_default_grants_preserve_original_journal(self):
         args = ["native", *PUBLIC, *self.offline]

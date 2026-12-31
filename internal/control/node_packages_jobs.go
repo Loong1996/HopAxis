@@ -83,7 +83,8 @@ func (p *nodePackageRuntime) validateJob(req *packageRequest) (*packageJob, erro
 		j.Version, j.Digest = req.Version, req.Digest
 	case "verify":
 	case "prepare", "test", "import":
-		if !distribution.ValidDigest(cfg.Digest) {
+		autoPin := req.Action != "import" && p.official && cfg.githubOnly() && cfg.Digest == ""
+		if !autoPin && !distribution.ValidDigest(cfg.Digest) {
 			return nil, problem(422, "请先保存独立核对的清单 SHA-256")
 		}
 		if err := req.Selection.Validate(); err != nil {
@@ -429,6 +430,9 @@ func (s *Server) packageWorker(ctx context.Context) {
 			j.Error = packageError(err)
 		default:
 			j.Status = "succeeded"
+			if (j.Action == "prepare" || j.Action == "test") && next.Settings.Digest == "" && next.Settings.githubOnly() {
+				next.Settings.Digest = j.Digest
+			}
 		}
 		if checks != nil && j.Status != "cancelled" && j.Status != "interrupted" {
 			next.Checks = checks
@@ -440,6 +444,25 @@ func (s *Server) packageWorker(ctx context.Context) {
 		}
 		p.mu.Unlock()
 	}
+}
+
+func (s *Server) bindPackageDigest(ctx context.Context, j *packageJob, digest string) error {
+	p := &s.nodePackages
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := p.state
+	if ctx.Err() != nil || next.Job == nil || next.Job.ID != j.ID || next.Job.Status != "running" ||
+		next.Job.Digest != "" || p.review() != j.Review || !p.official || !next.Settings.githubOnly() ||
+		next.Settings.Version != j.Version || !distribution.ValidDigest(digest) {
+		return errors.New("任务或下载授权已改变，未绑定清单摘要")
+	}
+	next.Job = next.Job.copy()
+	next.Job.Digest = digest
+	if err := s.savePackageState(next, "pin", j.ID+" "+j.Version+" "+digest); err != nil {
+		return err
+	}
+	j.Digest = digest
+	return nil
 }
 
 func (s *Server) runPackageJob(ctx context.Context, j *packageJob, cfg packageSettings) ([]packageSource, error) {
@@ -460,6 +483,21 @@ func (s *Server) runPackageJob(ctx context.Context, j *packageJob, cfg packageSe
 	var fetcher *distribution.Fetcher
 	if j.Action == "test" || j.Action == "prepare" {
 		var err error
+		if cfg.Digest == "" && p.official && cfg.githubOnly() {
+			// Resolve only after approval. Preserve the first valid pin for
+			// retries, even after a transfer interrupted by a restart.
+			if j.Digest == "" {
+				report(distribution.Progress{File: cfg.Version + ".sha256"})
+				digest, err := distribution.OfficialDigest(ctx, cfg.Version)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.bindPackageDigest(ctx, j, digest); err != nil {
+					return nil, err
+				}
+			}
+			cfg.Digest = j.Digest
+		}
 		fetcher, err = distribution.NewFetcher(p.allowed, cfg.Mirrors, p.official && cfg.AllowOfficial && !cfg.MirrorOnly, cfg.Version, cfg.Digest, report)
 		if err != nil {
 			return nil, err

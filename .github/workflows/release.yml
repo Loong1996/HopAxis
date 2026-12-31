@@ -132,6 +132,9 @@ jobs:
           for script in internal/dashboard/assets/*.js; do node --input-type=module --check < "$script"; done
           bash -n scripts/install-panel-docker.sh
           sh -n scripts/join-node.sh
+          sh -n scripts/install-node.sh
+          python3 -B scripts/test_join_node.py -k github
+          node --test scripts/test_install_controller_ca.mjs
           sh -n scripts/setup-updates.sh
           sh -n scripts/setup-bbr.sh
           python3 -B scripts/check_defaults.py

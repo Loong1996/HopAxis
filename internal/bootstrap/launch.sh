@@ -7,6 +7,14 @@ LC_ALL=C
 export PATH LC_ALL
 unset CDPATH ENV BASH_ENV HOPAXIS_SUMS_FILE HOPAXIS_INSTALL_TRACE HOPAXIS_CA_FILE HOPAXIS_PANEL_CA HOPAXIS_PANEL_ORIGIN
 download_root=
+pin_url=
+other_arch_source=
+host_strict=0
+case ${HOPAXIS_MIRROR_ONLY:-} in
+  0) ;;
+  '') if [ -n "${HOPAXIS_MIRRORS:-}" ]; then host_strict=1; fi ;;
+  *) host_strict=1 ;;
+esac
 #HA_PARAMS
 die(){ printf '%s\n' "$*" >&2; exit 1; }
 deps(){
@@ -21,7 +29,20 @@ deps(){
 [ "$(uname -s)" = Linux ] || die '仅支持 Linux。'
 [ "$(id -u)" = 0 ] || die '请先用 sudo -i 进入 root 终端，再粘贴本命令。'
 case "$(uname -m)" in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; armv7l|armv7) arch=armv7;; *) die '仅支持 amd64、arm64、armv7。';; esac
-case ",$archs," in *,"$arch",*) :;; *) die "此安装包没有已核验的 $arch 文件，请回面板准备对应架构。";; esac
+case ",$archs," in
+  *,"$arch",*) :;;
+  *)
+    [ -n "$other_arch_source" ] && [ -z "$offline" ] || die "此安装包没有已核验的 $arch 文件，请回面板准备对应架构。"
+    # Change sources only for an uncovered architecture, never when a
+    # selected mirror fails integrity checks or is temporarily unavailable.
+    official=$other_arch_source
+    download_root=
+    export HOPAXIS_PANEL_ORIGIN= HOPAXIS_MIRRORS= HOPAXIS_MIRROR_ONLY=0
+    ;;
+esac
+if [ "$host_strict" = 1 ] && [ "$HOPAXIS_MIRROR_ONLY" = 0 ]; then
+  die '本机已禁止回源，请使用已核验的镜像或离线目录。'
+fi
 for t in mktemp awk flock wc od sed sleep sha256sum mkdir rm rmdir grep stat cp mv cut tr df date install tar gzip stty; do command -v "$t" >/dev/null || deps "$t"; done
 if [ "$deploy" = native ]; then
   [ -d /run/systemd/system ] && command -v systemctl >/dev/null || die '未运行 systemd。请改用 Docker 或选择已安装程序手动启动。'
@@ -116,6 +137,15 @@ fetch(){
   die "没有取得可信 $file，请检查可达性、证书、版本和清单摘要。"
 }
 progress download
+if [ -n "$pin_url" ]; then
+  [ "$HOPAXIS_MIRROR_ONLY" = 0 ] && [ -n "$official" ] && [ -z "$HOPAXIS_MIRRORS$offline$HOPAXIS_SUMS_SHA256" ] ||
+    die '下载策略与官方清单来源不匹配。'
+  printf '正在获取 %s 的官方清单摘要\n' "$HOPAXIS_VERSION" >&2
+  get "$pin_url" 0 || die '无法取得同版发布摘要，请核对网络或使用面板缓存。'
+  HOPAXIS_SUMS_SHA256=$(awk 'NR!=1 || length($0)!=64 || $0~/[^0-9a-f]/{exit 1} {print} END{if(NR!=1)exit 1}' partial) ||
+    die '官方清单摘要格式无效。'
+  export HOPAXIS_SUMS_SHA256
+fi
 fetch SHA256SUMS "$HOPAXIS_SUMS_SHA256"
 progress verify
 sum=$(awk '{sub(/\r$/,"");sub(/^\*/,"",$2);sub(/^\.\//,"",$2)} $2=="join-node.sh"{if(++n>1||NF!=2||length($1)!=64||$1~/[^0-9a-fA-F]/)exit 1;print tolower($1)}END{if(n!=1)exit 1}' SHA256SUMS) || die '受信清单缺少唯一的 join-node.sh，请在面板准备支持一键接入的版本。'

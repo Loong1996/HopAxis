@@ -220,7 +220,10 @@ esac""")
     def test_panel_opt_out_of_package_cache(self):
         self.check_panel(cache=False)
 
-    def check_panel(self, cache):
+    def test_panel_online_github_policy(self):
+        self.check_panel(cache=True, online=True)
+
+    def check_panel(self, cache, online=False):
         # Run the Bash bootstrap through verified installation, Compose creation
         # and health checks, replacing only host paths, OS getters and commands.
         h = self.host
@@ -249,6 +252,22 @@ esac""")
         h.stub("stat", 'case "$2" in %s) wc -c < "$3";; %a) echo 700;; %u) echo 0;; *) echo 0:700;; esac')
         h.stub("curl", """case "$*" in *'https://127.0.0.1:9800/healthz'*) echo '{"ok":true}' ;;
 *) echo forbidden >>"$ROOT/forbidden"; exit 97 ;; esac""")
+        version = "v2.6.1" if online else "dev"
+        if online:
+            # Only simulate the exact release endpoints, never a public download.
+            (self.root / "release-path").write_text(str(h.release))
+            h.stub("curl", r'''
+case "$*" in *'https://127.0.0.1:9800/healthz'*) echo '{"ok":true}'; exit ;; esac
+[ "$1" = -q ] || exit 97
+while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
+[ "$#" = 3 ] || exit 97
+case "$3" in
+  https://github.com/Loong1996/HopAxis/releases/download/v2.6.1/*)
+    name=${3##*/}
+    cp "$(cat "$ROOT/release-path")/$name" "$2" ;;
+  *) exit 97 ;;
+esac''')
+        (self.root / "panel-tag").write_text(version)
         h.stub("sleep", "exit 97")
         hash_code = "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
         h.stub("sha256sum", f'exec "{sys.executable}" -I -B -c "{hash_code}"')
@@ -265,7 +284,7 @@ case "$*" in
     'network ls '*|'volume ls '*|'image ls '*) : ;;
     'load -i '*) : ;;
     'image inspect --format {{.Id}} '*) echo "$image" ;;
-    'image inspect --format '*) echo "linux/amd64 65532:65532 [/usr/local/bin/hopaxis] dev" ;;
+    'image inspect --format '*) echo "linux/amd64 65532:65532 [/usr/local/bin/hopaxis] $(cat "$ROOT/panel-tag")" ;;
     'compose '*"config --quiet") : ;;
     'compose '*"create --pull never --no-build --no-recreate controller") touch "$ROOT/created" ;;
     'container inspect '*State.Running*) echo false ;;
@@ -290,8 +309,10 @@ esac''')
         (h.release / "hopaxis-docker-linux-amd64.tar.gz").write_bytes(image)
         manifest = china.manifest(self.files)
         (h.release / "SHA256SUMS").write_bytes(manifest)
-        args = ["bash", script, "install", "--offline", h.release, "--dir", self.root / "panel",
-                "--time-sync", "--manage", "--version", "dev", "--sha256", china.digest(manifest)]
+        args = ["bash", script, "install", "--dir", self.root / "panel",
+                "--time-sync", "--manage", "--version", version, "--sha256", china.digest(manifest)]
+        if not online:
+            args.extend(["--offline", h.release])
         env = dict(ROOT=str(self.root), TMPDIR=str(self.root / "tmp"), PATH=str(self.tools) + ":/usr/bin:/bin")
         if not cache:
             args.append("--no-node-cache")
@@ -305,9 +326,11 @@ esac''')
         self.assertIn('["controller", "--listen", ":9800"]', config)
         self.assertEqual("hopaxis-panel-packages" in config, cache)
         self.assertEqual("packages:/node-packages" in config, cache)
+        self.assertEqual('HOPAXIS_MIRROR_ONLY: "1"' in config, not online)
+        self.assertIn('HOPAXIS_SUMS_VERSION: "' + version + '"', config)
+        self.assertIn('HOPAXIS_SUMS_SHA256: "' + china.digest(manifest) + '"', config)
         if cache:
             self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: "/node-packages"', config)
-            self.assertIn('HOPAXIS_MIRROR_ONLY: "1"', config)
         else:
             self.assertIn('HOPAXIS_NODE_PACKAGE_DIR: ""', config)
 

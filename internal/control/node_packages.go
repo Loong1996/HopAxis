@@ -17,6 +17,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
+	"golang.org/x/mod/semver"
 )
 
 const nodePackagesKey = "node-packages/v1"
@@ -127,7 +128,21 @@ func (s *Server) initNodePackages() error {
 	if err != nil {
 		return err
 	}
-	p.official = s.options.AllowOfficialPackages && os.Getenv("HOPAXIS_MIRROR_ONLY") != "1"
+	version := s.options.Version
+	if strings.HasPrefix(version, "2.") {
+		version = "v" + version
+	}
+	if !distribution.ValidVersion(version) {
+		version = "dev"
+	}
+	// A stock release can offer GitHub on user action without granting the
+	// separate native component loader any new network access. Keep explicit
+	// sources and offline deployments private unless the host opts in.
+	mode := os.Getenv("HOPAXIS_MIRROR_ONLY")
+	// The repository publishes independent installer pins from v2.3.0.
+	stock := semver.Compare(version, "v2.3.0") >= 0 && len(p.allowed) == 0 && s.options.ReleaseDir == "" &&
+		s.options.UpdateDir == "" && os.Getenv("HOPAXIS_MIRRORS") == "" && os.Getenv("HOPAXIS_UPDATE_INDEX") == ""
+	p.official = !s.options.DisableOfficialPackages && (mode == "" || mode == "0") && (stock || s.options.AllowOfficialPackages)
 	switch dir := s.options.NodePackageDir; dir {
 	case "off", "0":
 		// A read-only release directory and verified mirrors remain available.
@@ -144,20 +159,19 @@ func (s *Server) initNodePackages() error {
 			return err
 		}
 	}
+	pin := strings.ToLower(os.Getenv("HOPAXIS_SUMS_SHA256"))
+	if bound := os.Getenv("HOPAXIS_SUMS_VERSION"); bound != "" && bound != version {
+		// A Docker upgrade can retain the original installer's environment.
+		pin = ""
+	}
+	direct := stock && p.official
+	if pin != "" && !distribution.ValidDigest(pin) {
+		pin, direct = "", false
+		p.cacheWarning = "本机指定的清单摘要无效。请核对 HOPAXIS_SUMS_SHA256。"
+	}
 	err = persist.Load(s.db, nodePackagesKey, &p.state)
 	if errors.Is(err, sql.ErrNoRows) {
-		version := s.options.Version
-		if strings.HasPrefix(version, "2.") {
-			version = "v" + version
-		}
-		if !distribution.ValidVersion(version) {
-			version = "dev"
-		}
-		pin := strings.ToLower(os.Getenv("HOPAXIS_SUMS_SHA256"))
-		if !distribution.ValidDigest(pin) {
-			pin = ""
-		}
-		p.state.Settings = packageSettings{Version: version, Digest: pin, Mirrors: slices.Clone(p.allowed), MirrorOnly: true}
+		p.state.Settings = packageSettings{Version: version, Digest: pin, Mirrors: slices.Clone(p.allowed), MirrorOnly: !direct, AllowOfficial: direct}
 		return nil
 	}
 	if err != nil {
@@ -166,6 +180,12 @@ func (s *Server) initNodePackages() error {
 	// Restores and setting changes must never grant network access or
 	// automatically resume a transfer with a previous host's permissions.
 	cfg := p.state.Settings
+	// Jobs persist the initial settings too. Only an administrator's save
+	// increments Revision and turns the implicit release into a fixed one.
+	if direct && p.state.Revision == 0 && cfg.githubOnly() && cfg.Version != version {
+		cfg.Version, cfg.Digest = version, pin
+		p.state.Checks = nil
+	}
 	cfg.Mirrors = slices.DeleteFunc(slices.Clone(cfg.Mirrors), func(v string) bool { return !slices.Contains(p.allowed, v) })
 	if !p.official || cfg.Version == "dev" || cfg.MirrorOnly {
 		cfg.AllowOfficial = false
@@ -202,6 +222,10 @@ func (s *Server) completedNodePackage(j *packageJob) bool {
 		}
 	}
 	return false
+}
+
+func (cfg packageSettings) githubOnly() bool {
+	return cfg.AllowOfficial && !cfg.MirrorOnly && len(cfg.Mirrors) == 0 && cfg.Version != "dev"
 }
 
 func (p *nodePackageRuntime) validate(cfg *packageSettings) error {

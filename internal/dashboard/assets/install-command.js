@@ -108,6 +108,11 @@ function rootsFor(r,config,p) {
   }
   return [...new Set(roots.map(v=>mirror(v,p.tunnel)).filter(Boolean))]
 }
+export function directGitHub(config,version){
+  const cfg=config.settings
+  return !!(config.capabilities?.official && cfg?.allow_official && !cfg.mirror_only &&
+    !cfg.mirrors?.length && cfg.version===version && version!=='dev' && validVersion(version))
+}
 function selectRelease(p,config){
   const options=config.releases||[]
   const version=p.version
@@ -118,7 +123,8 @@ function selectRelease(p,config){
   for (const r of options) {
     if(r.version!==version||config.settings?.version===version&&config.settings.digest&&config.settings.digest!==r.digest||!sha(r.digest)||!sha(r.files?.['join-node.sh'])) continue
     const roots=rootsFor(r,config,p)
-    const allow=p.allowOfficial && r.allow_official && version!=='dev'
+    const allow=p.allowOfficial && r.allow_official && version!=='dev' && config.capabilities?.official &&
+      config.settings?.allow_official && !config.settings.mirror_only
     if(!roots.length&&!allow){
       mismatch.push('请在分发设置中填写新节点可达的 HTTPS 下载地址。')
       continue
@@ -128,7 +134,14 @@ function selectRelease(p,config){
       mismatch.push('缺少 '+(r.missing?.slice(0,5).join('、')||(native?(p.drivers?'Realm / GOST 驱动包':'原生安装器或服务文件'):'Docker 归档或安装器')))
       continue
     }
-    return {digest:r.digest,version,roots,archs,allow,kind:r.kind}
+    const otherArch=p.arch==='auto'&&archs.length<supported.length&&['local','cache'].includes(r.kind)&&
+      !p.override&&!p.ca&&directGitHub(config,version)&&r.digest===config.settings.digest
+    return {digest:r.digest,version,roots,archs,allow,kind:r.kind,otherArch}
+  }
+  // With a stock online release there may be no cache at all, or a
+  // different deployment type in it. The node can fetch this same release.
+  if(directGitHub(config,version)&&!p.override){
+    return {digest:config.settings.digest||'',version,roots:[],archs:supported,allow:true,kind:'official'}
   }
   if(mismatch.length) throw new Error(mismatch[0])
   const match=options.find(r=>r.version===version)
@@ -178,7 +191,8 @@ export function recipe(p,config,launch) {
     if(local&&!absolute(p.offline))throw new Error('请填写目标机上已核验的离线目录绝对路径。')
     sel={roots,digest:p.digest,archs:p.arch==='auto'?architectures:[p.arch],allow:explicit,version:p.version,kind:p.source}
   }
-  if(!sha(sel.digest))throw new Error('缺少可信清单的 64 位 SHA-256 摘要，请通过独立渠道核对。')
+  const resolvePin=sel.kind==='official'&&sel.digest===''&&directGitHub(config,sel.version)&&!config.settings.digest&&launch?.program?.includes('pin_url=')
+  if(!resolvePin&&!sha(sel.digest))throw new Error('缺少可信清单的 64 位 SHA-256 摘要，请通过独立渠道核对。')
   if(!local && p.ca && !absolute(p.ca))throw new Error('请填写下载站 CA 在目标机上的绝对路径。')
   if(!launch?.program?.includes('#HA_JOIN')||!launch.program.includes('#HA_PARAMS')||!Number.isSafeInteger(launch.issued))
     throw new Error('无法读取本版安全接入脚本，请刷新面板重试。')
@@ -188,6 +202,7 @@ export function recipe(p,config,launch) {
   const pinned=controllerDownloads(p,config,sel,authority)&&pem.length<8192&&/^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+\n-----END CERTIFICATE-----$/.test(pem)
   const params=[
     'download_root='+quote(pinned?pem:''),
+    ...(resolvePin?["pin_url="+quote('https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/'+sel.version+'.sha256')]:[]),
     'export HOPAXIS_PANEL_ORIGIN='+quote(pinned?authority:''),
     'export HOPAXIS_VERSION='+quote(sel.version),
     'export HOPAXIS_MIRRORS='+quote(sel.roots.join(',')),
@@ -197,6 +212,7 @@ export function recipe(p,config,launch) {
     'export HOPAXIS_INSTALL_TRACE='+quote(trace),
     'official='+quote(sel.allow?official:''),
     'archs='+quote(sel.archs.join(',')),
+    ...(sel.otherArch?['other_arch_source='+quote(official)]:[]),
     'panel='+quote(manager),
     'issued='+launch.issued,
     'deploy='+p.mode,
