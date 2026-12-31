@@ -12,7 +12,7 @@
 | `udp` | DNS、QUIC、HTTP/3、WireGuard 的 UDP 报文 | 需要落地和中间网络允许 UDP。受报文长度、MTU 与会话空闲时间限制。 |
 | `both` | 同端口上的 TCP 和 UDP，例如 HTTPS 与 QUIC，或完整的传统 DNS 服务 | 两种流量各走自己的传输层，协议不会互相转换。 |
 
-IPv4 和 IPv6 是地址族。GOST、TLS、WebSocket、WireGuard 等可以用于节点间承载。一条经专网传输的 TCP 规则仍只接收 TCP 连接。面板的 Ping 探测不提供 ICMP 转发。当前线路模板没有原始 IP、ICMP、GRE、ESP 或 SCTP 的直接转发入口，也不承担网段路由。
+IPv4 和 IPv6 是地址族。GOST、TLS、WebSocket、WireGuard 等可以用于节点间承载。一条经专网传输的 TCP 规则仍只接收 TCP 连接。面板的 Ping 探测不提供 ICMP 转发。当前线路模板没有原始 IP、ICMP、GRE、ESP 或 SCTP 的直接转发入口，也不承担网段路由。站点互联、个人设备接入和公网按协议转发见[三层网络讨论稿](l3-design.md)，尚未开放。
 
 可用 `go test ./internal/driver -run '^TestNative(HTTPSWebSocketAndQUIC|DNSAAAAOverUDP)$'` 复测同端口 HTTPS、WSS、QUIC 双向数据和 UDP 的 DNS AAAA 响应。测试通过本机回环验证服务证书和实际载荷。QUIC 测试使用独立的测试应用协议，没有运行 HTTP/3 服务。
 
