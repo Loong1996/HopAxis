@@ -1,8 +1,12 @@
 """Use only the local test controller and its temporary customer account."""
 import json
 import sys
+from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_ui import menu_item
 
 engine, origin, cookie, admin_cookie = json.load(sys.stdin)
 assert urlparse(origin).hostname in ("127.0.0.1", "::1")
@@ -39,8 +43,7 @@ with sync_playwright() as pw:
         expect(page.locator("body.busy")).to_have_count(0)
         page.locator('[data-do="' + action + '"]').first.click()
 
-    page.locator('#portal-group-bell').click()
-    page.locator('[data-do=tab][data-id=network-tests]').click()
+    menu_item(page, "network-tests", "#portal-nav").click()
     expect(page.locator("#network-peer")).to_contain_text("127.0.0.1")
     click("net-sample")
     expect(page.locator("#network-peer")).to_contain_text("极差")
@@ -59,8 +62,7 @@ with sync_playwright() as pw:
     expect(page.locator("[data-do=station-stop]")).to_be_visible()
     page.reload(wait_until="networkidle")
     if not page.locator("#network-tests").count():
-        page.locator('#portal-group-bell').click()
-        page.locator('[data-do=tab][data-id=network-tests]').click()
+        menu_item(page, "network-tests", "#portal-nav").click()
     click("station-stop")
     expect(page.locator("[data-station-result]").first).to_contain_text("任务已取消")
     assert not errors, errors
