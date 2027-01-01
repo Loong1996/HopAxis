@@ -14,6 +14,7 @@ npm run check
 
 Edit `src/*.jsx` for React views and `src/*.js` for data logic, integrations and dictionaries. The build provides the React namespace for JSX files. Use `React.useState`, `React.useEffect` and other hooks inside function components. Run `npm run format` before committing source changes.
 
+- `openwrt.jsx` is the optional OpenWrt LuCI view. Its separate IPK contains the complete browser runtime. Keep the LuCI module preamble, native UCI map and secure request checks intact. The browser test extracts the IPK and replays its exact POST data against the bundled ucode handler.
 - `index.html` is the admin document template. The build pre-renders `AdminLogin` as inert markup so an anonymous sign-in does not load the authenticated console graph. The same component renders on logout.
 - `renderer.js` initializes the shared React DOM client for page entry points. The anonymous shell can request it on demand for the appearance picker. `react-root.js` manages the synchronous boundaries used by existing form actions and independently refreshed regions. Reconcile background snapshots with `renderRegion`. Use `mountRegion` to start a new draft and `emptyRegion` to dispose of a mounted region.
 - `console.jsx` owns navigation, page lifetimes, live updates and the application view. A dialog stack keeps a separate mounted form per level so that the Back action preserves drafts, file selections and scroll positions.
@@ -29,6 +30,7 @@ Run from the repository root with Go, Python Playwright, Chromium and WebKit ins
 
 ```sh
 make build
+python3 -B scripts/openwrt_test.py
 python3 -B scripts/test_console_start.py --binary bin/hopaxis --browser both
 python3 -B scripts/test_console_settings.py --binary bin/hopaxis --browser both
 sh scripts/test_console.sh bin/hopaxis

@@ -198,7 +198,26 @@ async function signInTemplate() {
     await rm(directory, {recursive: true, force: true})
   }
 }
-const files = new Map([...assets, ['../index.html', await signInTemplate()]])
+// LuCI evaluates a view as a module body with a fixed dependency preamble.
+// Bundle its React runtime locally so routers have no CDN or panel dependency.
+const luciTarget = resolve(root, '../deploy/openwrt/luci/www/luci-static/resources/view/hopaxis.js')
+const luciHeader = [
+  "'use strict';",
+  ...['view', 'form', 'rpc', 'poll', 'ui', 'uci'].map(name => "'require " + name + "';"),
+]
+const luci = await build({
+  ...options,
+  entryPoints: ['openwrt.jsx'],
+  format: 'iife',
+  globalName: 'HopAxisOpenWrt',
+  banner: {js: luciHeader.join('\n') + '\n' + banner + ' from frontend/openwrt.jsx */'},
+  footer: {js: 'return HopAxisOpenWrt.default;'},
+})
+const files = new Map([
+  ...assets,
+  ['../index.html', await signInTemplate()],
+  [luciTarget, luci.outputFiles[0].text],
+])
 let changed = 0
 for (const [file, text] of files) {
   const dest = resolve(output, file)
@@ -230,5 +249,5 @@ for (const name of await readdir(output)) {
     process.exitCode = 1
   }
 }
-console.log(assets.size + ' modules, ' + changed + (check ? ' stale' : ' updated'))
+console.log(assets.size + ' dashboard modules and LuCI, ' + changed + (check ? ' stale' : ' updated'))
 if (check && changed) process.exitCode = 1

@@ -1,1 +1,2 @@
 internal/dashboard/assets/*.js linguist-generated=true
+deploy/openwrt/luci/www/luci-static/resources/view/hopaxis.js linguist-generated=true

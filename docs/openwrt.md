@@ -2,6 +2,8 @@
 
 HopAxis v2.11.0 提供 OpenWrt 24.10 的独立 Node 和可选的 LuCI 管理页。适用于使用 `opkg`、`procd`、`uci` 的设备，管理面板可以运行在其他 Linux 主机上。采用 `apk` 的固件不能安装本页的 IPK。精简版仅有控制器，请使用标准版 Node。
 
+主分支的 LuCI 页面使用 React。路由器保存的是静态脚本，运行时随可选的 LuCI 包分发，由管理员的浏览器执行。无需在路由器安装 Node.js 或访问外部前端资源。UCI 继续负责公开配置的校验、保存和应用。敏感操作需要单独复核管理身份与来源。
+
 ## 确认架构和存储
 
 在路由器上执行 `command -v opkg`、`opkg print-architecture`、`free` 和 `df -h /overlay`。为解包、程序、SQLite、流量历史和升级预留空间。低内存设备应先在同型机器验证启动、LuCI 查询和业务峰值。请先同步系统时间，否则 HTTPS 验证、令牌有效期和日志日期都可能不正确。
@@ -124,6 +126,8 @@ python3 -B scripts/openwrt_test.py
 go test -p 2 -mod=readonly -race ./internal/openwrt
 ```
 
-本地测试覆盖三架构构建、IPK 结构、模拟 LuCI 请求与服务控制、隔离目录和真实 Node 回环 TLS 登记。网页与 ucode 使用模拟环境，尚未在实体 OpenWrt 运行 uHTTPd、LuCI、rpcd 或 procd 验收。
+修改 `frontend/openwrt.jsx` 后，先在仓库根目录执行 `make panel` 再打包。网页验收使用 Python Playwright、Chromium 和 WebKit。测试从 IPK 读取脚本，在本地模拟 LuCI 上下文中检查只读与访客权限、首次写入令牌、服务控制、归档日期切换、清除确认和退出页面后取消轮询，随后将两款浏览器提交的表单交给包内 ucode 处理逻辑核对。
+
+本地测试另覆盖三架构构建、IPK 结构、隔离目录和真实 Node 回环 TLS 登记。尚未在实体 OpenWrt 运行 uHTTPd、LuCI、rpcd 或 procd 验收。
 
 实现参考 OpenWrt 24.10 的 [包格式](https://github.com/openwrt/openwrt/blob/openwrt-24.10/scripts/ipkg-build)、[服务框架](https://github.com/openwrt/openwrt/blob/openwrt-24.10/package/base-files/files/etc/rc.common)、[默认安装行为](https://github.com/openwrt/openwrt/blob/openwrt-24.10/package/base-files/files/lib/functions.sh)和 [LuCI 请求分发](https://github.com/openwrt/luci/blob/openwrt-24.10/modules/luci-base/ucode/dispatcher.uc)。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run with python3 -B scripts/openwrt_test.py. No router or privileges required."""
+"""Run with Python Playwright, Chromium, WebKit and Node. No router or privileges required."""
 import io
 import json
 from pathlib import Path
@@ -56,8 +56,10 @@ class OpenWrtTests(unittest.TestCase):
                 self.assertIn(b"ucode-mod-fs", ctrl["control"][0])
                 uc = files["usr/share/ucode/" + route["action"]["module"].replace(".", "/") + ".uc"][0]
                 view = files["www/luci-static/resources/view/hopaxis.js"][0]
+                from test_openwrt_view import check_view
+                packets = check_view(view.decode())
                 subprocess.run(["node", Path(__file__).with_name("openwrt_luci_test.cjs")],
-                               input=json.dumps([uc.decode(), view.decode()]), text=True, check=True)
+                               input=json.dumps([uc.decode(), view.decode(), packets]), text=True, check=True)
                 plugin = files["usr/libexec/rpcd/hopaxis"][0]
                 methods = json.loads(subprocess.check_output(["sh", "-c", plugin, "rpc", "list"]))
                 self.assertEqual(set(methods), set(acl["read"]["ubus"]["hopaxis"] + acl["write"]["ubus"]["hopaxis"]))

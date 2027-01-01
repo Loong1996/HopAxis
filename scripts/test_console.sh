@@ -27,6 +27,7 @@ for engine in chromium webkit; do
     python3 scripts/test_theme_market.py --binary "$binary" --browser "$engine"
     python3 scripts/test_target_pools.py "$binary" --browser "$engine"
 done
+python3 -B scripts/openwrt_test.py
 python3 scripts/test_ssh_console.py
 python3 scripts/test_onboarding.py
 python3 scripts/test_handoff_wizard.py

@@ -6,8 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "node build.mjs --check",
-    "format": "prettier --write build.mjs src",
-    "format:check": "prettier --check build.mjs src"
+    "format": "prettier --write build.mjs openwrt.jsx src",
+    "format:check": "prettier --check build.mjs openwrt.jsx src"
   },
   "dependencies": {
     "react": "19.3.1",
