@@ -5,8 +5,8 @@ export function bulletinBody(item) {
   const inline = line =>
     line.split(/(\*\*[^*]+\*\*|_[^_]+_|\x60[^\x60]+\x60)/g).map((v, i) => {
       if (i % 2 === 0) return v
-      if (v[0] === '*') return <strong>{v.slice(2, -2)}</strong>
-      if (v[0] === '_') return <em>{v.slice(1, -1)}</em>
+      if (v[0] === '*') return <strong key={i}>{v.slice(2, -2)}</strong>
+      if (v[0] === '_') return <em key={i}>{v.slice(1, -1)}</em>
       return <code key={i}>{v.slice(1, -1)}</code>
     })
   return item.body.split('\n').map((line, i) => (

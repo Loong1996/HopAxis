@@ -9,59 +9,88 @@ const sessions = new WeakMap()
 const path = '/portal/bulletins'
 const visible = data => data.apps?.bulletins === true
 const badge = data => data.bulletins?.unread
-let last = ''
-async function showPopup(box, account, version) {
-  if (!box?.isConnected || $('#sheet').open || last === version) return
-  const state = await request(path + '?account=' + encodeURIComponent(account))
-  if (!box.isConnected || $('#sheet').open || state.account !== account || version !== state.version) return
-  const item = state.items.find(x => x.popup && !x.read && (!x.release || x.release === state.current))
-  last = version
-  if (!item) return
-  open({
-    title: item.release ? '升级提示 · ' + item.release : '客户公告',
-    body: (
-      <>
-        {' '}
-        <h3 translate="no">{item.title}</h3>
-        <p className="event-lines" translate="no">
-          {bulletinBody(item)}
-        </p>
-      </>
-    ),
-    apply: '标为已读',
-    confirm: async () => {
-      if (!box.isConnected) throw new Error('登录状态已变化。')
-      await request(path, {account, version, action: 'read', id: item.id})
-      close()
-      window.dispatchEvent(new Event('focus'))
-    },
-  })
-}
-function banner(data) {
-  if (visible(data) && !data.support && data.bulletins?.popup) {
-    const box = $('#portal-bulletin')
-    queueMicrotask(() =>
-      showPopup(box, data.accounts[0].id, data.bulletins.version).catch(() => {
-        last = ''
-      }),
-    )
-  }
+// Read only once the account's actual banner has been committed. The
+// previous account, an older bulletin version or a support session must
+// never open a delayed dialog over the current customer's screen.
+function Banner({data}) {
+  const host = React.useRef(null)
+  const shown = React.useRef(null)
+  const account = data.accounts[0].id
+  const version = data.bulletins?.version
+  const show = !!(visible(data) && !data.support && data.bulletins?.popup)
+  React.useEffect(() => {
+    if (!show || shown.current === version) return
+    const box = host.current
+    const sheet = $('#sheet')
+    const controller = new AbortController()
+    const {signal} = controller
+    const current = () => !signal.aborted && box?.isConnected
+    let checking = false
+    async function display() {
+      if (!current() || sheet.open || checking || shown.current === version) return
+      checking = true
+      try {
+        const state = await request(path + '?account=' + encodeURIComponent(account), undefined, 'GET', {
+          signal,
+        })
+        if (!current() || sheet.open || state.account !== account || version !== state.version) return
+        const item = state.items.find(x => x.popup && !x.read && (!x.release || x.release === state.current))
+        if (!item) return
+        shown.current = version
+        open({
+          title: item.release ? '升级提示 · ' + item.release : '客户公告',
+          body: (
+            <>
+              <h3 translate="no">{item.title}</h3>
+              <p className="event-lines" translate="no">
+                {bulletinBody(item)}
+              </p>
+            </>
+          ),
+          apply: '标为已读',
+          confirm: async () => {
+            if (!current()) throw new Error('登录状态已变化。')
+            await request(path, {account, version, action: 'read', id: item.id})
+            if (!current()) return
+            close()
+            window.dispatchEvent(new Event('focus'))
+          },
+        })
+      } catch (error) {
+        if (current() && error.status === 401) window.dispatchEvent(new Event('session-expired'))
+        // On a transient fetch failure, retry on the next focus.
+      } finally {
+        checking = false
+      }
+    }
+    display()
+    sheet.addEventListener('close', display)
+    window.addEventListener('focus', display)
+    return () => {
+      controller.abort()
+      sheet.removeEventListener('close', display)
+      window.removeEventListener('focus', display)
+    }
+  }, [account, version, show])
   const urgent = data.bulletins?.urgent
-  if (!visible(data) || !urgent) return ''
   return (
-    <div role="alert">
-      {notice(
-        <>
-          {' '}
-          <strong>重要公告</strong>
-          {' · '}
-          <span translate="no">{urgent}</span> {button('tab', '查看公告', 'next', 'small', 'bulletins')}
-        </>,
-        'warn',
+    <div id="portal-bulletin" ref={host}>
+      {visible(data) && urgent && (
+        <div role="alert">
+          {notice(
+            <>
+              <strong>重要公告</strong>
+              {' · '}
+              <span translate="no">{urgent}</span> {button('tab', '查看公告', 'next', 'small', 'bulletins')}
+            </>,
+            'warn',
+          )}
+        </div>
       )}
     </div>
   )
 }
+
 function view(data) {
   return (
     <div id="bulletin-inbox" data-account={data.accounts[0].id ?? ''} aria-live="polite">
@@ -139,7 +168,7 @@ export default {
   label: '客户公告',
   badge,
   visible,
-  banner,
+  Banner,
   view,
   mount,
   actions: {'bulletin-read': read, 'bulletin-all': read},

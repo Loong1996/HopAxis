@@ -609,7 +609,7 @@ function PortalAccount({snapshot, pane}) {
           <div id="portal-order" role="status">
             {pending(snapshot) && notice(<span data-i18n="">订单已受理，等待节点确认。请勿重复下单。</span>)}
           </div>
-          <div id="portal-bulletin">{bulletins.banner(snapshot)}</div>
+          <bulletins.Banner key={account.id} data={snapshot} />
           <PortalSection key={pane.key} pane={pane} menu={menu} />
         </div>
       </section>

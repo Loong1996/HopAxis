@@ -55,7 +55,7 @@ func TestCommerceInventoryBrowser(t *testing.T) {
 	}
 }
 
-const inventoryBrowserScript = `
+const inventoryBrowserScript = browserPortalMenu + `
 import json,sys
 from pathlib import Path
 from playwright.sync_api import expect,sync_playwright
@@ -112,8 +112,8 @@ with sync_playwright() as p:
         loc('#sheet [name=service]').select_option('line-b')
         submit(manager)
         customer=session(alice,'/portal',True)
-        customer.locator('#portal-group-card').click()
-        customer.locator('[data-do=tab][data-id=metered]').click()
+
+        portalTab(customer,'metered')
         expect(customer.locator('#metered-portal')).to_contain_text('本账户持有规则 1 / 1')
         manager.goto(origin+'/admin#commerce',wait_until='networkidle')
         manager.reload(wait_until='networkidle')
@@ -129,13 +129,13 @@ with sync_playwright() as p:
         expect(loc('#commerce')).to_contain_text('剩余可购期数 2')
         customer.set_viewport_size(dict(width=375,height=820))
         customer.reload(wait_until='networkidle')
-        customer.locator('[data-do=tab][data-id=plans]').click()
+        portalTab(customer,'plans')
         expect(customer.locator('#portal-plans')).to_contain_text('剩余可购期数 2')
         act(customer,'buy')
         customer.locator('#sheet [name=quantity]').fill('2')
         submit(customer,False)
         guest=session(bob,'/portal',True)
-        guest.locator('[data-do=tab][data-id=plans]').click()
+        portalTab(guest,'plans')
         expect(guest.locator('#portal-plans')).to_contain_text('已售罄')
         expect(guest.locator('[data-do=buy]')).to_have_count(0)
         manager.reload(wait_until='networkidle')
@@ -144,7 +144,7 @@ with sync_playwright() as p:
         act(manager,'biz-restock')
         submit(manager)
         guest.reload(wait_until='networkidle')
-        guest.locator('[data-do=tab][data-id=plans]').click()
+        portalTab(guest,'plans')
         expect(guest.locator('#portal-plans')).to_contain_text('剩余可购期数 1')
         expect(guest.locator('[data-do=buy]')).to_have_count(1)
         assert customer.evaluate('document.documentElement.scrollWidth <= innerWidth+1')

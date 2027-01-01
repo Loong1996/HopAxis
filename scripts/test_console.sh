@@ -44,8 +44,9 @@ node --test scripts/test_host_config.mjs internal/assistant/dashboard_test.mjs i
 
 # These suites need their own synthetic database and report fixtures.
 HOPAXIS_TEST_TARGET_UI=1 HOPAXIS_TEST_MARKET_UI=1 HOPAXIS_TEST_BULLETIN_UI=1 \
-HOPAXIS_TEST_ASSISTANT_UI=1 HOPAXIS_TEST_SELFSERVICE_UI=1 go test -p 2 -count=1 -timeout=5m ./internal/control \
-    -run '^Test(TargetPolicy|Market|Bulletin|SelfService|AssistantV24)Browser$'
+HOPAXIS_TEST_ASSISTANT_UI=1 HOPAXIS_TEST_SELFSERVICE_UI=1 HOPAXIS_TEST_PANEL_CONNECTIONS=1 \
+    go test -p 2 -count=1 -timeout=7m ./internal/control \
+    -run '^Test(TargetPolicy|Market|Bulletin|SelfService|SelfSelection|AccountProduct|AccountPolicy|AssistantV24|AssistantManaged|PanelConnection)Browser$'
 for engine in chromium webkit; do
     HOPAXIS_TEST_BBR_UI="$engine" HOPAXIS_TEST_INVENTORY_UI="$engine" \
     HOPAXIS_TEST_LEDGER_UI="$engine" go test -p 2 -count=1 -timeout=5m ./internal/control \

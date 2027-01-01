@@ -164,12 +164,22 @@ def browser_check(lab, pw, published, admin="/admin", legacy=False, panel=None):
         page.locator("#password").wait_for()
         state = "()=>fetch('/api/v2/state').then(r=>r.status)"
         assert page.evaluate(state) == 401
+        if panel:
+            assert "assets/react-dom.js" not in loaded
         page.locator("#password").fill(lab.admin)
         page.locator("#login [type=submit]").click()
         page.locator("#shell .console main").wait_for()
         assert page.evaluate(state) == 200
         assert urllib.parse.urlsplit(page.url).path == admin
         if panel:
+            # The entry can re-export a split component. Verify that both
+            # paths resolve to the very same function using only APK assets.
+            assert page.evaluate("""async () => {
+                const a = await import('/assets/admin-login.js')
+                const b = await import('/assets/console.js')
+                return typeof a.AdminLogin === 'function' && a.AdminLogin === b.AdminLogin
+            }""")
+            assert any(key.startswith("assets/view-") for key in loaded)
             assert {"index.html", "assets/app.js", "assets/console.js", "assets/react.js",
                     "assets/react-dom.js", "assets/react-root.js", "assets/admin-login.js"} <= loaded
             assert not errors, errors

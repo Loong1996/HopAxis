@@ -82,7 +82,18 @@ func runSelfBrowser(t *testing.T, script string) {
 	}
 }
 
-const selfBrowserStart = `
+// Exercise the same responsive navigation a customer sees. Shared by the
+// embedded portal test scripts run from the control package directory.
+const browserPortalMenu = `
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path('../../scripts').resolve()))
+from test_ui import menu_item
+def portalTab(page,key):
+    menu_item(page,key,'#portal-nav').click()
+`
+
+const selfBrowserStart = browserPortalMenu + `
 import sys, json
 from playwright.sync_api import sync_playwright, expect
 origin,admin,user=json.load(sys.stdin)
@@ -113,7 +124,7 @@ const selfBrowserScript = selfBrowserStart + `
     expect(loc('#self-admin')).to_contain_text('已授权')
     page.set_viewport_size(dict(width=390,height=844))
     page.goto(origin+'/portal',wait_until='networkidle')
-    loc('[data-do=tab][data-id=selfservice]').click()
+    portalTab(page,'selfservice')
     loc('[data-do=self-create]').click()
     loc('#sheet [name=name]').fill('测试 <b>名称</b>')
     loc('#sheet [name=port]').fill('20001')
@@ -161,10 +172,10 @@ const selfSelectionScript = selfBrowserStart + `
     expect(loc('#commerce')).to_contain_text('随机选号套餐')
     page.set_viewport_size(dict(width=390,height=844))
     page.goto(origin+'/portal',wait_until='networkidle')
-    loc('[data-do=tab][data-id=plans]').click()
+    portalTab(page,'plans')
     loc('[data-do=buy]').click()
     submit()
-    loc('[data-do=tab][data-id=selfservice]').click()
+    portalTab(page,'selfservice')
     expect(loc('#selfservice-portal')).to_contain_text('随机选号套餐')
     expect(loc('.self-rule')).to_have_count(0)
     loc('[data-do=self-create]').click()
@@ -208,7 +219,7 @@ const selfSelectionScript = selfBrowserStart + `
     submit()
     expect(loc('#self-admin')).to_contain_text('临时入口')
     page.goto(origin+'/portal',wait_until='networkidle')
-    loc('[data-do=tab][data-id=selfservice]').click()
+    portalTab(page,'selfservice')
     loc('[data-do=self-copy]').click()
     loc('#sheet [name=allocation]').select_option('random')
     expect(loc('[data-self-pick]')).to_have_count(2)
@@ -227,7 +238,7 @@ const selfSelectionScript = selfBrowserStart + `
     submit()
     expect(loc('.self-rule')).to_contain_text('授权已撤回',timeout=9000)
     page.goto(origin+'/portal',wait_until='networkidle')
-    loc('[data-do=tab][data-id=selfservice]').click()
+    portalTab(page,'selfservice')
     loc('[data-do=self-move]').click()
     loc('#sheet button[type=submit]').click()
     expect(loc('[data-self-proposed]')).to_be_visible()

@@ -12,28 +12,37 @@ import (
 
 func TestBulletinBrowser(t *testing.T) {
 	if os.Getenv("HOPAXIS_TEST_BULLETIN_UI") != "1" {
-		t.Skip("set HOPAXIS_TEST_BULLETIN_UI=1 with Playwright WebKit installed")
+		t.Skip("set HOPAXIS_TEST_BULLETIN_UI=1 with Playwright installed")
 	}
+	for _, engine := range []string{"chromium", "webkit"} {
+		t.Run(engine, func(t *testing.T) {
+			runBulletinBrowser(t, engine)
+		})
+	}
+}
+
+func runBulletinBrowser(t *testing.T, engine string) {
 	s, _ := fixture(t)
 	browser := testConsole(t, s)
 	admin := browser.login(t)
 	user, _ := bulletinUser(t, s, browser, "reader@example.test")
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "-c", bulletinBrowserScript)
-	input, _ := json.Marshal([]string{strings.TrimSuffix(browser.base, "/api/v2"), admin.cookie.Value, user.cookie.Value})
+	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", bulletinBrowserScript)
+	input, _ := json.Marshal([]string{strings.TrimSuffix(browser.base, "/api/v2"), admin.cookie.Value, user.cookie.Value, engine})
 	cmd.Stdin = strings.NewReader(string(input))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("browser: %v\n%s", err, out)
 	}
 }
 
-const bulletinBrowserScript = `
+const bulletinBrowserScript = browserPortalMenu + `
 import sys,json
 from playwright.sync_api import sync_playwright,expect
-origin,admin,user=json.load(sys.stdin)
+from test_ui import launch
+origin,admin,user,engine=json.load(sys.stdin)
 with sync_playwright() as p:
-    browser=p.webkit.launch(headless=True)
+    browser=launch(p,engine)
     ctx=browser.new_context(ignore_https_errors=True,locale='zh-CN')
     ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(origin+'/') else route.abort())
     ctx.add_cookies([dict(name=name,value=value,url=origin+'/',secure=True,httpOnly=True,sameSite='Strict') for name,value in (('__Host-hopaxis',admin),('__Host-hopaxis-user',user))])
@@ -80,12 +89,28 @@ with sync_playwright() as p:
     expect(loc('#sheet-title')).to_contain_text('v2.0.0')
     expect(loc('#sheet em')).to_have_text('维护')
     expect(loc('#sheet img')).to_have_count(0)
+    # Closing the prompt without reading does not acknowledge it. A late
+    # response must wait for the customer's current editor to close.
+    loc('#sheet [data-do=close]').click()
+    expect(loc('#sheet')).not_to_be_visible()
+    held=[]
+    page.route('**/api/v2/portal/bulletins?*',lambda route: held.append(route),times=1)
+    page.goto(origin+'/portal',wait_until='domcontentloaded')
+    loc('.portal-header [data-do=password]').click()
+    expect(loc('#sheet-title')).to_have_text('修改密码')
+    assert len(held)==1
+    with page.expect_response(lambda r:'/api/v2/portal/bulletins?' in r.url) as loaded:
+        held.pop().continue_()
+    assert loaded.value.ok
+    expect(loc('#sheet-title')).to_have_text('修改密码')
+    loc('#sheet [data-do=close]').click()
+    expect(loc('#sheet-title')).to_contain_text('v2.0.0')
     loc('#sheet button[type=submit]').click()
     expect(loc('#sheet')).not_to_be_visible()
     page.reload(wait_until='networkidle')
     expect(loc('#sheet')).not_to_be_visible()
-    loc('#portal-group-bell').click()
-    loc('#portal-nav [data-id=notices]').click()
+
+    portalTab(page,'notices')
     loc('[data-do=customer-notice-external]').click()
     expect(loc('#sheet [name=days]')).to_have_value('7')
     expect(loc('#sheet [name=expiry-email]')).to_be_disabled()
