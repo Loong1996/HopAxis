@@ -7,6 +7,9 @@ import sys
 
 from playwright.sync_api import expect, sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_ui import menu_item
+
 engine, origin, password, alice, bob = json.load(sys.stdin)
 assert origin.startswith("https://127.0.0.1:")
 errors, downloads = [], []
@@ -71,8 +74,7 @@ with sync_playwright() as pw:
     for name, value in credentials("alice").items():
         page.fill(f"#portal-login [name={name}]", value)
     page.click("#portal-login [type=submit]")
-    page.locator("#portal-group-card").click()
-    nav.click()
+    menu_item(page, "ledger", "#portal-nav").click()
     expect(rows).to_have_count(50)
     expect(rows.first.locator("bdi")).to_have_text("刷新")
     expect(rows.nth(1).locator("bdi")).to_have_text("<b>private</b>")
@@ -131,10 +133,10 @@ with sync_playwright() as pw:
     page.evaluate("window.releaseLedger()")
     expect(panel.locator("[data-export]")).to_be_enabled()
     hold_export()
-    page.locator('#portal-nav [data-id="billing"]').click()
+    menu_item(page, "billing", "#portal-nav").click()
     expect(panel).to_have_count(0)
     page.evaluate("window.releaseLedger()")
-    nav.click()
+    menu_item(page, "ledger", "#portal-nav").click()
     expect(rows).to_have_count(50)
     # A different tab replaced the cookie without a BroadcastChannel event.
     for name in ("alice", "bob"):
@@ -148,8 +150,7 @@ with sync_playwright() as pw:
         expect(page.locator("#portal-login")).to_be_visible()
         expect(panel).to_have_count(0)
         page.reload(wait_until="networkidle")
-        page.locator("#portal-group-card").click()
-        nav.click()
+        menu_item(page, "ledger", "#portal-nav").click()
         expect(rows).to_have_count(50 if name=="alice" else 1)
     expect(rows.first).to_contain_text("bob-only")
     assert len(downloads) == 4, downloads

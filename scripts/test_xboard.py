@@ -67,8 +67,8 @@ def exercise(args, engine, pw):
         loc("#password").fill(password)
         loc("#login [type=submit]").click()
         expect(loc('[data-theme-id=xboard]')).to_be_visible()
-        assert not loc("html").get_attribute("data-theme-layout")
-        assert not loc("link[data-theme-sheet]").count()
+        expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
+        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(1)
 
         def submit():
             loc("#sheet [type=submit]").click()
@@ -91,7 +91,8 @@ def exercise(args, engine, pw):
                 page.screenshot(path=args.screenshots / (engine + "-" + name + ".png"), caret="initial")
 
         loc("[data-do=theme-link]").click()
-        expect(loc("#sheet")).to_contain_text("HOPAXIS_THEME_LINKS")
+        expect(loc("#sheet")).to_contain_text("请在功能开关中添加主题直链。")
+        expect(loc('#sheet [data-do=settings-edit][data-id=theme-links]')).to_be_visible()
         owner.keyboard.press("Escape")
         # Inspect and install a real package with an independently normalized
         # private screenshot and an uploaded site background.
@@ -294,8 +295,8 @@ def exercise(args, engine, pw):
         assert not loc("link[data-theme-sheet=xboard]").count()
         loc("[data-do=theme-reset]").click()
         submit()
-        assert not loc("html").get_attribute("data-theme-layout")
-        assert not loc("link[data-theme-sheet]").count()
+        expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
+        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(1)
         assert not loc("html").get_attribute("data-theme-effects")
         assert not errors, errors
         print(engine, "PASS publication, artwork, effects, account sync, CSS export, responsive screens and rollback")

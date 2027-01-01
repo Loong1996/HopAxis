@@ -23,7 +23,8 @@ LOGIN = "/api/v2/login"
 THEME = "/api/v2/public/theme"
 ENTRY = "/assets/console.js"
 EARLY = {"/admin", STATE, THEME, LOGIN} | {"/assets/" + name for name in (
-    "app.js", "ui.js", "state.js", "sheet.js", "feedback.js", "console-limits.js",
+    "app.js", "react.js", "react-root.js", "react-dom.js", "ui.js", "state.js", "sheet.js",
+    "qinglan-start.css", "qinglan-mist.svg", "qinglan.svg",
     "console-preferences.js", "console-login-en.js", "i18n-labels.js", "theme-library.js",
     "theme-runtime.js", "logo.svg", "style.css", "mobile.css", "modules.css", "i18n.css", "themes.css",
 )}
@@ -112,21 +113,42 @@ class Visit:
         assert len(self.started) == home and {STATE, THEME, "/assets/app.js"} <= set(self.started)
         self.submit(self.case.password)
         expect(self.loc(".console main h1")).to_be_visible(timeout=12000)
+        # networkidle may still refer to the earlier anonymous document.
+        # The full artwork and setup status begin after its event fired.
         self.page.wait_for_load_state("networkidle")
+        if not baseline:
+            for path in ("/assets/qinglan.png","/api/v2/setup/status"):
+                url = self.case.origin + path
+                if not any(req.url == url for req in self.completed):
+                    self.page.wait_for_event("requestfinished", predicate=lambda req: req.url == url)
         assert not self.errors, self.errors
-        assert len(self.started) == len(self.completed)
+        assert len(self.started) == len(self.completed), Counter(self.started)-Counter(req.url.removeprefix(self.case.origin) for req in self.completed)
         loaded = self.page.evaluate("() => [...document.styleSheets].map(s=>new URL(s.href).pathname)")
+        if not baseline:
+            assert styles[-1] == "/assets/qinglan-start.css", styles
+            styles = styles[:-1] + ["/assets/theme-surface.css", "/assets/qinglan.css"]
+            assert "/assets/qinglan.png" not in self.started[:home]
+            assert "/assets/qinglan.png" in self.started[home:]
         assert styles == loaded, (styles, loaded)
         later = self.started[home:]
         # The setup-capable console reads the wizard status once after state.
         expected = [LOGIN, STATE] if baseline else [LOGIN, STATE, "/api/v2/setup/status"]
         assert [path for path in later if path.startswith("/api/")] == expected, later
         if not baseline:
-            assert self.ready and {ENTRY, "/assets/modules.js", "/assets/i18n-en.js",
-                                   "/assets/staff-scope.css", "/assets/land.js"} <= set(later)
+            assert self.ready and {ENTRY, "/assets/react-dom.js", "/assets/renderer.js",
+                                   "/assets/staff-scope.css"} <= set(later)
+            # Internal modules may be coalesced into common ES chunks. No
+            # authenticated chunk may be fetched before successful /state.
+            chunks = [path for path in later if path.startswith("/assets/view-")]
+            if chunks:
+                assert len(later) <= 115, len(later)
+            else:
+                assert {"/assets/modules.js", "/assets/i18n-en.js", "/assets/land.js"} <= set(later)
         home_stats = measure(self.completed[:home], self.case.origin)
         login_stats = measure(self.completed[home:], self.case.origin)
         if not baseline:
+            assert "/assets/react-dom.js" not in self.started[:home]
+            assert "/assets/react-dom.js" in later
             assert home_stats["requests"] <= 25 and home_stats["decoded_B"] < 160000, home_stats
         return dict(home=home_stats, login=login_stats, total=home_stats + login_stats)
 

@@ -5,7 +5,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE
+from test_i18n import CSP, DASHBOARD, ORIGIN, PORTAL, STATE, profile_read
+from test_ui import menu_item
 
 
 def exercise(engine):
@@ -21,7 +22,12 @@ def exercise(engine):
     def serve(route):
         if route.request.url == ORIGIN + "/api/v2/public/theme" and route.request.method == "GET":
             return route.fulfill(json={})
+        if profile_read(route):
+            return
         req = route.request
+        if (req.method == "POST" and req.url == ORIGIN + "/api/v2/commerce/directory"
+                and req.post_data_json == {"size": 20}):
+            return route.fulfill(json={"items": commerce["accounts"], "enabled": 1, "total": 1})
         if not req.url.startswith(ORIGIN + "/"):
             return route.abort()
         path = urlsplit(req.url).path
@@ -77,7 +83,7 @@ def exercise(engine):
         assert posts[0]["plan"]["max_quantity"] == 5
         page.set_viewport_size({"width": 375, "height": 800})
         page.goto(ORIGIN + "/portal")
-        page.click('[data-do=tab][data-id=plans]')
+        menu_item(page, "plans", "#portal-nav").click()
         page.click('[data-do=buy]')
         sheet.locator('[name=period_days]').select_option("1")
         sheet.locator('[name=quantity]').fill("6")
@@ -101,7 +107,7 @@ def exercise(engine):
                             "period_days": 1, "quantity": 3, "unit_price": 101, "coupon": "test"}
         commerce["plans"] = PORTAL["plans"]
         page.reload()
-        page.click('[data-do=tab][data-id=plans]')
+        menu_item(page, "plans", "#portal-nav").click()
         page.click('[data-do=buy]')
         expect(sheet.locator('[name=period_days],[name=quantity]')).to_have_count(0)
         submit.click()

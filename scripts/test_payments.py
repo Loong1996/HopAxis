@@ -39,6 +39,8 @@ def exercise(engine, name):
         if path.endswith("/qr"):
             return route.fulfill(path=DASHBOARD / "assets/logo.svg")
         if path == "/api/v2/pay" and r.method == "GET":
+            if session.pop("fail_read", False):
+                return route.abort()
             if session["account"] == "proxy":
                 return route.fulfill(status=401, content_type="text/html", body="Sign in")
             if not session["account"]:
@@ -53,7 +55,11 @@ def exercise(engine, name):
             ]
             if session["account"] != "alice":
                 orders = [dict(common, id="HA" + "d"*28, provider="paypal", url="https://checkout.invalid/bob")]
-            return route.fulfill(json=dict(account=session["account"], orders=orders,
+            if session.get("expired"):
+                for order in orders:
+                    order["expires"] = now - 1
+            account = "" if session["account"] == "unbound" else session["account"]
+            return route.fulfill(json=dict(account=account, orders=orders,
                                            channels=[dict(kind="paypal", live=True)], min_cents=100, max_cents=10000))
         if r.method == "POST" and path == "/api/v2/pay":
             posts.append(r.post_data_json)
@@ -157,7 +163,32 @@ def exercise(engine, name):
         page.evaluate("window.dispatchEvent(Object.assign(new Event('pageshow'), {persisted:true}))")
         cleared()
         assert len(posts) == 2 and not errors, (posts, errors)
-        print(f"{name}: account binding, expired login, PayPal ownership and stale response isolation passed")
+        session["account"] = "unbound"
+        page.goto(ORIGIN + "/pay?order=" + ORDER)
+        expect(loc("#pay-form [type=submit]")).to_be_disabled()
+        expect(loc(".pay-row, #pay-lookup")).to_have_count(0)
+        loc("#pay-form [name=value]").fill("4.44")
+        session["account"] = "alice"
+        session["expired"] = True
+        loc("#pay-refresh").click()
+        expect(loc(".pay-row")).to_have_count(3)
+        expect(loc("#pay-form [name=value]")).to_have_value("")
+        expect(loc(".pay-row a, .pay-row img, [data-confirm], [data-quote-until]")).to_have_count(0)
+        assert "1.50007" not in loc("body").inner_text()
+
+        # A submitted payment followed by a failed read must not be posted
+        # again on retry. Also exercise duplicate submit events in one turn.
+        session["expired"] = False
+        session["fail_read"] = True
+        loc("#pay-form [name=value]").fill("7.89")
+        loc("#pay-form").evaluate("form=>{form.requestSubmit();form.requestSubmit()}")
+        expect(loc("#pay-form, .pay-row")).to_have_count(0)
+        loc("#pay-refresh").click()
+        expect(loc(".pay-row")).to_have_count(3)
+        expect(loc("#pay-form [name=value]")).to_have_value("")
+        assert len(posts) == 3 and posts[-1]["cents"] == 789 and posts[-1]["account"] == "alice"
+        assert not errors, errors
+        print(f"{name}: account isolation, expiry, PayPal ownership, duplicate submits and read-only retry passed")
     finally:
         browser.close()
 

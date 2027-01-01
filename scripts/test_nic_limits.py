@@ -99,7 +99,9 @@ def exercise(engine):
           const n=ui.state.nodes[0]
           n.limits={nic:{interface:'wan0',direction:'max',state:'reducing',cap_mbps:750,
                          burst_bytes:375000,rx_rate:125000,tx_rate:250000}}
-          const render=()=>String(limitStatus('nodes',{id:'n',limits}))
+          const {mountRegion}=await import('/assets/react-root.js')
+          const box=document.createElement('div')
+          const render=()=>{mountRegion(box,limitStatus('nodes',{id:'n',limits}));return box.innerHTML}
           if (!render().includes('逐步降速') || !render().includes('750 Mbit/s') ||
               !render().includes('TX 2 Mbit/s · RX 1 Mbit/s')) throw Error('live rates')
           n.limits.nic.state='degraded'

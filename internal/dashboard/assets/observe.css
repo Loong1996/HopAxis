@@ -104,3 +104,55 @@
 }
 .measured-hops{display:grid;gap:.35rem;min-width:0;overflow-wrap:anywhere}
 .measured-hops b{color:var(--ink)}
+
+/* Keep the same segmented control as the route view, also on small screens. */
+.title:has(.observe-actions) {flex-wrap:wrap}
+.title .observe-actions {min-width:0;max-width:100%}
+.title .observe-switch {display:flex;max-width:100%}
+.title .observe-switch button[aria-pressed=true] {color:var(--accent)}
+#observe-page,#observe-view,.observe-recent,.observe-archives {min-width:0;grid-template-columns:minmax(0,1fr)}
+#observe-view,.observe-recent,.observe-archives {display:grid}
+#observe-active .between {gap:12px;flex-wrap:wrap;overflow-wrap:anywhere}
+#observe-active .inline {min-width:0}
+#observe-active .btn {flex-shrink:0}
+.observe-recent {gap:12px;border-top:var(--line);padding-top:18px}
+#observe-results>.observe-result {padding:0;border:0}
+#observe-history {border-top:var(--line);font-size:14px}
+#observe-history summary {color:var(--accent);cursor:pointer;overflow-wrap:anywhere;padding-block:12px}
+#observe-history>summary {font-weight:560}
+#observe-history summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px;border-radius:5px}
+.observe-count {font-size:12px;display:inline-block;border-radius:1em;padding:1px 9px;margin-inline-start:8px;color:var(--hint);background:var(--recess);font-variant-numeric:tabular-nums}
+.observe-past {border-top:var(--line)}
+.observe-past>summary {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;align-items:center;gap:5px 15px}
+.observe-past>summary::before {content:"";inline-size:7px;block-size:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
+.observe-past[open]>summary::before {transform:rotate(45deg)}
+.observe-past>summary::-webkit-details-marker {display:none}
+.observe-past>summary>span:first-child {color:var(--ink);font-weight:560}
+.observe-past>summary>span:nth-child(2) {font-size:13px;color:var(--hint)}
+.observe-past-body>.observe-result {padding-top:8px;border-top:0}
+@media(max-width:800px){
+ .title .observe-actions,.title .observe-switch {width:100%}
+ .title .observe-switch button {min-height:42px;flex:1 1 0;min-width:0;padding-inline:5px}
+ .observe-past>summary {grid-template-columns:auto minmax(0,1fr) auto;gap:5px 10px}
+ .observe-past>summary>span:nth-child(2) {grid-column:2}
+ .observe-past>summary>.status {grid-row:1;grid-column:3}
+}
+@media(max-width:460px){
+ .title .observe-switch .icon {display:none}
+ .title .observe-switch button {font-size:13px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+ .observe-past>summary>small {grid-column:2/4}
+ .observe-past>summary>span:nth-child(2) {grid-column:2/4}
+}
+
+/* The node configuration sheets are also opened from diagnostics and BBR. */
+#node-settings [data-transport] {margin-block:12px;padding:12px;border:var(--line);border-radius:12px;min-inline-size:0}
+#node-settings [data-transport] .between {gap:8px;flex-wrap:wrap}
+#node-settings .check,#node-settings [data-i18n-skip],#host-settings .field,#host-export code {min-inline-size:0;overflow-wrap:anywhere}
+#host-settings [data-host-fields] {margin-top:14px}
+#host-settings [data-host-fields] fieldset {border:0;padding:0;margin:0}
+#host-export pre {white-space:pre-wrap;overflow-wrap:anywhere}
+#host-export .actions {margin-top:14px}
+@media(max-width:480px){
+ #node-settings .checks {grid-template-columns:minmax(0,1fr)}
+ #host-settings .between,#host-export .actions {gap:8px;flex-wrap:wrap}
+}

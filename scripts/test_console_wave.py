@@ -205,6 +205,9 @@ def plugins(page):
 def expired_session(page):
     # A sign-out elsewhere must clear an authenticated tab on its next refresh.
     assert page.request.post("/api/v2/logout", data={}, max_redirects=0).ok
+    menu = page.locator(".compact-header .ql-quick:not([open]) summary:visible")
+    if menu.count():
+        menu.click()
     page.locator('.compact-header [data-do="refresh"]').click()
     expect(page.locator("#login-error")).to_contain_text("会话已过期")
     expect(page.locator("#password")).to_have_value("")

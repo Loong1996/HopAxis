@@ -13,7 +13,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_ui import Echo, launch, running, spare_port
+from test_ui import Echo, launch, menu_item, running, spare_port
 
 V4, V6 = "127.0.0.1", "::1"
 ENTRIES = {"a": V4, "b": V6}
@@ -129,6 +129,10 @@ def exercise(binary, browser, engine):
         submit = loc("#sheet [type=submit]")
 
         def action(name, key=None):
+            if name in {"page", "activity"}:
+                menu_item(page, key).click()
+                expect(loc("body.busy")).to_have_count(0)
+                return
             selector = f'[data-do="{name}"]'
             if key is not None:
                 selector += f'[data-id="{key}"]'
@@ -280,6 +284,8 @@ def exercise(binary, browser, engine):
 
         # A static request must not steal a committed automatic lease.
         action("page", "routes")
+        if loc('[data-do=route-view][data-id=map][aria-pressed=false]').count():
+            action("route-view", "map")
         action("duplicate")
         field("port").fill(str(p))
         with page.expect_response(api+"plans") as conflict:

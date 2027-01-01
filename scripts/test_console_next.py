@@ -55,7 +55,7 @@ ALL_PAGES = {
     "updates": ("更新中心", "本机离线目录"),
     "handoff": ("控制器交接", "生成交接命令"),
     "apps": ("应用中心", "完整模式"),
-    "themes": ("应用中心", "使用浏览器偏好"),
+    "themes": ("应用中心", "默认主题 · 青岚渡"),
     "features": ("应用中心", "作用范围"),
     "market": ("应用中心", "模块与主题"),
     "access": ("访问控制", "新建规则组"),
@@ -632,6 +632,8 @@ class Console:
         self.mock["GET", "/api/v2/observe/latency"] = dict(minutes=0, series=[], segments=[])
         self.page.reload(wait_until="networkidle")
         self.goto("observe")
+        expect(self.loc("#observe-chart")).to_be_visible()
+        self.action("observe-view", "speed")
         expect(self.loc("#observe-results")).to_contain_text("暂无测试记录")
         self.loc("[data-observe=kind]").select_option("tcp-chain-rate")
         expect(self.loc("#observe-budget")).to_contain_text("双向合计 16 MiB")

@@ -138,7 +138,8 @@ async function show(m){
   close()
   module=m
   ui.page=m.id
-  document.querySelector('main').innerHTML=m.view()
+  const {mountRegion}=await import('/assets/react-root.js')
+  mountRegion(document.querySelector('main'),m.view())
   await m.mount()
 }
 ui.redraw=()=>show(module)

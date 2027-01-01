@@ -33,7 +33,7 @@ with shop() as (admin,user):
     expect(user.locator("#sheet [name=discord]")).to_be_disabled()
     record(user,"ticket","#sheet .sheet-body")
     action(user,"close")
-    user.locator('[data-do=tab][data-id=renewals]').click()
+    open_tab(user, "renewals")
     action(user,"renewal-checkin")
     expect(user.locator("#sheet")).to_contain_text("Weighted tiers")
     expect(user.locator("#sheet")).to_contain_text("3/4")

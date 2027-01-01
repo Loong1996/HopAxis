@@ -57,6 +57,8 @@ def exercise(binary, engine, pw):
             ready()
 
         def action(name):
+            if name in {"refresh","logout"} and loc(".ql-quick:not([open]) summary:visible").count():
+                loc(".ql-quick summary").click()
             click('[data-do="'+name+'"]')
 
         def submit():

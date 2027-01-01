@@ -85,7 +85,8 @@ def exercise(lab):
     expect(loc("#repair-node-script")).to_have_value(command)
     close()
     lab.visit("bot-hub")
-    expect(loc("#bot-hub summary").filter(has_text="Integration credentials and identity")).to_have_count(2)
+    expect(loc("#bot-hub summary").filter(has_text="Callback paths")).to_have_count(2)
+    expect(loc('#bot-hub [data-do=settings-edit]').filter(has_text="Connection credentials")).to_have_count(2)
     lab.button("bot-edit")
     expect(loc("#sheet .hx-bot-grid")).not_to_contain_text(han)
     close()
@@ -98,15 +99,18 @@ def exercise(lab):
       const {speedBudget} = await import('/assets/observe-speed.js')
       const node = document.createElement('div')
       const sources = ['local','cache','mirror','panel','panel-fill','github','previous','host']
-      node.innerHTML = sources.map(source=>packageProgress({status:'pending',download:{
+      const {mountRegion, emptyRegion} = await import('/assets/react-root.js')
+      mountRegion(node, sources.map(source=>packageProgress({status:'pending',download:{
         source,phase:'check',arch:'amd64',fallback:'panel'
-      }})).join('')
+      }})))
       document.body.append(node)
       await new Promise(done=>requestAnimationFrame(()=>done(true)))
       const names = [...node.querySelectorAll('.node-delivery')].map(el=>el.textContent)
       node.remove()
-      node.innerHTML = speedBudget({budget:'1 MiB',edges:[{from:'entry',to:'entry',auto:true}]})
-      return {names,budget:node.textContent,ports:t('已核验相邻端口 19801 → 10999'),
+      mountRegion(node, speedBudget({budget:'1 MiB',edges:[{from:'entry',to:'entry',auto:true}]}))
+      const budget=node.textContent
+      emptyRegion(node)
+      return {names,budget,ports:t('已核验相邻端口 19801 → 10999'),
         route:t('我已获授权管理 entry → ix。允许在版本 28 上向下一跳 [2001:db8::c]:10999 所在的主机运行一次 MTR 路由报告。允许使用 ICMP 或在当前 TCP 端口做限跳握手。报告可能包含内部 IP。'),
         literal:t('记录 已核验相邻端口 19801 → 10999')}
     }""")

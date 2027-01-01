@@ -22,6 +22,15 @@ def menu_item(page, key, scope=".sidebar"):
         page.locator('.sidebar [data-id=more]').click()
         scope = ".feature-groups"
     if scope == "#portal-nav":
+        # Navigation is mounted asynchronously after the login returns. On
+        # small screens its disclosure depends on the signed-in theme CSS.
+        expect(page.locator("#portal-nav")).to_be_attached()
+        page.wait_for_function("""() => {
+          const layout = document.documentElement.dataset.themeLayout
+          if (!['qinglan','xboard'].includes(layout)) return true
+          const sheet = document.querySelector('link[data-theme-sheet="'+layout+'"]')
+          return sheet?.sheet && !!document.getElementById('theme-menu')
+        }""")
         small = page.locator('#theme-menu[aria-expanded="false"]')
         if small.is_visible():
             small.click()

@@ -244,6 +244,8 @@ def exercise(engine):
         close()
 
         go("observe")
+        expect(loc('[data-do="observe-view"][data-id="monitor"]')).to_have_text("Node metrics")
+        loc('[data-do="observe-view"][data-id="speed"]').click()
         expect(loc(".observe-curve svg")).to_have_accessible_name("Measured upload and download rates")
         expect(loc(".observe-curve title").first).to_contain_text("Upload")
         expect(loc(".observe-leg .bad").last).to_have_text("保存")
@@ -257,7 +259,7 @@ def exercise(engine):
         expect(loc("[data-observe=mbps]")).to_have_value("33.3")
         loc("[data-do=observe-run]").click()
         expect(loc("#sheet-title")).to_have_text("Confirm bandwidth test")
-        expect(loc("#sheet dt").nth(2)).to_have_text("保存")
+        expect(loc("#sheet dt").nth(2)).to_have_text("更新中心 → 保存")
         expect(loc("#sheet dd").nth(1)).to_have_text("更新中心 → 保存")
         widths()
         close()

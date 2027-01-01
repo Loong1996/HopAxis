@@ -1,0 +1,45 @@
+import {english} from './i18n-en.js'
+
+const messages = {
+  账单与导出: 'Billing & export',
+  账单类型: 'Record type',
+  套餐订单: 'Plan orders',
+  人工调账: 'Manual adjustment',
+  余额兑换: 'Credit redemption',
+  提现申请: 'Withdrawal request',
+  提现退回: 'Withdrawal reversal',
+  赠送: 'Gift',
+  自动续费: 'Auto-renewal',
+  一次性加量: 'Data pack',
+  '开始日期（UTC）': 'Start date (UTC)',
+  '结束日期（UTC）': 'End date (UTC)',
+  '最低金额（元）': 'Minimum (CNY)',
+  '最高金额（元）': 'Maximum (CNY)',
+  '留空查全部，含起止日期当天。': 'Leave fields blank for all records. Both dates are inclusive.',
+  零金额: 'Zero amount',
+  查询: 'Search',
+  取消导出: 'Cancel export',
+  导出全部匹配项: 'Export all matches',
+  'JSON 文件省略账户、套餐和备注，订单号只保留末 8 位。请妥善保管文件。':
+    'The JSON file omits account details, plans and notes. It includes only the last 8 characters of order IDs. Keep it private.',
+  '请输入非负金额，最多两位小数。': 'Use a nonnegative amount with up to two decimal places.',
+  '金额不能超过 10 亿元。': 'The maximum amount is CNY 1 billion.',
+  请核对日期和金额范围: 'Check the date and amount ranges.',
+  '请填写有效的 UTC 日期': 'Enter a valid UTC date.',
+  '翻页位置或筛选条件已失效，请重新查询': 'The page or filters have expired. Search again.',
+  '订单状态已更新，请重新查询': 'Order status changed. Search again.',
+  '记录已变化，请重新查询后导出。': 'The records changed. Search again before exporting.',
+  已完成金额: 'Completed total',
+  处理中金额: 'Pending total',
+  净变动: 'Net change',
+  每期: 'per term',
+  订单到期时间: 'Order expiry',
+  匹配记录: 'Matching records',
+  '没有匹配的记录，请修改筛选条件。': 'No matching records. Try changing your filters.',
+  '正在导出…': 'Exporting…',
+  '按创建时间和订单金额查找。回退订单不计入已完成金额。':
+    'Filter by order date and amount. Rolled-back orders do not count towards the completed total.',
+  '按入账时间和金额绝对值查找。收支包含预扣和返还。':
+    'Filter by posting date and absolute amount. Totals include holds and refunds.',
+}
+for (const [key, value] of Object.entries(messages)) if (!Object.hasOwn(english, key)) english[key] = value

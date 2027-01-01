@@ -36,7 +36,7 @@ public class androidSecurity {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         URL.setURLStreamHandlerFactory(protocol -> new URLStreamHandler() {
             @Override protected URLConnection openConnection(URL url) {
                 assert protocol.equals("https");
@@ -58,6 +58,20 @@ public class androidSecurity {
         assert "index.html".equals(b.route(root + "admin#routes", "GET", true));
         assert "assets/app.js".equals(b.route(root + "assets/app.js", "GET", false));
         assert "assets/apps.js".equals(b.route(root + "assets/apps.js", "GET", false));
+        // Exercise the native allowlist with the packaged files, including
+        // React's deferred renderer, before checking invalid paths below.
+        if (args.length > 0) {
+            try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(args[0])) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = apk.entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement().getName();
+                    if (!name.startsWith("assets/panel/assets/")) continue;
+                    String path = name.substring("assets/panel/".length());
+                    assert path.equals(b.route(root + path, "GET", false)) : path;
+                    assert !PanelBundle.mime(path).equals("text/html") : path;
+                }
+            }
+        }
         assert b.route(root + "api/v2/state", "GET", false) == null;
         assert b.route(root + "api/v2/login", "POST", false) == null;
         assert b.route(root + "assets/qinglan.png", "GET", false) == null;

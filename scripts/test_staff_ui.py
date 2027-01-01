@@ -52,7 +52,17 @@ def exercise(page, origin, admin, password, errors):
         expect(loc(".console")).to_be_visible()
         ready()
 
+    def host_tool(name):
+        menu = loc(".ql-quick:not([open]) summary:visible")
+        if mobile and menu.count():
+            menu.click()
+        loc(tools + f'[data-do="{name}"]').click()
+
     def action(name):
+        if name in ("refresh", "logout"):
+            host_tool(name)
+            ready()
+            return
         loc(f'[data-do="{name}"]:visible').first.click()
         ready()
 
@@ -108,9 +118,12 @@ def exercise(page, origin, admin, password, errors):
             if key == "ports":
                 expect(loc("#pool-result")).to_contain_text("21003")
             elif key == "observe":
-                expect(loc("#observe-results")).to_contain_text("暂无测试记录")
+                expect(loc("#observe-chart")).to_be_visible()
                 action("observe-mode")
-                expect(loc("#observe-results")).to_contain_text("暂无测试记录")
+                for section in ("speed", "link"):
+                    loc(f'[data-do="observe-view"][data-id="{section}"]').click()
+                    expect(loc("#observe-results")).to_contain_text("暂无测试记录")
+                    check_scope(allowed)
                 if "routes" in allowed:
                     observe_history(allowed)
             elif key == "resources":
@@ -177,7 +190,7 @@ def exercise(page, origin, admin, password, errors):
         if index:
             version = admin.get(origin + "/api/v2/staff").json()["accounts"][0]["version"]
             post(admin, f"staff/{account}/grant", role=role_name, version=version, permissions=permissions)
-            loc(tools + "[data-do=refresh]").click()
+            host_tool("refresh")
             expect(loc("#login")).to_be_visible()
             expect(loc("#password")).to_have_value("")
             expect(loc("#sheet *, #toast *, .console")).to_have_count(0)
@@ -199,11 +212,11 @@ def exercise(page, origin, admin, password, errors):
     # 同源另一标签页登录后，原标签的刷新不得沿用之前的输入或账号详情。
     page.evaluate("location.hash='more'")
     post(page.request, "login", password=password)
-    loc(tools + "[data-do=refresh]").click()
+    host_tool("refresh")
     menu_item(page, "settings", ".feature-groups")
     loc("#feature-search").fill("private-search-marker")
     post(page.request, "login", username=account, password=secret)
-    loc(tools + "[data-do=refresh]").click()
+    host_tool("refresh")
     expect(loc(".module-link[data-id=settings]")).to_have_count(0)
     expect(loc("#feature-search")).to_have_value("")
     check_scope({"staff"})

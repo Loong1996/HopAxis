@@ -87,3 +87,10 @@
   }
   @keyframes themePan {from{background-position:15% center}to{background-position:85% center}}
 }
+
+#language-picker .language-options:has([name=color][value=site]) {grid-template-columns:repeat(4,1fr)}
+#language-picker .language-options label:has([value=site]) {grid-column:1/-1}
+.swatch-site {background:#12695e}
+@media(max-width:380px){
+  #language-picker .language-options:has([name=color][value=site]) {grid-template-columns:repeat(2,1fr)}
+}

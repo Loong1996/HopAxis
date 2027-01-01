@@ -8,7 +8,9 @@ test -x "$binary" || { echo "请先运行 make build 或提供本机构建的程
 for key in $(env | sed -n 's/^\(HOPAXIS_[a-zA-Z0-9_]*\)=.*/\1/p'); do unset "$key"; done
 export PYTHONDONTWRITEBYTECODE=1
 
-for name in ui modules console_wave group_paths batch batch_tasks ny_import admin_factor staff_ui commerce_extended portal_journey theme_packages; do
+for name in ui modules console_wave group_paths batch batch_tasks ny_import admin_factor staff_ui commerce_extended portal_journey theme_packages \
+    console_start console_settings feature_switches node_settings host_settings theme_preview qinglan navigation bot_signin live_library \
+    integration_languages v24_i18n v211_i18n step_assistant; do
     python3 "scripts/test_$name.py" --binary "$binary" --browser both
 done
 for name in service_selection exit_view large_lists i18n new_i18n wave_i18n next_i18n themes plan_periods status_i18n payments; do
@@ -38,7 +40,7 @@ python3 internal/commerce/testdata/portal.py "$binary"
 python3 internal/commerce/testdata/confirmation.py "$binary"
 python3 internal/commerce/testdata/portal_views.py "$binary"
 python3 internal/commerce/testdata/tickets.py "$binary"
-node --test internal/assistant/dashboard_test.mjs internal/dashboard/refresh_test.mjs scripts/test_install_controller_ca.mjs
+node --test scripts/test_host_config.mjs internal/assistant/dashboard_test.mjs internal/dashboard/refresh_test.mjs scripts/test_install_controller_ca.mjs
 
 # These suites need their own synthetic database and report fixtures.
 HOPAXIS_TEST_TARGET_UI=1 HOPAXIS_TEST_MARKET_UI=1 HOPAXIS_TEST_BULLETIN_UI=1 \

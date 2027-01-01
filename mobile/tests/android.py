@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from unittest.mock import patch
 
 mobile = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -63,7 +65,33 @@ def release_fixture(work, cache, offline, version, unsigned, debug):
     print("Android repeat build, external signing, certificate, package and payload checks passed")
 
 
+def panel_check(work):
+    # Break a throwaway copy so a damaged checkout can never turn into a
+    # browser with a blank sign-in document or a missing deferred renderer.
+    copy = work.resolve() / "panel-test"
+    shutil.copytree(build.DASHBOARD / "assets", copy / "assets", symlinks=True)
+    shell = build.DASHBOARD / "index.html"
+    with patch.object(build, "DASHBOARD", copy):
+        for path in ("index.html", "assets/react-dom.js", "assets/app.js"):
+            target = copy / path
+            if path == "index.html":
+                target.write_bytes(b"<html></html>")
+                expected = "sign-in"
+            else:
+                target.unlink()
+                expected = Path(path).name
+            try:
+                build.dashboard()
+                raise AssertionError("Damaged panel accepted: " + path)
+            except ValueError as error:
+                assert expected in str(error), error
+            shutil.copyfile(shell.parent / path, target)
+        build.dashboard()
+    print("Android bundled sign-in and renderer checks passed")
+
+
 def check(work, cache, offline, debug, version, unsigned_only):
+    panel_check(work)
     assert build.version_code("v2.9.9999") + 1 == build.version_code("v2.10.0")
     for bad in ("2.1.2", "v2.1.01", "v2.0.10000", "v2.1.2-beta", "v2.1.2\n", "v3.0.0"):
         try:
@@ -83,7 +111,7 @@ def check(work, cache, offline, debug, version, unsigned_only):
               "-d", work / "classes", mobile / "tests/AndroidFlow.java", mobile / "tests/androidSecurity.java",
               mobile / "tests/AndroidUpdates.java", mobile / "tests/AndroidIcons.java", mobile / "tests/AndroidPortal.java")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidFlow")
-    build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.androidSecurity")
+    build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.androidSecurity", unsigned)
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidUpdates")
     build.run("java", "-ea", "-cp", work / "classes", "io.hopaxis.mobile.AndroidIcons")
     if unsigned_only:

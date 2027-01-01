@@ -5,17 +5,16 @@ import sys
 from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, expect
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_ui import menu_item
+
 engine, origin, admin_cookie, user_cookie, plan, root = json.load(sys.stdin)
 root = Path(root)
 errors = []
 
 
 def open_tab(page, name):
-    item = page.locator(f'#portal-nav [data-do=tab][data-id="{name}"]')
-    group = item.locator("xpath=ancestor::*[@role='group'][1]")
-    if not item.is_visible():
-        group.locator('.menu-toggle').click()
-    item.click()
+    menu_item(page, name, "#portal-nav").click()
 
 
 def session(driver, admin):

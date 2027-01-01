@@ -411,7 +411,12 @@ def support(page, admin, plan, shot):
     fit(page)
     shot("ticket-320")
     page.set_viewport_size({"width": 320, "height": 200})
-    loc("[data-do=portal-menu]").press("Enter")
+    # Compact themes use a persistent menu toggle instead of a second
+    # “back to menu” control in the section heading.
+    themed = loc("#theme-menu")
+    toggle = themed if themed.is_visible() else loc("[data-do=portal-menu]")
+    expect(toggle).to_be_visible()
+    toggle.press("Enter")
     current = loc("#portal-nav [aria-pressed=true]")
     expect(current).to_be_focused()
     expect(current).to_be_in_viewport(ratio=1)

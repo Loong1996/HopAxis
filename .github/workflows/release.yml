@@ -116,6 +116,12 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
+      - name: Check the embedded React assets against the locked sources
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm run check
+          node --test ../scripts/test_host_config.mjs ../internal/dashboard/refresh_test.mjs
       - name: Vet and test the control plane, workers and installation scripts
         env:
           GOTOOLCHAIN: local

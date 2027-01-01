@@ -149,6 +149,8 @@ def run(options, engine, pw):
         expect(loc("[name=manager]")).to_have_value(main["endpoint"])
         expect(loc("[name=manager]")).not_to_be_editable()
         expect(loc("[name=viaProxy]")).to_be_disabled()
+        if loc("#join-files:not([open]) > summary").is_visible():
+            loc("#join-files > summary").click()
         loc("[name=source]").select_option("offline")
         loc("[name=manifest]").fill("c" * 64)
         loc("[name=joinOffline]").fill("/srv/approved package")

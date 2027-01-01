@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate unsigned application packages and platform security defaults."""
 from pathlib import Path
+import hashlib
 import os
 import plistlib
 import struct
@@ -22,6 +23,18 @@ if which != "ios":
         assert b"Lio/hopaxis/mobile/SubscriptionAlarm;" in apk.read("classes.dex")
         assert b"/api/v2/portal/mobile" in apk.read("classes.dex")
         assert b"addJavascriptInterface" not in apk.read("classes.dex")
+        assets = "assets/panel/"
+        names = sorted(n for n in apk.namelist() if n.startswith(assets))
+        shell = apk.read(assets + "index.html")
+        assert b'<template id="admin-sign-in"' in shell and b'data-login-host' in shell
+        for entry in ("admin-login", "app", "react", "react-dom", "react-root", "renderer", "console"):
+            assert assets + "assets/" + entry + ".js" in names
+        digest = hashlib.sha256()
+        for name in names:
+            path = name.removeprefix(assets)
+            assert path == "index.html" or path.startswith("assets/") and path.endswith((".js", ".css", ".svg"))
+            digest.update((hashlib.sha256(apk.read(name)).hexdigest() + "  " + path + "\n").encode("ascii"))
+        assert digest.hexdigest().encode("ascii") in apk.read("classes.dex")
         assert not any(name.upper().startswith("META-INF/") for name in apk.namelist())
         apk.fp.seek(apk.start_dir - 16)
         assert apk.fp.read(16) != b"APK Sig Block 42"

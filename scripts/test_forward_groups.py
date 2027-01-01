@@ -131,6 +131,8 @@ def lab(binary, engine, mobile, shots):
             report=jobs[0]
             assert len(report['steps'])==4 and all(leg['result']['status']=='done' for leg in report['steps']),report
             return True
+        expect(q('[data-do=observe-view][data-id=speed]')).to_have_attribute('aria-pressed','true')
+        expect(q('#observe-results .observe-speed')).to_be_visible()
         wait('four authenticated participants',rate,40)
         print('PASS joint four-node speed check',flush=True)
         p.goto(origin+'/admin#forward-groups')

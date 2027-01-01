@@ -1,6 +1,13 @@
 GO ?= go
 VERSION ?= dev
 FLAGS := -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$(VERSION)"
+.DEFAULT_GOAL := build
+.PHONY: panel panel-check
+panel:
+	cd frontend && npm ci --ignore-scripts --no-fund --no-audit && npm run build
+panel-check:
+	cd frontend && npm ci --ignore-scripts --no-fund --no-audit && npm run check
+
 .PHONY: build test verify smoke linux linux-amd64 linux-arm64 linux-armv7 docker
 build:
 	CGO_ENABLED=0 $(GO) build $(FLAGS) -o bin/hopaxis ./cmd/hopaxis

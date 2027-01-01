@@ -28,6 +28,7 @@ do
     if [ "$attempt" -ge 60 ]; then echo "数据库未就绪" >&2; exit 1; fi
     sleep 1
 done
-docker exec -e MYSQL_PWD="$HOPAXIS_SWITCH_FIXTURE" "$mysql_id" mysql -uroot -e 'CREATE DATABASE hopaxis_reverse; CREATE DATABASE hopaxis_initial'
+docker exec -e MYSQL_PWD="$HOPAXIS_SWITCH_FIXTURE" "$mysql_id" mysql -uroot -e 'CREATE DATABASE hopaxis_reverse; CREATE DATABASE hopaxis_initial; CREATE DATABASE hopaxis_console'
 docker exec "$pg_id" createdb -U hopaxis_test hopaxis_reverse
-go test -p 2 -mod=readonly ./internal/control -count=1 -run '^TestDatabaseSwitchDocker$' -v -timeout=4m
+docker exec "$pg_id" createdb -U hopaxis_test hopaxis_console
+go test -p 2 -mod=readonly ./internal/control -count=1 -run '^TestDatabaseSwitch(Web)?Docker$' -v -timeout=4m

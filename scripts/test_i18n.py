@@ -66,6 +66,12 @@ def exercise(engine, browser_name):
                 assert route.request.post_data_json == {"username": "admin", "password": "登录"}
                 session["logged_in"] = True
                 return route.fulfill(json={})
+            # A visible node may start its live reading before the test
+            # opens its details. Only this signed-in fixture may be read.
+            if (session["logged_in"] and url == ORIGIN + "/api/v2/management-traffic/live"
+                    and route.request.method == "POST" and route.request.frame.url == ORIGIN + "/#resources"
+                    and route.request.post_data_json == {"nodes": ["n"]}):
+                return route.fulfill(json={"nodes": []})
             if route.request.method != "GET":
                 errors.append(route.request.method + " " + url)
                 return route.abort()
@@ -185,7 +191,9 @@ def exercise(engine, browser_name):
         expect(draft).to_have_value("购买")
         page.keyboard.press("Escape")
         menu_item(page, "resources").click()
-        loc(".inventory-body").click()
+        with page.expect_request(ORIGIN + "/api/v2/management-traffic/live"):
+            loc(".inventory-body").click()
+            loc("#sheet [data-live-node=n]").scroll_into_view_if_needed()
         expect(loc("#sheet-title")).to_have_text("登录")
         expect(loc("#sheet .notice.bad")).to_have_text("保存")
         page.keyboard.press("Escape")
@@ -234,6 +242,8 @@ def exercise(engine, browser_name):
         fits()
         go("/pay")
         expect(page).to_have_title("Top up · My<em>Lab")
+        # Older responses may list channels without binding an account.
+        expect(loc("#pay-form [type=submit]")).to_be_disabled()
         expect(loc("#pay-form select")).to_have_value("wechat")
         expect(loc("#pay-form option")).to_have_text("WeChat Pay · Test")
         expect(loc("#mode-hint")).to_contain_text("Test payment")

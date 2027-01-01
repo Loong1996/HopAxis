@@ -118,8 +118,16 @@ def dashboard():
         data = path.read_bytes()
         entries["assets/panel/" + name] = data
         digest.update(f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii"))
-    if not {"assets/app.js", "assets/modules.js", "assets/apps.js", "assets/state.js"} <= files.keys():
-        raise ValueError("Incomplete control console")
+    # The admin sign-in template renders before the authenticated app
+    # loads React DOM. Neither phase may borrow missing modules online.
+    required = {"app.js", "admin-login.js", "console.js", "modules.js", "apps.js", "state.js",
+                "react.js", "react-root.js", "react-dom.js", "renderer.js"}
+    missing = sorted(name for name in required if "assets/" + name not in files)
+    if missing:
+        raise ValueError("Incomplete control console: " + ", ".join(missing))
+    shell = entries["assets/panel/index.html"]
+    if b'<template id="admin-sign-in"' not in shell or b'data-login-host' not in shell:
+        raise ValueError("Missing pre-rendered control console sign-in")
     return entries, digest.hexdigest()
 
 

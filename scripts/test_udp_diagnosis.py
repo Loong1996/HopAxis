@@ -53,6 +53,8 @@ def exercise(lab):
     eventually(lambda: len(hops())==3 and all(any(c.get("down_packets") for c in h.get('counters',[])) for h in hops()),"packet counters")
     lab.visit("routes")
     loc=lab.loc
+    if not loc('[data-do=route-health]:visible').count():
+        lab.button("select-service","test")
     lab.button("route-health")
     start=time.monotonic()
     loc('[data-rh=run]').click()
@@ -81,6 +83,7 @@ def exercise(lab):
     print("PASS",lab.engine,"pure UDP, 3 nodes, 2 measured edges, no TCP, silent external, business traffic and redaction",round(time.monotonic()-start,1),"s")
     lab.page.keyboard.press("Escape")
     lab.visit("observe")
+    lab.button("observe-view", "link")
     expect(loc('#observe-results')).to_contain_text("无响应，无法判断")
     assert len(lab.call("observe/tests"))==1
 

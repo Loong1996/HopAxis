@@ -79,12 +79,38 @@ def exercise(engine, browser, binary, shots):
         expect(loc(".pi-stages")).to_contain_text("未标注或未分享")
         tab(page, "subs")
         expect(loc(".pi-home")).to_contain_text("72 KiB", timeout=15000)
+        # A permission change can overtake a summary response for the same
+        # customer. Completing the old request must not reveal the chart.
+        tab(page, "plans")
+        page.evaluate("""() => {
+          const send = window.fetch
+          window.fetch = async (...args) => {
+            if (args[0] !== '/api/v2/portal/insights') return send(...args)
+            window.fetch = send
+            const result = await send(...args)
+            await new Promise(resolve => window.releaseSummary = resolve)
+            return result
+          }
+        }""")
+        tab(page, "subs")
+        page.wait_for_function("() => typeof window.releaseSummary === 'function'")
+        hidden = dict(api(page, "portal/state"), insights_enabled=False)
+        page.route("**/api/v2/portal/state", lambda route: route.fulfill(json=hidden), times=1)
+        action(page, "refresh")
+        expect(loc("#portal-nav [data-id=insights]")).to_have_count(0)
+        page.evaluate("""async () => {
+          window.releaseSummary()
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        }""")
+        expect(loc(".pi-home")).to_have_count(0)
+        action(page, "refresh")
+        expect(loc(".pi-home")).to_contain_text("72 KiB")
         api(page, "portal/logout", {})
         action(page, "portal-jump", "insights")
         expect(loc("#portal-login")).to_be_visible()
         expect(loc(".pi-home")).to_have_count(0)
         assert not errors, errors
-        print("PASS", engine, "账户、位置分享和撤销、7/30 日、真实流量、实时速率、窄屏与会话失效", flush=True)
+        print("PASS", engine, "账户、位置分享和撤销、7/30 日、真实流量、实时速率、权限撤销、窄屏与会话失效", flush=True)
 
 
 if __name__ == "__main__":

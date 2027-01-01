@@ -167,7 +167,8 @@ def run(args):
             assert page.request.post(base+"login", data={"password": password}).ok
             page.goto(origin+"/admin#routes", wait_until="networkidle")
             loc = page.locator
-            if not loc('[data-do=route-health]:visible').count():
+            # Qinglan's summary also offers diagnosis, while hop ACLs live on the topology.
+            if not loc('[data-do=map-access]:visible').count():
                 loc('[data-do=select-service][data-id=web]').first.click()
             toggle = loc('[data-do=map-access]')
             expect(toggle).to_have_attribute("aria-pressed","false")

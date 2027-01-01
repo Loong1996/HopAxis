@@ -1,5 +1,5 @@
 """Configure weighted tiers through the actual admin page and claim once."""
-from shop_browser import shop, apply, action, screenshot, expect, plan
+from shop_browser import open_tab, shop, apply, action, screenshot, expect, plan
 
 with shop() as (admin, user):
     admin.goto(admin.url.split('/admin#')[0]+"/admin#renewals", wait_until="networkidle")
@@ -18,7 +18,7 @@ with shop() as (admin, user):
     screenshot(admin, 'c14-settings')
     apply(admin)
     expect(admin.locator('#sheet')).to_be_hidden()
-    user.locator('[data-do=tab][data-id=renewals]').click()
+    open_tab(user, "renewals")
     action(user, 'renewal-checkin')
     expect(user.locator('#sheet')).to_contain_text('6 MiB')
     apply(user)

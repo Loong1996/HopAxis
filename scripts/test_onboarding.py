@@ -21,6 +21,7 @@ SUMS = (hashlib.sha256(JOIN).hexdigest() + "  join-node.sh\n").encode()
 DIGEST = hashlib.sha256(SUMS).hexdigest()
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/install-wizard.css"></head><body><dialog id="sheet"></dialog><div id="toast"></div>
 <script type=module>
+import './renderer.js'
 import {ui} from './state.js'
 import {enroll,revoke} from './onboarding.js'
 import {close, guarded} from './sheet.js'

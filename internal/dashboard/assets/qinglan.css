@@ -60,22 +60,16 @@
 
 /* Brand, account and the original accordion, retaining permissions and counts. */
 .ql-related {display:none}
-.ql-appearance {position:absolute;right:var(--ql-space);top:24px;display:flex;gap:18px;align-items:center}
-.ql-appearance button {display:inline-flex;align-items:center;gap:10px;min-height:40px;padding:6px 14px;font:600 16px/1.25 var(--ql-song);background:var(--ql-paper);border:var(--line);border-radius:24px}
-.ql-appearance button:hover {color:var(--accent);border-color:var(--accent)}
-.ql-appearance button span+.icon {width:13px;transform:rotate(90deg)}
-.ql-appearance .ql-account {font-size:18px;width:40px;justify-content:center;padding:0;background:var(--custom-light);color:white}
-.ql-appearance .ql-account:hover {color:white;filter:brightness(1.12)}
 @media(min-width:1001px) {
   :root[data-theme-layout=qinglan] .console {--rail:var(--theme-rail,clamp(214px,16vw,248px));padding:0;position:relative}
-  :root[data-theme-layout=qinglan] .content {padding:81px var(--ql-space) 0}
+  :root[data-theme-layout=qinglan] .content {padding:clamp(26px,3vw,42px) var(--ql-space) 0}
   :root[data-theme-layout=qinglan] .side-panel {
     top:0;height:100dvh;border-radius:0;box-shadow:none;border:0;border-right:1px solid color-mix(in srgb,var(--ql-gold) 38%,transparent);
     background:linear-gradient(180deg,var(--ql-rail) 60%,color-mix(in srgb,var(--ql-rail) 80%,transparent)),
       linear-gradient(var(--ql-cover),var(--ql-cover)),var(--ql-art) 56% bottom/auto 38vh no-repeat,var(--ql-rail);
     padding:11px 18px;backdrop-filter:none;-webkit-backdrop-filter:none
   }
-  :root[data-theme-layout=qinglan] .side-panel .brand {padding:clamp(6px,2vh,22px) 8px;min-height:0}
+  :root[data-theme-layout=qinglan] .side-panel .brand {font-size:clamp(23px,1.92vw,28px);padding:clamp(6px,2vh,22px) 6px;min-height:0}
   :root[data-theme-layout=qinglan] .side-panel .brand img {width:42px;height:42px}
   :root[data-theme-layout=qinglan] .sidebar::before {content:"";height:1px;background:linear-gradient(90deg,transparent,var(--ql-gold),transparent);margin:7px 0}
   :root[data-theme-layout=qinglan] .feature-jump {background:none;min-height:34px;font-size:13px;margin:0;border-radius:8px}
@@ -106,9 +100,8 @@
 .ql-stats>span {padding:0 16px;border-left:1px solid var(--thin);line-height:1.18}
 .ql-stats>span:first-child {padding-left:0;border:0}
 .ql-stats i {display:inline-block;margin-right:7px;width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 0 3px var(--picked)}
-:root[data-theme-layout=qinglan] .surface.ql-overview {display:flex;flex-direction:column;overflow:visible;background:none;box-shadow:none;border:0}
-.ql-overview #route-results {display:contents}
-.ql-overview .route-toolbar {order:1;flex-wrap:wrap;gap:12px;padding:15px 26px 0;border:var(--line);border-bottom:0;background:var(--ql-paper);border-radius:var(--radius) var(--radius) 0 0}
+:root[data-theme-layout=qinglan] .surface.ql-overview {margin-top:20px;overflow:visible;background:none;box-shadow:none;border:0}
+.ql-overview .route-toolbar {flex-wrap:wrap;gap:12px;padding:15px 26px 0;border:var(--line);border-bottom:0;background:var(--ql-paper);border-radius:var(--radius) var(--radius) 0 0}
 .ql-overview .route-toolbar .tabs {order:-1;margin-right:auto;padding:0;gap:18px;background:none;border:0;box-shadow:none}
 :root[data-theme-layout=qinglan] .ql-overview .route-toolbar .tabs button {
   font-size:14px;min-height:50px;padding:0 2px 6px;border-bottom:3px solid transparent;background:none;border-radius:0;box-shadow:none
@@ -118,26 +111,9 @@
 .ql-overview .search input[type=search] {background:var(--recess);border:var(--line)}
 .ql-overview .route-toolbar :is(.search,.btn) {margin-bottom:12px}
 .ql-overview .ql-lines,.ql-overview .no-matches {
-  order:2;background:var(--ql-paper);padding:0 26px 16px;border:var(--line);border-top:0;border-radius:0 0 var(--radius) var(--radius);box-shadow:var(--shadow)
+  background:var(--ql-paper);padding:0 26px 16px;border:var(--line);border-top:0;border-radius:0 0 var(--radius) var(--radius);box-shadow:var(--shadow)
 }
 .ql-overview .no-matches {padding-block:56px}
-.ql-map {order:0;padding:26px 0 clamp(26px,5vh,70px);width:min(100%,680px);overflow-x:auto;scrollbar-width:thin}
-.ql-overview:not(:has(.ql-map)) .route-toolbar {margin-top:24px}
-.ql-track {display:flex;position:relative;justify-content:space-around;align-items:start;width:100%;padding:5px 0}
-.ql-track:focus-visible {outline-offset:-2px}
-.ql-bank {display:grid;grid-template-columns:minmax(0,1fr);flex:1 0 122px;min-width:0;justify-items:center;gap:5px;position:relative;text-shadow:0 0 5px var(--base),0 0 10px var(--base)}
-.ql-bank bdi,.ql-caption bdi {display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ql-bank bdi {font:700 17px/1.4 var(--ql-song);padding-inline:5px}
-.ql-bank small {font-size:13px;color:inherit}
-.ql-round {display:grid;position:relative;z-index:1;place-items:center;background:var(--ql-rail);border:4px double var(--ql-gold);border-radius:50%;width:55px;height:55px;margin-bottom:5px;color:var(--accent)}
-.ql-track:hover .ql-round {background:var(--surface);box-shadow:0 0 0 3px var(--picked)}
-.ql-round .icon {width:27px;height:27px}
-.ql-stream {position:absolute;left:50%;top:0;width:100%;height:54px;overflow:visible;stroke:var(--accent);fill:none;stroke-width:1.25}
-.ql-bank:nth-child(even) .ql-stream {transform:scaleY(-1)}
-.ql-stream path:nth-child(2) {stroke:var(--ql-gold);stroke-width:.8}
-.ql-stream path:last-child {fill:var(--accent)}
-.ql-caption {font-size:12px;display:flex;gap:6px;align-items:center;color:var(--hint);max-width:max-content;margin:10px auto 0;text-shadow:0 0 5px var(--base),0 0 10px var(--base)}
-.ql-caption span {flex:none}
 .ql-lines table {width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
 .ql-lines :is(td,th) {border-bottom:var(--line);text-align:left;padding:8px;vertical-align:middle;white-space:normal}
 .ql-lines thead th {font-size:13px;font-weight:500;background:var(--column);color:var(--hint);height:42px}
@@ -209,9 +185,6 @@
   :root[data-theme-layout=qinglan] .brand {font-size:23px;gap:6px;margin-right:auto;min-width:0}
   :root[data-theme-layout=qinglan] .brand img {width:39px;height:39px}
   :root[data-theme-layout=qinglan] .tools {box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-  .ql-appearance {display:none}
-  .ql-mobile-theme {display:flex;align-items:center;gap:5px;min-height:40px;flex:none;padding:6px 10px;background:var(--ql-paper);border:var(--line);border-radius:24px;font:600 14px var(--ql-song)}
-  .ql-mobile-theme .icon {width:13px;transform:rotate(90deg)}
   .ql-quick {position:relative;flex:none;z-index:4}
   .ql-quick summary {display:grid;place-content:center;list-style:none;width:42px;height:44px}
   .ql-quick summary::before,.ql-quick summary::-webkit-details-marker {display:none}
@@ -224,8 +197,6 @@
   .ql-related button[aria-current=page] {font-weight:650;color:var(--accent);border-bottom-color:currentColor}
   .ql-related button:focus-visible {outline-offset:-2px}
   .ql-related button :is(.icon,small) {display:none}
-  .ql-map {width:min(100%,610px)}
-  .ql-bank {flex-basis:103px}
   :root[data-theme-layout=qinglan] .tab-bar {background:var(--ql-paper);border-radius:20px;box-shadow:var(--shadow)}
   :root[data-theme-layout=qinglan] .tab-bar button {border-radius:14px}
   :root[data-theme-layout=qinglan] main:has(.ql-overview,.welcome) h1 {font-size:34px}
@@ -245,14 +216,8 @@
   :root[data-theme-layout=qinglan] .title [data-do=batch] {font-size:13px;padding:6px 10px;gap:4px}
   .ql-stats {font-size:13px}
   .ql-stats>span {padding-inline:9px}
-  .ql-map {padding:17px 0 23px}
-  .ql-bank bdi {font-size:15px}
-  .ql-bank small {font-size:12px}
-  .ql-bank {gap:3px;flex-basis:91px}
   .ql-overview .route-toolbar,.ql-overview .ql-lines {--ql-paper:var(--surface)}
-  .ql-stats,.ql-bank,.ql-caption {text-shadow:0 0 3px var(--base),0 0 6px var(--base),0 0 8px var(--base),0 0 10px var(--base)}
-  .ql-bank .ql-round {width:50px;height:50px}
-  .ql-stream {height:50px}
+  .ql-stats {text-shadow:0 0 3px var(--base),0 0 6px var(--base),0 0 8px var(--base),0 0 10px var(--base)}
   .ql-overview .route-toolbar {flex-direction:row;align-items:center;padding:9px 13px 8px;gap:6px;justify-content:space-between}
   .ql-overview .route-toolbar .tabs {width:auto;flex-basis:100%;gap:7px;padding:0}
   :root[data-theme-layout=qinglan] .ql-overview .route-toolbar .tabs button {min-height:43px;font-size:13px;flex:1;padding:5px 2px;white-space:normal}
@@ -298,9 +263,6 @@
   .ql-lines th button {font-size:13px}
   .ql-lines :is(td,th) {padding:5px 2px}
   :root[data-theme-layout=qinglan] .ql-overview .ql-lines {padding-inline:11px}
-  .ql-track {margin:auto}
-  .ql-bank bdi {padding-inline:3px}
-  .ql-caption {margin-top:7px;color:var(--ink);background:var(--veil);border-radius:6px;padding:2px 7px}
   .ql-port .copy-port {gap:3px}
   .ql-port .icon {width:11px;height:11px}
   :root[data-theme-layout=qinglan] .title .page-actions {margin-left:auto}
@@ -310,18 +272,27 @@
 }
 @media(max-width:365px){
   :root[data-theme-layout=qinglan] .brand {font-size:19px}
-  :root[data-theme-layout=qinglan]:lang(en) .ql-mobile-theme {font-size:12px;padding:6px 8px}
-  :root[data-theme-layout=qinglan]:lang(en) .ql-mobile-theme .icon {display:none}
   :root[data-theme-layout=qinglan] .brand img {width:34px;height:34px}
   :root[data-theme-layout=qinglan] main:has(.ql-overview,.welcome) h1 {font-size:28px;gap:7px}
   :root[data-theme-layout=qinglan] .view-switch button {padding:7px 5px}
   :root[data-theme-layout=qinglan] .title [data-do=batch] {padding-inline:7px}
   .ql-stats>span {padding-inline:4px}
-  .ql-bank bdi {font-size:14px}
 }
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
   :root[data-theme-layout=qinglan] body::before {display:none}
   :root[data-theme-layout=qinglan] :is(.side-panel,.surface,.glass,.portal-shell .biz-account,.tab-bar) {background:var(--surface);backdrop-filter:none;-webkit-backdrop-filter:none}
   :root[data-theme-layout=qinglan] .surface.ql-overview {background:none;--ql-paper:var(--surface)}
   :root[data-theme-layout=qinglan] :is([aria-current=page],[aria-pressed=true]) {outline:1px solid currentColor;outline-offset:-3px}
+}
+
+@media(min-width:1001px) {
+  :root:lang(en)[data-theme-layout=qinglan] .console {--rail:var(--theme-rail,248px)}
+  :root:lang(en)[data-theme-layout=qinglan] .sidebar .nav-group h2 .menu-toggle {
+    font-size:14px;gap:8px;letter-spacing:0;min-height:40px;padding:6px 9px
+  }
+  :root:lang(en)[data-theme-layout=qinglan] .sidebar .menu-items button {font-size:13px;min-height:34px}
+  :root:lang(en)[data-theme-layout=qinglan] main:has(.ql-overview,.welcome) h1 {letter-spacing:.02em;font-size:clamp(32px,3vw,43px)}
+}
+@media(max-width:800px) {
+  :root:lang(en)[data-theme-layout=qinglan] main:has(.ql-overview,.welcome) h1 {letter-spacing:0;font-size:27px}
 }

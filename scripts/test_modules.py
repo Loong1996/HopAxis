@@ -24,7 +24,7 @@ PAGES = {
     "statusboard": ("状态看板", "管理在线率"),
     "assistant": ("AI 运维助手", "模型未启用"),
     "plugins": ("应用中心", "BBR 参数管理"),
-    "observe": ("监控与测速", "暂无测试记录"),
+    "observe": ("监控与测速", "最近 72 小时"),
     "commerce": ("用户与套餐", "添加用户"),
     "accounting": ("经营概览", "每日变动"),
     "dispatch-quota": ("节点调度额度", "配置额度"),
@@ -157,6 +157,8 @@ def visit(page, key, mobile):
     menu_item(page, key, ".feature-groups" if mobile else ".sidebar").click()
     expect(loc("body.busy")).to_have_count(0)
     loaded()
+    if page.locator(".ql-quick:not([open]) summary:visible").count():
+        page.locator(".ql-quick summary").click()
     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v2/state") as refresh:
         click("refresh", scope=".compact-header" if mobile else ".side-panel")
     assert refresh.value.ok
@@ -230,7 +232,9 @@ def visit(page, key, mobile):
         click("assistant-clear")
         expect(loc(".assistant-turn")).to_have_count(0)
         with sheet("assistant-settings", "模型与 MCP"):
-            expect(loc("#sheet")).to_contain_text("HOPAXIS_MCP_TOKEN")
+            expect(loc('#sheet [data-do=assistant-model-new]')).to_be_visible()
+            expect(loc('#sheet [data-do=assistant-mcp-policy]')).to_be_visible()
+            expect(loc("#sheet")).not_to_contain_text("HOPAXIS_MCP_TOKEN")
     elif key == "plugins":
         with sheet("plugin-details", "核对清单与摘要", "bbr"):
             expect(loc("#sheet")).to_contain_text("SHA-256")
@@ -240,7 +244,11 @@ def visit(page, key, mobile):
         click("observe-mode", "memory")
         expect(loc("#observe-chart")).to_contain_text("暂无该指标历史")
         click("observe-mode", "cpu")
-        expect(loc("#observe-results")).to_contain_text("暂无测试记录")
+        for section in ("link", "speed"):
+            click("observe-view", section)
+            expect(loc("#observe-results")).to_contain_text("暂无测试记录")
+            check_layout(page)
+        click("observe-view", "monitor")
     elif key == "commerce":
         with sheet("biz-settings", "用户中心设置"):
             expect(loc('#sheet [name="registration"]')).not_to_be_checked()
@@ -366,6 +374,8 @@ def run(binary, engine, playwright, english_only=False):
                 except Exception as exc:
                     raise AssertionError(f"{engine} {width}×{height} #{key}, browser errors {errors}") from exc
             english_layout(page, mobile)
+            if page.locator(".ql-quick:not([open]) summary:visible").count():
+                page.locator(".ql-quick summary").click()
             page.click(tools + " [data-do=logout]")
             expect(page.locator("#login")).to_be_visible()
             expect(page.locator(".side-panel")).to_have_count(0)

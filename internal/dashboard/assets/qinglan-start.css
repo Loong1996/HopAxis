@@ -1,0 +1,25 @@
+/* Shown only while signing in with the built-in site default. */
+:root[data-theme-layout=qinglan] {
+  --base:#f7f1df;--ink:#163d3a;--surface:#fffef7;--hint:#52655e;--field:#fffef9;
+  --rule:#244e4627;--thin:#517d6f55;--shade:transparent
+}
+:root[data-theme-layout=qinglan][data-dark=true] {
+  --base:#102724;--ink:#f0f4e9;--surface:#183733;--hint:#bed1c9;--field:#15332e;
+  --rule:#e6ecce30;--thin:#d8ebca45;--shade:#082c28aa
+}
+:root[data-theme-layout=qinglan] body:before {
+  background:linear-gradient(90deg,var(--base) 19%,transparent 72%),linear-gradient(var(--shade),var(--shade)),url('/assets/qinglan-mist.svg') 67% center/cover no-repeat,var(--base)
+}
+:root[data-theme-layout=qinglan] :is(#login,#portal-login,.portal-header .btn,.login-theme .tool) {background:var(--surface);border:var(--line);border-radius:12px;box-shadow:0 12px 48px #1931170c}
+:root[data-theme-layout=qinglan] :is(.brand,h1) {font-family:Georgia,"Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.03em}
+:root[data-theme-layout=qinglan] :is(.brand,.login) img {filter:none}
+:root[data-theme-layout=qinglan] :is(.btn,#login input,#portal-login input){border-radius:8px}
+@media(min-width:900px) {
+  .login-shell,#portal:has(#portal-login) {display:grid;grid-template-columns:minmax(460px,46%) minmax(0,1fr);min-height:100dvh;max-width:none;align-content:center;justify-items:center;position:relative;padding:88px 0 48px;gap:0}
+  #login,#portal-login {grid-column:1;margin:0;width:min(85%,410px);padding:32px}
+  #portal:has(#portal-login) .portal-header {position:absolute;left:3%;right:3%;top:22px}
+}
+@media(max-width:899px){
+  .login-shell {padding-block:78px 24px}
+  #portal-login {margin-top:10vh}
+}

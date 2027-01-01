@@ -173,6 +173,19 @@ def exercise(playwright, engine, binary):
         assert len(api("portal/state")["tickets"]) == 1
 
         # Ignore a late state response once another tab has replaced the cookie.
+        # Simulate a response already buffered by a transport that does not
+        # support cancellation. Exercise the stale-session guard as well as
+        # the normal AbortController path used in the browser.
+        page.evaluate("""() => {
+            const fetch = window.fetch
+            window.fetch = (url, opts) => {
+                if (String(url).endsWith('/portal/state')) {
+                    window.fetch = fetch
+                    return fetch(url, {...opts, signal: undefined})
+                }
+                return fetch(url, opts)
+            }
+        }""")
         release = delay("state", lambda: page.click("[data-do=refresh]"))
         api("portal/login", bob)
         page.evaluate("new BroadcastChannel('hopaxis-portal').postMessage(null)")

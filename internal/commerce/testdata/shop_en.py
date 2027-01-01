@@ -85,7 +85,7 @@ with shop() as (a,u):
     book.delete()
     expect(a.locator("#sheet")).to_be_hidden()
 
-    u.locator('[data-do=tab][data-id=plans]').click()
+    open_tab(u, "plans")
     inspect(u,"plans")
     u.locator(f'[data-do=buy][data-id="{plan}"]').click()
     inspect(u,"renewal")

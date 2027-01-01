@@ -1,5 +1,5 @@
 """Exercise the real description parser, plan preview and old-customer view."""
-from shop_browser import shop, apply, action, screenshot, expect, plan
+from shop_browser import open_tab, shop, apply, action, screenshot, expect, plan
 
 with shop() as (admin, user):
     admin.locator('[data-do=biz-section][data-id=plans]').click()
@@ -39,7 +39,7 @@ with shop() as (admin, user):
         sheet.locator('[data-do=plan-progress]').first.click()
     expect(sheet.locator('.plan-impact')).to_contain_text('已生效')
     user.reload(wait_until='networkidle')
-    user.locator('[data-do=tab][data-id=plans]').click()
+    open_tab(user, "plans")
     item = user.locator('.plan-listing').filter(has=user.locator(f'[data-do=buy][data-id="{plan}"]'))
     expect(item).to_contain_text('续费')
     item.locator('.plan-blurb summary').click()

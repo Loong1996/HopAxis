@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect
 from isolated_next import LOOP, roundtrip, eventually
 from test_chat_channels import run, manage, point
+from test_ui import menu_item
 
 
 def submit(page):
@@ -91,8 +92,8 @@ def journey(lab,send):
     assert snapshot()['accounts'][0]['cents']==100
     admin.keyboard.press('Escape')
 
-    customer.goto(lab.origin+'/portal')
-    customer.locator('[data-do="tab"][data-id="guide"]').click()
+    customer.goto(lab.origin+'/portal',wait_until='networkidle')
+    menu_item(customer, "guide", "#portal-nav").click()
     customer.locator('[data-do="guide-open"]').click()
     stage(customer,'idle')
     customer.locator('[name=instruction]').fill("创建一条自己的转发规则")

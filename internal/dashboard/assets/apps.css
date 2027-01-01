@@ -107,3 +107,59 @@
  .hub-tabs button{word-break:normal;overflow-wrap:anywhere;max-width:100%;min-width:0}
 }
 @media(max-height:550px){.ability-bar{position:static}}
+
+/* Settings directory. The search covers every section, including deployment keys. */
+.config-toolbar {display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-block:10px 20px}
+.config-toolbar .search {flex:1 1 190px;max-width:355px;min-width:0}
+.config-toolbar .search input {min-width:0}
+.config-tabs {display:flex;gap:4px;flex-wrap:wrap;align-items:stretch}
+.config-tabs button {font-size:14px;line-height:1.4;min-height:40px;padding:8px 12px;color:var(--hint);background:transparent;border:0;border-radius:10px}
+.config-tabs button:hover,.config-tabs button[aria-current=page] {background:var(--surface);color:var(--accent);box-shadow:0 1px 5px #0001}
+.config-tabs button[aria-current=page] {font-weight:650;box-shadow:inset 0 0 0 1px currentColor}
+.configuration [hidden] {display:none !important}
+.settings-group {margin-block:22px 30px}
+.settings-group h2,.settings-group h3 {margin:20px 0 12px}
+.settings-group h2 {font-size:20px}
+.settings-group h3 {font-size:16px}
+.setting-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(256px,100%),1fr));gap:10px}
+.setting-item {display:flex;align-items:center;justify-content:space-between;gap:16px;min-width:0;min-height:68px;padding:15px 18px;border:1px solid var(--line);background:var(--surface);border-radius:14px;text-align:left;color:var(--ink);font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.setting-item strong {font-weight:600}
+.setting-item small,.config-field small {display:block;margin-top:4px;color:var(--hint);font-size:13px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.setting-item>.icon {flex-shrink:0;color:var(--hint)}
+button.setting-item:hover {color:var(--accent);border-color:currentColor}
+.setting-toggle {display:grid;align-items:center;padding:3px;height:27px;width:46px;flex-shrink:0;border:none;border-radius:20px;background:var(--hint)}
+.setting-toggle>i {display:block;background:white;height:21px;width:21px;border-radius:100%;box-shadow:0 1px 3px #0002}
+.setting-toggle[aria-checked=true] {background:var(--accent)}
+.setting-toggle[aria-checked=true]>i {justify-self:end}
+.config-editor {min-width:0;overflow-wrap:anywhere}
+.config-editor>p {margin-top:0;line-height:1.65}
+.config-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;border:none;border-top:1px solid var(--line);padding:18px 0;margin-block:16px;min-width:0}
+.config-row>legend {color:var(--accent);padding-right:12px}
+.config-row .full,.config-row .config-field:only-child {grid-column:1/-1}
+.config-row>button {justify-self:start}
+.config-field,.config-field .field {margin:0;min-width:0;max-width:100%}
+.config-field .field>span {overflow-wrap:anywhere}
+.config-field input,.config-field select,.config-field textarea {max-width:100%;min-width:0}
+.config-field small.config-issue {color:var(--bad)}
+.config-auth {margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:720px) {
+ .config-toolbar {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+ .config-toolbar .search {width:100%;max-width:none}
+ .config-tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .config-tabs button {font-size:13px;min-width:0;padding:6px 4px;overflow-wrap:anywhere}
+ .config-row {grid-template-columns:minmax(0,1fr)}
+ .setting-grid {gap:7px}
+ .setting-item {min-height:56px;padding:12px 14px}
+}
+
+.config-tabs {padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.config-tabs button {color:var(--ink)}
+.config-tabs button[aria-current=page] {font-weight:650;color:var(--accent);background:var(--column)}
+:root[data-theme-layout=qinglan] .config-tabs {background:color-mix(in srgb,var(--surface) 95%,transparent)}
+:root[data-theme-layout=qinglan] .config-toolbar .search {background:var(--surface);border:1px solid var(--line)}
+@media(max-width:720px) {
+  .configuration .config-toolbar {gap:9px;margin-top:0}
+  .config-tabs {gap:2px;padding:3px}
+  .config-tabs button {line-height:1.35;min-height:37px}
+  .settings-group h2 {font-size:17px}
+}

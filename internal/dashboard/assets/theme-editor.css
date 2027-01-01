@@ -120,3 +120,32 @@
 :is(#theme-market [data-layout=qinglan],#theme-demo[data-layout=qinglan]) .theme-sample i {height:auto;opacity:.76;background:var(--sample-color);border-radius:2px 9px 2px 2px}
 #theme-demo[data-layout=qinglan][data-template=split] .theme-sample {grid-template-columns:33% 1fr}
 #theme-demo[data-layout=qinglan][data-template=split] .theme-sample i {opacity:.8}
+
+/* The preview frame cannot submit forms or handle navigation. */
+#sheet:has(.theme-viewer),#sheet:has(.theme-editor) {width:min(1100px,calc(100% - 30px))}
+.theme-viewer {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.theme-viewer-top,.theme-screen-control {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:9px}
+.theme-viewer-top .field {min-width:0;margin:0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.theme-viewer-top .field select {width:auto;min-width:146px;max-width:100%}
+.theme-viewer-top strong,.theme-viewer-top small {display:block;overflow-wrap:anywhere}
+.theme-screen-control .tabs button {min-height:36px;font-size:13px;white-space:normal}
+.theme-viewer .theme-pictures:empty {display:none}
+.theme-editor .theme-screen-control .tabs button {padding-inline:9px}
+hopaxis-theme-stage {display:block;position:relative;width:100%;min-width:0;height:200px;overflow:hidden;background:var(--recess);border:var(--line);border-radius:12px}
+hopaxis-theme-stage iframe {display:block;max-width:none;max-height:none;position:absolute;top:0;left:50%;pointer-events:none;transform-origin:top center;border:0}
+:root #sheet .sheet-form:has(.theme-viewer,.theme-editor) .sheet-foot button {white-space:normal}
+#theme-demo .theme-pictures:not(:empty) {padding-block:5px}
+#theme-demo .theme-outline small {font-weight:600}
+@media(max-width:680px){
+  #sheet:has(.theme-viewer),#sheet:has(.theme-editor) {width:100%}
+  #sheet:has(.theme-viewer,.theme-editor) .sheet-body {padding-inline:14px}
+  .theme-viewer-top .field {width:100%;justify-content:space-between}
+  .theme-screen-control {gap:5px}
+  .theme-screen-control .tabs {flex:1;width:auto;min-width:fit-content}
+  .theme-screen-control .tabs button {padding-inline:7px;flex:1;min-height:39px}
+  #sheet:has(.theme-viewer,.theme-editor) .sheet-foot {padding-inline:13px;gap:5px}
+  #sheet:has(.theme-viewer,.theme-editor) .sheet-foot button {font-size:13px;padding-inline:10px}
+}
+@media(max-height:760px) {
+  .theme-editor #theme-demo {position:static}
+}

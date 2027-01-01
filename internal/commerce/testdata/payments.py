@@ -7,6 +7,9 @@ import select
 import sys
 from playwright.sync_api import sync_playwright, expect
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from test_ui import menu_item
+
 engine, origin, admin_cookie, user_cookie, plan, root = json.load(sys.stdin)
 root = Path(root)
 submit = os.fdopen(3, "w")
@@ -59,7 +62,7 @@ with sync_playwright() as pw:
         apply(admin)
         expect(admin.locator("#sheet")).to_be_hidden()
         user = session(browser, False)
-        user.locator('[data-do=tab][data-id=plans]').click()
+        menu_item(user, "plans", "#portal-nav").click()
         user.locator(f'[data-do=buy][data-id="{plan}"]').click()
         action(user, "pay-plan")
         expect(user.locator("#sheet")).to_contain_text("套餐在线直付")

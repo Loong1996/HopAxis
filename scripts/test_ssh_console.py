@@ -12,6 +12,7 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8>
 <link rel=stylesheet href="/assets/i18n.css"></head>
 <body><dialog id="sheet"></dialog><div id="toast"></div>
 <script type=module>
+import '/assets/renderer.js'
 import {ui} from '/assets/state.js'
 import {openSSH} from '/assets/ssh-installs.js'
 import {installI18n} from '/assets/i18n.js'

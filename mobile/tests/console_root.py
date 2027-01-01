@@ -31,7 +31,8 @@ def compile_probe(work, apk):
     expected, digest = build.dashboard()
     with zipfile.ZipFile(apk) as archive:
         assert {k for k in archive.namelist() if k.startswith("assets/panel/")} == set(expected)
-        assert all(archive.read(k) == v for k, v in expected.items())
+        panel = {k.removeprefix("assets/panel/"): archive.read(k) for k in expected}
+        assert all(panel[k.removeprefix("assets/panel/")] == v for k, v in expected.items())
         dex = archive.read("classes.dex")
         assert digest.encode() in dex and MARKER.encode() in dex
     version = work / "PanelVersion.java"
@@ -42,7 +43,7 @@ def compile_probe(work, apk):
                     java / "PanelBundle.java", java / "Controller.java",
                     ROOT / "mobile/tests/ConsoleRoot.java"], check=True)
     print("PASS APK and console fingerprint", len(expected), digest, flush=True)
-    return digest
+    return digest, panel
 
 
 def publish(lab, enabled):
@@ -109,7 +110,7 @@ def check(lab, work, digest, published, legacy):
     return legacy_path
 
 
-def browser_check(lab, pw, published, admin="/admin", legacy=False):
+def browser_check(lab, pw, published, admin="/admin", legacy=False, panel=None):
     pin = base64.b64encode(bytes.fromhex(lab.pin)).decode()
     browser = pw.chromium.launch(
         headless=True, chromium_sandbox=True,
@@ -118,6 +119,26 @@ def browser_check(lab, pw, published, admin="/admin", legacy=False):
               "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
               "--ignore-certificate-errors-spki-list=" + pin])
     try:
+        loaded, errors = set(), []
+
+        def bundled(route):
+            # Emulate WebView's intercepted top-level document and static
+            # files. Never let HTTPS hide an incomplete embedded console.
+            request = route.request
+            path = request.url.removeprefix(lab.origin + "/")
+            if path.startswith("api/v2/") or path == "assets/qinglan.png":
+                return route.continue_()
+            key = "index.html" if path == "admin" else path
+            if request.method != "GET" or key not in panel:
+                errors.append("request outside embedded panel")
+                return route.abort()
+            loaded.add(key)
+            mime = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+            headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                       "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+                       "img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
+            return route.fulfill(body=panel[key], content_type=mime[Path(key).suffix] + "; charset=utf-8", headers=headers)
+
         def visit(agent, path):
             context = browser.new_context(user_agent=agent, locale="zh-CN", service_workers="block",
                                     reduced_motion="reduce", viewport={"width": 390, "height": 844})
@@ -125,6 +146,9 @@ def browser_check(lab, pw, published, admin="/admin", legacy=False):
             context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(lab.origin + "/")
                        else route.abort())
             page = context.new_page()
+            if panel and path == admin:
+                page.route("**/*", bundled)
+                page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(lab.origin + path, wait_until="networkidle")
             return page
         if not legacy:
@@ -145,6 +169,11 @@ def browser_check(lab, pw, published, admin="/admin", legacy=False):
         page.locator("#shell .console main").wait_for()
         assert page.evaluate(state) == 200
         assert urllib.parse.urlsplit(page.url).path == admin
+        if panel:
+            assert {"index.html", "assets/app.js", "assets/console.js", "assets/react.js",
+                    "assets/react-dom.js", "assets/react-root.js", "assets/admin-login.js"} <= loaded
+            assert not errors, errors
+            print("PASS bundled sign-in and authenticated React panel", len(loaded), "APK assets", flush=True)
         if not legacy:
             guest = page.context.new_page()
             guest.goto(lab.origin + "/#resources", wait_until="networkidle")
@@ -167,10 +196,10 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hopaxis-mobile-root-") as folder, sync_playwright() as pw:
         work = Path(folder)
-        digest = compile_probe(work, args.apk)
+        digest, panel = compile_probe(work, args.apk)
         with Cluster(args.bin) as lab:
             check(lab, work, digest, False, False)
-            browser_check(lab, pw, False)
+            browser_check(lab, pw, False, panel=panel)
             publish(lab, True)
             check(lab, work, digest, True, False)
             browser_check(lab, pw, True)

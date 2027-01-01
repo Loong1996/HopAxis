@@ -14,7 +14,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from test_ui import launch, running
+from test_ui import launch, menu_item, running
 
 
 HOST = "127.0.0.1"
@@ -269,11 +269,11 @@ def exercise(binary, browser):
         assert sample(probing)==b"B"
         print("PASS target health, retained sessions and IPv4 family policy", flush=True)
         sid = configure("dynamic", dynamic, "", a)
-        verify_dispatch(api, click, field, submit, loc, dynamic, relay, sid)
+        verify_dispatch(page, api, click, field, submit, loc, dynamic, relay, sid)
         assert not errors, errors
 
 
-def verify_dispatch(api, click, field, submit, loc, dynamic, relay, sid):
+def verify_dispatch(page, api, click, field, submit, loc, dynamic, relay, sid):
     baseline = api("state")["revision"]
 
     def branch():
@@ -311,7 +311,8 @@ def verify_dispatch(api, click, field, submit, loc, dynamic, relay, sid):
         assert ping(held) == b"A"
         wait("primary branch", lambda: branch() == 0)
         wait("host batches", reported, 45)
-        click("[data-do=page][data-id=dispatch-quota]")
+        menu_item(page, "dispatch-quota").click()
+        expect(loc("body.busy")).to_have_count(0)
         set_quota("x", True)
         wait("alternate branch", lambda: sample(dynamic) == b"A" and branch() == 1)
         set_quota("y", True)

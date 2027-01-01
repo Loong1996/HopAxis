@@ -31,14 +31,17 @@ def check(lab):
         tab.wait_for_function("getComputedStyle(document.body,'::before').backgroundImage.includes('qinglan.png')")
         assert tab.locator('link[data-theme-sheet=xboard]').count() == 0
 
-    # Neither signing in nor reading the market should transfer the painting.
+    # A fresh installation inherits Qinglan without creating a publication.
     page.goto(lab.origin + "/admin#themes", wait_until="networkidle")
     expect(loc("[data-theme-id=qinglan]")).to_be_visible()
-    assert "/assets/qinglan.png" not in loads and "/assets/qinglan.css" not in loads
+    layout(page)
+    assert lab.call("themes")["default_theme"] == "qinglan"
+    assert not lab.call("public/theme")
+    assert not lab.call("themes")["active"]
+    expect(loc("#theme-market .theme-current h2")).to_contain_text("青岚渡")
     before = lab.call("themes")
-    with page.expect_response(lambda r: r.url.endswith("/assets/qinglan.png")) as art:
-        lab.button("theme-preview", "qinglan")
-    assert art.value.ok and art.value.headers["content-type"].startswith("image/png")
+    lab.button("theme-preview", "qinglan")
+    expect(page.frame_locator("#theme-demo iframe").locator(".stage-grid")).to_be_visible()
     expect(loc("#theme-demo")).to_have_attribute("data-layout", "qinglan")
     page.keyboard.press("Escape")
     assert before == lab.call("themes")
@@ -47,7 +50,7 @@ def check(lab):
     expect(lab.field("layout")).to_have_value("qinglan")
     lab.submit()
     layout(page)
-    expect(loc(".ql-appearance")).to_be_visible()
+    expect(loc(".ql-appearance,.ql-mobile-theme")).to_have_count(0)
     capture(page, "market", 1440, 920)
     loc(".hub-tabs [data-id=features]").click()
     expect(loc("#ability-scope")).to_be_visible()
@@ -89,17 +92,21 @@ def check(lab):
         roundtrip((LOOP, edge), proto)
     eventually(lambda: any(u["service_id"] == "mist" and u["rx"] and u["tx"] for u in lab.call()["usage"] or []),
                "reported bytes", timeout=40)
-    page.goto(lab.origin + "/admin#routes", wait_until="networkidle")
+    # A navigation to the same fragment may reuse the pre-enrollment shell.
+    page.reload(wait_until="networkidle")
     layout(page)
-    expect(loc(".ql-track .ql-bank")).to_have_count(3)
+    expect(loc(".ql-track,.ql-map,.ql-caption")).to_have_count(0)
+    expect(loc(".ql-stats")).to_be_visible()
     expect(loc(".ql-overview")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-    expect(loc(".ql-track bdi")).to_have_text(["岭南入口", "云海中转", "江畔落地"])
+    expect(loc("main")).not_to_contain_text("规划路径")
     expect(loc(".ql-lines tbody tr")).to_have_count(5)
     expect(loc(".ql-spark circle").first).to_be_attached()
     expect(loc(".ql-port .copy-port")).to_have_count(1)
     expect(loc(".ql-port .copy-port")).to_have_attribute("data-id", f"{LOOP}:{edge}")
     for width, height in [(1440, 920), (1024, 768), (804, 980), (390, 844), (320, 680)]:
         capture(page, "routes", width, height)
+        gap = loc(".ql-stats").evaluate("e=>document.querySelector('.route-toolbar').getBoundingClientRect().top-e.getBoundingClientRect().bottom")
+        assert 0 <= gap <= 28, (width, gap)
     loc(".ql-quick summary").click()
     expect(loc(".ql-quick [data-do=logout]")).to_be_visible()
     loc(".ql-quick summary").click()
@@ -111,7 +118,7 @@ def check(lab):
     expect(loc(".station .ql-icon").first).to_be_visible()
     capture(page, "map", 390, 844)
     loc(".inspector [data-do=route-view][data-id=overview]").click()
-    expect(loc(".ql-track")).to_be_visible()
+    expect(loc(".ql-lines")).to_be_visible()
     page.set_viewport_size({"width": 1440, "height": 920})
     loc("#rail-routes").click()
     expect(loc("#rail-routes-items")).to_be_hidden()
@@ -151,22 +158,23 @@ def check(lab):
     lab.call("staff", dict(**reader, role="custom", permissions=["routes.read"], mfa=False))
     lab.call("login", reader, page=staff)
     staff.goto(lab.origin + "/admin#routes", wait_until="networkidle")
-    expect(staff.locator(".ql-track")).to_be_visible()
+    expect(staff.locator(".ql-lines")).to_be_visible()
     expect(staff.locator(".ql-trend,.ql-bytes,.ql-mobile-theme,.ql-stats>span:nth-child(3)")).to_have_count(0)
     expect(staff.locator("[data-do=new-services]:visible,[data-do=batch]:visible")).to_have_count(0)
     capture(staff, "staff", 390, 844)
     staff.close()
     page.set_viewport_size({"width": 1440, "height": 920})
-    loc(".ql-appearance [data-id=themes]").click()
+    loc(".side-panel [data-id=apps]").click()
+    loc(".hub-tabs [data-id=themes]").click()
     lab.button("theme-reset")
     lab.submit()
-    expect(loc("[data-theme-sheet=qinglan]")).to_have_count(0)
+    expect(loc("[data-theme-sheet=qinglan]")).to_have_count(1)
     expect(loc(".ql-appearance")).to_have_count(0)
     assert not lab.call("public/theme")
     lab.button("theme-uninstall", "qinglan")
     lab.submit()
     assert "qinglan" not in lab.call("themes")["installed"]
-    print(lab.engine, "Qinglan: preview, publish, TCP/UDP, live path, narrow screens, portal and reset passed")
+    print(lab.engine, "Qinglan: preview, publish, TCP/UDP, overview and topology, narrow screens, portal and reset passed")
 
 
 if __name__ == "__main__":

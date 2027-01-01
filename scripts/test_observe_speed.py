@@ -137,6 +137,39 @@ def exercise(binary, browser, engine, output, legacy):
         assert not page_errors,page_errors
         loc = page.locator
         expect(loc("#observe-page")).to_be_visible()
+        expect(loc('[data-do="observe-view"][data-id="monitor"]')).to_have_attribute("aria-pressed", "true")
+        def view(key):
+            button=loc(f'[data-do="observe-view"][data-id="{key}"]')
+            button.focus()
+            button.press("Enter")
+            expect(button).to_have_attribute("aria-pressed", "true")
+            expect(button).to_be_focused()
+
+        def shot(key):
+            if output and engine == "chromium":
+                output.mkdir(exist_ok=True, parents=True)
+                page.evaluate("window.scrollTo(0,0)")
+                page.screenshot(path=output/f"{key}.png", full_page=True, caret="initial",
+                                mask=loc(".observe-addresses dd").all()[:2])
+
+        loc('[data-observe=node]').select_option('b')
+        expect(loc('[data-live-node]')).to_have_attribute("data-live-node","b")
+        expect(loc('[data-observe=node]')).to_be_focused()
+        expect(loc('#observe-inputs')).to_have_count(0)
+        expect(loc('#observe-chart')).not_to_contain_text("读取历史中")
+        shot("node-view")
+        loc('[data-observe=node]').select_option('a')
+        view("link")
+        expect(loc('[data-observe=kind] option')).to_have_count(4)
+        expect(loc('[data-observe=kind]')).to_have_value("tcp")
+        expect(loc("#observe-quality")).to_be_visible()
+        shot("latency-view")
+        loc('[data-observe=kind]').select_option("mtr")
+        expect(loc('[data-observe=hop]')).to_be_visible()
+        view("speed")
+        expect(loc('[data-observe=kind] option')).to_have_count(4)
+        expect(loc("#observe-chart, #observe-latency")).to_have_count(0)
+        expect(loc('[data-do="observe-view"][data-id="speed"]')).to_have_attribute("aria-pressed", "true")
         select = lambda key, value: loc(f'[data-observe="{key}"]').select_option(str(value))
         run = loc('[data-do="observe-run"]')
         rate = loc('[data-observe="mbps"]')
@@ -152,6 +185,7 @@ def exercise(binary, browser, engine, output, legacy):
             loc(selector).first.screenshot(path=output/f"{name}.png", caret="initial")
 
         previous = None
+        results = []
         for index, kind in enumerate(["udp-chain-rate", "tcp-rate", "udp-rate", "tcp-chain-rate"]):
             select("kind", kind)
             select("relay", 1)
@@ -215,6 +249,53 @@ def exercise(binary, browser, engine, output, legacy):
             if output:
                 output.mkdir(exist_ok=True, parents=True)
                 (output/f"{engine}-{kind}.json").write_text(body)
+            results.append(record)
+            expect(loc('#observe-results > .observe-result')).to_have_count(1)
+            expect(loc('#observe-results > .observe-result')).to_have_attribute('data-row-key',record["id"])
+            expect(loc('.observe-result:visible')).to_have_count(1)
+            if index:
+                expect(loc('#observe-history')).to_be_visible()
+                expect(loc('#observe-history[open]')).to_have_count(0)
+                expect(loc('.observe-past')).to_have_count(index)
+            else:
+                expect(loc('#observe-history')).to_be_hidden()
+            if index == 2:
+                shot('speed-view')
+                summary=loc('#observe-history > summary')
+                summary.press('Enter')
+                past=loc('#observe-history .observe-past').last
+                past.locator('summary').press('Enter')
+                expect(past.locator('.observe-speed')).to_be_visible()
+                expect(past).to_have_attribute('data-row-key',results[0]['id'])
+                with page.expect_download() as past_export:
+                    past.locator('[data-do=observe-export]').click()
+                assert json.loads(past_export.value.path().read_text()) == results[0]
+                # Real console polling must keep the user's controls and original SVG attached.
+                archive = past.locator('.observe-curve svg').element_handle()
+                # Text-entry focus intentionally suspends the console's normal polling.
+                past.locator("summary").focus()
+                with page.expect_response(lambda r: r.url==api+'observe/tests',timeout=25000):
+                    pass
+                expect(past.locator('.observe-speed')).to_be_visible()
+                assert archive.evaluate('svg=>svg.isConnected')
+                expect(past.locator("summary")).to_be_focused()
+                expect(rate).to_have_value(str(mbps))
+                for width in (390,320):
+                    page.set_viewport_size({"width":width, "height":844})
+                    fit()
+                    assert loc('.observe-switch span').evaluate_all(
+                        "labels=>labels.length===3&&labels.every(s=>s.getBoundingClientRect().width>30)")
+                    shot(f'speed-history-{width}')
+                page.set_viewport_size({"width":1440, "height":1000})
+                summary.press("Enter")
+                view("link")
+                expect(loc('[data-observe=kind]')).to_have_value("mtr")
+                expect(loc('#observe-results')).to_contain_text("暂无测试记录")
+                expect(loc('#observe-history')).to_be_hidden()
+                view("speed")
+                expect(loc('[data-observe=kind]')).to_have_value(kind)
+                expect(rate).to_have_value(str(mbps))
+                expect(loc('[data-observe=exit]')).to_have_value("y")
             for step in record["steps"]:
                 assert step["status"] == "done", step
                 for direction in ["upload","download"]:
