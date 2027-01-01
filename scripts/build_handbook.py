@@ -23,6 +23,7 @@ CHAPTERS = (
     ("route", "建立转发线路", "Create a route"),
     ("access", "入站访问控制", "Control access"),
     ("plans", "套餐与自助转发", "Sell self-service plans"),
+    ("settings", "功能开关", "Feature settings"),
     ("extensions", "插件与主题", "Apps and themes"),
     ("maintenance", "升级与回滚", "Upgrade and roll back"),
     ("recovery", "备份与迁移", "Back up and migrate"),
@@ -30,6 +31,20 @@ CHAPTERS = (
     ("reference", "参考手册", "Reference library"),
 )
 LANG = ("zh", "en")
+# Local line icons follow the same chapter order across both editions.
+SYMBOLS = {
+    "index": "M4 4h16v16H4zM4 9h16M9 9v11",
+    "connect": "M4 7h16v13H4zM7 7V4h10v3M8 11h8m-8 5h5",
+    "route": "M3 6h14l-4-4m4 4-4 4M21 18H7l4 4m-4-4 4-4M3 12h18",
+    "access": "M12 2 4 6v6q1 7 8 10 7-3 8-10V6ZM9 12l2 2 5-5",
+    "plans": "M3 6q9-3 18 0v13q-9 3-18 0ZM3 10h18M7 14h4",
+    "settings": "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h5m4 0h9M8 4h4v4H8ZM14 10h4v4h-4ZM8 16h4v4H8Z",
+    "extensions": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM17 14v7m-3-3h7",
+    "maintenance": "M20 8V3l-3 3a9 9 0 0 0-14 6M4 16v5l3-3a9 9 0 0 0 14-6M3 16h6M15 8h6",
+    "recovery": "M4 6a8 3 0 1 1 16 0v12a8 3 0 0 1-16 0ZM4 6a8 3 0 0 0 16 0M4 12a8 3 0 0 0 16 0",
+    "diagnose": "M2 13h5l3-9 4 16 3-11 2 4h3",
+    "reference": "M3 5q5-3 9 0 4-3 9 0v15q-5-3-9 0-4-3-9 0ZM12 5v15",
+}
 md = MarkdownIt("commonmark", {"html": False, "maxNesting": 40}).enable(["table", "strikethrough"])
 
 
@@ -103,6 +118,15 @@ def render(source, page, raw, lang, version, pages, files):
     if not title:
         raise ValueError(f"Missing title in {source}")
     html = md.renderer.render(lines, md.options, {})
+    if source in ("handbook/en/route.md", "handbook/zh/route.md"):
+        code = "en" if lang == "en" else "zh-CN"
+        # Both the source Markdown and the built handbook have usable phone links.
+        image = "media/images/qinglan-"
+        desktop = local(page, image + f"desktop-{code}.png")
+        mobile = local(page, image + f"mobile-{code}.png")
+        html = re.sub(r'(<img src="' + re.escape(desktop) + r'"[^>]*>)',
+                      lambda tag: f'<picture><source media="(max-width:600px)" srcset="{mobile}">{tag[0]}</picture>',
+                      html, count=1)
     html = html.replace("<table>", '<div class="table-wrap" tabindex="0"><table>').replace("</table>", "</table></div>")
     html = html.replace("<pre>", '<div class="snippet"><pre tabindex="0">').replace("</pre>", "</pre></div>")
     return title, toc, section, html
@@ -119,7 +143,8 @@ def wrapper(page, name, lang, title, toc, article, version):
     def navrow(row):
         key = row[0]
         state = ' aria-current="page"' if name == key else ""
-        return f'<a href="{guide(key)}"{state}>{t(*row[1:])}</a>'
+        icon = f'<svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><path d="{SYMBOLS[key]}"/></svg>'
+        return f'<a class="chapter" href="{guide(key)}"{state}>{icon}<span>{t(*row[1:])}</span></a>'
     def move(row, prefix, cls):
         return f'<a class="{cls}" href="{guide(row[0])}"><small>{prefix}</small>{t(*row[1:])}</a>'
     nav, paging = "", ""
@@ -136,11 +161,16 @@ def wrapper(page, name, lang, title, toc, article, version):
     if name == "details":
         paging = move(CHAPTERS[-1], t("← 返回", "← Back"), "prev")
     parts = "".join(f'<a href="#{esc(h)}">{esc(n)}</a>' for n, h in toc)
+    contents = ""
+    if name == "index":
+        intro, _, rest = article.partition("</p>")
+        article = f'<section class="welcome">{intro}</p></section>' + rest
     if parts:
+        contents = f'<details class="contents"><summary>{t("本页目录","On this page")}</summary>{parts}</details>'
         parts = f'<h3>{t("本页内容","On this page")}</h3>{parts}'
     other = href(chapter("en" if zh else "zh", "reference" if name=="details" else name))
     return f"""<!doctype html>
-<html lang="{t('zh-CN', 'en')}" data-base="{href('index.html')[:-10]}">
+<html lang="{t('zh-CN', 'en')}" data-page="{name}" data-base="{href('index.html')[:-10]}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -152,7 +182,8 @@ def wrapper(page, name, lang, title, toc, article, version):
 <body>
 <a class="skip" href="#main">{t('跳到正文','Skip to content')}</a>
 <header><div class="bar">
-<button id="menu" aria-label="{t('章节目录','Chapters')}" aria-controls="nav" aria-expanded="false">☰</button>
+<button id="menu" aria-label="{t('章节目录','Chapters')}" aria-controls="nav" aria-expanded="false">
+<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
 <a class="brand" href="{guide('index')}"><img src="{href('mark.svg')}" width="30" height="30" alt="">HopAxis</a>
 <a class="release" href="{REPO}/releases/tag/{version}">{version}</a>
 <button id="search" aria-label="{t('搜索文档','Search guides')}"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M12 12l6 6"/></svg>
@@ -166,6 +197,7 @@ def wrapper(page, name, lang, title, toc, article, version):
 <a class="download" href="{REPO}/releases/download/{version}/HopAxis-docs.zip">{t('离线手册','Offline guide')} ↓</a></nav>
 <main id="main">
 <div class="trail"><a href="{guide('index')}">{t("使用指南","Handbook")}</a><i> / </i>{t("参考手册","Reference") if name=="details" else next(t(*r[1:]) for r in CHAPTERS if r[0]==name)}</div>
+{contents}
 <article>{article}</article><footer>{paging}</footer></main>
 <aside>{parts}</aside>
 </div>
@@ -186,7 +218,7 @@ class Integrity(HTMLParser):
             if values["id"] in self.targets:
                 raise ValueError(f"duplicate id {values['id']}")
             self.targets.add(values["id"])
-        for key in ("href", "src"):
+        for key in ("href", "src", "srcset"):
             if key in values:
                 self.links.append(values[key])
 
@@ -211,7 +243,7 @@ def verify(files):
         raise ValueError(f"Broken handbook links: {bad[:18]}")
 
 
-def build(version):
+def build(version, preview=False):
     pages, files, search = {}, {}, []
     for lang in LANG:
         for name, *_ in CHAPTERS:
@@ -223,7 +255,8 @@ def build(version):
         pages["docs/" + src.name] = "reference/" + src.stem + ".html"
     for name in ("manual.css", "manual.js"):
         files[name] = (BOOK / name).read_bytes()
-    files["mark.svg"] = (ROOT / "internal/dashboard/assets/logo.svg").read_bytes()
+    files["mark.svg"] = (ROOT / "internal/dashboard/assets/qinglan.svg").read_bytes()
+    files["mist.svg"] = (ROOT / "internal/dashboard/assets/qinglan-mist.svg").read_bytes()
     refs = {}
     for source, page in sorted(pages.items(), key=lambda item: item[0].startswith("handbook/")):
         lang = "en" if page.startswith("en/") else "zh"
@@ -233,16 +266,26 @@ def build(version):
             intro = "下列中文专题可离线阅读。按标题或关键词检索，脚本、源码和外部链接需要联网。" if lang == "zh" else "The detailed reference articles are in Chinese. Search by filename or topic. External links and source files require a connection."
             toc, section = [], [title]
             items = "".join(f'<li><a href="{local(page, dest)}">{esc(label)}<small>{Path(dest).stem}</small></a></li>' for dest, label in refs.items())
-            body = f'<h1>{title}</h1><p>{intro}</p><ul class="catalog">{items}</ul>'
+            find = "筛选专题或文件名" if lang == "zh" else "Filter articles by title or filename"
+            body = (f'<h1>{title}</h1><p>{intro}</p>'
+                    f'<div class="filter"><input type="search" autocomplete="off" id="filter" '
+                    f'aria-label="{find}" placeholder="{find}">'
+                    f'<output for="filter" id="count">{len(refs)}</output></div>'
+                    f'<ul class="catalog">{items}</ul>')
             raw = ""
         else:
             raw = (ROOT / source).read_text(encoding="utf-8").replace("{{version}}", version)
-            title, toc, section, body = render(source, page, raw, lang, version, pages, files)
+            title, toc, section, body = render(source, page, raw, lang, "main" if preview else version, pages, files)
             if name == "details":
                 refs[page] = title
         terms = sorted(set(re.findall(r"\bHOPAXIS_[A-Z0-9_]+", raw)))
-        search.append([page, title, " ".join(section + terms)])
-        files[page] = wrapper(page, name, lang, title, toc, body, version).encode()
+        search.append([page, title, " ".join(section + terms), toc])
+        html = wrapper(page, name, lang, title, toc, body, version)
+        if preview:
+            label = (f"Main branch guide. The current release and the offline guide use {version}."
+                     if lang == "en" else f"当前阅读的是主分支文档。安装命令和离线手册对应正式版 {version}。")
+            html = html.replace('<main id="main">', f'<main id="main"><p class="branch-note">{label}</p>')
+        files[page] = html.encode()
     files["topics.js"] = ("window.HopAxisTopics=" + json.dumps(search, ensure_ascii=False) + ";\n").encode()
     verify(files)
     return files
@@ -261,10 +304,13 @@ if __name__ == "__main__":
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--version", required=True)
     ap.add_argument("--zip", type=Path)
+    ap.add_argument("--preview", action="store_true", help="Mark a main-branch preview and keep install links on the latest stable release")
     args = ap.parse_args()
     if not re.fullmatch(r"v2\.\d{1,4}\.\d{1,4}", args.version):
         ap.error("Use a stable v2.x.y version")
-    files = build(args.version)
+    if args.preview and args.zip:
+        ap.error("Preview builds cannot replace release archives")
+    files = build(args.version, args.preview)
     args.out.mkdir(parents=True, exist_ok=True)
     if args.out.is_symlink() or any(args.out.iterdir()):
         ap.error("Choose an empty output directory")

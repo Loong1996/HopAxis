@@ -4,6 +4,12 @@ on:
     workflows: [Release HopAxis]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      source:
+        description: Handbook source for this deployment
+        type: choice
+        options: [release, main]
+        default: release
 permissions:
   contents: read
 concurrency:
@@ -18,7 +24,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      - name: Check out the approved documentation branch
+        if: github.event_name == 'workflow_dispatch' && inputs.source == 'main'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a main branch preview with stable installer links
+        if: github.event_name == 'workflow_dispatch' && inputs.source == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ ]]
+          unset GH_TOKEN
+          python3 -m venv "$RUNNER_TEMP/handbook"
+          "$RUNNER_TEMP/handbook/bin/python" -m pip install --only-binary=:all: --require-hashes -r handbook/requirements.txt
+          "$RUNNER_TEMP/handbook/bin/python" scripts/build_handbook.py --preview --version "$tag" --out site
       - name: Get the latest published handbook without executing release code
+        if: github.event_name != 'workflow_dispatch' || inputs.source != 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

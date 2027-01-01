@@ -19,24 +19,29 @@ byId('mode').onclick = () => {
 function menu(open) {
   nav.classList.toggle('expanded', open)
   controls.setAttribute('aria-expanded', String(open))
+  byId('main').inert=open
+  if(open)nav.querySelector('[aria-current],.chapter')?.focus({preventScroll:true})
 }
 controls.onclick = () => menu(!nav.classList.contains('expanded'))
-nav.addEventListener('click', () => menu(false))
+nav.addEventListener('click', e => { if(e.target.closest('a'))menu(false) })
+matchMedia('(max-width:800px)').addEventListener('change', () => menu(false))
 const apple = /Mac|iPhone|iPad/.test(navigator.platform)
 if (!apple) document.querySelector('kbd').textContent = 'Ctrl K'
 const languageOf = file => file.startsWith('reference/') ? 'ref' : file.startsWith('en/') ? 'en' : 'zh'
 function matches() {
   if (!window.HopAxisTopics) return
-  const terms = search.value.trim().toLowerCase().split(/\s+/)
+  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const rows = []
-  for (const [href, title, fields] of window.HopAxisTopics) {
+  for (const [href, title, fields, toc=[]] of window.HopAxisTopics) {
     const haystack = (href+' '+title+' '+fields).toLowerCase()
     if (!terms.every(t => haystack.includes(t))) continue
     const language = languageOf(href)
     let rank = language === (zh ? 'zh' : 'en') ? 3 : language === 'ref' ? 1 : 0
     if (terms.every(t => title.toLowerCase().includes(t))) rank += 6
     if (title.toLowerCase() === search.value.toLowerCase()) rank += 4
-    rows.push({href,title,language,rank})
+    const match = terms.length && !terms.every(t => title.toLowerCase().includes(t))
+      ? toc.find(([section])=>terms.every(t=>section.toLowerCase().includes(t))) : null
+    rows.push({href,title,language,rank,match})
   }
   results.replaceChildren()
   if (!rows.length) {
@@ -47,8 +52,14 @@ function matches() {
   }
   for (const row of rows.sort((a,b) => b.rank-a.rank).slice(0,32)) {
     const link = document.createElement('a')
-    link.href = root.dataset.base + row.href
+    link.href = root.dataset.base + row.href + (row.match ? '#'+row.match[1] : '')
     link.textContent = row.title
+    if (row.match) {
+      const context = document.createElement('div')
+      context.className = 'match'
+      context.textContent = row.match[0]
+      link.append(context)
+    }
     const hint = document.createElement('small')
     hint.textContent = (row.language === 'ref' ? words('中文参考','Chinese reference') : row.language === 'zh' ? '中文' : 'English')+' · '+row.href.split('/').pop().replace(/\.html$/,'')
     link.append(hint)
@@ -76,7 +87,8 @@ dialog.addEventListener('click', e => {
 })
 search.oninput = matches
 document.addEventListener('keydown', e => {
-  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !dialog.open)) {
+  if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open]:not(#lookup)'))return
+  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !dialog.open && !e.target.matches('input,textarea'))) {
     e.preventDefault()
     openSearch()
   } else if (dialog.open) {
@@ -119,6 +131,70 @@ for (const block of document.querySelectorAll('.snippet')) {
   block.append(copy)
 }
 const headings = [...document.querySelectorAll('article h2')]
+for(const heading of headings){
+  const anchor=document.createElement('a')
+  anchor.className='anchor'
+  anchor.href='#'+heading.id
+  anchor.setAttribute('aria-label',words('链接到','Link to')+' '+heading.textContent)
+  anchor.textContent='#'
+  heading.append(anchor)
+}
+results.addEventListener('click',e=>{if(e.target.closest('a'))dialog.close()})
+const contents=document.querySelector('.contents')
+contents?.addEventListener('click',e=>{if(e.target.closest('a'))contents.open=false})
+const filter=byId('filter')
+if(filter){
+  const entries=[...document.querySelectorAll('.catalog li')]
+  const data=entries.map(el=>el.textContent.toLowerCase())
+  const update=()=>{
+    const words=filter.value.trim().toLowerCase().split(/\s+/)
+    let count=0
+    entries.forEach((el,i)=>{
+      el.hidden=!words.every(word=>data[i].includes(word))
+      if(!el.hidden)count++
+    })
+    byId('count').textContent=count+' / '+entries.length
+  }
+  filter.addEventListener('input',update)
+  filter.addEventListener('keydown',e=>{
+    if(e.key==='Enter')document.querySelector('.catalog li:not([hidden]) a')?.click()
+  })
+  update()
+}
+for(const img of document.querySelectorAll('article img')){
+  if(img.closest('a'))continue
+  const visual=img.closest('picture')||img
+  const zoom=document.createElement('a')
+  zoom.className='image-link'
+  zoom.href=img.src
+  zoom.setAttribute('aria-label',words('放大','Enlarge')+' '+img.alt)
+  visual.replaceWith(zoom)
+  zoom.append(visual)
+  zoom.addEventListener('click',event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+    event.preventDefault()
+    const photo=document.createElement('dialog')
+    photo.id='photo'
+    photo.setAttribute('aria-label',img.alt||words('截图','Screenshot'))
+    const header=document.createElement('div')
+    header.className='cap'
+    const label=document.createElement('small')
+    label.textContent=img.alt
+    const close=document.createElement('button')
+    close.type='button'
+    close.textContent=words('关闭','Close')
+    close.onclick=()=>photo.close()
+    const full=document.createElement('img')
+    full.alt=img.alt
+    full.src=img.currentSrc||img.src
+    photo.onclick=e=>{if(e.target===photo)photo.close()}
+    header.append(label,close)
+    photo.append(header,full)
+    document.body.append(photo)
+    photo.onclose=()=>{photo.remove();zoom.focus({preventScroll:true})}
+    photo.showModal()
+  })
+}
 const links = [...document.querySelectorAll('aside a')]
 function current() {
   let active = 0

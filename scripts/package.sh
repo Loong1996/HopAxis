@@ -112,7 +112,7 @@ for arch in amd64 arm64 armv7; do
 done
 mkdir -p "$work/archive/hopaxis"
 bundle="$work/archive/hopaxis"
-cp -R "$work/licenses" "$out/HopAxis-market.zip" "$out/HopAxis-market.tgz" "$out/"*.service "$out/"hopaxis-linux-* "$out/"hopaxis-claim-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-bbr.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
+cp -R "$work/licenses" "$out/HopAxis-market.zip" "$out/HopAxis-market.tgz" "$out/"*.service "$out/"hopaxis-linux-* "$out/"hopaxis-claim-linux-* install.sh scripts/fetch-drivers.sh scripts/hopaxis-manage.sh scripts/hopaxis-manage-linux.py scripts/join-node.sh scripts/setup-bbr.sh scripts/setup-updates.sh scripts/install-panel-docker.sh README.md README.zh-CN.md docs "$out/compose.yaml" sdk plugins modules themes "$bundle/"
 if [ -s "$out/$wg_asset" ]; then cp "$out/$wg_asset" "$bundle/"; else wg_asset=; fi
 runtime_files=
 if [ "${HOPAXIS_PACKAGE_NODE_TOOLS:-0}" = 1 ]; then

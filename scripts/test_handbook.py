@@ -78,6 +78,47 @@ def check(browser, origin, shots, tag):
     for path in ("reference/portal.html", "en/index.html", "en/reference.html", "reference/api.html", "maintenance.html"):
         p.goto(origin+path)
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), path
+    # The catalog filter is entirely local, including with a file: origin.
+    p.goto(origin+"en/reference.html")
+    find("#filter").fill("selfservice")
+    expect(find(".catalog li:visible").first).to_contain_text("selfservice")
+    assert int(find("#count").inner_text().split("/")[0]) > 0
+    find("#filter").fill("no-such-article-xyz")
+    expect(find(".catalog li:visible")).to_have_count(0)
+    find("#filter").press("/")
+    expect(find("#lookup")).to_be_hidden()
+    find("#filter").fill("")
+
+    # Both sizes are captured from the same synthetic loopback inventory.
+    p.goto(origin+"en/route.html")
+    image = find("article picture img")
+    image.scroll_into_view_if_needed()
+    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('qinglan-mobile-en.png')")
+    image.click()
+    expect(find("#photo")).to_be_visible()
+    expect(find("#photo img")).to_have_attribute("src", re.compile("qinglan-mobile-en.png$"))
+    p.keyboard.press("Escape")
+    expect(find("#photo")).to_have_count(0)
+    expect(find(".image-link").first).to_be_focused()
+    find(".contents summary").click()
+    find(".contents a").first.click()
+    assert not find(".contents").evaluate("el=>el.open")
+    find("#menu").click()
+    p.keyboard.press("Escape")
+    expect(find("#menu")).to_be_focused()
+    expect(find("#nav")).to_be_hidden()
+    p.set_viewport_size({"width": 1370, "height": 900})
+    image.scroll_into_view_if_needed()
+    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('qinglan-desktop-en.png')")
+    assert p.evaluate("!document.getElementById('main').inert")
+    if shots:
+        p.screenshot(path=shots/(tag+"-routes.png"))
+    find("#search").click()
+    find("#query").fill("Read the overview")
+    expect(find("#results a").first).to_have_attribute("href", re.compile("route.html#read-the-overview$"))
+    p.keyboard.press("Enter")
+    expect(find("#lookup")).to_be_hidden()
+    expect(p).to_have_url(re.compile("route.html#read-the-overview$"))
     find("#search").click()
     find("#query").fill("<img onerror=throw>")
     expect(find("#results p")).to_be_visible()
@@ -85,7 +126,7 @@ def check(browser, origin, shots, tag):
     expect(find("#lookup")).not_to_be_visible()
     ctx.close()
     assert not errors, errors
-    print("PASS", tag, "offline navigation, search, code copy, mobile, images, appearance")
+    print("PASS", tag, "offline navigation, section search, code copy, mobile, responsive images, catalog, appearance")
 
 
 if __name__ == "__main__":

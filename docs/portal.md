@@ -6,7 +6,7 @@
 
 「用户与套餐」未启用时，例如默认轻量模式，未发布首页的根地址会提示用户中心暂未开放，`/portal` 返回 404。管理员仍可从 `/admin` 进入应用中心启用。代理应保留完整请求路径和响应头，避免缓存 HTML。节点接入、SDK 和移动客户端的服务器地址仍填不含路径的 HTTPS 根地址。
 
-菜单按订阅管理、账户与计费、消息与支持分组。点分类标题可以展开或收起，折叠时仍会显示未读总数。Xboard 窄屏布局可通过吸顶的「用户中心菜单」直接切换栏目，按 Esc 可收起打开的菜单。横屏等较矮窗口改用「返回菜单」定位当前栏目，给表单留出空间。
+菜单按订阅管理、账户与计费、消息与支持分组。点分类标题可以展开或收起，折叠时仍会显示未读总数。青岚渡和 Xboard 窄屏布局可以通过「用户中心菜单」直接切换栏目。键盘用户按 Enter 展开时会定位到当前栏目，按 Esc 可收起菜单。Xboard 在较矮的横屏窗口提供「返回菜单」按钮。
 
 ![用户中心查看测试订阅、双入口地址和入口用量](images/customer-portal.png)
 
@@ -36,10 +36,10 @@
 
 ## 接入其他门户栏目
 
-门户只读取客户接口。首页与最近记录使用 `GET /api/v2/portal/state`，历史按 `account`、`type` 和 `before` 请求 `GET /api/v2/portal/history`。本次未增加后端路由、SQL 或运行依赖。
+门户只读取客户接口。首页与最近记录使用 `GET /api/v2/portal/state`，历史按 `account`、`type` 和 `before` 请求 `GET /api/v2/portal/history`。修改 React 源码后，在仓库根目录执行 `cd frontend && npm ci --ignore-scripts && npm run build && npm run check`，再从仓库根目录重新编译 Go 程序。
 
-- 在 `assets/portal.js` 的 `groups` 对应分组中引入并加入栏目对象。使用唯一的 `id`、`label` 和 `view(data)`，将模块根元素放在视图末尾。可选 `visible(data)` 控制应用开关和权限，`badge(data)` 返回提醒数，`actions` 提供名称唯一的按钮处理函数。快捷入口使用 `data-do="portal-jump"` 和该栏目 ID，复用同一可见性判断。
-- 仅使用快照的栏目提供同步 `update(data, host)`，在初次展示和快照刷新时更新原容器。库存信息可在 `portal-home.js` 的 `plans` 使用客户可见的套餐字段展示，购买入口和确认前均经 `canBuy` 检查。请勿将套餐库存上限当成剩余份数。
+- 在 `frontend/src/portal.jsx` 的 `groups` 对应分组中引入并加入栏目对象。使用唯一的 `id`、`label` 和 `view(data)`，将模块根元素放在视图末尾。可选 `visible(data)` 控制应用开关和权限，`badge(data)` 返回提醒数，`actions` 提供名称唯一的按钮处理函数。快捷入口使用 `data-do="portal-jump"` 和该栏目 ID，复用同一可见性判断。
+- 仅使用快照的栏目可让 `view(data)` 返回 React 组件。刷新快照时保留已挂载组件的输入和筛选状态，切换账户时卸载。已有同步 `update(data, host)` 入口仍可使用。库存展示参考 `frontend/src/portal-home.jsx` 的 `Plans`，购买入口和确认前均经 `canBuy` 检查。请勿将套餐库存上限当成剩余份数。
 - 独立请求的栏目实现异步 `mount(data, refresh, host)`，选中后才请求。工单由适配器显式传入客户模式，按量账单保留原挂载入口。发请求前捕获 `data.accounts[0].id`，返回后检查 `host.isConnected` 和响应账户。账户不符抛出带 `status: 401` 的错误。写操作成功后调用 `refresh()`，旧容器的回调会失效。服务端必须独立检查会话、权限和应用开关。
 
 ## 本机验收

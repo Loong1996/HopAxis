@@ -43,7 +43,7 @@ def package(work):
     # Run the release script in a disposable project with no real binaries,
     # upstream archives, Docker socket, or access to the checkout's dist/.
     source = work / "project"
-    for name in ("install.sh", "compose.yaml", "README.md", "deploy/docker/load-image.sh",
+    for name in ("install.sh", "compose.yaml", "README.md", "README.zh-CN.md", "deploy/docker/load-image.sh",
                  "internal/geodata/README.md", "internal/geodata/labels.json", "scripts/build_map_labels.py",
                  "scripts/build_market_offline.sh", "scripts/package_forwardxwg.py", "scripts/build_geodata.py", "scripts/build_province_map.py",
                  "go.mod", "go.sum", "scripts/build-forwardxwg.sh", "integrations/forwardxwg/adapter.go.in",
@@ -195,6 +195,8 @@ class Distribution(unittest.TestCase):
         import zipfile
         names = ["HopAxis-market.zip", "HopAxis-market.tgz"]
         with tarfile.open(self.dist / "hopaxis-offline-linux.tar.gz") as package:
+            for readme in ("README.md", "README.zh-CN.md"):
+                self.assertEqual(package.extractfile("hopaxis/" + readme).read(), (ROOT / readme).read_bytes())
             for name in names:
                 raw = (self.dist / name).read_bytes()
                 self.assertEqual(package.extractfile("hopaxis/" + name).read(), raw)

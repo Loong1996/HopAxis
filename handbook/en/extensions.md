@@ -1,32 +1,39 @@
-# Use apps and themes
+# Choose apps, permissions and themes
 
-In the admin console (`/admin`), open App Center. Select Qinglan Ferry under Themes, install it, then open Branding and layout to publish the design. The new navigation, route overview and ink landscape work on phones and desktops. Installing a theme leaves the active theme in place until you publish the change. [Theme library](../../docs/themes.md)
+Open **App center** from `/admin`. If you only want to change your language or light and dark modes, use **Language and appearance** in your own browser.
 
-The Feature switches tab controls 22 node permissions. Choose all nodes or a single node. Review and save the changes with administrator authentication. Existing connections keep running. Explicit host restrictions still apply. Public pages, registration, source collection and outgoing messages have separate settings. [Node permissions](../../docs/node-permissions.md)
+## Configure a feature
 
-Choose a module based on what it needs to do. A business form, a Node operation and a visual theme have different permission requirements.
+On `main`, open **App center → Features** or visit `/admin#features`. The [panel settings reference](../../docs/console-settings.md) covers built-in apps, node permissions, AI, connections and service settings. On the v2.11.0 release, built-in apps have their own tab.
 
-## Find the right extension
+1. Choose the application or operation. Read its requirements and check whether the host already provides the component.
+2. For node permissions, choose all nodes or a specific node. A node may narrow the global permissions. Local restrictions still apply.
+3. Review the affected scope before saving. Granting permission does not change the kernel or start a task. Public pages, customer registration, source IP collection and outbound messages keep their own settings.
 
-| Location | Purpose |
+For a running node, use [Node settings](../../docs/node-settings.md) and wait for the node to acknowledge the change. For startup options, file paths or host permissions, use the [host deployment workspace](../../docs/host-settings.md). These two references describe the current `main` branch and are in Chinese.
+
+## Pick an extension
+
+| Need | Open |
 | --- | --- |
-| Built-in apps | Enable customer, billing, ticket, DNS or alert features and review their dependencies |
-| App market | Install signed form-based business modules and theme packages |
-| Plugin store | Manage plugin pages, records and explicitly approved Node actions |
-| Native components | Install, repair or remove the three pinned connectors on a controller-only build |
+| Enable billing, tickets, DNS or alerts | Built-in apps |
+| Install a signed business module or theme | Catalog |
+| Manage plugin pages and authorized node operations | Plugins |
+| Add connectors to a controller-only build | Native components |
+| Change the look of the console and portal | Themes |
 
-As the primary administrator, open the market and inspect the example maintenance time log. Check the source and record permissions, install it, enable it and add a sample entry. Review history before uninstalling. You can keep the data.
+## Preview a theme
 
-## Publish the Xboard-inspired layout
+Open `/admin#themes`. On `main`, Qinglan Ferry is the default when there is no published theme or saved browser color. The v2.11.0 release lets you install and publish it manually. An existing published appearance stays active through upgrades.
 
-1. Enable the theme market and open `/#themes`. Select Xboard and preview light and dark modes.
-2. Install the theme. In branding and layout, choose Xboard for the site, then set the name, icon and background.
-3. Review the public artwork and text before publishing. Reload the login screen, console and `/portal`. Check navigation and statements on a phone.
+1. Select **Preview** on a theme card. Try the console, sign-in page, portal, checkout and public status in light or dark mode, at desktop or mobile width. The samples contain no customer data.
+2. Choose **Install** if needed. Open **Brand and layout**, review public images and labels, then choose **Publish site-wide**. Previewing or installing alone leaves the site unchanged.
+3. Check `/admin` and the customer portal at `/`. Use **Restore defaults** to withdraw the publication, or publish another installed theme.
 
-Customers can adjust animation preferences separately. To revert, restore your earlier branding and layout before removing an unused package.
+See the [theme guide](../../docs/themes.md) for templates, custom colors, media and local profiles.
 
-## Use a private or offline source
+## Work offline
 
-Verify the source identity and public key independently. Releases include `HopAxis-market.zip` and `HopAxis-market.tgz`. Choose one format. Check version, dependencies and permission changes before upgrading. Keep private signing keys off the client.
+Choose either `HopAxis-market.zip` or `HopAxis-market.tgz` from a release. Verify the source and public key independently. Review dependencies and permission changes before installing. Keep signing keys private.
 
-See the [market](../../docs/market.md), [plugins](../../docs/plugins.md) and [theme reference](../../docs/themes.md).
+[Market reference](../../docs/market.md) · [Plugin reference](../../docs/plugins.md) · [Node permissions](../../docs/node-permissions.md)

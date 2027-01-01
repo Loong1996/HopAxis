@@ -9,6 +9,14 @@ Start with a single TCP entry and a test application you control. Add more entri
 3. Create a route from the template. Set the target and request port `20001` or automatic allocation. Check the proposed listener, route, conflicts and affected Nodes.
 4. Confirm and wait for every affected Node to acknowledge. From an allowed client, connect to the published endpoint using the application's actual protocol. Verify its response and the entry counters.
 
+## Read the overview
+
+On `main`, the default Qinglan Ferry overview puts status and usage above the searchable route list. Select a route name or **Map** for topology, per-hop allowlists and diagnostics. A successful TCP handshake alone cannot confirm an application response. For UDP, send a request and check for its reply.
+
+![Qinglan Ferry showing three test nodes and five forwarding routes](../../docs/images/qinglan-desktop-en.png)
+
+[Open the phone view](../../docs/images/qinglan-mobile-en.png)
+
 ## Add entries and relays
 
 | Goal | Setting |

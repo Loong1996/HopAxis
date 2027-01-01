@@ -82,7 +82,7 @@ def linux_bundle(path, outer):
                 inner = manifest(stream.read())
             else:
                 files[name] = digest(stream)
-    require(files, SDK | {"README.md", "plugins/node-info.json", "licenses/LICENSE-Go",
+    require(files, SDK | {"README.md", "README.zh-CN.md", "plugins/node-info.json", "licenses/LICENSE-Go",
                           "docs/linux.md", "docs/docker.md", "docs/china-install.md", "docs/update-center.md",
                           "docs/portal.md", "docs/next-validation.md", "licenses/NOTICE-geo.md",
                           "docs/install-panel.md", "docs/next-progress.md", "internal/geodata/README.md", "themes/harbor/theme.json",
