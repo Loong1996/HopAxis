@@ -160,7 +160,15 @@ func Run(ctx context.Context, c spec.ProbeCommand, node string, listeners []spec
 			case errors.Is(e, unix.EADDRINUSE):
 				r.Error = "测速端口已被占用，请检查专用端口设置"
 			case errors.Is(e, unix.ECONNREFUSED):
-				r.Error = "测速连接被拒绝，请检查相邻节点的专用端口映射和防火墙"
+				proto := "TCP"
+				if c.Kind == "udp-rate" || c.Kind == "udp-chain-rate" {
+					proto = "UDP"
+				}
+				port := c.Port
+				if c.NextPort > 0 {
+					port = c.NextPort
+				}
+				r.Error = fmt.Sprintf("%s 测速连接被拒绝，请核验相邻入口端口 %d、接收端映射及防火墙", proto, port)
 			case ctx.Err() != nil || errors.Is(e, context.DeadlineExceeded):
 				r.Error = "测速已取消或超时，请检查管理连接、来源 IP 和防火墙"
 			}

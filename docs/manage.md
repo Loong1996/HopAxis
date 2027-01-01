@@ -17,6 +17,17 @@ sudo hopaxis update
 - 登录时在终端隐藏输入主管理员密码，已开启两步验证时再输入验证码。面板升级复核需要**新的**验证码。请只在可信主机上输入密码。对于第三方托管的节点，建议直接在管理后台发起升级，或用「节点维护」生成的一次性 SSH 命令。自动化可使用权限 `0600` 的 `--password-file`、`--otp-file` 及 `--approval-otp-file`，`--yes` 只跳过交互确认，不跳过身份、权限和版本检查。不要把密码写在命令行里。
 - 默认等待 16 分钟，可用 `--timeout 20m` 调整。终端断开或超时后，已提交的任务仍可能在执行。请到管理后台核实最终状态后再决定是否重试。
 
+### 通过 Caddy 或其他 HTTPS 反代升级
+
+直接连接的节点默认核对接入时保存的面板公钥。反代使用独立证书时，先核实面板域名，再用站点证书对应的系统 CA 或专用 CA。不要把节点登记指纹换成未经核对的站点指纹。
+
+```sh
+sudo hopaxis update node --controller https://panel.example.org --system-ca --check
+sudo hopaxis update node --controller https://panel.example.org --system-ca
+```
+
+私有证书改用 `--ca /etc/ssl/panel-ca.pem`。`--system-ca` 必须明确指定 `--controller`，不能与 `--ca` 或 `--fingerprint` 一起使用。直连校验失败时不会自动切换信任方式。
+
 ### 旧版补装命令
 
 旧版没有 `hopaxis update` 或宿主机找不到 `hopaxis` 时，在已核对项目来源的 root 终端执行下列命令。默认使用与脚本配套的发行版。补装不会替换旧引导程序、改动服务配置或重启进程。
@@ -26,6 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/install.sh |
 ```
 
 也可在已核验的新版离线发行目录运行 `sudo sh ./install.sh --offline . --commands-only`。若已有其他版本的 `hopaxis`，安装器会显示备用命令 `hopaxis-cli`，此时用 `sudo hopaxis-cli update node` 或 `sudo hopaxis-cli uninstall node --purge`。旧面板如果未接入宿主更新服务，请先按[首次授权说明](update-center.md)接入。补装命令不会绕过旧版本的管理授权。
+
+受管 Compose 的宿主更新服务与容器各自独立。要让已有主机使用新版缓存清理，请补装命令后按[宿主更新服务](compose-supervisor.md)单独预检并升级。此时 `--supervisor` 的目标是本机更新服务。
 
 ### 卸载和清空
 
@@ -43,6 +56,8 @@ sudo hopaxis uninstall all --purge
 ```
 
 先加 `--check` 可以只看范围。交互模式按提示输入整行确认词。若已经复核备份和清理范围，自动化可用 `sudo hopaxis uninstall all --purge --yes`。无确认清空必须写明角色。命令会先核对服务来源、配置摘要、挂载、容器和卷归属，遇到自定义覆盖、共享卷、身份不符或未完成的更新任务时拒绝对应操作。请先检查提示，分步清理中断后应核对剩余文件和卷。
+
+清空原生节点会一并删除其专属数据目录内的更新缓存，独立 Docker 节点的缓存随专属数据卷删除。Compose 部署在停止受管更新服务并核对安装归属后，还会清理版本清单、镜像缓存、节点校验记录和更新通信文件。遇到自建 `source.env` 时保留该文件和可能共享的缓存。目录中有其他文件时不会递归删除，重装前请按终端提示核对。
 
 最后一个角色移除后，会尝试清理本机安装器登记的共享程序和驱动。Docker 还会按安装或更新记录中的镜像 ID 尝试移除未被容器引用的正式版镜像。其他受管卷仍在、镜像另有自定义标签或身份不符时跳过。只清理与该机节点身份一致、已经停用且没有挂起任务和恢复记录的宿主网络服务数据。保留外部数据库、手工配置、系统软件包和账号、第三方证书、共享镜像、宿主机网络调优及恢复记录。准备废弃的节点请在管理后台另行撤销身份。自建 Compose 项目和手工部署需按自己的安装清单清理。
 

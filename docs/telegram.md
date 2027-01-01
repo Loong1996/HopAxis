@@ -7,7 +7,7 @@
 ## 部署
 
 1. 为个人用户单独准备机器人。为 webhook 生成至少 32 字节的随机值并以十六进制或无填充 base64url 写入仅控制器可读的文件。文件内容须为 32–256 个英文字母、数字、下划线或连字符，允许末尾换行。不要复用管理员密钥、机器人令牌或登录凭据。
-2. 将控制器环境变量 `HOPAXIS_TELEGRAM_USER_WEBHOOK_SECRET_FILE` 指向上述文件。只有设置 `HOPAXIS_TELEGRAM_USER_ALLOW_WRITES=1` 才允许申请启停。重启控制器使配置生效。密钥缺失、格式错误或与管理员 webhook 密钥相同时，个人 webhook 不注册。门户仍允许撤销绑定。
+2. 将控制器环境变量 `HOPAXIS_TELEGRAM_USER_WEBHOOK_SECRET_FILE` 指向上述文件。申请启停需在「私聊与助手权限」授权个人服务及本人规则写入。未保存过该设置的旧系统沿用原来的显式授权。可设 `HOPAXIS_TELEGRAM_USER_ALLOW_WRITES=0` 拒绝。重启控制器使配置生效。密钥缺失、格式错误或与管理员 webhook 密钥相同时，个人 webhook 不注册。门户仍允许撤销绑定。
 3. 通过 HTTPS 443 端口发布 `POST /api/v2/bots/telegram`，保留请求头 `X-Telegram-Bot-Api-Secret-Token` 和响应 JSON。不要记录请求体、响应体或密钥头。建议用反向代理为 Telegram 单独暴露这一路径，保持主机时间同步。
 4. 由运营者在受信环境按 [Telegram setWebhook 文档](https://core.telegram.org/bots/api#setwebhook) 为个人机器人配置上述完整 HTTPS 地址、与文件内容相同的 `secret_token` 和 `allowed_updates=["message"]`。向用户公布核实过的机器人用户名。切勿把令牌或密钥写入 URL 查询参数、工单、截图或前端。
 5. [管理员查询入口](notifications.md#telegram-管理员私聊查询)为 `POST /api/v2/telegram/webhook`，使用 `HOPAXIS_TELEGRAM_ADMIN_ID` 和 `HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE`。仅指定管理员能私聊查询 `/status`、`/traffic` 和 `/alerts`，个人写入开关不会扩展管理员命令。
@@ -18,7 +18,7 @@
 
 这是独立的可选功能，默认关闭。先启用「通知与日报」和「运维助手」，按[管理员私聊查询](notifications.md#telegram-管理员私聊查询)配置专用机器人、单个管理员数字 ID 和回调密钥。管理员回调校验 `X-Telegram-Bot-Api-Secret-Token`，持有密钥的人可能伪造消息。请单独保管，勿与个人机器人共用。两个密钥相同时禁用草稿。
 
-1. 为控制器设置 `HOPAXIS_TELEGRAM_ADMIN_ALLOW_DRAFTS=1` 并重启。个人机器人入口不接受 `/draft`。
+1. 在「私聊与助手权限 → Telegram」允许指定管理员生成线路草稿。未配置时保留旧的草稿许可。`HOPAXIS_TELEGRAM_ADMIN_ALLOW_DRAFTS=0` 仍可在本机禁止。个人机器人入口不接受 `/draft`。
 2. 从指定管理员本人私聊发送 `/draft 启用线路 #s1` 或 `/draft 线路 #s1 限速改为 50 Mbps`。用实际 ID 替换示例。仅支持[单条普通线路的中文变更](assistant.md)，不接受转发、回复、编辑或群聊。不要在 Telegram 中输入地址、密码或密钥。
 3. 机器人只回复草稿短编号和审核提示。登录控制台，在「AI 运维助手 → 最近计划」核对 Telegram 来源和编号，选择「恢复并预览」，人工核对后提交或放弃。管理员机器人不能执行或确认计划。下文个人机器人的 `/confirm` 仅适用于本人的自助规则。
 

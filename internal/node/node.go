@@ -591,7 +591,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	}
 	n.sourceReply(reply)
 	if n.o.Updates && st.Error == "" {
-		if e := updater.ReadyVersion(n.o.Driver.DataDir, n.o.Version); e != nil {
+		if e := updater.ReadyWithSource(n.o.Driver.DataDir, n.o.Version, n.o.PackageDir); e != nil {
 			return false, e
 		}
 	}

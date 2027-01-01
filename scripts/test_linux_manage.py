@@ -558,7 +558,17 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(SystemExit):
             h.lifecycle("node", str(self.root), "purge", "yes")
         journal.write_text('{"Current":"v2.10.0","Candidate":""}')
+        native_cache = self.data / "update-cache" / "v2.8.0"
+        native_cache.mkdir(parents=True)
+        (native_cache / "hopaxis-linux-arm64").write_bytes(b"cached")
+        (self.data / "update-trust").mkdir()
+        (self.data / "update-trust/v2.8.0").write_text(SHA)
+        external = self.root / "shared-offline"
+        external.mkdir()
+        (external / "SHA256SUMS").write_text("shared")
+        (self.data / "custom").symlink_to(external, target_is_directory=True)
         h.lifecycle("node", str(self.root), "purge", "check")
+        self.assertTrue((native_cache / "hopaxis-linux-arm64").exists())
         self.assertTrue(self.service.is_file())
         self.assertFalse(any("stop" in call for call in self.calls))
         def stop(*args, **kw):
@@ -573,6 +583,7 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(self.data.exists())
         self.assertFalse(drop.exists())
         self.assertFalse(h.PROGRAM.exists())
+        self.assertEqual((external / "SHA256SUMS").read_text(),"shared")
 
     def test_local_command_shared_role(self):
         h = self.h
@@ -622,6 +633,150 @@ class Lifecycle(unittest.TestCase):
             h.cleanup_host_data(("native","edge",SHA))
             self.assertFalse(h.BBR_STATE.exists())
 
+    def host_update_layout(self, role="node"):
+        h = self.h
+        self.docker_setup(role)
+        self.install(h.PROGRAM, "local CLI")
+        root = h.UPDATE_DIR / self.project / role
+        private, mailbox = root / "private", root / "mailbox"
+        root.mkdir(mode=0o700, parents=True)
+        private.mkdir(mode=0o700)
+        mailbox.mkdir(mode=0o700)
+        h.MAILBOX_UID = mailbox.stat().st_uid
+        name = f"hopaxis-update-{self.project}-{role}.service"
+        unit = h.SYSTEM / name
+        self.install(unit, "original")
+        (root / "supervisor").write_text("verified")
+        marker = h.CONFIG / ".installed-hopaxis-update-node-supervisor"
+        marker.write_text(h.digest(root / "supervisor"))
+        (private / "lock").touch()
+        record = dict(Identity=f"docker/{self.project}/{role}/{role}/{self.site.yaml}/{mailbox}",
+                      DataMount="volume:" + self.project + "-data",
+                      Active=dict(Version="dev", Digest=IMAGE), Pending=None)
+        (private / "journal.json").write_text(json.dumps(record))
+        for item in ("request.json","proof.json","status.json",".pending-" + "A"*26):
+            (mailbox / item).write_text("{}")
+        version = "v2.8.0"
+        if role == "node":
+            flags = ["HOPAXIS_ALLOW_"+k+"=0" for k in
+                     ("SUPPORT","STREAM","MANAGED_WG","FORWARDXWG","MIMIC","INGRESS","KERNELS","MANAGEMENT_RELAYS")]
+            flags += ["HOPAXIS_ENABLE_IPTABLES=0","HOPAXIS_ENABLE_NFT=0","HOPAXIS_UPDATE_BRIDGE=/run/hopaxis-update"]
+            (h.JOURNAL / "features").write_text("\n".join(flags)+"\n")
+            self.bbr_flags = flags
+            for item in ("package-request.json","package-offer.json","package-body","package-progress.json",
+                         "package-protocol.json",".panel-"+"2"*26):
+                (mailbox / item).write_text(json.dumps("A"*26) if item=="package-protocol.json" else "{}")
+            trust = private / "update-trust"
+            trust.mkdir(mode=0o700)
+            (trust / version).write_text(SHA)
+        cache = private / "update-cache"
+        cache.mkdir(mode=0o700)
+        leaf = cache / version
+        leaf.mkdir(mode=0o700)
+        (cache / "v2.7.1").mkdir(mode=0o700)
+        for path in ("SHA256SUMS","SHA256SUMS.sig","hopaxis-docker-linux-amd64.tar.gz",".cache-"+"B"*26):
+            (leaf / path).write_bytes(b"verified")
+        (private / ("hopaxis-" + version + ".tar.gz")).write_bytes(b"archive")
+        (private / ".release-23232323").touch()
+        (private / "image.check.json").write_text("{}")
+
+        def system(*args, **kw):
+            if args[0]=="docker":
+                return self.docker(*args, **kw)
+            self.assertEqual(args[0],"systemctl")
+            self.calls.append(args)
+            if "--property=FragmentPath" in args:
+                return str(unit)
+            if "--property=DropInPaths" in args:
+                return ""
+            self.assertTrue("disable" in args or "daemon-reload" in args)
+            return ""
+        h.run = system
+        if role=="node":
+            self.site = self.target()
+        else:
+            # Panel enrollment has a dedicated signed binary and its own
+            # systemd validation. Exercise cleanup after that validation.
+            self.site.update_root, self.site.update_unit = root, unit
+            self.site.update_files = [unit, root / "supervisor"]
+            self.site.update_hashes = list(map(h.digest,self.site.update_files))
+            self.site.update_record = h.digest(private / "journal.json")
+        return root
+
+    def test_managed_node_purge_mailbox_cache_and_cli(self):
+        h = self.h
+        root = self.host_update_layout()
+        self.state = "running"
+        h.lifecycle("node",str(self.root),"purge","check")
+        self.assertTrue((root / "mailbox/package-protocol.json").exists())
+        self.assertTrue((root / "private/update-trust/v2.8.0").exists())
+        self.assertEqual(self.state,"running")
+        h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertFalse(h.UPDATE_DIR.exists())
+        self.assertFalse(h.PROGRAM.exists())
+        self.assertEqual(self.deleted, ["hopaxis-node-data"])
+        self.assertFalse(self.folder.exists())
+
+    def test_managed_panel_purge_cache(self):
+        self.host_update_layout("controller")
+        self.site.updater("remove")
+        self.assertFalse(self.h.UPDATE_DIR.exists())
+
+    def test_managed_node_purge_excludes_custom_sources_and_other_roles(self):
+        h = self.h
+        root = self.host_update_layout()
+        custom = [root / "source.env", root / "private/update-cache/v2.8.0/extra.tar.gz",
+                  root / "private/update-trust/pinned", root / "mailbox/custom.json",
+                  h.UPDATE_DIR / "hopaxis-panel/controller/private/journal.json"]
+        custom[-1].parent.mkdir(parents=True)
+        for path in custom:
+            path.write_text("operator")
+        with contextlib.redirect_stderr(io.StringIO()):
+            h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertTrue(all(p.read_text()=="operator" for p in custom))
+        self.assertFalse((root / "mailbox/package-protocol.json").exists())
+        self.assertTrue((root / "private/update-cache/v2.8.0/SHA256SUMS").exists())
+        self.assertTrue(h.PROGRAM.exists())
+
+    def test_managed_node_purge_retained_data_then_final_removal(self):
+        h = self.h
+        root = self.host_update_layout()
+        self.state = "running"
+        h.lifecycle("node", str(self.root), "yes")
+        self.assertTrue((root / "mailbox/package-protocol.json").exists())
+        self.assertTrue((root / "private/update-cache/v2.8.0/SHA256SUMS").exists())
+        self.assertFalse(self.deleted)
+        h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertFalse(h.UPDATE_DIR.exists())
+        self.assertFalse(h.PROGRAM.exists())
+
+    def test_managed_node_purge_refuses_pending_and_linked_state(self):
+        h = self.h
+        root = self.host_update_layout()
+        record = root / "private/journal.json"
+        original = record.read_text()
+        self.state = "running"
+        record.write_text(json.dumps(dict(json.loads(original), Pending={"Switching":True})))
+        with self.assertRaises(SystemExit):
+            h.lifecycle("node",str(self.root),"purge","yes")
+        record.write_text(original)
+        custom = self.root / "manual"
+        custom.mkdir(mode=0o700)
+        protected = custom / "protected"
+        protected.write_text("keep")
+        for entry, target in ((root / "private/update-cache/v2.9.1", custom),
+                              (root / "mailbox/package-body", protected)):
+            if entry.is_file():
+                entry.unlink()
+            entry.symlink_to(target)
+            with self.assertRaises(SystemExit):
+                h.lifecycle("node",str(self.root),"purge","yes")
+            entry.unlink()
+        self.assertEqual(protected.read_text(),"keep")
+        self.assertEqual(self.state,"running")
+        self.assertEqual(self.deleted,[])
+        self.assertTrue(record.exists())
+
     def test_local_command_image_guards(self):
         self.docker_setup("controller")
         self.site.images = {IMAGE: "v2.10.0"}
@@ -655,10 +810,16 @@ class Lifecycle(unittest.TestCase):
 
     def check_node_command(self, compose):
         self.docker_setup("node",compose)
+        # A standalone node stores the updater cache in its own /data volume,
+        # never in the sibling host-side Compose supervisor directory.
+        other = self.h.UPDATE_DIR / "hopaxis-panel/controller/private/update-cache/v2.8.0"
+        other.mkdir(parents=True)
+        (other / "SHA256SUMS").write_text("other role")
         self.state = "running"
         with contextlib.redirect_stderr(io.StringIO()):
             self.h.lifecycle("node", str(self.root), "purge", "yes")
         self.assertEqual(self.deleted, ["hopaxis-node-data"])
+        self.assertEqual((other / "SHA256SUMS").read_text(),"other role")
         self.assertFalse(self.h.JOURNAL.exists())
 
     def test_local_command_standalone(self):
@@ -868,6 +1029,9 @@ class Lifecycle(unittest.TestCase):
                     ("project.working_dir", "/other" if self.changed == "dir" else str(d.folder))]})
             mounts = [dict(Destination=dst, Type="volume", Name=name, RW=True) for dst, name in d.volumes.items()]
             mounts.extend(dict(Destination=dst, Type="bind", Source=src, RW=False) for dst, src in d.binds.items())
+            if d.update_root:
+                mounts.append(dict(Destination="/run/hopaxis-update", Type="bind",
+                                   Source=str(d.update_root / "mailbox"), RW=True))
             if self.changed == "mount":
                 mounts[-1]["RW"] = not mounts[-1]["RW"]
             return json.dumps(dict(Id=self.cid, Image=IMAGE, State={"Status": self.state}, Mounts=mounts,

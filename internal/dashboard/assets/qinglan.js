@@ -2,12 +2,6 @@
 // one planned route. The full topology is still the authoritative map.
 import {html,icon,button,tool,status,size} from './ui.js'
 import {ui,name,protocolName,isoDay} from './state.js'
-import {english} from './i18n-en.js'
-
-Object.assign(english,{
-  '青岚渡':'Qinglan Ferry','近七日入口流量':'7-day ingress','在线节点':'Online nodes',
-  '规划路径':'Planned path','规划路径之一':'One planned path','线路概览':'Overview',
-})
 export const qinglan=()=>document.documentElement.dataset.themeLayout==='qinglan'
 const strokes={
   routes:'M3 6h14l-4-4m4 4-4 4M21 18H7l4 4m-4-4 4-4M3 12h18',

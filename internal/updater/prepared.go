@@ -55,7 +55,13 @@ func Prepare(ctx context.Context, dir, local string, task spec.Maintenance, prox
 		p.Close()
 		return nil, err
 	}
-	p.digest, err = programDigest(artifactPath(base, p.version, p.name), true)
+	staged := artifactPath(base, p.version, p.name)
+	if !preparedRoom(dir, staged, false) {
+		p.Close()
+		d.event(p.name, "local", "failed", "", 0, 0)
+		return nil, insufficientSpace
+	}
+	p.digest, err = programDigest(staged, true)
 	if err != nil {
 		p.Close()
 		return nil, err

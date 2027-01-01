@@ -10,9 +10,9 @@
 |---|---|
 | [Telegram](telegram.md) | 个人通道使用 `HOPAXIS_TELEGRAM_USER_WEBHOOK_SECRET_FILE`，与原管理员通道密钥分开。接收地址 `POST /api/v2/bots/telegram`。 |
 | [Discord](discord.md) | `HOPAXIS_DISCORD_APPLICATION_ID`、`HOPAXIS_DISCORD_PUBLIC_KEY`。用应用公钥核验签名，接收地址 `POST /api/v2/bots/discord`。私聊斜杠命令 `hx`、`ops`、`ai` 由应用所有者登记，余下内容放在 `command` 中。 |
-| 个人写入 | 对应平台的 `HOPAXIS_TELEGRAM_USER_ALLOW_WRITES` 或 `HOPAXIS_DISCORD_USER_ALLOW_WRITES` 设为 `1`，网页再授予权限。服务器会按账户、平台绑定代次和本次授权重新检查。 |
+| 个人写入 | 在「私聊与助手权限」明确勾选个人服务及本人规则变更。已有 `HOPAXIS_TELEGRAM_USER_ALLOW_WRITES=0` 或 `HOPAXIS_DISCORD_USER_ALLOW_WRITES=0` 仍会拒绝。服务器会按账户、平台绑定代次和本次授权重新检查。 |
 | 主动发送 | 分别指定 `HOPAXIS_TELEGRAM_BOT_TOKEN_FILE`、`HOPAXIS_DISCORD_BOT_TOKEN_FILE`。凭据置于私有文件，原来未保存回送目的地的用户需重新确认绑定。`HOPAXIS_PORTAL_URL` 可指定独立的受信 HTTPS 源，缺省使用服务器公布的 HTTPS 地址。 |
-| 管理员私聊 | 仅本机设置 `HOPAXIS_TELEGRAM_ADMIN_ID` 或 `HOPAXIS_DISCORD_ADMIN_ID` 绑定对应平台数字 ID，并将同平台的 `ADMIN_ALLOW_ACTIONS` 开关设为 `1`，例如 `HOPAXIS_DISCORD_ADMIN_ALLOW_ACTIONS=1`。还需网页授权相应操作。管理员私聊与客户权限独立。 |
+| 管理员私聊 | 仅本机设置 `HOPAXIS_TELEGRAM_ADMIN_ID` 或 `HOPAXIS_DISCORD_ADMIN_ID` 绑定对应平台数字 ID，再从面板授权相应操作。本机显式关闭仍然有效，例如 `HOPAXIS_DISCORD_ADMIN_ALLOW_ACTIONS=0`。管理员私聊与客户权限独立。 |
 
 ### 客户办理
 

@@ -33,7 +33,7 @@ export function fxpV3Fields(item) {
       ${warning()}
       <small class="fxp-ws-note" data-i18n hidden>${wsNote}</small>
       ${check('已了解风险，并确认入口与出口均已授权明文外层','fxp_plaintext_ack',false,
-        '两端需设置 HOPAXIS_FXP_V3_PLAINTEXT=yes 并重启 Node。')}
+        '请先核对两端的 FXP 版本和功能开关，仅在可信隔离网络中使用。')}
     </div>
   </div>`
 }

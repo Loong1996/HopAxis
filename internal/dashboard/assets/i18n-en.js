@@ -4,10 +4,12 @@ import {installLabels} from './install-en.js'
 import {integrationEnglish,formatIntegration} from './i18n-integration.js'
 import {nextEnglish, formatNext} from './i18n-next.js'
 import {loginEnglish} from './console-login-en.js'
+import {v211English,formatV211} from './i18n-v211.js'
 import {v210English} from './i18n-v210.js'
 import {v29English} from './i18n-v29.js'
 import {v24English} from './i18n-v24.js'
 export const english = {
+  ...v211English,
   ...v210English,
   ...v29English,
   ...v24English,
@@ -127,7 +129,7 @@ export const english = {
   "HTTP 和 WebSocket 握手不使用外层 TLS，握手信息在链路上可见。仅用于已隔离的可信网络。": "HTTP and WebSocket handshakes have no outer TLS protection. Handshake information is visible on the network. Use only on isolated, trusted networks.",
   "WebSocket 升级后传输 FXP 数据，不能连接通用 WebSocket 客户端。": "After the WebSocket upgrade, both peers speak FXP. Standard WebSocket clients are incompatible.",
   "已了解风险，并确认入口与出口均已授权明文外层": "I understand the risk and confirm both peers authorize cleartext handshakes.",
-  "两端需设置 HOPAXIS_FXP_V3_PLAINTEXT=yes 并重启 Node。": "Set HOPAXIS_FXP_V3_PLAINTEXT=yes and restart Node on both peers.",
+  "请先核对两端的 FXP 版本和功能开关，仅在可信隔离网络中使用。": "Check the FXP versions and feature permissions on both nodes. Use only on a trusted, isolated network.",
   "下列节点离线或未上报所需能力，请核对两端授权。": "The following nodes are offline or lack the required capability. Check authorization on both peers.",
   "FXP V3 · UDP 数据报": "FXP V3 · UDP datagrams",
   "FXP V3 · TCP TLS（默认）": "FXP V3 · TCP over TLS (default)",
@@ -2257,5 +2259,5 @@ export function formatEnglish(value,t) {
   if (/^近 7 个 UTC 自然日（含今天）。.*最近更新于 [\d/: ]+。$/.test(value)) {
     return value.replace(/^.*最近更新于 (.+)。$/,'Last 7 UTC days including today. Green indicates all samples online, orange some, red none and gray no samples. Updated $1.')
   }
-  return formatIntegration(formatNext(value,t),t)
+  return formatIntegration(formatNext(formatV211(value,t),t),t)
 }

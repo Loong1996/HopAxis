@@ -40,7 +40,7 @@ HopAxis 接受 Discord 签名的 HTTP Interaction，同步返回结果。基础�
 
 ## 管理员私聊草稿
 
-此功能默认关闭。先启用「个人机器人」及其依赖的「用户与套餐」，另行启用「运维助手」。保留前述签名校验，配置单个 `HOPAXIS_DISCORD_ADMIN_ID`、`HOPAXIS_DISCORD_ADMIN_ALLOW_DRAFTS=1` 并重启控制器。按上文命令注册流程增加下面的独立命令。`/plan` 仍用于查询本人套餐。
+此功能默认关闭。先启用「个人机器人」及其依赖的「用户与套餐」，另行启用「运维助手」。保留前述签名校验，配置单个 `HOPAXIS_DISCORD_ADMIN_ID` 并重启控制器，在「私聊与助手权限 → Discord」允许该管理员生成线路草稿。`HOPAXIS_DISCORD_ADMIN_ALLOW_DRAFTS=0` 仍可在本机禁止。按上文命令注册流程增加下面的独立命令。`/plan` 仍用于查询本人套餐。
 
 ```json
 {"name":"draft","description":"拟定一条普通线路的变更，需网页管理员审核","type":1,"contexts":[1],"options":[{"name":"change","description":"用中文描述一项变更，请勿输入地址或密钥","type":3,"required":true,"max_length":320}]}

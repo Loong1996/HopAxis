@@ -2,13 +2,13 @@
 
 用一个 HTTPS 面板管理多个入口、固定 IX 中转和落地。把每台前置能走的路径、每家 IX 的可用端口和允许来源存入线路模板，以后新建线路只需选择模板，填写入口端口和落地地址。支持 TCP 与 UDP，保留单端口直转。
 
-[中文手册](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.10.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
+[中文手册](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [正式版本](https://github.com/Loong1996/HopAxis/releases/tag/v2.11.0) · [Docker 部署](docs/docker.md) · [Linux 与 systemd](docs/linux.md) · [从 realmctl 迁移](docs/migration.md) · [线路与端口](docs/routing.md) · [转发驱动和限速](docs/drivers.md) · [SDK](sdk/README.md)
 
-> **HopAxis v2.10.0** · [发布说明](docs/releases/v2.10.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
+> **HopAxis v2.11.0** · [发布说明](docs/releases/v2.11.0.md) · [功能清单](docs/capabilities.md) · [升级与兼容性](docs/compatibility.md)。升级前备份，保留原数据目录、身份与卷。先升级控制器，再分批升级 Node。从 v2.1.0 或更早版本首次迁移需在宿主机操作。
 
-**v2.10.0**　[一键安装](#一键安装-docker-面板) · [首次设置](docs/panel-setup.md) · [177 项功能对照](docs/comparison-v24.md) · [统一访问控制](docs/access-control.md) · [转发链与主备组](docs/forward-groups.md) · [主机清单](docs/host-inventory.md) · [监控与日志](docs/monitoring-v24.md) · [Xboard 布局](docs/themes.md) · [精简控制器](docs/lite.md) · [离线文档](https://github.com/Loong1996/HopAxis/releases/download/v2.10.0/HopAxis-docs.zip)
+**v2.11.0**　[一键安装](#一键安装-docker-面板) · [首次设置](docs/panel-setup.md) · [177 项功能对照](docs/comparison-v24.md) · [统一访问控制](docs/access-control.md) · [转发链与主备组](docs/forward-groups.md) · [主机清单](docs/host-inventory.md) · [监控与日志](docs/monitoring-v24.md) · [Xboard 布局](docs/themes.md) · [精简控制器](docs/lite.md) · [离线文档](https://github.com/Loong1996/HopAxis/releases/download/v2.11.0/HopAxis-docs.zip)
 
-**本版更新**　在[线路诊断](docs/route-health.md)分别检查 TCP 和 UDP，逐跳核对实际回传、丢包和抖动。线路图可选显示白名单，节点详情可按端口查来源。[监控和测速](docs/observe.md)默认允许按需使用。控制台后台同步保留当前地图、展开项与焦点。
+**本版更新**　[青岚渡主题](docs/themes.md)带来山水原画与分组导航。[功能开关](docs/node-permissions.md)统一管理全局与单节点权限。支持[域名 MTR、映射端口测速](docs/observe.md)、[升级前检查及修复](docs/node-update-recovery.md)和[终端升级与卸载](docs/manage.md)。
 
 **运行保障**　[面板主备接管](docs/ha.md) · [断控保护与用量补报](docs/continuity.md) · [按量离线预留](docs/metered.md#离线预留) · [控制台操作](docs/console.md) · [内置转发实测](docs/native-readiness.md)
 
@@ -63,9 +63,15 @@
 
 Controller 只负责管理。需要在管理机上转发时，另外运行一个独立 Node，使用自己的数据目录、身份和生命周期。没有可安装软件的 IX 只登记商家映射。没有公网但有内网路径的机器可经[私网或 SSH 管理通道](docs/ix.md)接入。落地只需已有服务。
 
+## 新版维护入口
+
+管理台从 `/admin` 进入。旧版缺少命令时，先按[本机命令说明](docs/manage.md)执行 `--commands-only` 补装。已安装新命令的 Linux 主机可用 `sudo hopaxis update --check` 核对更新条件，再运行 `sudo hopaxis update`。同一台机器同时安装了两种角色时，加上 `controller` 或 `node`。受管 Compose 更新服务有[独立的升级入口](docs/compose-supervisor.md)。
+
+`sudo hopaxis uninstall --check` 会先列出卸载范围。卸载默认保留数据，清空前请备份并核对[清空范围](docs/manage.md#卸载和清空)。只处理本机可确认归属的安装，不会删除其他服务器或外部数据库。
+
 ## 一键安装 Docker 面板
 
-在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。本版安装脚本默认使用 v2.10.0 镜像，发布到本机 9800 端口，并打印 HTTPS 地址与首次密码文件位置。使用 v2.6.0 标签归档的旧脚本时请显式追加 `--port 9800 --node-cache`。
+在准备好 Docker Engine 和 Compose 的 Linux 新机上执行。本版安装脚本默认使用 v2.11.0 镜像，发布到本机 9800 端口，并打印 HTTPS 地址与首次密码文件位置。使用 v2.6.0 标签归档的旧脚本时请显式追加 `--port 9800 --node-cache`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/install-panel-docker.sh | bash -s -- install --language zh-CN
@@ -125,7 +131,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 
 ```sh
 umask 077
-base=https://github.com/Loong1996/HopAxis/releases/download/v2.10.0
+base=https://github.com/Loong1996/HopAxis/releases/download/v2.11.0
 curl -fsSL "$base/compose.yaml" -o compose.yaml
 curl -fsSL "$base/load-image.sh" -o load-image.sh
 sh load-image.sh

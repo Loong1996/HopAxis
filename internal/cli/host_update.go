@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
@@ -42,6 +44,9 @@ func (h *hostUpgrade) api(ctx context.Context, c *http.Client) upgradeCall {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		resp, e := c.Do(req)
+		if errors.Is(e, identity.ErrControllerPin) {
+			return errors.New("管理地址的公钥与本机记录不符，已停止。若为 Caddy 等 HTTPS 反代，请先核对站点再加 --controller https://面板域名 --system-ca 或 --ca 站点CA文件，也可在面板操作")
+		}
 		if e != nil {
 			return e
 		}
@@ -198,6 +203,39 @@ func (h *hostUpgrade) wait(ctx context.Context, c *http.Client, poll func(upgrad
 	}
 }
 
+// Servers before v2.11 have no preflight endpoint. A legacy node can
+// still be upgraded, but its local execution permissions are unknown.
+func (h *hostUpgrade) preflightNode(call upgradeCall, panel, current string) error {
+	if !updatecenter.ValidVersion(panel) || updatecenter.Newer("v2.11.0", panel) {
+		fmt.Println("旧面板不支持目录预检，请核对本机执行权限和空间。")
+		return nil
+	}
+	var v struct{ Node, Version, State string }
+	if e := call("maintenance/preflight/"+url.PathEscape(h.id), nil, &v); e != nil {
+		return e
+	}
+	if v.Node != h.id || v.Version != current {
+		return errors.New("节点身份或版本已变化，请重新预检")
+	}
+	switch v.State {
+	case "image":
+		fmt.Println("已接入宿主更新服务。")
+	case "ok":
+		fmt.Println("节点程序目录、执行权限、架构和空间预检通过。")
+	case "legacy":
+		fmt.Println("旧节点未上报目录检查结果，遇到版本不匹配时请在节点维护中检查原机执行权限。")
+	case "noexec":
+		return errors.New("节点程序目录禁止执行（noexec），请在节点维护中选择升级预检并按提示修复")
+	case "space":
+		return errors.New("升级空间不足，请清理无关文件后重试")
+	case "arch":
+		return errors.New("本机架构没有受支持的升级包")
+	default:
+		return errors.New("节点升级预检未通过，请在节点维护中核对最新状态")
+	}
+	return nil
+}
+
 func (h *hostUpgrade) nodeUpdate(ctx context.Context, c *http.Client, s runningState) error {
 	idx := slices.IndexFunc(s.Nodes, func(n runningNode) bool { return n.ID == h.id })
 	if idx < 0 {
@@ -220,6 +258,9 @@ func (h *hostUpgrade) nodeUpdate(ctx context.Context, c *http.Client, s runningS
 	}
 	if !n.Online || n.Diverged || !slices.Contains(n.Drivers, "maint-v1") || !slices.Contains(n.Drivers, "updates-v1") {
 		return errors.New("节点未在线、配置存在分歧或没有授权更新，请查看节点维护的升级预检")
+	}
+	if err := h.preflightNode(h.api(ctx, c), s.Version, n.Version); err != nil {
+		return err
 	}
 	if h.check {
 		return nil

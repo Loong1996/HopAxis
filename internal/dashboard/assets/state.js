@@ -195,7 +195,7 @@ export async function request(path, payload, method = payload === undefined ? 'G
   const cancel = () => abort.abort()
   if (signal?.aborted) cancel()
   else signal?.addEventListener('abort', cancel, {once:true})
-  const timeout = setTimeout(() => abort.abort(), path==='/ssh-installs/preview'?95000:path==='/apps/native'?55000:30000)
+  const timeout = setTimeout(() => abort.abort(), path==='/ssh-installs/preview'||path.startsWith('/maintenance/preflight/')?100000:path==='/apps/native'?55000:30000)
   let result, data
   try {
     result = await fetch('/api/v2' + path, {

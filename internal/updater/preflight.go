@@ -52,11 +52,49 @@ func Preflight(dir string) (string, error) {
 	if e != nil || unix.Statfs(dir, &fs) != nil || fs.Bsize <= 0 {
 		return "permission", localFailure("无法核对升级目录及剩余空间")
 	}
-	// A prepared binary lives through its final copy. Cache writes are optional.
-	if uint64(fs.Bavail)*uint64(fs.Bsize) < 2*uint64(fi.Size())+(8<<20) {
+	// Estimate the next binary from the running one. Preparation and final
+	// staging coexist until the task is acknowledged. Reserve room for a
+	// rollback and the journal, never require space for an optional cache.
+	if uint64(fs.Bavail)*uint64(fs.Bsize) < spaceNeeded(uint64(fi.Size()), uint64(fi.Size()), false) {
 		return "space", insufficientSpace
 	}
 	return "ok", nil
+}
+
+// Before download we need two new copies, afterwards one staging copy.
+func spaceNeeded(running, candidate uint64, prepared bool) uint64 {
+	required := running + candidate + (8 << 20)
+	if !prepared {
+		required += candidate
+	}
+	return required
+}
+
+// Keep enough free space for the final copy and the actual running binary
+// even when the release is larger than estimated during preflight.
+func preparedRoom(dir, path string, cache bool) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	curr, err := os.Stat(exe)
+	if err != nil {
+		return false
+	}
+	candidate, err := os.Stat(path)
+	if err != nil || candidate.Size() <= 0 || candidate.Size() >= 128<<20 {
+		return false
+	}
+	var fs unix.Statfs_t
+	if unix.Statfs(dir, &fs) != nil || fs.Bsize <= 0 {
+		return false
+	}
+	need := spaceNeeded(uint64(curr.Size()), uint64(candidate.Size()), true)
+	if cache {
+		// The manifest, signature and small trust records also consume blocks.
+		need += uint64(candidate.Size()) + (2 << 20)
+	}
+	return uint64(fs.Bavail)*uint64(fs.Bsize) >= need
 }
 
 func localIO(err error) error {

@@ -502,13 +502,18 @@ func (p programs) checkProcess(v string) error {
 	return nil
 }
 
-func Ready(dir string) error { return ready(dir, "", false) }
+func Ready(dir string) error { return ready(dir, "", false, false) }
 
 // ReadyVersion binds the first successful controller exchange to the exact
 // release running in this child. Ready remains available to older callers.
-func ReadyVersion(dir, current string) error { return ready(dir, current, true) }
+func ReadyVersion(dir, current string) error { return ReadyWithSource(dir, current, "") }
 
-func ready(dir, current string, checkVersion bool) error {
+// An offline root can point at the same directory as the conventional
+// private update cache. Never infer ownership from that path alone.
+func ReadyWithSource(dir, current, local string) error {
+	return ready(dir, current, true, local == "" && os.Getenv("HOPAXIS_PACKAGE_DIR") == "")
+}
+func ready(dir, current string, checkVersion, prune bool) error {
 	if !Managed() {
 		return nil
 	}
@@ -546,10 +551,10 @@ func ready(dir, current string, checkVersion bool) error {
 	if err = p.finish(s, ""); err != nil {
 		return err
 	}
-	if checkVersion && s.Candidate != baseProgram {
+	if prune && s.Candidate != baseProgram {
 		PruneDownload(dir, current, nativeArch(), false, s.CandidateDigest)
 	}
-	if s.Current != baseProgram {
+	if prune && s.Current != baseProgram {
 		PruneDownload(dir, s.Current, nativeArch(), false, s.CurrentDigest)
 	}
 	return nil

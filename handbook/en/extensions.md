@@ -1,4 +1,8 @@
-# Use apps and the Xboard theme
+# Use apps and themes
+
+In the admin console (`/admin`), open App Center. Select Qinglan Ferry under Themes, install it, then open Branding and layout to publish the design. The new navigation, route overview and ink landscape work on phones and desktops. Installing a theme leaves the active theme in place until you publish the change. [Theme library](../../docs/themes.md)
+
+The Feature switches tab controls 22 node permissions. Choose all nodes or a single node. Review and save the changes with administrator authentication. Existing connections keep running. Explicit host restrictions still apply. Public pages, registration, source collection and outgoing messages have separate settings. [Node permissions](../../docs/node-permissions.md)
 
 Choose a module based on what it needs to do. A business form, a Node operation and a visual theme have different permission requirements.
 

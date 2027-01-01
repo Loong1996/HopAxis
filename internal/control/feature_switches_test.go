@@ -70,6 +70,10 @@ func TestFeatureSwitchScopeAndLifecycle(t *testing.T) {
 	if e := guardControllerTarget(s.db, "v2.10.0"); e == nil || !strings.Contains(e.Error(), "节点功能限制") {
 		t.Fatal(e)
 	}
+	// Race instrumentation can take longer than an offline window across
+	// multiple real bcrypt approvals. Simulate the next authenticated beats.
+	lifecycleBeat(t, s, a, "v2.9.1", nil)
+	lifecycleBeat(t, s, b, "v2.9.1", nil)
 	admin.call(t, "GET /maintenance/preflight/a", "", 403)
 	admin.call(t, "GET /maintenance/preflight/ix", "", 200)
 	req := maintRequest{Action: "upgrade", Version: "v2.10.0", Nodes: []string{"ix", "a"}}
@@ -88,6 +92,8 @@ func TestFeatureSwitchScopeAndLifecycle(t *testing.T) {
 		t.Fatal("global restriction lost")
 	}
 	update("", []string{}, 200)
+	lifecycleBeat(t, s, a, "v2.9.1", nil)
+	lifecycleBeat(t, s, b, "v2.9.1", nil)
 	admin.call(t, "POST /maintenance", requestJSON(t, req), 200)
 }
 

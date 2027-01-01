@@ -119,15 +119,17 @@ func localUninstall(fs *flag.FlagSet, args []string) error {
 type hostUpgrade struct {
 	hostCommand
 	address, pin, ca, id, version, password, otp, approval, bridge string
-	accelerate                                                     bool
+	accelerate, systemCA                                           bool
 	timeout                                                        time.Duration
 }
 
 func localUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	var h hostUpgrade
+	supervisor := fs.Bool("supervisor", false, "单独升级标准 Compose 部署的本机更新服务，须指定 node 或 controller")
 	fs.StringVar(&h.address, "controller", "", "面板管理通信的 HTTPS 根地址（不带 /admin）")
 	fs.StringVar(&h.pin, "fingerprint", "", "管理员核实的管理通信公钥指纹 SHA-256")
 	fs.StringVar(&h.ca, "ca", "", "面板的受信 CA 文件")
+	fs.BoolVar(&h.systemCA, "system-ca", false, "显式指定 --controller 的公开 HTTPS 站点由系统 CA 核验，适用于 Caddy 反代")
 	fs.StringVar(&h.id, "id", "", "节点编号，默认读取本机接入记录")
 	fs.StringVar(&h.version, "version", "", "v2.x.y，面板默认最新版，节点默认跟随面板")
 	fs.StringVar(&h.password, "password-file", "", "主管理员密码文件，省略时从终端隐藏读取")
@@ -137,6 +139,18 @@ func localUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	fs.DurationVar(&h.timeout, "timeout", 16*time.Minute, "等待回执时限，超时不撤回已发布的任务")
 	if err := h.parse(fs, args, false); err != nil {
 		return err
+	}
+	if *supervisor {
+		if h.address != "" || h.pin != "" || h.ca != "" || h.systemCA || h.id != "" || h.accelerate || h.password != "" || h.otp != "" || h.approval != "" {
+			return errors.New("--supervisor 仅操作本机，不能同时提供面板地址、节点编号、加速或认证参数")
+		}
+		if h.version != "" && !updatecenter.ValidVersion(h.version) {
+			return errors.New("请指定有效的正式版本号")
+		}
+		return h.refreshSupervisor(ctx)
+	}
+	if h.systemCA && (h.address == "" || h.pin != "" || h.ca != "") {
+		return errors.New("--system-ca 需明确指定已核对的 --controller HTTPS 地址，不能和 --ca、--fingerprint 同用")
 	}
 	if h.pin != "" && h.ca != "" || h.version != "" && !updatecenter.ValidVersion(h.version) || h.timeout <= 0 {
 		return errors.New("请核对指纹或 CA、正式版本号和等待时限")
@@ -234,10 +248,10 @@ func (h *hostUpgrade) resolve(base, data string) error {
 		if h.address == "" {
 			h.address = addr
 		}
-		if h.pin == "" && h.ca == "" {
+		if h.pin == "" && h.ca == "" && !h.systemCA {
 			h.pin = fp
 		}
-		if h.id == "" || h.pin == "" && h.ca == "" {
+		if h.id == "" || h.pin == "" && h.ca == "" && !h.systemCA {
 			return errors.New("请核对本机节点安装记录或指定 --id、--controller 和 --fingerprint")
 		}
 		return nil
@@ -262,7 +276,7 @@ func (h *hostUpgrade) resolve(base, data string) error {
 			}
 			h.address = "https://" + net.JoinHostPort(strings.Trim(addr, "[]"), p[4])
 		}
-		if h.ca == "" && h.pin == "" {
+		if h.ca == "" && h.pin == "" && !h.systemCA {
 			h.ca = filepath.Join(h.dir, "controller-ca.pem")
 			if _, err := installationFile(h.ca); err != nil {
 				return errors.New("请核对本机 Docker 面板 CA 文件或指定 --fingerprint")
@@ -280,7 +294,7 @@ func (h *hostUpgrade) resolve(base, data string) error {
 			}
 			h.address = "https://" + addr
 		}
-		if h.ca == "" && h.pin == "" {
+		if h.ca == "" && h.pin == "" && !h.systemCA {
 			h.ca = filepath.Join(data, "controller-ca.pem")
 		}
 		h.bridge = updatecenter.NativeBridge(data)
@@ -300,7 +314,7 @@ func (h *hostUpgrade) client() (*http.Client, error) {
 		if err != nil {
 			return nil, err
 		}
-	} else {
+	} else if !h.systemCA {
 		pem, e := os.ReadFile(h.ca)
 		pool := x509.NewCertPool()
 		if e != nil || !pool.AppendCertsFromPEM(pem) {

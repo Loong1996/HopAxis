@@ -788,9 +788,10 @@ class DockerInstall:
             require(digest(root / "supervisor") == read(program_record) and
                     not exists(self.update_unit.with_name(self.update_unit.name + ".d")), "宿主更新服务已改变。")
             self.update_files = [self.update_unit, unit_record, root / "supervisor", program_record]
-        require(not mailbox.is_symlink() and mailbox.is_dir() and mailbox.stat().st_uid == 65532 and
+        require(not mailbox.is_symlink() and mailbox.is_dir() and mailbox.stat().st_uid == MAILBOX_UID and
                 stat.S_IMODE(mailbox.stat().st_mode) == 0o700, "更新通信目录异常。")
         self.update_hashes = [digest(p) for p in self.update_files]
+        self.update_record = digest(private / "journal.json")
         record = json.loads(read(private / "journal.json"))
         sources = "|".join(map(str, self.compose_args[1::2]))
         require(record.get("Identity") == f"docker/{self.project}/{self.role}/{self.role}/{sources}/{mailbox}"
@@ -815,6 +816,61 @@ class DockerInstall:
             require(active == {"Version":self.version,"Digest":self.image} and not record.get("Container"),
                     "更新历史与安装镜像不符。")
 
+    def update_cleanup_plan(self):
+        """Only standard fixed-depth host state. Never traverse custom sources or bind mounts."""
+        root = self.update_root
+        private, mailbox = root / "private", root / "mailbox"
+        require((self.project, self.role) in (("hopaxis-node", "node"), ("hopaxis-panel", "controller"))
+                and root == UPDATE_DIR / self.project / self.role, "无法核对本机更新目录归属。")
+        safe_dir(private, True)
+        no_mounts(root)
+        box = mailbox.lstat()
+        require(stat.S_ISDIR(box.st_mode) and box.st_uid == MAILBOX_UID and stat.S_IMODE(box.st_mode) == 0o700,
+                "更新通信目录权限已变更。")
+        # The container may write to the mailbox. Inspect file types only;
+        # never read its bytes, follow a link or remove a non-regular entry.
+        messages = {"status.json", "request.json", "proof.json"}
+        if self.role == "node":
+            messages |= {"package-protocol.json", "package-request.json", "package-offer.json",
+                         "package-progress.json", "package-body"}
+        temporary = r"\.(?:pending|panel)-[A-Z2-7]{26}"
+        files, folders = [], []
+        for path in mailbox.iterdir():
+            if path.name in messages or re.fullmatch(temporary, path.name):
+                files.append(regular(path))
+        version = r"v2\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})"
+        host = {"lock", "journal.json", "image.override.json", "image.check.json"}
+        for path in private.iterdir():
+            if (path.name in host or re.fullmatch(r"\.pending-[A-Z2-7]{26}|\.release-[0-9]{1,10}", path.name)
+                    or re.fullmatch("hopaxis-" + version + r"\.tar\.gz", path.name)):
+                files.append(regular(path))
+        # Both roles cache Docker archives. Only a Node can acquire per-version
+        # trust anchors over its authenticated management connection.
+        trust = private / "update-trust"
+        if self.role == "node" and exists(trust):
+            safe_dir(trust, True)
+            for path in trust.iterdir():
+                if (re.fullmatch(version, path.name) and regular(path).stat().st_size == 64 and
+                        re.fullmatch(HEX.encode(), path.read_bytes())):
+                    files.append(path)
+            folders.append(trust)
+        cache = private / "update-cache"
+        # An operator source file can point at a shared or offline cache.
+        # Never parse its environment as root or assume the default is private.
+        if exists(cache) and not exists(root / "source.env"):
+            safe_dir(cache, True)
+            for directory in cache.iterdir():
+                if not re.fullmatch(version, directory.name):
+                    continue
+                safe_dir(directory, True)
+                for path in directory.iterdir():
+                    if path.name in {"SHA256SUMS", "SHA256SUMS.sig"} or re.fullmatch(
+                            r"hopaxis-docker-linux-(?:amd64|arm64|armv7)\.tar\.gz|\.cache-[A-Z2-7]{26}", path.name):
+                        files.append(regular(path))
+                folders.append(directory)
+            folders.append(cache)
+        return files, folders
+
     def updater(self, action):
         if not self.update_root:
             return
@@ -835,15 +891,16 @@ class DockerInstall:
                     "存在未结束的更新任务，已暂停宿主更新服务。")
             if action != "remove":
                 return
-            for directory, names in [(root / "private", {"lock","journal.json","image.override.json"}),
-                                     (root / "mailbox", {"status.json","request.json","proof.json"})]:
-                for path in directory.iterdir():
-                    if path.name in names:
-                        self.update_files.append(regular(path))
+            require(digest(root / "private" / "journal.json") == self.update_record,
+                    "更新角色或版本记录已改变，请重新核实。")
+            files, folders = self.update_cleanup_plan()
             for path, stamp in zip(self.update_files, self.update_hashes):
                 require(digest(path) == stamp, "更新服务配置在操作期间发生变化。")
-            for path in self.update_files:
+            for path in self.update_files + files:
                 path.unlink()
+            for folder in folders:
+                if not any(folder.iterdir()):
+                    folder.rmdir()
         run(*ctl, "daemon-reload")
         for path in [root / "private",root / "mailbox",root,root.parent,UPDATE_DIR]:
             if not any(path.iterdir()):
@@ -991,6 +1048,8 @@ class DockerInstall:
         panel = panel or automatic
         stopped = not panel and action not in ("identify", "resume-updates")
         plan = self.check(stopped=stopped)
+        if action == "purge" and self.update_root:
+            self.update_cleanup_plan()  # Catch links/mounts before stopping either service.
         cid, state, volumes = plan
         if expected is not None:
             require(expected == (self.__dict__, plan), "审核后容器部署已改变。")
@@ -1103,6 +1162,7 @@ class DockerInstall:
 
 DOCKER_SOCKET = Path("/var/run/docker.sock")
 UPDATE_DIR = Path("/var/lib/hopaxis-updates")
+MAILBOX_UID = 65532
 
 
 def cleanup_shared(automatic=False):

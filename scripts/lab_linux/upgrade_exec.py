@@ -108,9 +108,32 @@ os.chmod(folder,0o755)
 sp.run(['install','-m644','next',folder/'hopaxis-linux-arm64'],check=True)
 (folder/'SHA256SUMS').write_text(hashlib.sha256(Path('next').read_bytes()).hexdigest()+'  hopaxis-linux-arm64\n')
 os.chmod(folder/'SHA256SUMS',0o644)
+cache=Path('/var/lib/private/hopaxis/node/update-cache/v2.11.0')
+if os.environ.get('QA_CACHE'):
+ # Seed an authenticated cache from inside the service's private mount as
+ # the actual service user, without altering ownership on the host.
+ sp.run(['systemctl','stop','hopaxis-node'],check=True)
+ env=Path('/etc/hopaxis/node.env')
+ pin=hashlib.sha256((folder/'SHA256SUMS').read_bytes()).hexdigest()
+ env.write_text(env.read_text().replace('HOPAXIS_PACKAGE_DIR=/opt/versions','HOPAXIS_SUMS_SHA256='+pin))
+ prep=Path('/etc/systemd/system/hopaxis-node.service.d/qa-fixture.conf')
+ prep.write_text('[Service]\nExecStartPre=/usr/bin/install -d -m700 /var/lib/hopaxis/node/update-cache/v2.11.0\nExecStartPre=/usr/bin/install -m600 /opt/versions/v2.11.0/SHA256SUMS /opt/versions/v2.11.0/hopaxis-linux-arm64 /var/lib/hopaxis/node/update-cache/v2.11.0/\n')
+ start(orig)
+ wait(lambda:state()['state']=='ok' and node()['version']=='v2.10.0')
+ assert (cache/'hopaxis-linux-arm64').is_file()
+ prep.unlink()
+ sp.run(['systemctl','daemon-reload'],check=True)
 result=task()
 assert result['status']=='succeeded',result['result']
 assert node()['version']=='v2.11.0'
+if os.environ.get('QA_CACHE'):
+ wait(lambda:not cache.exists())
+ assert (folder/'hopaxis-linux-arm64').is_file()
+ assert Path('/var/lib/private/hopaxis/node/hopaxis-v2.11.0').is_file()
+ assert Path('/usr/local/bin/hopaxis').is_file()
+ assert node()['update']['previous']=='v2.10.0'
+ assert not list(cache.parent.parent.glob('.download-*'))
+ print('PASS private cache removed after confirmed switch, working and previous versions retained',flush=True)
 assert 'noexec' in sp.check_output(['findmnt','--target','/var/lib/private/hopaxis/node','-no','VFS-OPTIONS']).decode()
 print('PASS stock unit allowed upgrade and preserved noexec outside the unit',flush=True)
 PY
@@ -133,7 +156,8 @@ def main():
                 with open(Path(tmp)/f,"rb") as body:
                     lab.remote(vm,"cat >/root/"+f+" && chmod 755 /root/"+f,stdin=body)
             lab.remote(vm,"cat >/root/unit",input=(ROOT/"deploy/systemd/hopaxis-node.service").read_bytes())
-            lab.remote(vm,"/bin/bash -se",input=GUEST.encode(),timeout=190)
+            env='QA_CACHE=1 ' if '--cached' in sys.argv else ''
+            lab.remote(vm,env+"/bin/bash -se",input=GUEST.encode(),timeout=190)
         finally:
             if (vm/"instance.json").exists():
                 sp.run([sys.executable,"-B",lab.__file__,"destroy",name,"--force"],check=True)

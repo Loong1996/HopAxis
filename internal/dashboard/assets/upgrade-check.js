@@ -1,6 +1,6 @@
 import {html,$,$$,button,details,notice,endpoint} from './ui.js'
 import {request,ui,node,name} from './state.js'
-import {open,close,copyField,notify} from './sheet.js'
+import {open,close,copyField,notify,guarded} from './sheet.js'
 import {approval,approved} from './maintenance-actions.js'
 import {authFields,credential} from './ssh-installs.js'
 import {t} from './i18n.js'
@@ -35,7 +35,9 @@ export async function preflight(id){
   ${n.drivers?.includes('upgrade-container')&&notice('容器内程序更新需使用可执行数据卷。请在宿主机核对卷设置并保留原数据。')}
   <div class="actions">${button('check-upgrade','重新检查','refresh','small',id)}</div>`})
  for(const b of $$('[data-do=repair-node]',$('#sheet'))){
-  b.onclick=async()=>{
+  b.onclick=event=>{
+   event.stopPropagation()
+   return guarded(async()=>{
    const g=v.targets.find(x=>x.id===b.dataset.id)
    const jump=g.jump&&(await request('/ssh-installs')).targets.find(x=>x.id===g.jump)
    if(g.jump&&!jump){notify(t('SSH 授权已变化，请重新预检。'),true);return}
@@ -56,6 +58,7 @@ export async function preflight(id){
       $('.ssh-auth-pass',group).hidden=e.target.value==='key'
     }
    }
+   })
   }
  }
 }

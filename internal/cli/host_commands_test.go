@@ -42,7 +42,7 @@ func TestHostCommandsGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range []string{"update all", "update node --docker --native", "update node --version dev", "update /tmp", "uninstall --yes --purge", "uninstall all --dir /home/../", "uninstall node --role all --purge --yes", "uninstall node --docker --native", "uninstall other"} {
+	for _, args := range []string{"update all", "update --supervisor", "update node --supervisor --native", "update node --supervisor --id a", "update controller --supervisor --system-ca", "update node --docker --native", "update node --version dev", "update /tmp", "uninstall --yes --purge", "uninstall all --dir /home/../", "uninstall node --role all --purge --yes", "uninstall node --docker --native", "uninstall other"} {
 		if err := Run(t.Context(), "dev", append(strings.Fields(args), "--check")); err == nil {
 			t.Fatal(args)
 		}
@@ -208,5 +208,67 @@ func TestHostUpdateNode(t *testing.T) {
 	h.check = false
 	if err = h.update(t.Context(), c); err != nil || !queued.Load() {
 		t.Fatal(err)
+	}
+}
+
+func TestHostUpdateHTTPSProxy(t *testing.T) {
+	for _, args := range []string{"update node --system-ca", "update node --system-ca --controller https://panel.example --ca /ca", "update node --controller https://panel.example --system-ca --fingerprint bad"} {
+		if e := Run(t.Context(), "dev", strings.Fields(args)); e == nil || !strings.Contains(e.Error(), "--system-ca") {
+			t.Fatalf("ambiguous trust: %v", e)
+		}
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("sent credentials to a server without a matching identity")
+	}))
+	defer srv.Close()
+	u := hostUpgrade{pin: strings.Repeat("b", 64), address: srv.URL}
+	c, e := u.client()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.CloseIdleConnections()
+	if e = u.api(t.Context(), c)("login", map[string]string{"password": "isolated-test"}, nil); e == nil || !strings.Contains(e.Error(), "Caddy") {
+		t.Fatalf("missing proxy guidance %v", e)
+	}
+	root := t.TempDir()
+	hostFixture(t, filepath.Join(root, "node.env"), "HOPAXIS_NODE_ID=n\nHOPAXIS_CONTROLLER=https://node.test\nHOPAXIS_FINGERPRINT="+u.pin+"\n")
+	v := hostUpgrade{hostCommand: hostCommand{role: "node", dir: root}, systemCA: true, address: "https://panel.example"}
+	if e = v.resolve(root, root); e != nil || v.pin != "" || v.ca != "" || v.address != "https://panel.example" {
+		t.Fatal(e)
+	}
+	cc, e := v.client()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer cc.CloseIdleConnections()
+	cfg := cc.Transport.(*http.Transport).TLSClientConfig
+	if cfg.InsecureSkipVerify || cfg.RootCAs != nil || cfg.MinVersion < tls.VersionTLS13 {
+		t.Fatal("system CA validation not active")
+	}
+}
+
+func TestHostUpgradePanelPreflight(t *testing.T) {
+	h := hostUpgrade{id: "a"}
+	var calls int
+	state := "ok"
+	call := func(path string, body, out any) error {
+		calls++
+		if path != "maintenance/preflight/a" || body != nil {
+			t.Fatal(path, body)
+		}
+		return json.Unmarshal([]byte(fmt.Sprintf(`{"node":"a","version":"v2.9.1","state":%q}`, state)), out)
+	}
+	if e := h.preflightNode(call, "v2.10.0", "v2.9.1"); e != nil || calls != 0 {
+		t.Fatal("legacy", e)
+	}
+	for _, v := range []string{"ok", "image", "legacy", "space", "noexec", "arch", "permission", "unknown"} {
+		state = v
+		err := h.preflightNode(call, "v2.11.0", "v2.9.1")
+		if (err == nil) != (v == "ok" || v == "legacy" || v == "image") {
+			t.Fatal(v, err)
+		}
+	}
+	if h.preflightNode(call, "v2.11.0", "v2.8.0") == nil {
+		t.Fatal("stale status accepted")
 	}
 }

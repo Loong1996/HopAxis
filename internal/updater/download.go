@@ -276,7 +276,11 @@ func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper
 		if err == nil {
 			d.event(asset, label, "verify", previous, 0, 0)
 			if cache != nil && c.label != "cache" {
-				saveCache(cache, artifactPath(dir, v, asset), asset, m, t.file == "")
+				path := artifactPath(dir, v, asset)
+				// An optional private cache must never use the rollback reserve.
+				if !strings.HasPrefix(asset, "hopaxis-linux-") || d.DataDir == "" || preparedRoom(base, path, true) {
+					saveCache(cache, path, asset, m, t.file == "")
+				}
 			}
 			if defaultTrust {
 				d.remember(v, rawPin(m))

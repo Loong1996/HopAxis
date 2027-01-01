@@ -73,3 +73,17 @@ func TestPreflightAndCandidateClassification(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestPreparedSpaceReservesRollback(t *testing.T) {
+	const mib = 1 << 20
+	if got := spaceNeeded(40*mib, 40*mib, false); got != 128*mib {
+		t.Fatal(got)
+	}
+	if got := spaceNeeded(40*mib, 60*mib, true); got != 108*mib {
+		t.Fatal(got)
+	}
+	dir := fixture(t)
+	if preparedRoom(dir, filepath.Join(dir, "absent"), true) {
+		t.Fatal("missing file eligible for cache")
+	}
+}
