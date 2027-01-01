@@ -27,28 +27,30 @@ const (
 	telegramCursorKey = "telegram/command-receipts"
 )
 
-func init() { register(module{App: "notifications", Routes: (*Server).telegramRoutes}) }
+func init() {
+	register(module{Settings: "telegram", App: "notifications", Routes: (*Server).telegramRoutes})
+}
 
 // Never reuse the outbound bot token, panel password or a user's login secret.
 // Invalid or incomplete configuration leaves the route unregistered.
 func (s *Server) telegramRoutes(mux *http.ServeMux) {
-	raw := os.Getenv("HOPAXIS_TELEGRAM_ADMIN_ID")
+	raw := s.botOwner("telegram")
 	admin, err := strconv.ParseInt(raw, 10, 53)
 	if err != nil || admin <= 0 || strconv.FormatInt(admin, 10) != raw {
 		return
 	}
-	secret := telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE")
+	secret := s.telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE")
 	if secret == "" {
 		return
 	}
-	drafts := botGrant("telegram", "ADMIN_ALLOW_DRAFTS") && !identity.Matches(secret, telegramSecret(tgSecretFile))
-	telegramWebhook(mux, telegramEndpoint, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
+	drafts := botGrant("telegram", "ADMIN_ALLOW_DRAFTS") && !identity.Matches(secret, s.telegramSecret(tgSecretFile))
+	s.telegramWebhook(mux, telegramEndpoint, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
 		if sender != admin {
 			return "", nil
 		}
 		if question, draft := strings.CutPrefix(u.Message.Text, "/draft "); draft {
 			p, e := loadBotPolicy(s.db)
-			if e != nil || !drafts || !p.Telegram.draftsAllowed("telegram") || !s.appEnabled("assistant") {
+			if e != nil || !drafts || !s.draftsAllowed(p.Telegram, "telegram") || !s.appEnabled("assistant") {
 				return "", nil
 			}
 			admitted, err := s.telegramClaimUpdate(ctx, u.ID, u.Message.ID, time.Now().UTC())
@@ -90,7 +92,7 @@ func telegramSecret(variable string) string {
 	return secret
 }
 
-func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(context.Context, telegramUpdate, int64) (string, error)) {
+func (s *Server) telegramWebhook(mux *http.ServeMux, path, secret string, handle func(context.Context, telegramUpdate, int64) (string, error)) {
 	guard := rate.NewLimiter(8, 16)
 	mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Values(telegramHeader)
@@ -138,7 +140,7 @@ func telegramWebhook(mux *http.ServeMux, path, secret string, handle func(contex
 		// to independently authenticated, private commands.
 		reply.Text = text
 		if cb := u.Callback; cb != nil {
-			if token := botToken("telegram"); token != "" {
+			if token := s.botToken("telegram"); token != "" {
 				ackCtx, done := context.WithTimeout(ctx, 800*time.Millisecond)
 				_, _ = botPrivateHTTP(ackCtx, http.DefaultTransport, "telegram", token, "POST", "answerCallbackQuery", map[string]string{"callback_query_id": cb.ID})
 				done()

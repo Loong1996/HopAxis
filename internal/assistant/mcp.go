@@ -24,6 +24,8 @@ type MCP struct {
 	// Read authorization on every list/call, so removing a tool also blocks
 	// clients that have cached an earlier listing.
 	Selection func() ([]string, error)
+	// Permit gates the service and the legacy deployment credential separately.
+	Permit func() (bool, bool)
 	// Authorize accepts only independently issued credentials. The legacy
 	// deployment token cannot opt into per-object details.
 	Authorize func(context.Context, string) (Access, bool, bool)
@@ -195,6 +197,14 @@ func (m MCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(r.Header.Values("Origin")) != 0 {
 		send(403, object{"error": "MCP 仅允许非浏览器客户端"})
 		return
+	}
+	if m.Permit != nil {
+		service, legacy := m.Permit()
+		if !service {
+			send(404, object{"error": "MCP 未启用"})
+			return
+		}
+		m.enabled = m.enabled && legacy
 	}
 	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	hash := sha256.Sum256([]byte(key))

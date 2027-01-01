@@ -38,7 +38,7 @@ func (s *Server) authMailAvailable() bool {
 	return err == nil && smtp.Enabled && smtp.Destination.Validate() == nil
 }
 func (s *Server) authTelegramAvailable() bool {
-	return s.appEnabled("bots") && (botToken("telegram") != "" || s.portalAuth.send != nil)
+	return s.appEnabled("bots") && (s.botToken("telegram") != "" || s.portalAuth.send != nil)
 }
 func (s *Server) sendPortalCode(ctx context.Context, kind, to, msg string) error {
 	return s.sendPortalMessage(ctx, kind, to, "", msg)
@@ -51,7 +51,7 @@ func (s *Server) sendPortalMessage(ctx context.Context, kind, to, subject, msg s
 		return s.portalAuth.send(ctx, kind, to, msg)
 	}
 	if kind == "telegram" && s.authTelegramAvailable() {
-		return deliverPrivateBot(ctx, kind, to, msg)
+		return s.deliverPrivateBot(ctx, kind, to, msg)
 	}
 	if kind == "email" && s.appEnabled("notifications") {
 		c, e := loadNotices(s.db)
@@ -206,7 +206,7 @@ func (s *Server) startPortalCode(w http.ResponseWriter, r *http.Request) (any, e
 				}
 			} else {
 				var generation string
-				recipient, generation, e = botDestination(tx, account, "telegram")
+				recipient, generation, e = s.botDestination(tx, account, "telegram")
 				if e != nil {
 					return e
 				}
@@ -346,7 +346,7 @@ func (s *Server) completePortalCode(w http.ResponseWriter, r *http.Request, veri
 			}
 			switch f.Channel {
 			case "telegram":
-				recipient, generation, e := botDestination(tx, f.Account, "telegram")
+				recipient, generation, e := s.botDestination(tx, f.Account, "telegram")
 				if !policy.RecoverTelegram || !s.authTelegramAvailable() || e != nil || generation == "" || recipient == "" {
 					return rejected
 				}

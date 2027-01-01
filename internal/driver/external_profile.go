@@ -135,7 +135,7 @@ func (m *Manager) prepareExternal(c *config) error {
 		c.RelayHop || len(c.RelayChain) != 0 || len(c.RelayPaths) != 0 || len(c.Alternatives) != 0 {
 		return errors.New("外部传输仅支持固定直达入口，不支持传输选项、隧道或目标组")
 	}
-	profiles, err := loadExternalProfiles()
+	profiles, err := selectedProfiles(m.nodeSettings)
 	if err != nil {
 		return err
 	}
@@ -168,6 +168,9 @@ func (p externalProfile) endpoint() *config {
 // Recheck the whole revision against one snapshot, including monitor retries.
 // A managed listener must never stand in for an absent loopback service.
 func validateExternalListeners(next map[string]*config) error {
+	return validateSelectedListeners(next, spec.NodeSettings{})
+}
+func validateSelectedListeners(next map[string]*config, settings spec.NodeSettings) error {
 	var profiles map[string]externalProfile
 	var reserved map[int][]*config
 	for _, c := range next {
@@ -176,7 +179,7 @@ func validateExternalListeners(next map[string]*config) error {
 		}
 		if profiles == nil {
 			var err error
-			profiles, err = loadExternalProfiles()
+			profiles, err = selectedProfiles(settings)
 			if err != nil {
 				return err
 			}

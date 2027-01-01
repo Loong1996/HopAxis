@@ -205,6 +205,13 @@ func (s *Server) initNodePackages() error {
 			p.trusted[version] = pin
 		}
 	}
+	if m, ok := s.setting(mirrorSourceID).parsed.(managedMirrors); ok {
+		for _, root := range m.urls {
+			if !slices.Contains(p.allowed, root) && len(p.allowed) < 8 {
+				p.allowed = append(p.allowed, root)
+			}
+		}
+	}
 	err = persist.Load(s.db, nodePackagesKey, &p.state)
 	if errors.Is(err, sql.ErrNoRows) {
 		p.state.Settings = packageSettings{Version: version, Digest: pin, Mirrors: slices.Clone(p.allowed), MirrorOnly: !direct, AllowOfficial: direct}
@@ -288,7 +295,7 @@ func (p *nodePackageRuntime) validate(cfg *packageSettings) error {
 	}
 	for i, base := range cfg.Mirrors {
 		if !slices.Contains(p.allowed, base) || slices.Contains(cfg.Mirrors[:i], base) {
-			return problem(422, "镜像地址未获控制器本机授权或重复，请核对 --node-package-sources")
+			return problem(422, "镜像地址未获授权或重复，请在功能开关中检查节点安装包镜像")
 		}
 	}
 	return nil

@@ -165,9 +165,41 @@ func (s *Server) runModule(ctx context.Context, m module) {
 	}
 }
 
+type configuredMux struct {
+	revision int64
+	mux      *http.ServeMux
+}
+
+type settingsMount struct {
+	mu      sync.Mutex
+	module  module
+	current atomic.Pointer[configuredMux]
+}
+
+func (m *settingsMount) routes(s *Server) *http.ServeMux {
+	// A module can depend on multiple independently edited sections.
+	var revision int64
+	for id := range strings.SplitSeq(m.module.Settings, ",") {
+		revision = max(revision, s.setting(id).Revision)
+	}
+	if v := m.current.Load(); v != nil && v.revision == revision {
+		return v.mux
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v := m.current.Load(); v != nil && v.revision == revision {
+		return v.mux
+	}
+	mux := http.NewServeMux()
+	m.module.Routes(s, mux)
+	m.current.Store(&configuredMux{revision, mux})
+	return mux
+}
+
 type mountedApp struct {
-	id  string
-	mux *http.ServeMux
+	live *settingsMount
+	id   string
+	mux  *http.ServeMux
 }
 
 func (s *Server) mountApps(core *http.ServeMux) http.Handler {
@@ -182,12 +214,16 @@ func (s *Server) mountApps(core *http.ServeMux) http.Handler {
 		}
 		x := http.NewServeMux()
 		byID[id] = x
-		mounts = append(mounts, mountedApp{id, x})
+		mounts = append(mounts, mountedApp{id: id, mux: x})
 		return x
 	}
 	s.observeRoutes(appMux("observe"))
 	for _, m := range modules {
-		if m.Routes != nil {
+		if m.Routes != nil && m.Settings != "" {
+			group := &settingsMount{module: m}
+			group.routes(s)
+			mounts = append(mounts, mountedApp{id: m.App, live: group})
+		} else if m.Routes != nil {
 			m.Routes(s, appMux(m.App))
 		}
 	}
@@ -206,9 +242,23 @@ func (s *Server) mountApps(core *http.ServeMux) http.Handler {
 			return
 		}
 		for _, a := range mounts {
+			if a.live != nil {
+				s.console.gate.RLock()
+				a.mux = a.live.routes(s)
+			}
 			_, pattern := a.mux.Handler(r)
 			if pattern == "" {
+				if a.live != nil {
+					s.console.gate.RUnlock()
+				}
 				continue
+			}
+			if a.live != nil {
+				defer s.console.gate.RUnlock()
+			}
+			if a.id == "" {
+				a.mux.ServeHTTP(w, r)
+				return
 			}
 			// An already initiated gateway transaction must remain settleable.
 			pending := a.id == "payments" && (strings.HasPrefix(path, "/api/v2/pay/hook/") || strings.HasPrefix(path, "/api/v2/pay/orders/"))

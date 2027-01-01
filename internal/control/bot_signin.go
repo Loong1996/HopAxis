@@ -91,7 +91,7 @@ type botSigninCommand struct {
 }
 
 func init() {
-	register(module{App: "bots", Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Settings: "telegram,discord,bot-portal", App: "bots", Routes: func(s *Server, m *http.ServeMux) {
 		m.HandleFunc("GET /api/v2/bots/signin", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -141,7 +141,7 @@ func (s *Server) botSignin(r *http.Request) (any, error) {
 	if in.Action == "status" {
 		id := ""
 		if allowed("telegram") {
-			id, _, _ = strings.Cut(botToken("telegram"), ":")
+			id, _, _ = strings.Cut(s.botToken("telegram"), ":")
 		}
 		return map[string]any{"telegram": id, "discord": allowed("discord")}, nil
 	}
@@ -165,7 +165,7 @@ func (s *Server) botSignin(r *http.Request) (any, error) {
 		if in.Channel != "telegram" {
 			return nil, problem(400, "仅支持 Telegram")
 		}
-		id, receipt, e := telegramLoginProof(in.Action, in.Data, botToken("telegram"), time.Now().Unix())
+		id, receipt, e := telegramLoginProof(in.Action, in.Data, s.botToken("telegram"), time.Now().Unix())
 		if e != nil {
 			return nil, e
 		}

@@ -141,7 +141,7 @@ func (s *Store) VerifyPrimary(ctx context.Context) error {
 		if e != nil || b.Target.Driver != driver || b.Target.ID != id {
 			return errSwitch
 		}
-		if _, _, e = readProfile(filepath.Dir(path), b.Target.Name); e != nil {
+		if _, _, e = boundProfile(filepath.Dir(path), b.Target, b.LocalSecret); e != nil {
 			return errProfile
 		}
 	}

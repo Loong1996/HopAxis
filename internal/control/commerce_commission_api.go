@@ -138,11 +138,11 @@ func changeMember(tx *sql.Tx, actor string, c commissionCommand, now int64) (com
 	return out, audit(tx, actor, "commission_"+c.Action, c.Account)
 }
 
-func commissionMutation(tx *sql.Tx, actor string, c commissionCommand, now int64) (any, error) {
+func commissionMutation(tx *sql.Tx, actor string, c commissionCommand, now int64, web ...string) (any, error) {
 	root := ""
 	if c.Action == "reveal" || c.Action == "evidence" || c.Action == "approve" || c.Action == "paid" || c.Action == "withdraw" ||
 		c.Action == "policy" && c.Policy != nil && c.Policy.Withdraw {
-		root = payoutMaterial()
+		root = payoutConfigured(web)
 	}
 	if actor != "admin" && c.Account != actor {
 		return nil, problem(401, "登录状态已变更")
@@ -272,7 +272,7 @@ func commissionEntry(tx *sql.Tx, id int64, actor string) (commissionView, error)
 	}
 	return out, nil
 }
-func commissionState(tx *sql.Tx, actor string, r *http.Request) (any, error) {
+func commissionState(tx *sql.Tx, actor string, r *http.Request, web ...string) (any, error) {
 	q := r.URL.Query()
 	account := q.Get("account")
 	if actor != "admin" && actor != account {
@@ -289,7 +289,7 @@ func commissionState(tx *sql.Tx, actor string, r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	ready := payoutMaterial() != ""
+	ready := payoutConfigured(web) != ""
 	result := map[string]any{"account": account, "policy": policy, "key_ready": ready}
 	serial := idx.Serial
 	if account != "" {
@@ -390,9 +390,9 @@ func (s *Server) commissionAPI(r *http.Request, admin bool, customer *commission
 		}
 		var e error
 		if r.Method == "GET" {
-			out, e = commissionState(tx, actor, r)
+			out, e = commissionState(tx, actor, r, s.payoutKey())
 		} else {
-			out, e = commissionMutation(tx, actor, c, now)
+			out, e = commissionMutation(tx, actor, c, now, s.payoutKey())
 		}
 		return e
 	})

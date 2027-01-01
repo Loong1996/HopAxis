@@ -27,8 +27,9 @@ type portalChallenge struct {
 	Answer    string `json:"answer,omitempty"`
 }
 type capSite struct {
-	Endpoint string `json:"endpoint"`
-	Secret   string `json:"secret"`
+	webConfigured bool
+	Endpoint      string `json:"endpoint"`
+	Secret        string `json:"secret"`
 }
 
 var capLocation = regexp.MustCompile(`^https://[a-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,128}/$`)
@@ -48,7 +49,7 @@ func readCapSite() (capSite, error) {
 	return cfg, nil
 }
 func (s *Server) authCapAvailable() bool {
-	_, err := readCapSite()
+	_, err := s.capSettings()
 	return err == nil || s.portalAuth.verify != nil
 }
 
@@ -216,11 +217,14 @@ func (s *Server) verifyChallenge(r *http.Request, p accountPolicy, purpose strin
 	if s.portalAuth.verify != nil {
 		return s.portalAuth.verify(r.Context(), f.Binding, in.Answer)
 	}
-	cfg, err := readCapSite()
+	cfg, err := s.capSettings()
 	if err != nil {
 		return err
 	}
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if cfg.webConfigured {
+		client.Transport = &http.Transport{DialContext: publicSettingsDial, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10}
+	}
 	return checkCap(r.Context(), client, cfg, f.Binding, in.Answer)
 }
 
@@ -256,7 +260,7 @@ func (s *Server) showChallenge(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(f.Image)
 		return
 	}
-	cfg, err := readCapSite()
+	cfg, err := s.capSettings()
 	if err != nil {
 		write(w, nil, err)
 		return

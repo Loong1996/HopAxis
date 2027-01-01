@@ -34,7 +34,7 @@ func (p externalProfile) status() spec.ExternalServiceStatus {
 func (m *Manager) ExternalServices(ctx context.Context) *spec.ExternalServiceReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	profiles, err := loadExternalProfiles()
+	profiles, err := selectedProfiles(m.nodeSettings)
 	if err != nil || m.closed {
 		return &spec.ExternalServiceReport{Invalid: true}
 	}
@@ -64,7 +64,7 @@ func (m *Manager) ExternalServices(ctx context.Context) *spec.ExternalServiceRep
 		peer := p.endpoint()
 		if slices.ContainsFunc(byPort[peer.Port], peer.conflicts) {
 			row.Health = "conflict"
-		} else if p.health == "tcp" {
+		} else if p.health == "tcp" && !m.nodeSettings.NoHealth && (len(m.nodeSettings.Transports) == 0 || row.Active > 0) {
 			row.Health = "unknown"
 			pending = append(pending, len(report.Profiles))
 		}

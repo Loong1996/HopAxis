@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,9 +28,9 @@ func (a chatActor) label() string {
 	return "portal:" + a.Account + ":" + a.Channel
 }
 func (a chatActor) binding() string { return memberHash(a) }
-func botSubject(channel, id string) string {
+func (s *Server) botSubject(channel, id string) string {
 	if channel == "discord" {
-		return identity.Hash(os.Getenv("HOPAXIS_DISCORD_APPLICATION_ID") + "/" + id)
+		return identity.Hash(s.discordAppID() + "/" + id)
 	}
 	return identity.Hash("telegram/" + id)
 }
@@ -106,14 +105,14 @@ func botMenu(admin bool, mode botChannel) botReply {
 	return message(text, buttons...)
 }
 func (s *Server) botIdentity(tx *sql.Tx, channel, id string, admin bool, p botPolicy) (chatActor, error) {
-	a := chatActor{Channel: channel, Subject: botSubject(channel, id), Admin: admin}
+	a := chatActor{Channel: channel, Subject: s.botSubject(channel, id), Admin: admin}
 	v := p.channel(channel)
 	denied := problem(403, "通道尚未授权，或私聊绑定已变化")
 	if !s.appEnabled("bots") || !s.appEnabled("commerce") || v.Paused || !discordID(id) {
 		return a, denied
 	}
 	if admin {
-		if !v.Operations || botAdminID(channel) != id {
+		if !v.Operations || s.botAdminID(channel) != id {
 			return a, denied
 		}
 		a.Security = identity.Hash(string(s.auth.PasswordHash))
@@ -416,3 +415,5 @@ func (s *Server) privateCommand(ctx context.Context, channel, id string, in chat
 	}
 	return reply
 }
+
+func botSubject(channel, id string) string { return (*Server)(nil).botSubject(channel, id) }

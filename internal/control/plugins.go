@@ -26,10 +26,12 @@ CREATE TRIGGER IF NOT EXISTS plugin_revoke AFTER DELETE ON nodes BEGIN
  UPDATE plugin_jobs SET status='revoked' WHERE node=OLD.id AND status='pending';
 END;`
 
-func init() { register(module{Schema: pluginSchema, Routes: (*Server).pluginRoutes}) }
+func init() {
+	register(module{Settings: "catalogs", Schema: pluginSchema, Routes: (*Server).pluginRoutes})
+}
 
 func (s *Server) pluginRoutes(mux *http.ServeMux) {
-	catalogs := configuredPluginCatalogs()
+	catalogs := configuredPluginCatalogs(s.db)
 	s.pluginRemoteRoutes(mux, catalogs)
 	s.pluginRuntimeRoutes(mux)
 	s.adminRoute(mux, "GET /plugins", func(*http.Request) (any, error) { return s.pluginStore() })

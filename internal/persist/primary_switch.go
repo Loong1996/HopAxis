@@ -23,6 +23,7 @@ type primaryBinding struct {
 	Target      PrimaryProfile
 	Environment string
 	Job         string
+	LocalSecret string `json:",omitempty"`
 }
 
 type primaryJournal struct {
@@ -30,6 +31,7 @@ type primaryJournal struct {
 	Source       PrimaryProfile
 	Retired      bool
 	SQLiteDigest string
+	SourceSecret string `json:",omitempty"`
 }
 
 func originalEnv() string {
@@ -59,6 +61,11 @@ func (b primaryBinding) valid() bool {
 	valid := p.Driver == "sqlite" && p.Name == "sqlite"
 	if m := profileName.FindStringSubmatch(p.Name); m != nil {
 		valid = p.Driver == m[2]
+	}
+	if m := consoleProfile.FindStringSubmatch(p.Name); m != nil {
+		valid = p.Driver == m[1] && strings.HasPrefix(b.LocalSecret, "enc1.")
+	} else if b.LocalSecret != "" {
+		return false
 	}
 	return valid && validInstallation.MatchString(p.ID) && validInstallation.MatchString(b.Job) && (originalEnv() == "" || originalEnv() == b.Environment)
 }
@@ -143,6 +150,23 @@ func (s *Store) CommitPrimary(ctx context.Context, target *PrimaryTarget, job st
 		return false, err
 	}
 	j := primaryJournal{primaryBinding: primaryBinding{Target: target.profile, Job: job, Environment: originalEnv()}, Source: source}
+	if consoleProfile.MatchString(source.Name) {
+		previous, e := readPrimary(path)
+		if e != nil || previous.Target != source {
+			return false, errSwitch
+		}
+		// Verify the existing active key before attempting to provision a new one.
+		if _, _, e = boundProfile(dir, source, previous.LocalSecret); e != nil {
+			return false, errSwitch
+		}
+		j.SourceSecret = previous.LocalSecret
+	}
+	if target.webDSN != "" {
+		j.LocalSecret, err = bindConsolePrimary(dir, target.profile, target.webDSN)
+		if err != nil {
+			return false, err
+		}
+	}
 	if !j.valid() {
 		return false, errSwitch
 	}
@@ -154,7 +178,7 @@ func (s *Store) CommitPrimary(ctx context.Context, target *PrimaryTarget, job st
 			return false, err
 		}
 	} else {
-		_, dsn, e := readProfile(dir, target.profile.Name)
+		_, dsn, e := boundProfile(dir, target.profile, j.LocalSecret)
 		if e != nil || profileDigest(target.profile, dsn) != target.digest {
 			return false, errProfile
 		}
@@ -199,7 +223,7 @@ func (s *Store) CommitPrimary(ctx context.Context, target *PrimaryTarget, job st
 // Recovery uses the old connection only to determine whether the retirement
 // transaction committed. If it did not, discard the intent, leaving the target
 // unusable. An inaccessible or mismatched database is never guessed at.
-func runtimeBinding(ctx context.Context, dir string, p PrimaryProfile, job string, activate bool) (bool, error) {
+func runtimeBinding(ctx context.Context, dir string, p PrimaryProfile, job string, activate bool, sealed string) (bool, error) {
 	var dsn string
 	if !activate && p.Name == "" {
 		data, err := os.ReadFile(os.Getenv("HOPAXIS_DB_DSN_FILE"))
@@ -208,7 +232,7 @@ func runtimeBinding(ctx context.Context, dir string, p PrimaryProfile, job strin
 		}
 		dsn = strings.TrimRight(string(data), "\r\n")
 	} else {
-		profile, d, err := readProfile(dir, p.Name)
+		profile, d, err := boundProfile(dir, p, sealed)
 		if err != nil || p.Driver != profile.Driver {
 			return false, errProfile
 		}
@@ -267,7 +291,7 @@ func finishSwitch(path, schema string) error {
 		if (j.Source.Driver != "mysql" && j.Source.Driver != "postgres") || !validInstallation.MatchString(j.Source.ID) {
 			return errSwitch
 		}
-		retired, err := runtimeBinding(ctx, dir, j.Source, j.Job, false)
+		retired, err := runtimeBinding(ctx, dir, j.Source, j.Job, false, j.SourceSecret)
 		if err != nil {
 			return err
 		}
@@ -330,7 +354,7 @@ func finishSwitch(path, schema string) error {
 		if exists(path) {
 			return errSwitch
 		}
-		if _, err = runtimeBinding(ctx, dir, j.Target, j.Job, true); err != nil {
+		if _, err = runtimeBinding(ctx, dir, j.Target, j.Job, true, j.LocalSecret); err != nil {
 			return err
 		}
 		if err = publishFile(path+".external", []byte(j.Target.Driver+" "+j.Target.ID+"\n")); err != nil {
@@ -373,7 +397,7 @@ func managedDB(path, schema string, check ControllerCheck) (*sql.DB, error) {
 	if err != nil || string(marker) != p.Driver+" "+p.ID+"\n" || exists(path) || schemaID(schema) != schemaSignature {
 		return nil, errSwitch
 	}
-	_, dsn, err := readProfile(filepath.Dir(path), p.Name)
+	_, dsn, err := boundProfile(filepath.Dir(path), p, b.LocalSecret)
 	if err != nil {
 		return nil, err
 	}

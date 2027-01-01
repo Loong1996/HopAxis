@@ -334,6 +334,13 @@ func (m *Manager) kernelItemsLocked(version string) []spec.KernelStatus {
 				*row = status
 			}
 		}
+		if row.Driver == "external" && len(m.nodeSettings.Transports) > 0 {
+			if m.profilesAvailable() {
+				row.State, row.Reason = "ready", ""
+			} else {
+				row.State, row.Reason = "permission", "external_profile"
+			}
+		}
 		byName[row.Driver] = row
 		if row.Driver == "native" || row.Driver == "gost-relay" {
 			row.Version, row.Latest = version, version

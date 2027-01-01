@@ -15,7 +15,7 @@ func pluginPublisherRemote(db persist.DB, p pluginItem) (*pluginCatalog, error) 
 	if e != nil {
 		return nil, e
 	}
-	remote := configuredPluginCatalogs().lookup(state, p.Source)
+	remote := configuredPluginCatalogs(db).lookup(state, p.Source)
 	if remote == nil || remote.Host() == "" || state.Packages[p.ID].Fingerprint != remote.Fingerprint() {
 		return nil, problem(409, "只允许检查本插件已验签并固定的 HTTPS 来源")
 	}

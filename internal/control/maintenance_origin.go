@@ -23,6 +23,11 @@ func (s *Server) trustedOrigins() []string {
 			list = append(list, v)
 		}
 	}
+	for _, v := range s.panelAccess().origins {
+		if !slices.Contains(list, v) {
+			list = append(list, v)
+		}
+	}
 	return list
 }
 
@@ -182,6 +187,11 @@ func guardOriginRollback(db persist.DB, id, target string) error {
 	return problem(409, "节点 "+id+" 有专属管理入口，请先回到启动配置并确认回执")
 }
 func guardControllerTarget(db persist.DB, target string) error {
+	if updatecenter.Newer(nodeSettingsMinimum, target) {
+		if e := guardAllNodeSettings(db); e != nil {
+			return e
+		}
+	}
 	if updatecenter.Newer("v2.11.0", target) {
 		p, e := readFeatures(db)
 		if e != nil {
@@ -210,6 +220,15 @@ func guardControllerTarget(db persist.DB, target string) error {
 }
 
 func guardNodeTarget(db persist.DB, id, target string, c *maintenanceChecks) error {
+	if updatecenter.Newer(nodeSettingsMinimum, target) {
+		v, e := loadNodeSettings(db, id)
+		if e != nil {
+			return e
+		}
+		if e = guardNodeSettings(db, id, v); e != nil {
+			return e
+		}
+	}
 	if e := checkMaintenanceVersion(db, id, target, c); e != nil {
 		return e
 	}

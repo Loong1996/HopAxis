@@ -78,7 +78,7 @@ func (p addressAdapter) valid() bool {
 	return e == nil
 }
 
-func addressProviders() (map[string]addressAdapter, error) {
+func readAddressProviders() (map[string]addressAdapter, error) {
 	out := map[string]addressAdapter{}
 	path := os.Getenv("HOPAXIS_RECOVERY_PROVIDERS")
 	if path == "" {

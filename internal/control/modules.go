@@ -10,10 +10,12 @@ import (
 // Modules register during package initialization. Each worker is stopped
 // and joined before the controller closes the SQLite connection.
 type module struct {
-	App    string
-	Schema string
-	Routes func(*Server, *http.ServeMux)
-	Run    func(context.Context, *Server)
+	// Optional live settings. Rebuild just this route group when its inputs change.
+	Settings string
+	App      string
+	Schema   string
+	Routes   func(*Server, *http.ServeMux)
+	Run      func(context.Context, *Server)
 }
 
 var modules []module

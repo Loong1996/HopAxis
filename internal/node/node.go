@@ -47,6 +47,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	settings         nodeSettingsState
 	ixPorts          map[string]ixPortLease
 	download         nodeDownload
 	channel          channelSettings
@@ -203,6 +204,9 @@ func (n *Node) start() error {
 		return err
 	}
 	n.driver.SetBlockedRelays(n.blockedRelays)
+	if err := n.loadNodeSettings(); err != nil {
+		return err
+	}
 	if err := n.restoreManagedWG(); err != nil {
 		return err
 	}
@@ -553,6 +557,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	n.powerReport(&report, time.Now().UTC())
 	n.ingressReport(&report)
 	n.queueReport(&report, time.Now())
+	n.settingsReport(&report)
 	if len(report.Status.Drivers) < spec.MaxNodeCapabilities {
 		report.Status.Drivers = append(report.Status.Drivers, n.localPermissions())
 	}
@@ -589,6 +594,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	if n.o.UpdateBridge != "" {
 		n.dockerHealth(ctx, reply)
 	}
+	n.settingsReply(reply)
 	n.sourceReply(reply)
 	if n.o.Updates && st.Error == "" {
 		if e := updater.ReadyWithSource(n.o.Driver.DataDir, n.o.Version, n.o.PackageDir); e != nil {

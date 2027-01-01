@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,13 @@ func TestThemeQinglanPublication(t *testing.T) {
 	admin := guest.login(t)
 	published := func(want string) {
 		t.Helper()
-		raw, _ := guest.call(t, "GET /public/theme", "", 200)
+		raw, res := guest.call(t, "GET /public/theme", "", 200)
+		if marker := res.Header.Get("X-HopAxis-Default-Theme"); (want == "" && marker != "qinglan") || (want != "" && marker != "") {
+			t.Fatalf("unexpected default marker %q for %q", marker, want)
+		}
+		if want == "" && strings.TrimSpace(string(raw)) != "{}" {
+			t.Fatalf("legacy clients should receive an empty object: %s", raw)
+		}
 		var v struct {
 			Layout string
 			Design *themeDesign
@@ -26,6 +33,17 @@ func TestThemeQinglanPublication(t *testing.T) {
 		if want == "qinglan" && (v.Design == nil || v.Design.Template["login"] != "split" || v.Design.Template["console"] != "wide") {
 			t.Fatalf("incomplete design: %s", raw)
 		}
+	}
+	published("")
+	defaults, _ := admin.call(t, "GET /themes", "", 200)
+	var initial struct {
+		Default   string                  `json:"default_theme"`
+		Revision  int64                   `json:"revision"`
+		Active    string                  `json:"active"`
+		Installed map[string]themePackage `json:"installed"`
+	}
+	if err := json.Unmarshal(defaults, &initial); err != nil || initial.Default != "qinglan" || initial.Active != "" || initial.Revision != 1 || len(initial.Installed) != 0 {
+		t.Fatalf("mutated defaults: %s", defaults)
 	}
 	// Installing does not supersede a site administrator's existing layout.
 	admin.call(t, "POST /themes", `{"revision":1,"action":"install","id":"xboard"}`, 200)

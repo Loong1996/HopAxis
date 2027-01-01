@@ -18,8 +18,7 @@ import (
 	"github.com/lib/pq"
 )
 
-// Only the operator may provision connection addresses and credentials. HTTP
-// callers can select an existing profile but never supply a path or a DSN.
+// Switch and restore operations accept a profile ID, never a path or DSN.
 type PrimaryProfile struct {
 	Driver string `json:"driver"`
 	Name   string `json:"name"`
@@ -152,8 +151,8 @@ func targetConnectionError(err error) error {
 	return errors.New("无法连接目标主库，请检查地址、网络、TLS 证书和连接超时")
 }
 
-func CheckPrimary(ctx context.Context, dir, name, schema string) (PrimaryProfile, string, error) {
-	p, dsn, err := readProfile(dir, name)
+func CheckPrimary(ctx context.Context, dir, name, schema string, extra ...ConsolePrimary) (PrimaryProfile, string, error) {
+	p, dsn, err := selectProfile(dir, name, extra)
 	if err != nil {
 		return p, "", err
 	}
@@ -193,13 +192,16 @@ func CheckPrimary(ctx context.Context, dir, name, schema string) (PrimaryProfile
 	return p, profileDigest(p, dsn), nil
 }
 
-func OpenPrimaryTarget(ctx context.Context, dir, stage, name, digest, schema string) (*PrimaryTarget, error) {
-	p, dsn, err := readProfile(dir, name)
+func OpenPrimaryTarget(ctx context.Context, dir, stage, name, digest, schema string, extra ...ConsolePrimary) (*PrimaryTarget, error) {
+	p, dsn, err := selectProfile(dir, name, extra)
 	if err != nil || digest != profileDigest(p, dsn) || schemaID(schema) != schemaSignature || !privateDir(stage) {
 		return nil, errProfile
 	}
 	p.ID = rand.Text()
 	t := &PrimaryTarget{profile: p, dir: stage, digest: digest}
+	if consoleProfile.MatchString(name) {
+		t.webDSN = dsn
+	}
 	if p.Driver == "sqlite" {
 		path := filepath.Join(stage, "next.db")
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)

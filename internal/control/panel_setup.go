@@ -19,7 +19,7 @@ import (
 const firstSetupKey = "panel/first-setup/v1"
 
 func init() {
-	register(module{Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Settings: "panel-access,panel-ca", Routes: func(s *Server, m *http.ServeMux) {
 		m.HandleFunc("GET /setup", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/admin?setup=1#database", http.StatusSeeOther)
 		})

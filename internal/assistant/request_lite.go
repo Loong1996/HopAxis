@@ -9,7 +9,7 @@ import (
 )
 
 func (p Provider) request(req *http.Request, limit int64) ([]byte, error) {
-	op := ModelRequest{Endpoint: p.endpoint, Model: p.model, Key: p.key, Models: req.Method == http.MethodGet}
+	op := ModelRequest{Managed: p.managed, Local: p.local, Endpoint: p.endpoint, Model: p.model, Key: p.key, Models: req.Method == http.MethodGet}
 	if req.Body != nil {
 		defer req.Body.Close()
 		b, e := io.ReadAll(io.LimitReader(req.Body, 1<<20+1))

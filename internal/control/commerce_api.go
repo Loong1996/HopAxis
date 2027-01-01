@@ -209,7 +209,7 @@ func (s *Server) commerceAPI(r *http.Request, actor string) (any, error) {
 				}
 			}
 		case "reply", "create", "close":
-			result, e = commerceTickets(tx, actor, cmd.ID, cmd.Subject, cmd.Text, cmd.Action)
+			result, e = s.commerceTickets(tx, actor, cmd.ID, cmd.Subject, cmd.Text, cmd.Action)
 		case "purchase":
 			if admin {
 				return problem(400, "管理员请使用赠送操作")

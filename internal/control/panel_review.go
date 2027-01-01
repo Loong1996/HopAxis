@@ -13,11 +13,11 @@ import (
 const panelTrialDuration = 3 * time.Minute
 
 type panelPreview struct {
-	session, token string
-	expires        time.Time
-	revision       int64
-	trial          panelTrial
-	pair           identity.Pair
+	session, token   string
+	expires          time.Time
+	revision, policy int64
+	trial            panelTrial
+	pair             identity.Pair
 }
 
 func (p *PanelSession) clearPreview() {
@@ -39,7 +39,7 @@ func (p *PanelSession) panelStatus(r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	out := map[string]any{"origin": p.s.options.Advertise, "port": p.port, "certificate": panelInfo(c), "origins": p.host.origins(), "ports": p.host.ports(), "otp": factor.Mode == "enabled"}
+	out := map[string]any{"origin": p.s.options.Advertise, "port": p.port, "certificate": panelInfo(c), "origins": p.host.origins(p.s.panelAccess()), "ports": p.host.ports(p.s.panelAccess()), "otp": factor.Mode == "enabled"}
 	if p.trial != nil {
 		out["trial"] = p.trial.id
 		out["deadline"] = p.trial.deadline
@@ -90,7 +90,7 @@ func (p *PanelSession) review(r *http.Request) (any, error) {
 	token := identity.Random()
 	expires := time.Now().Add(3 * time.Minute)
 	p.preview = &panelPreview{
-		session: session, token: token, expires: expires, revision: cur.Revision,
+		session: session, token: token, expires: expires, revision: cur.Revision, policy: p.s.panelPolicyRevision(),
 		trial: panelTrial{next: next, pin: info.Pin, digest: info.Digest, id: identity.Random()},
 		pair:  identity.Pair{Cert: q.Certificate, Key: q.Key},
 	}
@@ -132,7 +132,7 @@ func (p *PanelSession) apply(r *http.Request) (any, error) {
 	}
 	h := p.host
 	err := s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
-		if !time.Now().Before(tk.expires) || !h.allowed(t.next) {
+		if !time.Now().Before(tk.expires) || !h.allowed(t.next, s.panelAccess()) || tk.policy != s.panelPolicyRevision() {
 			return problem(409, "预览或本机授权已变更")
 		}
 		if e := s.panelReady(tx, tk.revision); e != nil {
@@ -146,6 +146,14 @@ func (p *PanelSession) apply(r *http.Request) (any, error) {
 			if len(cur.Catalog.Nodes) > 0 {
 				return problem(409, "已有节点，不能更换固定公钥")
 			}
+		}
+		t.next.Grant = ""
+		if !h.allowed(t.next) {
+			seal, e := identity.SealMaterial(s.auth.Root.Key, "panel/local-binding/v1", panelGrantContent(t.next))
+			if e != nil {
+				return e
+			}
+			t.next.Grant = seal
 		}
 		return audit(tx, "admin", "panel_approved", t.next.Origin+" / "+t.digest)
 	})
@@ -202,7 +210,7 @@ func (p *PanelSession) decide(r *http.Request) (any, error) {
 		action = "panel_confirm"
 	}
 	err := s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
-		if !time.Now().Before(t.deadline) || !p.host.allowed(t.next) {
+		if !time.Now().Before(t.deadline) || !p.host.allowed(t.next, s.panelAccess()) || !s.verifyPanelGrant(t.next) {
 			return problem(409, "授权已过期")
 		}
 		if q.Keep && t.next.Self != "" {

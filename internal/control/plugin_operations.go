@@ -80,7 +80,7 @@ func (p pluginItem) publisher(db persist.DB) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cfg := configuredPluginCatalogs()
+	cfg := configuredPluginCatalogs(db)
 	if cfg.err != nil {
 		return "", problem(409, "签名来源配置无效，请先修复")
 	}

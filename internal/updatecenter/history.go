@@ -30,12 +30,16 @@ func History(ctx context.Context, dir string, page int) (HistoryPage, error) {
 }
 
 func history(ctx context.Context, dir string, page int, tr http.RoundTripper) (HistoryPage, error) {
+	return LocalIndex(tr).History(ctx, dir, page)
+}
+
+func (i Index) History(ctx context.Context, dir string, page int) (HistoryPage, error) {
 	result := HistoryPage{Page: page, Releases: []Release{}}
 	if page < 1 || page > 500 {
 		return result, errors.New("历史页码无效")
 	}
 	var rows []Release
-	paged := dir == "" && (os.Getenv("HOPAXIS_UPDATE_INDEX") == "" || os.Getenv("HOPAXIS_UPDATE_INDEX") == latestURL)
+	paged := dir == "" && (i.URL == "" || i.URL == latestURL)
 	if dir != "" {
 		items, err := os.ReadDir(dir)
 		if err != nil {
@@ -51,7 +55,7 @@ func history(ctx context.Context, dir string, page int, tr http.RoundTripper) (H
 			}
 		}
 	} else {
-		data, err := fetchIndex(ctx, tr, true, page)
+		data, err := i.fetchIndex(ctx, true, page)
 		if err != nil {
 			return result, err
 		}

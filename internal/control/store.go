@@ -64,6 +64,8 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	settingsCache    map[string]settingsRecord
+	console          controllerSettings
 	channels         channelPool
 	ha               haRuntime
 	journal          panelJournal
@@ -172,6 +174,10 @@ func Open(o Options) (*Server, error) {
 			db.Close()
 			return nil, err
 		}
+	}
+	if e = s.loadConsoleSettings(); e != nil {
+		db.Close()
+		return nil, e
 	}
 	if e = s.site.load(db); e != nil {
 		db.Close()

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/geodata"
@@ -117,13 +118,7 @@ func (n *Node) ingressReport(r *spec.Report) {
 		r.Ingress = &report
 	}
 }
-func (n *Node) ingressAuthorized(p spec.IngressPolicy, listeners []spec.Listener) error {
-	if !slices.Contains(n.ingress.available, p.Backend) {
-		return errors.New("本机入站后端未授权或不可用")
-	}
-	if e := ingress.Authorize(n.o.ID, listeners, p); e != nil {
-		return e
-	}
+func (n *Node) protectedManagementPorts() map[int]bool {
 	protected := map[int]bool{}
 	protect := func(address string) {
 		if u, e := url.Parse(address); e == nil && u.Host != "" {
@@ -146,6 +141,26 @@ func (n *Node) ingressAuthorized(p spec.IngressPolicy, listeners []spec.Listener
 		protect(v.Listen)
 		protect(v.Endpoint)
 		protect(v.SSHAddress)
+	}
+	return protected
+}
+
+func (n *Node) ingressAuthorized(p spec.IngressPolicy, listeners []spec.Listener) error {
+	if !slices.Contains(n.ingress.available, p.Backend) {
+		return errors.New("本机入站后端未授权或不可用")
+	}
+	if e := ingress.Authorize(n.o.ID, listeners, p); e != nil {
+		return e
+	}
+	protected := n.protectedManagementPorts()
+	if scope := n.settings.Active.Ingress; len(scope) > 0 {
+		ports, e := ingress.PortScope(strings.Join(scope, ","))
+		if e != nil {
+			return e
+		}
+		if e = ingress.WithinScope(ports, protected, p); e != nil {
+			return e
+		}
 	}
 	return withinIngress(n.ingress.ports, protected, p)
 }

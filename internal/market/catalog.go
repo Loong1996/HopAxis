@@ -202,6 +202,14 @@ func (s Source) Fetch(ctx context.Context) (Catalog, error) {
 	return s.fetch(ctx, tr)
 }
 
+// FetchWithTransport keeps the verified fetch path while letting the
+// operator console apply public-address restrictions at dial time.
+func (s Source) FetchWithTransport(ctx context.Context, tr http.RoundTripper) (Catalog, error) {
+	if tr == nil {
+		return Catalog{}, errors.New("目录传输设置缺失")
+	}
+	return s.fetch(ctx, tr)
+}
 func (s Source) fetch(ctx context.Context, tr http.RoundTripper) (Catalog, error) {
 	client := http.Client{Timeout: 5 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var last error

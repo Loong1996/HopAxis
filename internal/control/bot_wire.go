@@ -105,7 +105,7 @@ func telegramData(id int64, reply botReply) map[string]any {
 
 func (s *Server) telegramPrivate(ctx context.Context, u telegramUpdate, who int64, in chatInput) (string, error) {
 	sid := strconv.FormatInt(who, 10)
-	key := botSubject("telegram", sid)
+	key := s.botSubject("telegram", sid)
 	var ok bool
 	err := s.db.Update(func(tx *sql.Tx) error {
 		if u.Callback != nil {
@@ -131,7 +131,7 @@ func (b discordBot) handlePrivate(ctx context.Context, in discordInteraction, cm
 	var msg string
 	err := b.server.db.Update(func(tx *sql.Tx) error {
 		var e error
-		msg, e = discordClaim(tx, in.ID, botSubject("discord", in.User.ID), time.Now().Unix())
+		msg, e = discordClaim(tx, in.ID, b.server.botSubject("discord", in.User.ID), time.Now().Unix())
 		if e == nil && msg == "" && cmd.Namespace == "hx" && cmd.Line == "profile" && in.Type == 2 {
 			returnMsg, err := b.refreshProfile(tx, in)
 			msg = returnMsg
@@ -189,7 +189,7 @@ func (s *Server) chatLoginConsent(w http.ResponseWriter, r *http.Request) (any, 
 		if cmd.Enable && (!mode.Login || mode.Paused || !mode.Personal || !s.botLimits(cmd.Channel).Login) {
 			return problem(403, "该私聊登录通道未启用")
 		}
-		who, gen, e := botDestination(tx, user, cmd.Channel)
+		who, gen, e := s.botDestination(tx, user, cmd.Channel)
 		if e != nil {
 			return e
 		}
@@ -225,7 +225,7 @@ func (s *Server) chatLoginConsent(w http.ResponseWriter, r *http.Request) (any, 
 	return nil, err
 }
 func init() {
-	register(module{App: "bots", Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Settings: "telegram,discord", App: "bots", Routes: func(s *Server, m *http.ServeMux) {
 		m.HandleFunc("POST /api/v2/portal/bots/login", func(w http.ResponseWriter, r *http.Request) { v, e := s.chatLoginConsent(w, r); write(w, v, e) })
 	}})
 }

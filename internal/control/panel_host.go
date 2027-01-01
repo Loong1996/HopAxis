@@ -25,6 +25,7 @@ import (
 // The HTTPS binding is a machine-local decision. Never inherit it from
 // an imported database or allow a browser to supply a path or bind IP.
 type panelBinding struct {
+	Grant   string `json:"grant,omitempty"`
 	Origin  string `json:"origin"`
 	Port    int    `json:"port"`
 	Upload  string `json:"upload,omitempty"`
@@ -61,7 +62,7 @@ func NewPanelHost(base Options, addr string) (*PanelHost, error) {
 		return nil, errors.New("请检查私有文件 panel-https.json")
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &h.saved) != nil || !h.allowed(h.saved) {
+	if err != nil || json.Unmarshal(raw, &h.saved) != nil || !h.bootstrapAllowed(h.saved) {
 		return nil, errors.New("panel-https.json 与本机授权不符，请检查管理入口和端口，或停服后移走该文件恢复启动配置")
 	}
 	return h, nil
@@ -77,7 +78,7 @@ func (h *PanelHost) Close() {
 	}
 	h.trial = nil
 }
-func (h *PanelHost) origins() []string {
+func (h *PanelHost) origins(extra ...panelAccess) []string {
 	origins := []string{}
 	add := func(x string) {
 		if spec.ValidManagementEndpoint(x) && !slices.Contains(origins, x) {
@@ -88,15 +89,24 @@ func (h *PanelHost) origins() []string {
 	for _, x := range strings.Split(os.Getenv("HOPAXIS_MANAGEMENT_ORIGINS"), ",") {
 		add(strings.TrimSpace(x))
 	}
+	for _, set := range extra {
+		for _, x := range set.origins {
+			add(x)
+		}
+	}
 	ip, _, _ := net.SplitHostPort(h.addr)
 	if h.base.Advertise == "" && net.ParseIP(ip).IsLoopback() {
-		for _, port := range h.ports() {
+		// An explicit local origin list must never grow from a web-selected port.
+		if os.Getenv("HOPAXIS_MANAGEMENT_ORIGINS") != "" {
+			extra = nil
+		}
+		for _, port := range h.ports(extra...) {
 			add("https://" + net.JoinHostPort(ip, strconv.Itoa(port)))
 		}
 	}
 	return origins
 }
-func (h *PanelHost) ports() []int {
+func (h *PanelHost) ports(extra ...panelAccess) []int {
 	_, p, _ := net.SplitHostPort(h.addr)
 	n, _ := strconv.Atoi(p)
 	ports := []int{n}
@@ -105,10 +115,17 @@ func (h *PanelHost) ports() []int {
 			ports = append(ports, i)
 		}
 	}
+	for _, set := range extra {
+		for _, x := range set.ports {
+			if !slices.Contains(ports, x) {
+				ports = append(ports, x)
+			}
+		}
+	}
 	return ports
 }
-func (h *PanelHost) allowed(b panelBinding) bool {
-	return b.Port > 0 && b.Port <= 65535 && slices.Contains(h.ports(), b.Port) && slices.Contains(h.origins(), b.Origin) && (b.Upload == "" || !b.Builtin && panelUploadID.MatchString(b.Upload))
+func (h *PanelHost) allowed(b panelBinding, extra ...panelAccess) bool {
+	return b.Port > 0 && b.Port <= 65535 && slices.Contains(h.ports(extra...), b.Port) && slices.Contains(h.origins(extra...), b.Origin) && (b.Upload == "" || !b.Builtin && panelUploadID.MatchString(b.Upload))
 }
 func (h *PanelHost) bind(port int) string {
 	host, _, _ := net.SplitHostPort(h.addr)
@@ -159,7 +176,7 @@ func (h *PanelHost) open() (*Server, net.Listener, *PanelSession, error) {
 	}
 	o, addr := h.base, h.addr
 	if b.Port != 0 {
-		if !h.allowed(b) {
+		if !h.bootstrapAllowed(b) {
 			return nil, nil, nil, errors.New("管理地址或端口授权已改变")
 		}
 		o.Advertise, addr = b.Origin, h.bind(b.Port)
@@ -174,6 +191,10 @@ func (h *PanelHost) open() (*Server, net.Listener, *PanelSession, error) {
 	s, e := Open(o)
 	if e != nil {
 		return nil, nil, nil, e
+	}
+	if !s.verifyPanelGrant(b) {
+		s.Close()
+		return nil, nil, nil, errors.New("管理入口授权与控制器身份不一致，请核对本机确认记录")
 	}
 	h.base.Password = ""
 	p := &PanelSession{host: h, s: s, binding: b, trial: h.trial, config: s.TLSConfig()}

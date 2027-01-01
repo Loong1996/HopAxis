@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/assistant"
@@ -16,65 +14,33 @@ import (
 const assistantProfilesKey = "assistant/profiles/v1"
 
 type assistantSettings struct {
-	Selected string
-	Profiles map[string]assistant.Generation
-	Version  int64
+	Selected       string
+	Profiles       map[string]assistant.Generation
+	Version        int64
+	Web            map[string]string `json:",omitempty"`
+	MCPDisabled    bool              `json:",omitempty"`
+	LegacyDisabled bool              `json:",omitempty"`
 }
 
 func assistantPreferences(db persist.DB) (assistantSettings, error) {
 	var v assistantSettings
 	e := persist.Load(db, assistantProfilesKey, &v)
 	if errors.Is(e, sql.ErrNoRows) {
-		return assistantSettings{"default", map[string]assistant.Generation{}, 0}, nil
+		return assistantSettings{Selected: "default", Profiles: map[string]assistant.Generation{}, Web: map[string]string{}}, nil
 	}
-	if e != nil || v.Profiles == nil {
+	if v.Web == nil {
+		v.Web = map[string]string{}
+	}
+	if e != nil || v.Profiles == nil || len(v.Web) > 16 {
 		return v, problem(500, "无法读取模型档案")
 	}
 	return v, nil
 }
-func (v assistantSettings) list(pool assistant.Providers) []assistant.Profile {
-	list := []assistant.Profile{}
-	for id, p := range pool {
-		if g, ok := v.Profiles[id]; ok {
-			if tuned := p.Tune(g); tuned.Binding() != "" {
-				p = tuned
-			}
-		}
-		list = append(list, p.Profile())
-	}
-	slices.SortFunc(list, func(a, b assistant.Profile) int { return strings.Compare(a.ID, b.ID) })
-	return list
-}
 func (s *Server) modelRoutes(mux *http.ServeMux, pool assistant.Providers) func() (assistant.Provider, error) {
 	slots := make(chan struct{}, 2)
-	s.adminRoute(mux, "POST /assistant/models", func(r *http.Request) (any, error) {
-		var req struct {
-			ID, Host string
-			Confirm  bool
-		}
-		r.Body = http.MaxBytesReader(nil, r.Body, 4096)
-		if e := decode(r, &req); e != nil {
-			return nil, e
-		}
-		p, ok := pool[req.ID]
-		if !ok || p.Host() != req.Host || !req.Confirm {
-			return nil, problem(409, "请核对模型服务主机并确认刷新")
-		}
-		if !s.portalAuth.allow("assistant-model-list/"+browserHash(r, cookieName), 12, time.Minute) {
-			return nil, problem(429, "模型列表刷新过于频繁")
-		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			return nil, problem(429, "请稍后再刷新模型")
-		}
-		ids, e := p.Models(r.Context())
-		if e != nil {
-			return nil, problem(502, "模型列表不可用，请核对服务配置或手动填写模型 ID")
-		}
-		return map[string]any{"models": ids}, nil
-	})
+	s.adminRoute(mux, "POST /assistant/provider-settings", func(r *http.Request) (any, error) { return s.changeModel(r, pool) })
+	s.adminRoute(mux, "POST /assistant/models", func(r *http.Request) (any, error) { return s.probeModel(r, pool, true, slots) })
+	s.adminRoute(mux, "POST /assistant/verify", func(r *http.Request) (any, error) { return s.probeModel(r, pool, false, slots) })
 	s.adminRoute(mux, "POST /assistant/providers", func(r *http.Request) (any, error) {
 		var req struct {
 			assistant.Profile
@@ -134,10 +100,10 @@ func (s *Server) modelRoutes(mux *http.ServeMux, pool assistant.Providers) func(
 	})
 	return func() (assistant.Provider, error) {
 		v, e := assistantPreferences(s.db)
-		p := pool[v.Selected]
-		if g, ok := v.Profiles[v.Selected]; ok {
-			p = p.Tune(g)
+		if e != nil {
+			return assistant.Provider{}, e
 		}
-		return p, e
+		providers, e := s.resolveModels(v, pool)
+		return providers.providers[v.Selected], e
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -31,8 +32,10 @@ var themeLinkName = regexp.MustCompile(`^https://([a-z0-9][a-z0-9-]{0,62}\.)+[a-
 var themeLinkDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func trustedThemeLinks() ([]themeLink, error) {
+	return parseThemeLinks(os.Getenv("HOPAXIS_THEME_LINKS"))
+}
+func parseThemeLinks(raw string) ([]themeLink, error) {
 	links := []themeLink{}
-	raw := os.Getenv("HOPAXIS_THEME_LINKS")
 	if raw == "" {
 		return links, nil
 	}
@@ -82,6 +85,10 @@ func themeDial(ctx context.Context, _, address string) (net.Conn, error) {
 	if err != nil || port != "443" {
 		return nil, invalid
 	}
+	return publicEndpointDial(ctx, host, port)
+}
+func publicEndpointDial(ctx context.Context, host, port string) (net.Conn, error) {
+	invalid := problem(422, "服务地址解析结果不可用")
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
 	if err != nil || len(ips) == 0 {
 		return nil, invalid
@@ -103,6 +110,16 @@ func themeDial(ctx context.Context, _, address string) (net.Conn, error) {
 }
 func (svc *marketService) themeLink(r *http.Request, transport http.RoundTripper) (any, error) {
 	links, err := trustedThemeLinks()
+	if svc.server != nil {
+		if extra, ok := svc.server.setting("theme-links").parsed.([]themeLink); ok {
+			for _, item := range extra {
+				if slices.ContainsFunc(links, func(v themeLink) bool { return v.URL == item.URL }) {
+					return nil, problem(409, "主题直链与本机记录重复")
+				}
+				links = append(links, item)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -48,7 +48,9 @@ type tgReceipt struct {
 	ID, Message, At int64
 }
 
-func init() { register(module{App: "bots", Routes: (*Server).telegramUserRoutes}) }
+func init() {
+	register(module{Settings: "telegram", App: "bots", Routes: (*Server).telegramUserRoutes})
+}
 
 func tgLoad(db persist.DB, key string, dst any) error {
 	err := persist.Load(db, key, dst)
@@ -59,13 +61,13 @@ func tgLoad(db persist.DB, key string, dst any) error {
 }
 
 func (s *Server) telegramUserRoutes(mux *http.ServeMux) {
-	secret := telegramSecret(tgSecretFile)
-	enabled := secret != "" && !identity.Matches(secret, telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE"))
+	secret := s.telegramSecret(tgSecretFile)
+	enabled := secret != "" && !identity.Matches(secret, s.telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE"))
 	writes := enabled && botGrant("telegram", "USER_ALLOW_WRITES")
 	if enabled {
-		telegramWebhook(mux, tgPath, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
+		s.telegramWebhook(mux, tgPath, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
 			mode, e := loadTelegramMode(s.db)
-			if e != nil || mode.Mode != "webhook" || mode.Credential != "" && mode.Credential != identity.Hash(botToken("telegram")) || !identity.Matches(secret, telegramSecret(tgSecretFile)) {
+			if e != nil || mode.Mode != "webhook" || mode.Credential != "" && mode.Credential != identity.Hash(s.botToken("telegram")) || !identity.Matches(secret, s.telegramSecret(tgSecretFile)) {
 				return "", e
 			}
 			return s.tgReceive(ctx, u, sender, writes)
@@ -116,12 +118,12 @@ func (s *Server) tgPortal(w http.ResponseWriter, r *http.Request, enabled, write
 		if err != nil {
 			return err
 		}
-		enabled = enabled && !mode.Paused && transport.Mode != "off" && (transport.Credential == "" || transport.Credential == identity.Hash(botToken("telegram")))
+		enabled = enabled && !mode.Paused && transport.Mode != "off" && (transport.Credential == "" || transport.Credential == identity.Hash(s.botToken("telegram")))
 		out["enabled"], out["personal"], out["login"], out["login_available"] = enabled, mode.Personal, link.Login, enabled && mode.Personal && mode.Login && s.botLimits("telegram").Login
 		if link.Generation != "" {
 			out["binding"] = identity.Hash(link.Generation)
 		}
-		out["writes"] = writes && enabled && p.legacyTelegramWrite()
+		out["writes"] = writes && enabled && s.telegramWrites(p)
 		out["account"], out["bound"] = uid, link.Chat != ""
 		if r.Method == "GET" {
 			return nil
@@ -241,8 +243,8 @@ func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, 
 	if err != nil || p.Telegram.Paused {
 		return "", err
 	}
-	writes = writes && p.legacyTelegramWrite()
-	text, confirm, err := tgProcess(tx, chat, op, arg, now, writes, strconv.FormatInt(sender, 10))
+	writes = writes && s.telegramWrites(p)
+	text, confirm, err := s.tgProcess(tx, chat, op, arg, now, writes, strconv.FormatInt(sender, 10))
 	if text != "" && p.Telegram.Personal && (op == "/help" || op == "/start" || op == "/bind") {
 		text += "\n发送 /hx 查看可用操作。"
 	}
@@ -263,7 +265,7 @@ func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, 
 	return text, nil
 }
 
-func tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool, recipient ...string) (string, *tgConfirmation, error) {
+func (s *Server) tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool, recipient ...string) (string, *tgConfirmation, error) {
 	var uid string
 	if err := tgLoad(tx, tgChatKey+chat, &uid); err != nil {
 		return "", nil, err
@@ -293,7 +295,7 @@ func tgProcess(tx *sql.Tx, chat, op, arg string, now int64, writes bool, recipie
 		delete(codes, hash)
 		link.Chat, link.Generation, link.Pending, link.Login = chat, identity.Random(), nil, false
 		if len(recipient) == 1 {
-			link.Recipient = protectBotRecipient("telegram", uid, recipient[0])
+			link.Recipient = s.protectBotRecipient("telegram", uid, recipient[0])
 		}
 		if err = persist.Save(tx, tgCodesKey, codes); err != nil {
 			return "", nil, err

@@ -22,9 +22,9 @@ var ticketRequestKey = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 // The receipt commits with the message, attachments and quota counters. A
 // retry after losing the response must succeed even if the thread advanced.
 // Never persist another copy of the message or the attachment bodies.
-func ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
+func (s *Server) ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
 	if c.Key == "" {
-		result, err := ticketChange(tx, actor, c, policy)
+		result, err := s.ticketChange(tx, actor, c, policy)
 		if err == nil && (c.Action == "delete" || c.Action == "bulk_delete") {
 			err = clearArchivedTickets(tx, c)
 		}
@@ -61,7 +61,7 @@ func ticketSubmit(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 		}
 		return map[string]string{"id": receipt.ID}, nil
 	}
-	result, err := ticketChange(tx, actor, c, policy)
+	result, err := s.ticketChange(tx, actor, c, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ type ticketTarget struct {
 	Version string `json:"version"`
 }
 
-func ticketBatch(tx *sql.Tx, c ticketCommand, policy *ticketPolicy) (any, error) {
+func (s *Server) ticketBatch(tx *sql.Tx, c ticketCommand, policy *ticketPolicy) (any, error) {
 	targets := c.Tickets
 	action := strings.TrimPrefix(c.Action, "bulk_")
 	count := map[string]string{"resolve": "resolved", "close": "closed", "delete": "deleted"}[action]
@@ -120,7 +120,7 @@ func ticketBatch(tx *sql.Tx, c ticketCommand, policy *ticketPolicy) (any, error)
 		}
 		seen[target.ID] = true
 		before := policy.Bytes
-		if _, err := ticketChange(tx, "admin", ticketCommand{Action: action, ID: target.ID, Version: target.Version, Confirm: c.Confirm}, policy); err != nil {
+		if _, err := s.ticketChange(tx, "admin", ticketCommand{Action: action, ID: target.ID, Version: target.Version, Confirm: c.Confirm}, policy); err != nil {
 			return nil, err
 		}
 		if action == "delete" {

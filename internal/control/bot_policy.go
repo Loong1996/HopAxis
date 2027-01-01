@@ -42,6 +42,7 @@ type botPolicy struct {
 	MaxCents   int64      `json:"max_cents"`
 }
 type botCapabilities struct {
+	Web      bool `json:"web"`
 	Inbound  bool `json:"inbound"`
 	Outbound bool `json:"outbound"`
 	Writes   bool `json:"writes"`
@@ -98,8 +99,8 @@ func (p botPolicy) legacyTelegramWrite() bool {
 	}
 	return p.Telegram.Personal && p.Telegram.Writes
 }
-func botAdminID(channel string) string {
-	id := os.Getenv(botVar(channel, "ADMIN_ID"))
+func (s *Server) botAdminID(channel string) string {
+	id := s.botOwner(channel)
 	if !discordID(id) || !botGrant(channel, "ADMIN_ALLOW_ACTIONS") {
 		return ""
 	}
@@ -111,6 +112,9 @@ func (s *Server) botPortal() string {
 	if v := os.Getenv("HOPAXIS_PORTAL_URL"); v != "" {
 		base = v
 	}
+	if v := s.settingText("bot-portal", "origin"); v != "" {
+		base = v
+	}
 	u, e := url.Parse(base)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" && u.Path != "/" {
 		return ""
@@ -119,18 +123,19 @@ func (s *Server) botPortal() string {
 }
 func (s *Server) botLimits(channel string) botCapabilities {
 	var v botCapabilities
+	_, v.Web = s.webBot(channel)
 	switch channel {
 	case "telegram":
-		key := telegramSecret(tgSecretFile)
-		v.Inbound = key != "" && !identity.Matches(key, telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE"))
+		key := s.telegramSecret(tgSecretFile)
+		v.Inbound = key != "" && !identity.Matches(key, s.telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE"))
 	case "discord":
-		pub, e := hex.DecodeString(os.Getenv("HOPAXIS_DISCORD_PUBLIC_KEY"))
-		v.Inbound = e == nil && len(pub) == 32 && string(pub) != string(make([]byte, 32)) && discordID(os.Getenv("HOPAXIS_DISCORD_APPLICATION_ID"))
+		pub, e := hex.DecodeString(s.discordPublic())
+		v.Inbound = e == nil && len(pub) == 32 && string(pub) != string(make([]byte, 32)) && discordID(s.discordAppID())
 	default:
 		return v
 	}
-	v.Outbound = botToken(channel) != ""
-	v.Admin = v.Inbound && botAdminID(channel) != ""
+	v.Outbound = s.botToken(channel) != ""
+	v.Admin = v.Inbound && s.botAdminID(channel) != ""
 	v.Writes = v.Inbound && botGrant(channel, "USER_ALLOW_WRITES")
 	v.Login = v.Inbound && v.Outbound && s.botPortal() != ""
 	return v
@@ -156,11 +161,12 @@ func (s *Server) botSettings() (any, error) {
 	}
 	for k, c := range map[string]*botChannel{"telegram": &p.Telegram, "discord": &p.Discord} {
 		if c.Drafts == nil {
-			legacy := os.Getenv(botVar(k, "ADMIN_ALLOW_DRAFTS")) == "1"
+			_, web := s.webBot(k)
+			legacy := !web && os.Getenv(botVar(k, "ADMIN_ALLOW_DRAFTS")) == "1"
 			c.Drafts = &legacy
 		}
 	}
-	return map[string]any{"legacy_writes": p.Version == 0 && p.legacyTelegramWrite(), "inbound": mode, "policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
+	return map[string]any{"portal": s.botPortal(), "legacy_writes": p.Version == 0 && s.telegramWrites(p), "inbound": mode, "policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
 		"bots": s.appEnabled("bots"), "assistant": s.appEnabled("assistant"), "mfa": mfa.Mode == "enabled", "approvals": updates}, nil
 }
 
@@ -219,11 +225,11 @@ func (s *Server) saveBotSettings(r *http.Request) (any, error) {
 			continue
 		}
 		caps := s.botLimits(channel)
-		if v.Drafts != nil && *v.Drafts && (!botGrant(channel, "ADMIN_ALLOW_DRAFTS") || !discordID(os.Getenv(botVar(channel, "ADMIN_ID")))) {
-			return nil, problem(422, channel+" 需要已指定管理员身份且本机允许草稿")
+		if v.Drafts != nil && *v.Drafts && (!botGrant(channel, "ADMIN_ALLOW_DRAFTS") || !discordID(s.botOwner(channel))) {
+			return nil, problem(422, channel+" 需要配置管理员身份并允许草稿")
 		}
 		if v.Personal && !caps.Inbound || v.Writes && (!v.Personal || !caps.Writes) || v.Login && (!v.Personal || !caps.Login) || v.Operations && !caps.Admin || v.Updates && !v.Operations || v.Alerts && (!v.Operations || !caps.Outbound) || v.Guide && (!v.Operations && !v.Writes) || v.Recall != 0 && (v.Recall < 30 || v.Recall > 1200 || !caps.Outbound || !v.Guide) {
-			return nil, problem(422, channel+" 本机授权或通道设置不满足开启条件，请先核对依赖")
+			return nil, problem(422, channel+" 请先核对接入凭据和通道授权")
 		}
 	}
 	err := s.botAuthenticate(r, cmd.botCredentialsCheck, func(tx *sql.Tx, session string) error {
@@ -247,7 +253,7 @@ func (s *Server) saveBotSettings(r *http.Request) (any, error) {
 	return s.botSettings()
 }
 func init() {
-	register(module{Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Settings: "telegram,discord,bot-portal", Routes: func(s *Server, m *http.ServeMux) {
 		s.adminRoute(m, "GET /bots/control", func(*http.Request) (any, error) { return s.botSettings() })
 		s.adminRoute(m, "POST /bots/control", s.saveBotSettings)
 		s.adminRoute(m, "POST /bots/update", s.botUpdateAuthorize)

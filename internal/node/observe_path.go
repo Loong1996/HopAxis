@@ -1,7 +1,6 @@
 package node
 
 import (
-	"github.com/Loong1996/HopAxis/v2/internal/observe"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"slices"
 	"strings"
@@ -18,7 +17,7 @@ type ixPortLease struct {
 }
 
 func (n *Node) keepIXPort(id string, l ixPortLease, peers []string) {
-	if len(peers) != spec.IXSamples || id == "" || !observe.AutomaticProbePort() {
+	if len(peers) != spec.IXSamples || id == "" || !n.automaticProbePort() {
 		return
 	}
 	if n.ixPorts == nil {
@@ -39,7 +38,7 @@ func (n *Node) keepIXPort(id string, l ixPortLease, peers []string) {
 	n.ixPorts[id] = l
 }
 func (n *Node) useIXPort(c spec.ProbeCommand) bool {
-	if !c.Receive || !observe.AutomaticProbePort() || c.IXLease == "" || !n.negotiated(spec.PathProbeFeature) {
+	if !c.Receive || !n.automaticProbePort() || c.IXLease == "" || !n.negotiated(spec.PathProbeFeature) {
 		return false
 	}
 	l, ok := n.ixPorts[c.IXLease]

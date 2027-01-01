@@ -144,7 +144,7 @@ func commerceSettleWithdrawal(tx *sql.Tx, id string, paid bool) error {
 	return e
 }
 
-func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, error) {
+func (s *Server) commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, error) {
 	c, e := commerceConfig(tx)
 	if e != nil {
 		return nil, e
@@ -193,7 +193,7 @@ func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, 
 		if _, e = tx.Exec("UPDATE commerce_tickets SET state='closed',updated=? WHERE id=?", now, id); e != nil {
 			return nil, e
 		}
-		return nil, ticketPublicEvent(tx, actor, owner, id, action, before.Revision+"/"+strconv.Itoa(count))
+		return nil, s.ticketPublicEvent(tx, actor, owner, id, action, before.Revision+"/"+strconv.Itoa(count))
 	}
 	if action != "reply" && action != "create" || ticketFinished(state) || !commerceText(body, 4000) {
 		return nil, problem(422, "工单已结束或回复内容无效")
@@ -215,5 +215,9 @@ func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, 
 	if _, e = tx.Exec("UPDATE commerce_tickets SET state=?,updated=? WHERE id=?", state, now, id); e != nil {
 		return nil, e
 	}
-	return map[string]string{"id": id}, ticketPublicEvent(tx, actor, owner, id, action, strconv.Itoa(count+1))
+	return map[string]string{"id": id}, s.ticketPublicEvent(tx, actor, owner, id, action, strconv.Itoa(count+1))
+}
+
+func commerceTickets(tx *sql.Tx, actor, id, subject, body, action string) (any, error) {
+	return (*Server)(nil).commerceTickets(tx, actor, id, subject, body, action)
 }

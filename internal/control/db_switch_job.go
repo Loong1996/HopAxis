@@ -80,12 +80,15 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	defer cancel()
 	dir := s.options.DataDir
 	if tk.action != "export" {
-		p, sum, e := persist.CheckPrimary(ctx, dir, tk.target, primarySchema())
+		if tk.profilesRevision != s.setting("db-profiles").Revision {
+			return false, problem(409, "备用连接已更新，请重新测试目标库")
+		}
+		p, sum, e := persist.CheckPrimary(ctx, dir, tk.target, primarySchema(), s.databaseProfiles()...)
 		if e != nil {
 			return false, e
 		}
 		if p.Driver != tk.driver || sum != tk.digest {
-			return false, problem(409, "目标连接文件已变化，请重新测试")
+			return false, problem(409, "目标连接已变化，请重新测试")
 		}
 	}
 	if tk.action == "restore" {
@@ -172,7 +175,7 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	}
 	j.Phase = "preparing"
 	s.database.setJob(*j)
-	target, err := persist.OpenPrimaryTarget(ctx, dir, stage, tk.target, tk.digest, primarySchema())
+	target, err := persist.OpenPrimaryTarget(ctx, dir, stage, tk.target, tk.digest, primarySchema(), s.databaseProfiles()...)
 	if err != nil {
 		return false, err
 	}

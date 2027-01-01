@@ -17,14 +17,23 @@ import (
 )
 
 type Credential struct {
-	Provider string            `json:"provider"`
-	Key      string            `json:"key"`
-	Secret   string            `json:"secret"`
-	Region   string            `json:"region"`
-	ZoneID   string            `json:"zone_id,omitempty"`
-	Method   string            `json:"method,omitempty"`
-	Headers  map[string]string `json:"headers,omitempty"`
+	transport http.RoundTripper
+	Provider  string            `json:"provider"`
+	Key       string            `json:"key"`
+	Secret    string            `json:"secret"`
+	Region    string            `json:"region"`
+	ZoneID    string            `json:"zone_id,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
 }
+
+// WithWebhookTransport pins the caller's network policy to the lifetime of
+// a credential. Transport details cannot be supplied by a JSON request.
+func (c Credential) WithWebhookTransport(rt http.RoundTripper) Credential {
+	c.transport = rt
+	return c
+}
+
 type Rule struct {
 	AddressOnly    bool     `json:"address_only,omitempty"`
 	TTL            int      `json:"ttl,omitempty"`

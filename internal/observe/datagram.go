@@ -19,7 +19,7 @@ import (
 func datagramListener(c spec.ProbeCommand, node string, a spec.Assignment) (spec.Listener, bool) {
 	b := c.Datagram
 	if c.Kind != spec.DatagramKind || c.ID == "" || b == nil || b.Operation == "" || a.Operation != b.Operation || a.Generation != b.Generation || a.Generation <= 0 ||
-		c.Speed != nil || c.Trace != nil || c.NextPort != 0 || c.NextSecret != "" || ProbePort() == 0 ||
+		c.Speed != nil || c.Trace != nil || c.NextPort != 0 || c.NextSecret != "" || EffectiveProbePort(node, a.Listeners, c.LocalProbePort) == 0 ||
 		c.ListenerID == "" || time.Until(c.Expires) <= 0 || time.Until(c.Expires) > 35*time.Second {
 		return spec.Listener{}, false
 	}
@@ -34,7 +34,7 @@ func datagramListener(c spec.ProbeCommand, node string, a spec.Assignment) (spec
 			break
 		}
 		if c.Receive {
-			return l, c.Endpoint == "" && b.NextListener == "" && b.Family == "" && (c.VerifiedPort || c.IXLease == "" && c.Port == ProbePortFor(node, a.Listeners)) &&
+			return l, c.Endpoint == "" && b.NextListener == "" && b.Family == "" && (c.VerifiedPort || c.IXLease == "" && c.Port == EffectiveProbePort(node, a.Listeners, c.LocalProbePort)) &&
 				l.SpeedSource(c.Peer) && l.ProbePeers(b.ExtraPeers) && !slices.ContainsFunc(a.Listeners, func(v spec.Listener) bool { return v.NodeID == node && v.Port == c.Port })
 		}
 		return l, c.Peer == "" && len(b.ExtraPeers) == 0 && (b.Family == "ipv4" || b.Family == "ipv6") && l.SpeedEndpoint(b.NextListener, c.Endpoint)

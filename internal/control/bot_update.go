@@ -37,7 +37,7 @@ func (s *Server) botUpdateStatus(db persist.DB, x botUpdatePermit) string {
 		if time.Now().Unix() >= x.Expires {
 			return "expired"
 		}
-		if !s.appEnabled("bots") || !s.botLimits(x.Channel).Admin || x.Subject != botSubject(x.Channel, botAdminID(x.Channel)) || x.Apps != s.apps.value.Load().Revision {
+		if !s.appEnabled("bots") || !s.botLimits(x.Channel).Admin || x.Subject != s.botSubject(x.Channel, s.botAdminID(x.Channel)) || x.Apps != s.apps.value.Load().Revision {
 			return "revoked"
 		}
 		p, e := loadBotPolicy(db)
@@ -58,7 +58,7 @@ func (s *Server) botUpdateStatus(db persist.DB, x botUpdatePermit) string {
 			return "revoked"
 		}
 		p, e := loadBotPolicy(db)
-		if e != nil || p.Version != x.Policy || x.Apps != s.apps.value.Load().Revision || x.Subject != botSubject(x.Channel, botAdminID(x.Channel)) {
+		if e != nil || p.Version != x.Policy || x.Apps != s.apps.value.Load().Revision || x.Subject != s.botSubject(x.Channel, s.botAdminID(x.Channel)) {
 			return "revoked"
 		}
 		return "waiting"
@@ -112,7 +112,7 @@ func (s *Server) botUpdateCheck(tx *sql.Tx, x *botUpdatePermit, issuing bool) er
 		return e
 	}
 	mode := p.channel(x.Channel)
-	if mode.Paused || !mode.Operations || !mode.Updates || p.Version != x.Policy || x.Apps != s.apps.value.Load().Revision || x.Subject != botSubject(x.Channel, botAdminID(x.Channel)) {
+	if mode.Paused || !mode.Operations || !mode.Updates || p.Version != x.Policy || x.Apps != s.apps.value.Load().Revision || x.Subject != s.botSubject(x.Channel, s.botAdminID(x.Channel)) {
 		return problem(403, "该渠道的更新授权不可用")
 	}
 	if e = s.readyToUpdate(tx, x.Revision); e != nil {
@@ -213,7 +213,7 @@ func (s *Server) botUpdateAuthorize(r *http.Request) (any, error) {
 		secret := identity.Random()
 		now := time.Now()
 		x := botUpdatePermit{ID: identity.Random(), Channel: in.Channel, Node: in.Node, Current: in.Current, Target: in.Target, Revision: in.Revision,
-			Session: session, Policy: in.Policy, Apps: s.apps.value.Load().Revision, Subject: botSubject(in.Channel, botAdminID(in.Channel)), Status: "waiting",
+			Session: session, Policy: in.Policy, Apps: s.apps.value.Load().Revision, Subject: s.botSubject(in.Channel, s.botAdminID(in.Channel)), Status: "waiting",
 			Code: identity.Hash(secret), Expires: now.Add(120 * time.Second).Unix()}
 		var origin botUpdatePermit
 		if in.Proposal != "" {

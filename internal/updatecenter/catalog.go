@@ -55,7 +55,25 @@ func limitNotes(s string) string {
 func Check(ctx context.Context, dir string) (Release, error) {
 	return check(ctx, dir, http.DefaultTransport)
 }
+
+// Index is an immutable source for one metadata check or history query.
+// Its transport and URL stay paired even when the administrator changes
+// settings on a different controller in the same process.
+type Index struct {
+	URL        string
+	MirrorOnly string
+	Transport  http.RoundTripper
+}
+
+func LocalIndex(tr http.RoundTripper) Index {
+	return Index{URL: os.Getenv("HOPAXIS_UPDATE_INDEX"), MirrorOnly: os.Getenv("HOPAXIS_MIRROR_ONLY"), Transport: tr}
+}
+
 func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, error) {
+	return LocalIndex(tr).Check(ctx, dir)
+}
+
+func (i Index) Check(ctx context.Context, dir string) (Release, error) {
 	if dir != "" {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -84,19 +102,18 @@ func check(ctx context.Context, dir string, tr http.RoundTripper) (Release, erro
 		}
 		return Release{Version: latest, Notes: notes}, nil
 	}
-	data, err := fetchIndex(ctx, tr, false, 0)
+	data, err := i.fetchIndex(ctx, false, 0)
 	if err != nil {
 		return Release{}, err
 	}
-	source := os.Getenv("HOPAXIS_UPDATE_INDEX")
+	source := i.URL
 	if source == "" {
 		source = latestURL
 	}
 	return decodeLatest(data, source)
 }
-func fetchIndex(ctx context.Context, tr http.RoundTripper, history bool, page int) ([]byte, error) {
-	source := os.Getenv("HOPAXIS_UPDATE_INDEX")
-	mode := os.Getenv("HOPAXIS_MIRROR_ONLY")
+func (i Index) fetchIndex(ctx context.Context, history bool, page int) ([]byte, error) {
+	source, mode := i.URL, i.MirrorOnly
 	if mode != "" && mode != "0" && mode != "1" {
 		return nil, errors.New("HOPAXIS_MIRROR_ONLY 只接受 0 或 1")
 	}
@@ -112,7 +129,7 @@ func fetchIndex(ctx context.Context, tr http.RoundTripper, history bool, page in
 	if mode == "1" && (strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".githubusercontent.com") || strings.HasSuffix(host, ".ghcr.io")) {
 		return nil, errors.New("当前禁止 GitHub 回源，请配置 HOPAXIS_UPDATE_INDEX 或离线目录")
 	}
-	client := http.Client{Transport: tr, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: i.Transport, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if history && source == latestURL {
 		source = strings.TrimSuffix(latestURL, "/latest") + "?per_page=20&page=" + strconv.Itoa(page)
 	}

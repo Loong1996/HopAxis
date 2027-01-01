@@ -190,7 +190,7 @@ func (b discordBot) accountCommand(tx *sql.Tx, in discordInteraction, user strin
 	switch in.Data.Name {
 	case "bind":
 		id := in.User.ID
-		links[account] = discordLink{User: user, Tail: id[max(0, len(id)-4):], Generation: identity.Random(), Recipient: protectBotRecipient("discord", account, id)}
+		links[account] = discordLink{User: user, Tail: id[max(0, len(id)-4):], Generation: identity.Random(), Recipient: b.server.protectBotRecipient("discord", account, id)}
 		if err = persist.Save(tx, discordLinksKey, links); err != nil {
 			return "", err
 		}

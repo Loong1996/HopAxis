@@ -166,7 +166,7 @@ func (s *Server) ticketAPI(r *http.Request, admin bool) (any, error) {
 		if cmd.Preferences != nil {
 			return problem(400, "请单独设置工单推送偏好")
 		}
-		result, err = ticketSubmit(tx, actor, cmd, &policy)
+		result, err = s.ticketSubmit(tx, actor, cmd, &policy)
 		return err
 	})
 	return result, err
@@ -198,7 +198,7 @@ func ticketInfo(tx *sql.Tx, id string) (ticketMeta, int, error) {
 	err := tx.QueryRow("SELECT count(*) FROM commerce_replies WHERE ticket=?", id).Scan(&n)
 	return m, n, err
 }
-func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
+func (s *Server) ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolicy) (any, error) {
 	admin := actor == "admin"
 	if c.Action == "resources" {
 		if c.File != nil || len(c.Files) > 0 {
@@ -226,7 +226,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 	}
 	switch c.Action {
 	case "bulk_close", "bulk_resolve", "bulk_delete":
-		return ticketBatch(tx, c, policy)
+		return s.ticketBatch(tx, c, policy)
 	case "snippets":
 		return ticketSaveSnippets(tx, c)
 	case "attachments":
@@ -248,7 +248,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 				return nil, problem(404, "未找到关联订阅")
 			}
 		}
-		created, err := commerceTickets(tx, actor, "", c.Subject, c.Text, "create")
+		created, err := s.commerceTickets(tx, actor, "", c.Subject, c.Text, "create")
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +332,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 			if state == "closed" || state == "resolved" && c.Action == "reply" {
 				return nil, problem(409, "工单已结束，请先重开")
 			}
-			if _, err = commerceTickets(tx, actor, c.ID, "", c.Text, c.Action); err != nil {
+			if _, err = s.commerceTickets(tx, actor, c.ID, "", c.Text, c.Action); err != nil {
 				return nil, err
 			}
 			if c.Action == "reply" {
@@ -416,7 +416,7 @@ func ticketChange(tx *sql.Tx, actor string, c ticketCommand, policy *ticketPolic
 			if !publicChanged {
 				action = c.Action
 			}
-			if e := ticketPublicEvent(tx, actor, owner, c.ID, action, m.Revision); e != nil {
+			if e := s.ticketPublicEvent(tx, actor, owner, c.ID, action, m.Revision); e != nil {
 				return nil, e
 			}
 		}

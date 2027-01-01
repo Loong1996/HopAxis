@@ -64,7 +64,9 @@ func (svc *marketService) active(v marketState) []market.Source {
 	sources := slices.Clone(svc.sources)
 	for _, r := range svc.registry {
 		if r.Candidate(v.Selected).Active {
-			sources = append(sources, r.Source())
+			src := r.Source()
+			src.Mirrors = append(src.Mirrors, svc.webSources[r.ID]...)
+			sources = append(sources, src)
 		}
 	}
 	return sources
@@ -94,13 +96,22 @@ func (svc *marketService) selectSources(r *http.Request) (any, error) {
 	})
 }
 
-func (cs *pluginCatalogs) registrySources() {
+func (cs *pluginCatalogs) registrySources(db ...persist.DB) {
 	rows, e := market.Repositories(os.Getenv("HOPAXIS_MARKET_REGISTRY"), "plugins")
 	if e != nil {
 		cs.err = e
 		return
 	}
-	for _, r := range rows {
+	localCount := len(rows)
+	if len(db) > 0 {
+		var web []market.Repository
+		if e := tgLoad(db[0], pluginRegistryKey, &web); e != nil {
+			cs.err = e
+			return
+		}
+		rows = append(rows, web...)
+	}
+	for i, r := range rows {
 		if cs.byID[r.ID] != nil {
 			cs.err = fmt.Errorf("本机插件来源标识重复 %s", r.ID)
 			return
@@ -116,6 +127,9 @@ func (cs *pluginCatalogs) registrySources() {
 				cs.err = e
 				return
 			}
+		}
+		if i >= localCount {
+			remote = remote.WithTransport(publicDownload())
 		}
 		cs.byID[r.ID] = &pluginCatalog{Remote: remote, pin: r.Candidate(nil).Pin}
 	}

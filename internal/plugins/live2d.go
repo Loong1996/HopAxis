@@ -242,3 +242,31 @@ func ReadLiveBundle(path, digest string) (*LiveBundle, error) {
 	}
 	return &bundle, nil
 }
+
+// ValidWebPreset checks the offline tool's four-part layout and the exact
+// source of the built-in bridge. This only verifies the packaging. The
+// separately approved digest still has to cover the entire SDK payload.
+func ValidWebPreset(raw []byte) bool {
+	const prefix = "/* HopAxis Cubism4 Pixi6 display0.4 */\n"
+	const suffix = "\n/* end HopAxis preset */\n"
+	const bridgeSHA256 = "3e947ff275af3fd5c3234c0d31138fda57bd92589c27b2f4bfeab51cce677f2e"
+	const divider = "\n;\n"
+	if !bytes.HasPrefix(raw, []byte(prefix)) || !bytes.HasSuffix(raw, []byte(suffix)) || len(raw) <= len(prefix)+len(suffix) {
+		return false
+	}
+	body := raw[len(prefix) : len(raw)-len(suffix)]
+	i := bytes.LastIndex(body, []byte(divider))
+	if i < 0 || fmt.Sprintf("%x", sha256.Sum256(body[i+len(divider):])) != bridgeSHA256 {
+		return false
+	}
+	parts := bytes.SplitN(body[:i], []byte(divider), 3)
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if len(bytes.TrimSpace(p)) == 0 {
+			return false
+		}
+	}
+	return true
+}

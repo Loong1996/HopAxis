@@ -88,7 +88,7 @@ func (c telegramClient) call(ctx context.Context, method string, body, dst any) 
 var telegramTransition sync.Mutex
 
 func init() {
-	register(module{App: "bots", Routes: func(s *Server, m *http.ServeMux) {
+	register(module{Settings: "telegram,bot-portal", App: "bots", Routes: func(s *Server, m *http.ServeMux) {
 		s.adminRoute(m, "POST /bots/telegram/mode", func(r *http.Request) (any, error) { return s.changeTelegramMode(r, http.DefaultTransport) })
 	}, Run: func(ctx context.Context, s *Server) {
 		guard := rate.NewLimiter(8, 16)
@@ -106,7 +106,7 @@ func init() {
 }
 func (s *Server) telegramModeState() (map[string]any, error) {
 	m, e := loadTelegramMode(s.db)
-	changed := m.Credential != "" && m.Credential != identity.Hash(botToken("telegram"))
+	changed := m.Credential != "" && m.Credential != identity.Hash(s.botToken("telegram"))
 	m.Credential = ""
 	return map[string]any{"settings": m, "changed": changed, "webhook": s.telegramPublicHook()}, e
 }
@@ -126,11 +126,11 @@ func (s *Server) changeTelegramMode(r *http.Request, tr http.RoundTripper) (any,
 		return nil, problem(409, "正在切换接收方式")
 	}
 	defer telegramTransition.Unlock()
-	client := telegramClient{botToken("telegram"), tr}
+	client := telegramClient{s.botToken("telegram"), tr}
 	hook := s.telegramPublicHook()
-	secret := telegramSecret(tgSecretFile)
+	secret := s.telegramSecret(tgSecretFile)
 	if cmd.Mode != "off" && (!s.botLimits("telegram").Inbound || client.token == "") {
-		return nil, problem(422, "请配置独立的入站密钥和个人 Bot Token 文件")
+		return nil, problem(422, "请在接入凭据中配置个人回调密钥和 Bot Token，并允许接收和使用令牌")
 	}
 	if cmd.Mode == "webhook" && hook == "" {
 		return nil, problem(422, "外部 HTTPS 地址仅允许端口 443、80、88 或 8443。可改用长轮询")
@@ -211,7 +211,7 @@ func (s *Server) pollTelegram(ctx context.Context, tr http.RoundTripper, guard *
 	if e != nil || mode.Mode != "poll" || !s.appEnabled("bots") {
 		return
 	}
-	client := telegramClient{botToken("telegram"), tr}
+	client := telegramClient{s.botToken("telegram"), tr}
 	p, e := loadBotPolicy(s.db)
 	if e != nil || p.Telegram.Paused || client.token == "" || mode.Credential != identity.Hash(client.token) || !s.botLimits("telegram").Inbound {
 		return
@@ -241,7 +241,7 @@ func (s *Server) pollTelegram(ctx context.Context, tr http.RoundTripper, guard *
 				return
 			}
 			live, err := loadTelegramMode(s.db)
-			if err != nil || live.Revision != mode.Revision || botToken("telegram") != client.token {
+			if err != nil || live.Revision != mode.Revision || s.botToken("telegram") != client.token {
 				return
 			}
 			var u telegramUpdate

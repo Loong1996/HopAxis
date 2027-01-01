@@ -15,17 +15,18 @@ import (
 	"strings"
 )
 
-// Credentials never enter SQLite, browser settings or the operational report.
-// The deployment operator fixes the only possible destination. The controller
-// administrator explicitly opts in to this exact endpoint and model.
+// A provider stays private. Only its public profile is returned to the
+// browser. Environment credentials never enter the settings database.
 type Provider struct {
-	endpoint    string
-	model       string
-	key         string
-	profile     string
-	temperature *float64
-	maxTokens   int
-	secrets     []string
+	endpoint       string
+	model          string
+	key            string
+	profile        string
+	temperature    *float64
+	maxTokens      int
+	secrets        []string
+	managed, local bool
+	revision       string
 }
 
 var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$`)
@@ -72,6 +73,9 @@ func (p Provider) Binding() string {
 		return ""
 	}
 	raw := p.endpoint + "\n" + p.model
+	if p.managed {
+		raw += "\nweb/" + p.revision
+	}
 	if p.temperature != nil {
 		settings, _ := json.Marshal([]any{p.profile, *p.temperature, p.maxTokens})
 		raw += "\n" + string(settings)
@@ -170,5 +174,6 @@ func (p Provider) send(req *http.Request) (string, error) {
 type ModelRequest struct {
 	Endpoint, Model, Key string
 	Models               bool
+	Managed, Local       bool `json:",omitempty"`
 	Body                 []byte
 }

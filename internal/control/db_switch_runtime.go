@@ -35,6 +35,7 @@ type databaseJob struct {
 }
 
 type databaseTicket struct {
+	profilesRevision                                             int64
 	token, session, target, digest, action, backup, file, driver string
 	revision                                                     int64
 	expires                                                      time.Time

@@ -518,7 +518,7 @@ func (s *Server) runPackageJob(ctx context.Context, j *packageJob, cfg packageSe
 			}
 			cfg.Digest = j.Digest
 		}
-		fetcher, err = distribution.NewFetcher(p.allowed, cfg.Mirrors, p.official && cfg.AllowOfficial && !cfg.MirrorOnly, cfg.Version, cfg.Digest, report)
+		fetcher, err = s.packageFetcher(cfg, cfg.Version, cfg.Digest, report)
 		if err != nil {
 			return nil, err
 		}

@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
-	"sync"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -79,6 +77,7 @@ type widgetLaunch struct {
 	Look     int    `json:"look,omitempty"`
 }
 type frameOptions struct {
+	assets   *widgetSnapshot
 	Kind     string              `json:"kind"`
 	Position string              `json:"position"`
 	Theme    string              `json:"theme"`
@@ -92,52 +91,7 @@ type widgetLook struct {
 	Costume   string `json:"costume"`
 	Cubism    bool   `json:"cubism"`
 }
-type widgetAssets struct {
-	looks       []widgetLook
-	runtime     string
-	runtimeHash string
-	binding     string
-	once        sync.Once
-	license     string
-	digest      string
-	payload     []byte
-	commitment  string
-}
 
-func (a *widgetAssets) licensed() (string, string) {
-	a.once.Do(func() {
-		pin := os.Getenv("HOPAXIS_LIVE2D_SHA256")
-		data, e := plugins.ReadLiveBundle(os.Getenv("HOPAXIS_LIVE2D_BUNDLE"), pin)
-		if e != nil {
-			return
-		}
-		var runtime []byte
-		var runtimePin string
-		var looks []widgetLook
-		for _, v := range data.Looks {
-			looks = append(looks, widgetLook{v.Character, v.Costume, v.Cubism()})
-			if v.Cubism() && runtime == nil {
-				runtimePin = os.Getenv("HOPAXIS_LIVE2D_RUNTIME_SHA256")
-				runtime, e = plugins.ReadLiveRuntime(os.Getenv("HOPAXIS_LIVE2D_RUNTIME"), runtimePin)
-				if e != nil || len(runtime)+liveBytes(data) > 16<<20 {
-					return
-				}
-			}
-		}
-		packed, err := json.Marshal(frameOptions{Kind: "live2d", Bundle: data, Runtime: runtime})
-		if err == nil {
-			a.license, a.digest, a.payload = data.License, pin, packed
-			a.looks, a.runtime = looks, runtimePin
-			a.binding = identity.Hash(pin + "/" + runtimePin)
-			if runtime != nil {
-				digest := sha256.Sum256(runtime)
-				a.runtimeHash = base64.StdEncoding.EncodeToString(digest[:])
-			}
-			a.commitment = fmt.Sprintf("%x", sha256.Sum256(packed))
-		}
-	})
-	return a.license, a.digest
-}
 func liveBytes(b *plugins.LiveBundle) int {
 	n := 0
 	for _, look := range b.Looks {
@@ -215,10 +169,12 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 		if e != nil {
 			return e
 		}
+		var assets *widgetSnapshot
 		if p.ID == liveID {
-			if art, digest := s.widgetAssets.licensed(); art != "" {
+			assets = s.liveSnapshot(tx)
+			if art, digest := assets.license, assets.digest; art != "" {
 				result.License, result.Digest = art, digest
-				result.Looks, result.Runtime = s.widgetAssets.looks, s.widgetAssets.runtime
+				result.Looks, result.Runtime = assets.looks, assets.runtime
 			} else {
 				result.Unavailable = true
 			}
@@ -235,7 +191,7 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 				if result.Unavailable || cmd.Settings.Look >= len(result.Looks) || cmd.BundlePin != result.Digest || cmd.RuntimePin != result.Runtime {
 					return problem(409, "请重新核对本地素材与运行时摘要")
 				}
-				pin = s.widgetAssets.binding
+				pin = assets.binding
 			} else if cmd.BundlePin != "" || cmd.RuntimePin != "" {
 				return problem(422, "组件来源与摘要不一致")
 			}
@@ -259,7 +215,7 @@ func (s *Server) widgetSettings(binding pluginBinding, cmd *widgetCommand) (widg
 				result.Settings.Mobile = "hide"
 			}
 		}
-		if p.ID == liveID && x.Settings.Enabled && (x.Settings.Source == "" || x.Settings.Source == "local" && (result.Unavailable || x.Bundle != s.widgetAssets.binding || x.Settings.Look >= len(result.Looks))) {
+		if p.ID == liveID && x.Settings.Enabled && (x.Settings.Source == "" || x.Settings.Source == "local" && (result.Unavailable || x.Bundle != assets.binding || x.Settings.Look >= len(result.Looks))) {
 			result.Changed = true
 			result.Settings.Look = 0
 			result.Settings.Enabled = false
@@ -302,8 +258,10 @@ func (s *Server) visibleWidgets(tx *sql.Tx, surface string) ([]widgetLaunch, []f
 		if id == liveID {
 			item.Demo = v.Source == "demo"
 			if !item.Demo {
-				art, _ := s.widgetAssets.licensed()
-				if art == "" || s.widgetAssets.binding != x.Bundle || v.Look >= len(s.widgetAssets.looks) {
+				assets := s.liveSnapshot(tx)
+				item.assets = assets
+				art := assets.license
+				if art == "" || assets.binding != x.Bundle || v.Look >= len(assets.looks) {
 					continue
 				}
 			}
@@ -398,7 +356,7 @@ func (s *Server) widgetFrame(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		var commitment string
 		if item.Kind == "live2d" && !item.Demo {
-			body, commitment = s.widgetAssets.payload, s.widgetAssets.commitment
+			body, commitment = frames[i].assets.payload, frames[i].assets.commitment
 		} else {
 			body, e = json.Marshal(frames[i])
 			if e != nil {
@@ -422,8 +380,8 @@ func (s *Server) widgetFrame(w http.ResponseWriter, r *http.Request) {
 			csp += " https://client.crisp.chat; connect-src https://client.crisp.chat https://storage.crisp.chat wss://client.relay.crisp.chat; img-src data: https://image.crisp.chat https://client.crisp.chat https://storage.crisp.chat; font-src https://client.crisp.chat; style-src 'unsafe-inline' https://client.crisp.chat; worker-src blob:; media-src https://client.crisp.chat"
 		} else {
 			// Blob data may hold images and model files, never scripts.
-			if !item.Demo && s.widgetAssets.runtimeHash != "" {
-				csp += " 'sha256-" + s.widgetAssets.runtimeHash + "' 'wasm-unsafe-eval'"
+			if !item.Demo && frames[i].assets.runtimeHash != "" {
+				csp += " 'sha256-" + frames[i].assets.runtimeHash + "' 'wasm-unsafe-eval'"
 			}
 			csp += "; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:"
 		}

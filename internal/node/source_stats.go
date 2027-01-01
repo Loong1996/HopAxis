@@ -58,7 +58,7 @@ func (n *Node) sourceReport(r *spec.Report) {
 	var entries []spec.Listener
 	var grant string
 	var expires time.Time
-	if runtime.GOOS == "linux" && n.negotiated(spec.ExtendedCapabilities) && len(r.Status.Drivers) < spec.MaxNodeCapabilities && r.Status.Error == "" {
+	if !n.settings.Active.NoSources && !n.settings.Active.NoKernelSources && runtime.GOOS == "linux" && n.negotiated(spec.ExtendedCapabilities) && len(r.Status.Drivers) < spec.MaxNodeCapabilities && r.Status.Error == "" {
 		entries, grant, expires = n.permittedSources(time.Now())
 		if grant != "" {
 			r.Status.Drivers = append(r.Status.Drivers, hostguard.Conntrack)
@@ -72,8 +72,11 @@ func (n *Node) sourceReport(r *spec.Report) {
 }
 
 func (n *Node) sourceReply(reply spec.Reply) {
+	if n.settings.Active.NoSources {
+		reply.Sources = nil
+	}
 	n.driver.SetSourcePolicy(reply.Sources)
-	if !slices.Contains(reply.Features, hostguard.Conntrack) {
+	if n.settings.Active.NoSources || n.settings.Active.NoKernelSources || !slices.Contains(reply.Features, hostguard.Conntrack) {
 		n.driver.KernelSources(nil, "", time.Time{})
 	}
 }

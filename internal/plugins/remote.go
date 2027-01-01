@@ -62,6 +62,17 @@ func NewVerifier(source, publicKey string) (*Remote, error) {
 	return &Remote{source: source, key: key}, nil
 }
 
+// WithTransport returns a copy with the same verifier and redirect policy.
+func (r *Remote) WithTransport(tr http.RoundTripper) *Remote {
+	if r.client == nil || tr == nil {
+		return r
+	}
+	next := *r
+	client := *r.client
+	client.Transport = tr
+	next.client = &client
+	return &next
+}
 func (r *Remote) Source() string      { return r.source }
 func (r *Remote) Fingerprint() string { return fmt.Sprintf("%x", sha256.Sum256(r.key)) }
 func (r *Remote) EndpointPin() string {

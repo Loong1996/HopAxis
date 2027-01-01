@@ -76,9 +76,12 @@ type loginServices struct {
 }
 
 func init() {
-	register(module{App: "commerce", Schema: federationSchema, Routes: func(s *Server, mux *http.ServeMux) {
+	register(module{Settings: "federation", App: "commerce", Schema: federationSchema, Routes: func(s *Server, mux *http.ServeMux) {
 		services := new(loginServices)
 		providers, e := federation.Load(os.Getenv("HOPAXIS_FEDERATION_FILE"))
+		if web, ok := s.setting("federation").parsed.(map[string]*federation.Provider); ok {
+			providers, e = web, nil
+		}
 		if e != nil {
 			log.Printf("第三方登录未启用，%v", e)
 		}

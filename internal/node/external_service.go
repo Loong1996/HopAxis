@@ -18,7 +18,7 @@ type externalServiceReporter struct {
 func (n *Node) externalServiceReport(ctx context.Context, r *spec.Report) {
 	// Older controllers reject unknown JSON keys. Do not expose anything
 	// until the controller has explicitly negotiated this capability.
-	if !slices.Contains(n.features, spec.ExternalServiceFeature) || os.Getenv("HOPAXIS_TRANSPORT_FILE") == "" {
+	if !slices.Contains(n.features, spec.ExternalServiceFeature) || os.Getenv("HOPAXIS_TRANSPORT_FILE") == "" && len(n.settings.Active.Transports) == 0 {
 		n.externalServices = externalServiceReporter{}
 		return
 	}

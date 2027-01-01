@@ -43,8 +43,8 @@ func (o *observation) close() {
 func (n *Node) observeReport(r *spec.Report) {
 	o := &n.observer
 	sample := *o.sample.ReadSince(n.o.Driver.DataDir, n.resourcePeriod(time.Now()))
-	sample.ProbePort = observe.ProbePortFor(n.o.ID, n.applied.Listeners)
-	if observe.AutomaticProbePort() && sample.ProbePort > 0 && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
+	sample.ProbePort = observe.EffectiveProbePort(n.o.ID, n.applied.Listeners, n.settings.Active.ProbePort)
+	if n.automaticProbePort() && sample.ProbePort > 0 && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
 		r.Status.Drivers = append(r.Status.Drivers, spec.AutoPortFeature)
 	}
 	sample.Speed = slices.Contains(n.features, spec.SpeedFeature)
@@ -60,7 +60,7 @@ func (n *Node) observeReport(r *spec.Report) {
 	}
 	if sample.LinuxTools != nil {
 		tools := *sample.LinuxTools
-		tools.TraceEnabled = tools.TraceEnabled && slices.Contains(n.features, spec.TraceFeature)
+		tools.TraceEnabled = tools.TraceEnabled && !n.settings.Active.NoTrace && slices.Contains(n.features, spec.TraceFeature)
 		tools.Builtin = modern && tools.TraceEnabled
 		sample.LinuxTools = &tools
 	}
@@ -141,6 +141,10 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 		o.renewal = time.AfterFunc(8*time.Second, cancel)
 	}
 	applied := n.applied
+	settings := n.settings.Active
+	localTask := *task
+	localTask.LocalProbePort = settings.ProbePort
+	task = &localTask
 	if task.IXLease != "" {
 		local := *task
 		local.VerifiedPort = n.useIXPort(*task)
@@ -168,6 +172,10 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 			return
 		}
 		if task.Trace != nil || task.Kind == "traceroute" || task.Kind == "mtr" {
+			if task.Trace == nil || !settings.AllowsTrace(task.ListenerID, task.Trace.Node, task.Endpoint) {
+				publish(spec.ProbeResult{ID: task.ID, Status: "failed", Error: "该区段未获节点诊断授权"})
+				return
+			}
 			publish(o.trace.Run(child, *task, n.o.ID, applied))
 			return
 		}

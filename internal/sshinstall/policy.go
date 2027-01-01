@@ -131,6 +131,8 @@ func ValidFingerprint(pin string) bool {
 	return err == nil && len(b) == 32 && pin == "SHA256:"+base64.RawStdEncoding.EncodeToString(b)
 }
 
+// Validate applies the same restrictions to a host list from the panel.
+func (p *Policy) Validate() error { return p.validate() }
 func (p *Policy) validate() error {
 	if p.Parallel == 0 {
 		p.Parallel = 2

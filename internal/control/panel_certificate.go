@@ -82,6 +82,10 @@ func (s *Server) panelImport(pair identity.Pair, host string) (*tls.Certificate,
 		if e != nil || !roots.AppendCertsFromPEM(raw) {
 			return nil, problem(409, "请在本机检查 HOPAXIS_PANEL_CA_FILE")
 		}
+	} else if extra, ok := s.setting("panel-ca").parsed.([]*x509.Certificate); ok {
+		for _, ca := range extra {
+			roots.AddCert(ca)
+		}
 	}
 	opts := x509.VerifyOptions{DNSName: host, Intermediates: inter, Roots: roots}
 	if _, e = c.Leaf.Verify(opts); e != nil {
@@ -104,8 +108,8 @@ type panelChange struct {
 func (p *PanelSession) propose(q panelChange) (panelBinding, *tls.Certificate, error) {
 	next := p.binding
 	next.Origin, next.Port = q.Origin, q.Port
-	if !p.host.allowed(next) {
-		return next, nil, problem(422, "请选择本机授权的 HTTPS 地址和监听端口")
+	if !p.host.allowed(next, p.s.panelAccess()) {
+		return next, nil, problem(422, "请先登记受信管理地址与监听端口，再选择对应组合")
 	}
 	u, _ := url.Parse(q.Origin)
 	if q.Mode != "upload" && (q.Certificate != "" || q.Key != "") {

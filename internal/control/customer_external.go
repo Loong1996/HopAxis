@@ -107,7 +107,7 @@ func init() {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				s.dispatchExternal(ctx, time.Now().UTC(), sendNotice, deliverPrivateBot)
+				s.dispatchExternal(ctx, time.Now().UTC(), sendNotice, s.deliverPrivateBot)
 			}
 		}
 	}})
@@ -189,7 +189,7 @@ func (s *Server) externalBindings(tx *sql.Tx, user string) (map[string]string, e
 		if !s.appEnabled("bots") || mode.Paused || !mode.Personal || !s.botLimits(ch).Inbound {
 			continue
 		}
-		to, g, e := botDestination(tx, user, ch)
+		to, g, e := s.botDestination(tx, user, ch)
 		if e != nil {
 			return nil, e
 		}
@@ -396,7 +396,7 @@ func (s *Server) prepareExternal(tx *sql.Tx, book externalBook, user, ch string,
 			return d, nil
 		}
 	} else {
-		d.Destination, _, e = botDestination(tx, user, ch)
+		d.Destination, _, e = s.botDestination(tx, user, ch)
 		if e != nil || d.Destination == "" {
 			return d, e
 		}

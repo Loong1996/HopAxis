@@ -187,7 +187,7 @@ func (s *Server) commerceSupportGuard(next http.Handler) http.Handler {
 // Check consent on both sides of the handoff. A current private binding
 // authorizes message delivery only. Sign-in requires an explicit opt-in.
 func (s *Server) authorizedPortalBot(tx *sql.Tx, user, channel, binding string) (int64, error) {
-	if user == "" || !s.appEnabled("commerce") || !s.appEnabled("bots") || binding == "" || botToken(channel) == "" {
+	if user == "" || !s.appEnabled("commerce") || !s.appEnabled("bots") || binding == "" || s.botToken(channel) == "" {
 		return 0, problem(403, "此通道尚未授权一次性登录")
 	}
 	policy, err := loadBotPolicy(tx)
@@ -195,9 +195,9 @@ func (s *Server) authorizedPortalBot(tx *sql.Tx, user, channel, binding string) 
 	if err != nil || mode.Paused || !mode.Personal || !mode.Login {
 		return 0, problem(403, "此通道尚未授权一次性登录")
 	}
-	recipient, generation, err := botDestination(tx, user, channel)
+	recipient, generation, err := s.botDestination(tx, user, channel)
 	if err != nil || recipient == "" || generation != binding ||
-		!loginChatEnabled(tx, chatActor{Channel: channel, Account: user, Subject: botSubject(channel, recipient), Generation: generation}) {
+		!loginChatEnabled(tx, chatActor{Channel: channel, Account: user, Subject: s.botSubject(channel, recipient), Generation: generation}) {
 		return 0, problem(403, "私聊绑定或本人登录授权已变更")
 	}
 	return policy.Version, nil

@@ -204,7 +204,7 @@ func (p *addressPolicy) approved(tx *sql.Tx, now time.Time) (spec.Node, spec.Nod
 	// request. An operator may have revoked the local allowlist or disabled
 	// the check in the meantime. Recheck both before touching the catalog
 	// and during deployment, including after a controller restart.
-	adapters, e := addressProviders()
+	adapters, e := addressProviders(tx)
 	if e != nil || p.Rule.Mode != "auto" || !p.bound(adapters[p.Rule.Node]) || p.Adapter == "" || memberHash(adapters[p.Rule.Node]) != p.Adapter {
 		return spec.Node{}, spec.NodeStatus{}, problem(409, "供应商授权已撤销或发生变化，请重新核对")
 	}

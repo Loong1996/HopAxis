@@ -100,11 +100,8 @@ func (s *Server) initSSH() error {
 	return s.recoverSSH()
 }
 func (s *Server) sshPolicy() (sshinstall.Policy, error) {
-	p, e := sshinstall.ReadPolicy(s.options.SSHTargets)
-	if e != nil || s.remote.policy != packageHash(p) {
-		return sshinstall.Policy{}, problem(409, "本机 SSH 授权文件已变化或不可读，请复核后重启控制器")
-	}
-	return p, nil
+	v, _ := s.setting("ssh").parsed.(sshinstall.Policy)
+	return s.combinedSSH(v)
 }
 func (s *Server) sshRoutes(mux *http.ServeMux) {
 	s.adminRoute(mux, "GET /ssh-installs", func(r *http.Request) (any, error) {

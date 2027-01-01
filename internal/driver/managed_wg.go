@@ -72,7 +72,7 @@ func (m *Manager) SetManagedWG(name string, next *wgtunnel.Profile) error {
 			return errors.New("permission")
 		}
 		for _, p := range next.Peers {
-			if p.Endpoint.IsValid() && !trustedWGPeer(p.Endpoint.Addr()) {
+			if p.Endpoint.IsValid() && (!trustedWGPeer(p.Endpoint.Addr()) || !m.nodeSettings.AllowsWG(p.Endpoint.Addr())) {
 				return errors.New("endpoint")
 			}
 		}

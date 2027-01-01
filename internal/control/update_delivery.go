@@ -194,7 +194,7 @@ func (s *Server) fillUpgrade(ctx context.Context, t spec.Maintenance, name, pin,
 		return "", err
 	}
 	defer stage.Close()
-	fetcher, err := distribution.NewFetcher(p.allowed, cfg.Mirrors, p.official && cfg.AllowOfficial && !cfg.MirrorOnly, t.Version, pin, func(ev distribution.Progress) {
+	fetcher, err := s.packageFetcher(cfg, t.Version, pin, func(ev distribution.Progress) {
 		if ev.File == distribution.ManifestName {
 			return
 		}

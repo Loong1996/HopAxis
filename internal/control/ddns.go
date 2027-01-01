@@ -580,7 +580,7 @@ func (s *Server) runDNS(ctx context.Context, id string, profiles map[string]dnsu
 	if !x.Rule.Enabled {
 		return problem(409, "任务未启用")
 	}
-	if strings.HasPrefix(x.Rule.Profile, dnsProfilePrefix) {
+	if strings.HasPrefix(x.Rule.Profile, dnsProfilePrefix) || strings.HasPrefix(x.Rule.Profile, webHookPrefix) {
 		profiles, _, e = s.dnsProfiles(s.db)
 		if e != nil {
 			return e

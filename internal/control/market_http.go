@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	register(module{Routes: func(s *Server, mux *http.ServeMux) {
+	register(module{Settings: "catalogs", Routes: func(s *Server, mux *http.ServeMux) {
 		svc := newMarketService(s)
 		s.adminRoute(mux, "GET /market", svc.list)
 		s.adminRoute(mux, "GET /market/export/{source}", svc.export)
@@ -151,7 +151,11 @@ func (svc *marketService) receive(r *http.Request, action string) (any, error) {
 		if req.Bundle != "" || req.Archive != "" || len(source.Mirrors) == 0 {
 			return nil, problem(422, "刷新只接受已配置镜像的来源标识")
 		}
-		c, err = source.Fetch(r.Context())
+		if _, web := svc.webSources[source.ID]; web {
+			c, err = source.FetchWithTransport(r.Context(), publicDownload())
+		} else {
+			c, err = source.Fetch(r.Context())
+		}
 		if err != nil {
 			return nil, problem(502, err.Error())
 		}

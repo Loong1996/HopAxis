@@ -74,7 +74,7 @@ func claimAddress(tx *sql.Tx, id, fp string, q hostguard.Poll, now time.Time) (o
 	if e != nil {
 		return out, e
 	}
-	adapters, e := addressProviders()
+	adapters, e := addressProviders(tx)
 	if e != nil {
 		return out, problem(409, "控制器授权不可用")
 	}

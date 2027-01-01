@@ -86,10 +86,17 @@ func (s *Server) developerBulletin(r *http.Request) (any, error) {
 		key = nil
 	}
 	path := os.Getenv("HOPAXIS_DEVELOPER_FEED_FILE")
-	out := map[string]any{"configured": len(key) == 32, "linked": path != "", "current": s.options.Version}
+	web := s.setting("developer")
+	payload := ""
+	if k, ok := web.parsed.([]byte); ok {
+		key = k
+		path = ""
+		payload = web.Rows[0]["file"]
+	}
+	out := map[string]any{"configured": len(key) == 32, "linked": path != "" || payload != "", "current": s.options.Version}
 	if len(key) != 32 {
 		if r.Method == "POST" {
-			return nil, problem(403, "须先在本机预置开发者公钥")
+			return nil, problem(403, "请先在功能开关设置开发者公告来源")
 		}
 		return out, nil
 	}
@@ -97,6 +104,10 @@ func (s *Server) developerBulletin(r *http.Request) (any, error) {
 	var incoming developerEnvelope
 	var issue error
 	switch {
+	case r.Method == "GET" && payload != "":
+		if !developerParse([]byte(payload), &incoming) {
+			issue = problem(422, "公告文件格式错误")
+		}
 	case r.Method == "GET" && path != "":
 		var raw []byte
 		raw, issue = readDeveloperFile(path)
@@ -111,7 +122,7 @@ func (s *Server) developerBulletin(r *http.Request) (any, error) {
 		return nil, problem(400, "不支持此操作")
 	}
 	var next developerMessage
-	if issue == nil && (r.Method == "GET" && path != "" || in.Action == "import") {
+	if issue == nil && (r.Method == "GET" && (path != "" || payload != "") || in.Action == "import") {
 		next, issue = verifyDeveloper(incoming, key)
 	}
 	if issue != nil && r.Method == "POST" {

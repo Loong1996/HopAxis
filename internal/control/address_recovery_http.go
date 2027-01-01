@@ -187,7 +187,7 @@ func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string
 func (s *Server) addressRoutes(m *http.ServeMux) {
 	s.adminRoute(m, "GET /address-recovery", func(r *http.Request) (any, error) {
 		id := r.URL.Query().Get("node")
-		a, _ := addressProviders()
+		a, _ := addressProviders(s.db)
 		var out recoveryOverview
 		err := s.db.Update(func(tx *sql.Tx) error {
 			book, e := recoveryPolicies(tx)
@@ -204,7 +204,7 @@ func (s *Server) addressRoutes(m *http.ServeMux) {
 		if e := decode(r, &c); e != nil {
 			return nil, e
 		}
-		a, e := addressProviders()
+		a, e := addressProviders(s.db)
 		if e != nil && c.Action == "configure" && c.Rule.Mode == "auto" {
 			return nil, problem(409, "本机供应商授权文件不可用")
 		}
@@ -277,7 +277,7 @@ func init() {
 			case <-ctx.Done():
 				return
 			case now := <-tick.C:
-				adapters, _ := addressProviders()
+				adapters, _ := addressProviders(s.db)
 				if e := s.recoveryTick(ctx, now, adapters, sendAddressOrder); e != nil && ctx.Err() == nil {
 					_ = audit(s.db, "system", "address_reconcile_failed", "check storage")
 				}

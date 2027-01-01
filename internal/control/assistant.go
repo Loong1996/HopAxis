@@ -58,6 +58,10 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 		return s.explainStep(r, provider)
 	})
 	mcp := assistant.NewMCP(s.assistantQuery)
+	mcp.Permit = func() (bool, bool) {
+		v, e := assistantPreferences(s.db)
+		return e == nil && !v.MCPDisabled, e == nil && !v.LegacyDisabled
+	}
 	mcp.Selection = s.assistantTools
 	mcp.Authorize = s.mcpAuthorize
 	mcp.Details = s.mcpDetails
@@ -65,26 +69,7 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 	s.adminRoute(mux, "POST /assistant/clients", s.mcpManagement)
 	mux.Handle("/api/v2/mcp", mcp)
 	s.adminRoute(mux, "GET /assistant/config", func(r *http.Request) (any, error) {
-		prefs, err := assistantPreferences(s.db)
-		if err != nil {
-			return nil, err
-		}
-		provider := pool[prefs.Selected]
-		if g, ok := prefs.Profiles[prefs.Selected]; ok {
-			provider = provider.Tune(g)
-		}
-		enabled, err := s.assistantEnabled(provider)
-		if err != nil {
-			return nil, err
-		}
-		selection, err := s.assistantTools()
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{
-			"providers": prefs.list(pool), "provider": prefs.Selected, "provider_version": prefs.Version, "enabled": enabled, "host": provider.Host(), "binding": provider.Binding(), "mcp": mcp.Enabled(),
-			"keywords": assistant.Keywords, "mcp_tools": selection, "mcp_catalog": assistant.Catalog(),
-		}, nil
+		return s.modelConfig(pool, mcp.Enabled())
 	})
 	s.adminRoute(mux, "POST /assistant/config", func(r *http.Request) (any, error) {
 		var req struct {
@@ -103,6 +88,8 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 		if !ok {
 			return nil, problem(422, "请勿选择重复或未知工具。启用概览须同时启用节点、线路、作业和流量。")
 		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		provider, e := currentProvider()
 		if e != nil {
 			return nil, e
@@ -187,7 +174,7 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		if req.Binding != nil && *req.Binding != provider.Binding() {
+		if req.Binding == nil && provider.Managed() || req.Binding != nil && *req.Binding != provider.Binding() {
 			return nil, problem(409, "模型配置已变化，请刷新后重新确认")
 		}
 		if !enabled {

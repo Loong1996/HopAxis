@@ -10,7 +10,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
-func init() { register(module{App: "bots", Routes: (*Server).discordRoutes}) }
+func init() { register(module{Settings: "discord", App: "bots", Routes: (*Server).discordRoutes}) }
 
 type discordBot struct {
 	server     *Server
@@ -35,8 +34,8 @@ func discordID(id string) bool {
 }
 
 func (s *Server) discordRoutes(mux *http.ServeMux) {
-	bot := discordBot{server: s, app: os.Getenv("HOPAXIS_DISCORD_APPLICATION_ID"), admin: os.Getenv("HOPAXIS_DISCORD_ADMIN_ID")}
-	key, err := hex.DecodeString(os.Getenv("HOPAXIS_DISCORD_PUBLIC_KEY"))
+	bot := discordBot{server: s, app: s.discordAppID(), admin: s.botOwner("discord")}
+	key, err := hex.DecodeString(s.discordPublic())
 	if discordID(bot.app) && err == nil && len(key) == ed25519.PublicKeySize && string(key) != string(make([]byte, ed25519.PublicKeySize)) {
 		bot.key = key
 		bot.drafts = discordID(bot.admin) && botGrant("discord", "ADMIN_ALLOW_DRAFTS")
@@ -166,7 +165,7 @@ func (b discordBot) interaction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Data.Name {
 	case "draft":
-		if !b.drafts || !p.Discord.draftsAllowed("discord") || in.User.ID != b.admin || !b.server.appEnabled("assistant") {
+		if !b.drafts || !b.server.draftsAllowed(p.Discord, "discord") || in.User.ID != b.admin || !b.server.appEnabled("assistant") {
 			discordReply(w, "不支持此命令。")
 			return
 		}
@@ -245,7 +244,7 @@ func (b discordBot) handle(ctx context.Context, in discordInteraction) (string, 
 	if in.User.ID == b.admin && (in.Data.Name == "status" || in.Data.Name == "draft" && b.drafts) {
 		if in.Data.Name == "draft" {
 			policy, err := loadBotPolicy(tx)
-			if err != nil || !policy.Discord.draftsAllowed("discord") {
+			if err != nil || !b.server.draftsAllowed(policy.Discord, "discord") {
 				return "不支持此命令。", err
 			}
 		}

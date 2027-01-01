@@ -32,6 +32,7 @@ type Options struct {
 }
 
 type Manager struct {
+	nodeSettings   spec.NodeSettings
 	flowCursor     int
 	flowNext       time.Time
 	selfPeers      managementPeers
@@ -141,7 +142,7 @@ func (m *Manager) Capabilities() []string {
 	if m.binaries["fxp-v3"] != "" && fxpV3PlaintextAvailable() {
 		result = append(result, spec.FXPV3HTTPFeature, spec.FXPV3WSFeature)
 	}
-	if externalAvailable() {
+	if m.profilesAvailable() {
 		result = append(result, "external")
 	}
 	if len(m.wire) > 0 {
@@ -338,7 +339,7 @@ func bandwidth(set map[string]*config) (int, int) {
 }
 
 func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
-	if e := validateExternalListeners(next); e != nil {
+	if e := validateSelectedListeners(next, m.nodeSettings); e != nil {
 		return e
 	}
 	policy := m.nextPolicy(next)

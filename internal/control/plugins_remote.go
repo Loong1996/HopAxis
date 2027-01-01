@@ -77,7 +77,7 @@ type pluginCatalogs struct {
 	err      error
 }
 
-func configuredPluginCatalogs() pluginCatalogs {
+func configuredPluginCatalogs(db ...persist.DB) pluginCatalogs {
 	sources, err := plugins.ParseSources(os.Getenv("HOPAXIS_PLUGIN_CATALOGS"),
 		os.Getenv("HOPAXIS_PLUGIN_CATALOG_URL"), os.Getenv("HOPAXIS_PLUGIN_CATALOG_SOURCE"), os.Getenv("HOPAXIS_PLUGIN_CATALOG_KEY"))
 	catalogs := pluginCatalogs{byID: make(map[string]*pluginCatalog), err: err}
@@ -87,7 +87,7 @@ func configuredPluginCatalogs() pluginCatalogs {
 		catalogs.byID[c.Source()] = c
 	}
 	if err == nil {
-		catalogs.registrySources()
+		catalogs.registrySources(db...)
 	}
 	return catalogs
 }
@@ -345,7 +345,7 @@ func (p pluginItem) checkSelection(db persist.DB) error {
 	if p.Source == plugins.BuiltinSource || p.Source == plugins.LocalSource {
 		return nil
 	}
-	cs := configuredPluginCatalogs()
+	cs := configuredPluginCatalogs(db)
 	v, e := loadRemotePlugins(db)
 	if e != nil {
 		return e

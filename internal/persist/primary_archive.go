@@ -72,6 +72,7 @@ type PrimaryTarget struct {
 	profile     PrimaryProfile
 	restored    bool
 	dir, digest string
+	webDSN      string
 }
 
 func (t *PrimaryTarget) Close() error {

@@ -15,9 +15,9 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
 
-// Existing file-backed credentials stay read-only. Webhook destinations must
-// originate in a local file. The UI may name a destination but cannot request
-// arbitrary URLs or reuse its secret headers for another host.
+// File-backed credentials stay read-only. A profile can inherit the exact
+// URL pinned to a file entry. Web-managed destinations use a separate
+// primary administrator approval and a restricted HTTP transport.
 const dnsVaultKey = "dns/credentials-v1"
 const dnsProfilePrefix = "panel/"
 
@@ -59,6 +59,13 @@ func (s *Server) dnsProfiles(db persist.DB) (map[string]dnsupdate.Credential, dn
 	if err != nil || m == nil {
 		return nil, dnsVault{}, problem(409, "本机 DNS 凭据文件读取失败")
 	}
+	managed, _ := s.setting("dns-webhooks").parsed.(map[string]dnsupdate.Credential)
+	for k, c := range managed {
+		if _, exists := m[k]; exists {
+			return nil, dnsVault{}, problem(409, "存在同名 DNS Webhook 配置")
+		}
+		m[k] = c
+	}
 	v, err := loadDNSVault(db)
 	if err != nil {
 		return nil, v, err
@@ -75,7 +82,7 @@ func (s *Server) dnsProfiles(db persist.DB) (map[string]dnsupdate.Credential, dn
 		c := item.Credential
 		if c.Provider == "webhook" {
 			base := m[item.Base]
-			if strings.HasPrefix(item.Base, dnsProfilePrefix) || base.Provider != "webhook" || base.Secret == "" || identity.Hash(base.Secret) != item.Pin {
+			if strings.HasPrefix(item.Base, dnsProfilePrefix) || managed[item.Base].Provider != "" || base.Provider != "webhook" || base.Secret == "" || identity.Hash(base.Secret) != item.Pin {
 				continue
 			}
 			c.Secret = base.Secret
@@ -136,7 +143,7 @@ func (s *Server) saveDNSProfile(r *http.Request) (any, error) {
 			sealed := dnsStored{Credential: c}
 			if c.Provider == "webhook" {
 				base := m[q.WebhookBase]
-				if strings.HasPrefix(q.WebhookBase, dnsProfilePrefix) || base.Provider != "webhook" || base.Secret == "" || c.Secret != "" {
+				if strings.HasPrefix(q.WebhookBase, dnsProfilePrefix) || strings.HasPrefix(q.WebhookBase, webHookPrefix) || base.Provider != "webhook" || base.Secret == "" || c.Secret != "" {
 					return problem(422, "请选择本机预先授权的 Webhook 地址")
 				}
 				sealed.Base, sealed.Pin = q.WebhookBase, identity.Hash(base.Secret)

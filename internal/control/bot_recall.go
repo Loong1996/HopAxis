@@ -86,7 +86,7 @@ func botPrivateHTTP(ctx context.Context, tr http.RoundTripper, channel, token, m
 // A Discord interaction token expires before the longest configured delay.
 // Use a bot-authored DM instead and keep only the sealed delivery reference.
 func (s *Server) sendRecallable(ctx context.Context, tr http.RoundTripper, channel, to string, out botReply) botReply {
-	token := botToken(channel)
+	token := s.botToken(channel)
 	failed := message("私信发送结果待核实。请从原渠道继续核对，未收到回执时不要重复执行。")
 	if token == "" || !discordID(to) || out.erase < 30 || out.erase > 1200 {
 		return failed
@@ -171,7 +171,7 @@ func (s *Server) flushRecall(ctx context.Context, tr http.RoundTripper, now time
 			continue
 		}
 		processed++
-		token := botToken(x.Channel)
+		token := s.botToken(x.Channel)
 		room, e := identity.OpenMaterial(s.auth.Root.Key, botRecallKey+"/"+x.Handle, x.Room)
 		success := e == nil && token != "" && identity.Matches(x.Bot, identity.Hash(token)) && botDelete(ctx, tr, x.Channel, token, room, x.Message) == nil
 		_ = s.db.Update(func(tx *sql.Tx) error {
@@ -219,10 +219,10 @@ func (s *Server) alertBotFailures(since time.Time) {
 			}
 			for _, channel := range []string{"discord", "telegram"} {
 				v := p.channel(channel)
-				if v.Paused || !v.Alerts || !v.Operations || botAdminID(channel) == "" {
+				if v.Paused || !v.Alerts || !v.Operations || s.botAdminID(channel) == "" {
 					continue
 				}
-				if e = botQueue(tx, "job-failed/"+job.ID, "", channel, "变更作业失败。版本 "+strconv.FormatInt(job.Revision, 10)+"，请到控制台核对回退与节点状态。"); e != nil {
+				if e = s.botQueue(tx, "job-failed/"+job.ID, "", channel, "变更作业失败。版本 "+strconv.FormatInt(job.Revision, 10)+"，请到控制台核对回退与节点状态。"); e != nil {
 					return e
 				}
 			}

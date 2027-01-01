@@ -82,7 +82,7 @@ func (s *Server) reviewRepair(db persist.DB, id string) (repairView, error) {
 			}
 		}
 	}
-	v.Review = packageHash([]any{v, key, s.remote.policy})
+	v.Review = packageHash([]any{v, key, s.remote.policy, s.setting("ssh").Revision})
 	return v, nil
 }
 

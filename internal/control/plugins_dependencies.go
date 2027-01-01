@@ -123,7 +123,7 @@ func (s *Server) describePlugins(tx *sql.Tx) ([]pluginItem, error) {
 	if e != nil {
 		return nil, e
 	}
-	cfg := configuredPluginCatalogs()
+	cfg := configuredPluginCatalogs(tx)
 	blocked := func(p pluginItem) string {
 		if p.Source != plugins.BuiltinSource && p.Source != plugins.LocalSource {
 			if e := p.selected(cfg, signed); e != nil {

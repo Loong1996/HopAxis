@@ -102,6 +102,8 @@ type ProbeCommand struct {
 	// Only a receiver holding this recent IX lease can use its temporary port.
 	IXLease      string `json:"ix_lease,omitempty"`
 	VerifiedPort bool   `json:"-"`
+	// LocalProbePort is filled by this Node only, never by a network peer.
+	LocalProbePort *int `json:"-"`
 	// Hint is intersected with DNS results on the sending node.
 	DialIP     string           `json:"dial_ip,omitempty"`
 	DialFamily string           `json:"dial_family,omitempty"`

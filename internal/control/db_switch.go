@@ -63,6 +63,9 @@ func (s *Server) databaseHealth(r *http.Request) (any, error) {
 	}
 	issue := persist.PrimaryIssue(err)
 	profiles, profileErr := persist.PrimaryProfiles(s.options.DataDir)
+	for _, raw := range s.databaseProfiles() {
+		profiles = append(profiles, raw.Profile())
+	}
 	d := &s.database
 	d.mu.Lock()
 	restart := d.restart != nil
@@ -123,7 +126,10 @@ func (s *Server) databaseTest(r *http.Request) (any, error) {
 	if req.Action != "export" {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		p, digest, e := persist.CheckPrimary(ctx, s.options.DataDir, req.Target, primarySchema())
+		values := s.setting("db-profiles")
+		web, _ := values.parsed.([]persist.ConsolePrimary)
+		tk.profilesRevision = values.Revision
+		p, digest, e := persist.CheckPrimary(ctx, s.options.DataDir, req.Target, primarySchema(), web...)
 		if e != nil {
 			issue := persist.PrimaryIssue(e)
 			return nil, problem(409, issue.Code+" · "+issue.Advice)
@@ -239,6 +245,9 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 	tk := d.ticket
 	if d.closing || d.busy || d.uploading || !tk.valid(session, req.Ticket) || tk.action != req.Action || tk.target != req.Target || tk.action == "restore" && tk.file == "" {
 		return nil, problem(409, "测试授权已过期、目标不符或未上传备份，请重新测试")
+	}
+	if tk.action != "export" && tk.profilesRevision != s.setting("db-profiles").Revision {
+		return nil, problem(409, "备用连接已更新，请重新测试目标库")
 	}
 	if tk.action != "copy" && (len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 || req.Password == req.Passphrase) {
 		return nil, problem(422, "请使用 16 到 1024 字节的独立备份口令")

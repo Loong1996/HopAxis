@@ -36,17 +36,17 @@ func loadConsent(tx *sql.Tx, account string) (ticketConsent, error) {
 	err := ticketLoad(tx, ticketConsentKey(account), &consent)
 	return consent, err
 }
-func ticketChannelAvailable(tx *sql.Tx, account, channel string) (string, error) {
-	if botToken(channel) == "" {
+func (s *Server) ticketChannelAvailable(tx *sql.Tx, account, channel string) (string, error) {
+	if s.botToken(channel) == "" {
 		return "", nil
 	}
-	dest, generation, e := botDestination(tx, account, channel)
+	dest, generation, e := s.botDestination(tx, account, channel)
 	if e != nil || dest == "" || generation == "" {
 		return "", e
 	}
 	return generation, nil
 }
-func canPushTicket(tx *sql.Tx, account, channel string) (bool, error) {
+func (s *Server) canPushTicket(tx *sql.Tx, account, channel string) (bool, error) {
 	global, e := loadConsent(tx, "")
 	if e != nil || !global.Settings.allows(channel) {
 		return false, e
@@ -69,7 +69,7 @@ func canPushTicket(tx *sql.Tx, account, channel string) (bool, error) {
 			return false, e
 		}
 	}
-	generation, e := ticketChannelAvailable(tx, account, channel)
+	generation, e := s.ticketChannelAvailable(tx, account, channel)
 	return generation != "" && generation == current.Generation[channel], e
 }
 func clearPendingTickets(tx *sql.Tx, account string, after ticketPush) error {
@@ -135,7 +135,7 @@ func (s *Server) ticketPreferences(tx *sql.Tx, actor string, c ticketCommand) (a
 	gen := map[string]string{}
 	for _, channel := range ticketChannels {
 		if s.appEnabled("bots") && (user == "" || global.Settings.allows(channel)) {
-			if gen[channel], e = ticketChannelAvailable(tx, user, channel); e != nil {
+			if gen[channel], e = s.ticketChannelAvailable(tx, user, channel); e != nil {
 				return nil, e
 			}
 		}
@@ -180,7 +180,7 @@ func (s *Server) ticketPreferences(tx *sql.Tx, actor string, c ticketCommand) (a
 
 // Use short, fixed text only. Neither user-provided titles nor staff notes,
 // tests, attachments, addresses or binding credentials are queued for bots.
-func ticketPublicEvent(tx *sql.Tx, actor, owner, id, action, serial string) error {
+func (s *Server) ticketPublicEvent(tx *sql.Tx, actor, owner, id, action, serial string) error {
 	target := ""
 	event := ""
 	if actor == "admin" {
@@ -195,14 +195,14 @@ func ticketPublicEvent(tx *sql.Tx, actor, owner, id, action, serial string) erro
 	key := "ticket/" + id + "/" + action + "/" + serial
 	message := "HopAxis · " + event + " · " + id[:min(10, len(id))] + "。请登录后查看。"
 	for _, channel := range ticketChannels {
-		ok, e := canPushTicket(tx, target, channel)
+		ok, e := s.canPushTicket(tx, target, channel)
 		if e != nil {
 			return e
 		}
 		if !ok {
 			continue
 		}
-		if e = botQueue(tx, key, target, channel, message); e != nil {
+		if e = s.botQueue(tx, key, target, channel, message); e != nil {
 			var rejected *fail
 			if !errors.As(e, &rejected) || rejected.code != 429 {
 				return e
@@ -214,4 +214,4 @@ func ticketPublicEvent(tx *sql.Tx, actor, owner, id, action, serial string) erro
 	}
 	return nil
 }
-func init() { ticketBotAllowed = canPushTicket }
+func init() { ticketBotAllowed = (*Server).canPushTicket }

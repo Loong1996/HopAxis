@@ -24,7 +24,7 @@ import (
 
 const botDeliveryKey = "bots/delivery-v1"
 
-var ticketBotAllowed func(tx *sql.Tx, account, channel string) (bool, error)
+var ticketBotAllowed func(s *Server, tx *sql.Tx, account, channel string) (bool, error)
 
 type botLetter struct {
 	TicketID                                string `json:",omitempty"`
@@ -61,8 +61,8 @@ func botToken(channel string) string {
 // An existing one-way Discord binding does not become a DM destination.
 // Opt-in and a new authenticated interaction are required. A rotated local
 // bot secret cannot decrypt an old delivery address.
-func botAddressKey(channel string) cipher.AEAD {
-	token := botToken(channel)
+func (s *Server) botAddressKey(channel string) cipher.AEAD {
+	token := s.botToken(channel)
 	if token == "" {
 		return nil
 	}
@@ -77,15 +77,15 @@ func botAddressKey(channel string) cipher.AEAD {
 	}
 	return box
 }
-func protectBotRecipient(channel, account, id string) string {
-	box := botAddressKey(channel)
+func (s *Server) protectBotRecipient(channel, account, id string) string {
+	box := s.botAddressKey(channel)
 	if box == nil || !discordID(id) {
 		return ""
 	}
 	return base64.RawStdEncoding.EncodeToString(box.Seal(nil, nil, []byte(id), []byte(account)))
 }
-func readBotRecipient(channel, account, recipient, hash string) string {
-	box := botAddressKey(channel)
+func (s *Server) readBotRecipient(channel, account, recipient, hash string) string {
+	box := s.botAddressKey(channel)
 	if box == nil {
 		return ""
 	}
@@ -94,7 +94,7 @@ func readBotRecipient(channel, account, recipient, hash string) string {
 		return ""
 	}
 	raw, err := box.Open(nil, nil, buf, []byte(account))
-	prefix := os.Getenv("HOPAXIS_DISCORD_APPLICATION_ID")
+	prefix := s.discordAppID()
 	if channel == "telegram" {
 		prefix = "telegram"
 	}
@@ -103,16 +103,20 @@ func readBotRecipient(channel, account, recipient, hash string) string {
 	}
 	return string(raw)
 }
-func botDestination(tx *sql.Tx, account, channel string) (recipient, generation string, err error) {
+func (s *Server) botDestination(tx *sql.Tx, account, channel string) (recipient, generation string, err error) {
 	if botCredentials[channel] == nil {
 		return "", "", errBotDelivery
 	}
 	if account == "" {
-		id := os.Getenv("HOPAXIS_" + strings.ToUpper(channel) + "_ADMIN_ID")
+		id := s.botOwner(channel)
 		if !discordID(id) {
 			return "", "", nil
 		}
-		return id, identity.Hash(channel + "/" + id), nil
+		scope := channel + "/" + id
+		if _, web := s.webBot(channel); web {
+			scope += "/" + identity.Hash(s.botToken(channel))
+		}
+		return id, identity.Hash(scope), nil
 	}
 	ok, err := tgEnabled(tx, account)
 	if err != nil || !ok {
@@ -127,23 +131,23 @@ func botDestination(tx *sql.Tx, account, channel string) (recipient, generation 
 		if err = tgLoad(tx, tgChatKey+link.Chat, &user); err != nil || user != account {
 			return "", "", err
 		}
-		return readBotRecipient(channel, account, link.Recipient, link.Chat), link.Generation, nil
+		return s.readBotRecipient(channel, account, link.Recipient, link.Chat), link.Generation, nil
 	}
 	links, err := discordLinks(tx, time.Now().Unix())
 	if err != nil {
 		return "", "", err
 	}
 	l := links[account]
-	return readBotRecipient(channel, account, l.Recipient, l.User), l.Generation, nil
+	return s.readBotRecipient(channel, account, l.Recipient, l.User), l.Generation, nil
 }
-func botQueue(tx *sql.Tx, key, account, channel, message string) error {
+func (s *Server) botQueue(tx *sql.Tx, key, account, channel, message string) error {
 	if key == "" || len(key) > 512 || len(message) > 7500 || !utf8.ValidString(message) || utf8.RuneCountInString(message) > 1800 || message == "" || botCredentials[channel] == nil {
 		return errBotDelivery
 	}
-	if botToken(channel) == "" {
+	if s.botToken(channel) == "" {
 		return nil
 	}
-	to, gen, err := botDestination(tx, account, channel)
+	to, gen, err := s.botDestination(tx, account, channel)
 	if err != nil || to == "" || gen == "" {
 		return err
 	}
@@ -173,11 +177,11 @@ func botQueue(tx *sql.Tx, key, account, channel, message string) error {
 	return persist.Save(tx, botDeliveryKey, keep)
 }
 
-func deliverPrivateBot(ctx context.Context, channel, recipient, message string) error {
-	return deliverBotVia(ctx, http.DefaultTransport, channel, recipient, message, identity.Random())
+func (s *Server) deliverPrivateBot(ctx context.Context, channel, recipient, message string) error {
+	return s.deliverBotVia(ctx, http.DefaultTransport, channel, recipient, message, identity.Random())
 }
-func deliverBotVia(ctx context.Context, tr http.RoundTripper, channel, to, text, nonce string) error {
-	token := botToken(channel)
+func (s *Server) deliverBotVia(ctx context.Context, tr http.RoundTripper, channel, to, text, nonce string) error {
+	token := s.botToken(channel)
 	if token == "" || !discordID(to) || text == "" || utf8.RuneCountInString(text) > 1800 {
 		return errBotDelivery
 	}
@@ -226,9 +230,6 @@ func deliverBotVia(ctx context.Context, tr http.RoundTripper, channel, to, text,
 }
 func init() {
 	register(module{App: "bots", Run: func(ctx context.Context, s *Server) {
-		if botToken("telegram") == "" && botToken("discord") == "" {
-			return
-		}
 		last := time.Now().UTC()
 		tick := time.NewTicker(4 * time.Second)
 		defer tick.Stop()
@@ -237,6 +238,10 @@ func init() {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+				if s.botToken("telegram") == "" && s.botToken("discord") == "" {
+					last = time.Now().UTC()
+					continue
+				}
 				s.flushRecall(ctx, http.DefaultTransport, time.Now())
 				if time.Since(last) >= 30*time.Second {
 					now := time.Now()
@@ -249,6 +254,8 @@ func init() {
 	}})
 }
 func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
+	s.console.gate.RLock()
+	defer s.console.gate.RUnlock()
 	for range 5 {
 		if ctx.Err() != nil || !s.appEnabled("bots") {
 			return
@@ -266,7 +273,7 @@ func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
 				if l.Done != 0 || l.Next > now {
 					continue
 				}
-				dest, gen, e := botDestination(tx, l.Account, l.Channel)
+				dest, gen, e := s.botDestination(tx, l.Account, l.Channel)
 				if e != nil {
 					return e
 				}
@@ -275,13 +282,13 @@ func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
 					return e
 				}
 				mode := policy.channel(l.Channel)
-				if mode.Paused || !l.Ticket && l.Account == "" && (!mode.Operations || !mode.Alerts || botAdminID(l.Channel) == "" || l.Created < policy.Changed) {
+				if mode.Paused || !l.Ticket && l.Account == "" && (!mode.Operations || !mode.Alerts || s.botAdminID(l.Channel) == "" || l.Created < policy.Changed) {
 					dest = ""
 				}
 				if l.Ticket {
 					allowed := false
 					if s.appEnabled("tickets") && ticketBotAllowed != nil {
-						allowed, e = ticketBotAllowed(tx, l.Account, l.Channel)
+						allowed, e = ticketBotAllowed(s, tx, l.Account, l.Channel)
 						if e != nil {
 							return e
 						}
@@ -314,7 +321,7 @@ func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
 		if err != nil || to == "" {
 			return
 		}
-		sent := deliverBotVia(ctx, tr, item.Channel, to, item.Text, item.Key) == nil
+		sent := s.deliverBotVia(ctx, tr, item.Channel, to, item.Text, item.Key) == nil
 		if s.db.Update(func(tx *sql.Tx) error {
 			var q []botLetter
 			if err := tgLoad(tx, botDeliveryKey, &q); err != nil {
@@ -340,4 +347,8 @@ func (s *Server) flushBotQueue(ctx context.Context, tr http.RoundTripper) {
 			return
 		}
 	}
+}
+
+func protectBotRecipient(channel, account, id string) string {
+	return (*Server)(nil).protectBotRecipient(channel, account, id)
 }

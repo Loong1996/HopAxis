@@ -99,6 +99,7 @@ func marketAppChange(tx *sql.Tx, old, next appConfig, light bool) error {
 }
 
 type marketService struct {
+	webSources  map[string][]string
 	server      *Server
 	host        string
 	sources     []market.Source
@@ -139,6 +140,17 @@ func newMarketService(s *Server) *marketService {
 		if slices.ContainsFunc(svc.sources, func(s market.Source) bool { return s.ID == r.ID }) {
 			svc.configError = "本机市场来源重复 " + r.ID
 			return svc
+		}
+	}
+	if extra, ok := s.setting("catalogs").parsed.(webCatalog); ok {
+		svc.webSources = map[string][]string{}
+		for _, r := range extra.market {
+			if slices.ContainsFunc(svc.sources, func(v market.Source) bool { return v.ID == r.ID }) || slices.ContainsFunc(rows, func(v market.Repository) bool { return v.ID == r.ID }) {
+				svc.configError = "应用来源标识冲突"
+				return svc
+			}
+			rows = append(rows, r)
+			svc.webSources[r.ID] = extra.mirrors[r.ID]
 		}
 	}
 	svc.registry = rows

@@ -104,6 +104,7 @@ with sync_playwright() as p:
         expect(loc('.quality-graph')).to_be_visible()
         picture('calendar')
         click('close')
+        loc('[data-do=observe-view][data-id=link]').click()
         click('observe-path-calendar')
         loc('[name=q_scope]').select_option('segment-0')
         expect(loc('.quality-grid button')).to_have_count(30)

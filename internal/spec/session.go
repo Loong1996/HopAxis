@@ -27,6 +27,7 @@ type Batch struct {
 	Usage []Usage `json:"usage"`
 }
 type Report struct {
+	Settings         *NodeSettingsReceipt   `json:"node_settings,omitempty"`
 	Download         *DownloadProgress      `json:"download,omitempty"`
 	Flows            *FlowReport            `json:"flows,omitempty"`
 	IX               *IXReport              `json:"ix_probe,omitempty"`
@@ -56,6 +57,8 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	Settings        *NodeSettingsCommand   `json:"node_settings,omitempty"`
+	SettingsAck     string                 `json:"node_settings_ack,omitempty"`
 	Flows           *FlowRequest           `json:"flows,omitempty"`
 	IX              *IXCommand             `json:"ix_probe,omitempty"`
 	OfflinePolicy   *OfflinePolicy         `json:"offline_policy,omitempty"`

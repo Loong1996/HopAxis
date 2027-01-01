@@ -26,7 +26,7 @@ func init() {
 				return nil, problem(409, "正在读取索引")
 			}
 			defer s.updates.checking.Unlock()
-			result, err := updatecenter.History(r.Context(), s.options.UpdateDir, q.Page)
+			result, err := s.releaseIndex().History(r.Context(), s.options.UpdateDir, q.Page)
 			if err != nil {
 				return nil, problem(502, err.Error())
 			}
@@ -63,7 +63,7 @@ func (s *Server) compareReleases(r *http.Request) (any, error) {
 	if !updatecenter.HistoryTarget(panel) {
 		block = "此版本需离线恢复"
 	}
-	if e := guardControllerTarget(s.db, panel); e != nil {
+	if e := s.guardControllerTarget(s.db, panel); e != nil {
 		if !errors.As(e, &denial) {
 			return nil, e
 		}

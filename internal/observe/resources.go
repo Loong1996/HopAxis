@@ -136,6 +136,22 @@ func AutomaticProbePort() bool {
 	return false
 }
 func ProbePort() int { return ProbePortFor("", nil) }
+
+// EffectiveProbePort intersects a per-node choice with local provisioning.
+func EffectiveProbePort(node string, listeners []spec.Listener, choice *int) int {
+	if choice == nil {
+		return ProbePortFor(node, listeners)
+	}
+	if *choice < 1024 || *choice > 65535 || !AutomaticProbePort() && ProbePort() != *choice {
+		return 0
+	}
+	for _, l := range listeners {
+		if l.NodeID == node && l.Port == *choice {
+			return 0
+		}
+	}
+	return *choice
+}
 func ProbePortFor(node string, listeners []spec.Listener) int {
 	raw := strings.TrimSpace(os.Getenv("HOPAXIS_OBSERVE_PORT"))
 	if AutomaticProbePort() {

@@ -55,8 +55,15 @@ func Load(path string) (map[string]*Provider, error) {
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 32768 {
 		return nil, errors.New("第三方登录配置必须为私有文件（0400 或 0600）")
 	}
+	return Decode(f)
+}
+
+// Decode applies identical client and origin validation to panel-managed
+// credentials. All identity-provider endpoints remain fixed.
+func Decode(r io.Reader) (map[string]*Provider, error) {
+	out := make(map[string]*Provider)
 	var cfg settings
-	decoder := json.NewDecoder(f)
+	decoder := json.NewDecoder(r)
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&cfg) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 		return nil, errors.New("第三方登录配置格式错误")

@@ -167,6 +167,7 @@ func (s *Server) mcpAuthorize(ctx context.Context, key string) (assistant.Access
 }
 
 type mcpRequest struct {
+	lifecycleApproval
 	Action string   `json:"action"`
 	ID     string   `json:"id"`
 	Owner  string   `json:"owner"`
@@ -188,15 +189,18 @@ func (s *Server) mcpManagement(r *http.Request) (any, error) {
 			return nil, e
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	credentials := req.lifecycleApproval
+	req.lifecycleApproval = lifecycleApproval{}
 	session := browserHash(r, cookieName)
 	p := r.Context().Value(principalKey{}).(principal)
-	if p.staff != nil || p.scope != "admin" || session == "" || !time.Now().Before(s.sessions[session]) {
+	if p.staff != nil || p.scope != "admin" || !s.primaryAdmin(r) {
 		return nil, problem(403, "请以主管理员登录控制台")
 	}
 	var out any
-	err := s.db.Update(func(tx *sql.Tx) error {
+	apply := func(tx *sql.Tx) error {
+		if !time.Now().Before(s.sessions[session]) {
+			return problem(401, "请重新登录")
+		}
 		all, e := readMCP(tx)
 		if e != nil {
 			return e
@@ -220,14 +224,20 @@ func (s *Server) mcpManagement(r *http.Request) (any, error) {
 		var card mcpCard
 		var owner mcpOwner
 		switch req.Action {
-		case "create":
+		case "create", "rotate":
+			if req.Action == "rotate" {
+				idx := slices.IndexFunc(all.Clients, func(x mcpClient) bool { return x.Card.ID == req.ID })
+				if idx < 0 || all.Clients[idx].Card.Owner != req.Owner {
+					return problem(409, "客户端不存在或归属已变化")
+				}
+			}
 			var ok bool
 			owner, ok = owners[req.Owner]
 			if !ok {
 				return problem(403, "该管理员不可授权")
 			}
 			names, valid := assistant.ToolSelection(req.Tools)
-			if !valid || len(names) == 0 || len(all.Clients) >= 256 || !textOps(req.Name, 64) || strings.TrimSpace(req.Name) == "" || strings.Contains(req.Name, assistant.ClientPrefix) || req.Days < 1 || req.Days > 365 {
+			if !valid || len(names) == 0 || req.Action == "create" && len(all.Clients) >= 256 || !textOps(req.Name, 64) || strings.TrimSpace(req.Name) == "" || strings.Contains(req.Name, assistant.ClientPrefix) || req.Days < 1 || req.Days > 365 {
 				return problem(422, "请核对名称、工具和有效天数，最多保存 256 个客户端")
 			}
 			for _, n := range names {
@@ -257,7 +267,7 @@ func (s *Server) mcpManagement(r *http.Request) (any, error) {
 				return problem(409, "预览失效，请重新核对管理员、工具和有效期")
 			}
 		}
-		if req.Action == "create" {
+		if req.Action == "create" || req.Action == "rotate" {
 			card.Created = review.At
 			card.Expires = review.At + int64(req.Days)*86400
 			if owner.Until != 0 {
@@ -273,7 +283,10 @@ func (s *Server) mcpManagement(r *http.Request) (any, error) {
 			out = map[string]any{"client": card, "ticket": sealed}
 			return e
 		}
-		if req.Action == "create" {
+		if req.Action == "create" || req.Action == "rotate" {
+			if req.Action == "rotate" {
+				all.Clients = slices.DeleteFunc(all.Clients, func(x mcpClient) bool { return x.Card.ID == req.ID })
+			}
 			card.ID = identity.Random()
 			secret := assistant.ClientPrefix + identity.Random() + identity.Random()
 			all.Clients = append(all.Clients, mcpClient{card, identity.Hash(secret), owner.binding})
@@ -286,6 +299,14 @@ func (s *Server) mcpManagement(r *http.Request) (any, error) {
 			return e
 		}
 		return audit(tx, p.actor, "assistant_mcp_"+req.Action, card.Owner+"/"+card.ID+"/"+strings.Join(card.Tools, ","))
-	})
+	}
+	var err error
+	if req.Action == "rotate" && req.Ticket != "" {
+		err = s.approveLifecycle(r, credentials, apply)
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		err = s.db.Update(apply)
+	}
 	return out, err
 }

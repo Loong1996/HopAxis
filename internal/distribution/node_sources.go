@@ -80,11 +80,12 @@ type Progress struct {
 }
 
 type Fetcher struct {
-	roots   []string
-	version string
-	digest  string
-	tr      *http.Transport
-	report  func(Progress)
+	transports map[string]http.RoundTripper
+	roots      []string
+	version    string
+	digest     string
+	tr         *http.Transport
+	report     func(Progress)
 }
 
 // Only host-configured exact roots can cause network I/O. No environment
@@ -192,7 +193,27 @@ func (f *Fetcher) PreferAccelerator() {
 		f.roots = slices.Insert(f.roots, i, fast)
 	}
 }
-func (f *Fetcher) Close() { f.tr.CloseIdleConnections() }
+
+// UseMirrorTransport applies only to one exact, selected non-official root.
+// Configure before starting transfers. Redirects still follow request policy.
+func (f *Fetcher) UseMirrorTransport(root string, tr http.RoundTripper) {
+	if root == Official || tr == nil || !slices.Contains(f.roots, root) {
+		return
+	}
+	if f.transports == nil {
+		f.transports = make(map[string]http.RoundTripper)
+	}
+	f.transports[root] = tr
+}
+
+func (f *Fetcher) Close() {
+	f.tr.CloseIdleConnections()
+	for _, tr := range f.transports {
+		if c, ok := tr.(interface{ CloseIdleConnections() }); ok {
+			c.CloseIdleConnections()
+		}
+	}
+}
 
 func safeNetworkError(err error) error {
 	var certificate *tls.CertificateVerificationError
@@ -217,7 +238,11 @@ func (f *Fetcher) request(ctx context.Context, base, name string, offset int64) 
 	if !slices.Contains(f.roots, base) || NodeLimit(name) == 0 {
 		return nil, errors.New("下载范围未经授权")
 	}
-	client := &http.Client{Transport: f.tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	tr := f.transports[base]
+	if tr == nil {
+		tr = f.tr
+	}
+	client := &http.Client{Transport: tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		// Only an explicitly enabled official release can use GitHub's
 		// signed asset redirects. Never log their query strings.
 		if base == Official && len(via) <= 3 && r.URL.Scheme == "https" && r.URL.User == nil &&

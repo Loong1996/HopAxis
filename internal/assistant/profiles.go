@@ -10,8 +10,7 @@ import (
 	"strings"
 )
 
-// Endpoints and credentials belong to the deployment. Browser input can
-// select a profile and tune generation, never redirect a credential.
+// A public profile deliberately contains neither an endpoint path nor a credential.
 type Profile struct {
 	ID   string `json:"id"`
 	Host string `json:"host"`

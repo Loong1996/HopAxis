@@ -155,7 +155,9 @@ func sendWebhook(ctx context.Context, c Credential, r Rule, family string, ips [
 	for k, v := range c.Headers {
 		req.Header.Set(k, v)
 	}
-	rsp, e := dnsClient().Do(req)
+	client := dnsClient()
+	client.Transport = c.transport
+	rsp, e := client.Do(req)
 	if e != nil {
 		return errors.New("Webhook 连接失败")
 	}

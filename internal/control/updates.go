@@ -90,12 +90,13 @@ func loadUpdateSettings(db persist.DB) (updateSettings, error) {
 }
 
 func (s *Server) indexMode() string {
+	idx := s.releaseIndex()
 	switch {
 	case s.options.UpdateDir != "":
 		return "offline"
-	case os.Getenv("HOPAXIS_UPDATE_INDEX") != "":
+	case idx.URL != "":
 		return "index"
-	case os.Getenv("HOPAXIS_MIRROR_ONLY") == "1":
+	case idx.MirrorOnly == "1":
 		return "manual"
 	default:
 		return "github"
@@ -103,7 +104,8 @@ func (s *Server) indexMode() string {
 }
 
 func (s *Server) indexID() string {
-	return identity.Hash(s.indexMode() + "\n" + s.options.UpdateDir + "\n" + os.Getenv("HOPAXIS_UPDATE_INDEX") + "\n" + os.Getenv("HOPAXIS_MIRROR_ONLY"))
+	idx := s.releaseIndex()
+	return identity.Hash(s.indexMode() + "\n" + s.options.UpdateDir + "\n" + idx.URL + "\n" + idx.MirrorOnly)
 }
 
 // Configuration can change on restart. Retain the operator's opt-in and
@@ -178,7 +180,7 @@ func (s *Server) checkUpdates(ctx context.Context, automatic bool) (any, error) 
 		return nil, problem(429, "版本检查过于频繁，请稍后重试")
 	}
 	s.updates.lastCheck = time.Now()
-	release, queryErr := updatecenter.Check(ctx, s.options.UpdateDir)
+	release, queryErr := s.releaseIndex().Check(ctx, s.options.UpdateDir)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -377,7 +379,7 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 		return nil, problem(422, "无效的更新操作")
 	}
 	if req.Action == "rollback" || req.Action == "downgrade" {
-		if e := guardControllerTarget(s.db, req.Version); e != nil {
+		if e := s.guardControllerTarget(s.db, req.Version); e != nil {
 			return nil, e
 		}
 	}
@@ -445,7 +447,7 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 	}
 	if err := s.db.Update(func(tx *sql.Tx) error {
 		if preview.Action == "rollback" || preview.Action == "downgrade" {
-			if e := guardControllerTarget(tx, preview.Target); e != nil {
+			if e := s.guardControllerTarget(tx, preview.Target); e != nil {
 				return e
 			}
 		}
@@ -558,7 +560,7 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 		return "", errors.New("等待后台任务结束时更新授权发生变化，已取消切换")
 	}
 	if ticket.Action == "rollback" || ticket.Action == "downgrade" {
-		if e := guardControllerTarget(s.db, ticket.Target); e != nil {
+		if e := s.guardControllerTarget(s.db, ticket.Target); e != nil {
 			return "", e
 		}
 	}
