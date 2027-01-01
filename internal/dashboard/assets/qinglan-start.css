@@ -15,7 +15,7 @@
 :root[data-theme-layout=qinglan] :is(.brand,.login) img {filter:none}
 :root[data-theme-layout=qinglan] :is(.btn,#login input,#portal-login input){border-radius:8px}
 @media(min-width:900px) {
-  .login-shell,#portal:has(#portal-login) {display:grid;grid-template-columns:minmax(460px,46%) minmax(0,1fr);min-height:100dvh;max-width:none;align-content:center;justify-items:center;position:relative;padding:88px 0 48px;gap:0}
+  .login-shell,#portal:has(#portal-login) {display:grid;grid-template-columns:minmax(460px,46%) minmax(0,1fr);min-height:var(--ha-viewport-height,100dvh);max-width:none;align-content:center;justify-items:center;position:relative;padding:88px 0 48px;gap:0}
   #login,#portal-login {grid-column:1;margin:0;width:min(85%,410px);padding:32px}
   #portal:has(#portal-login) .portal-header {position:absolute;left:3%;right:3%;top:22px}
 }

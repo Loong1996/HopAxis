@@ -1,6 +1,6 @@
 # HopAxis
 
-**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.13.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.13.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.13.0/HopAxis-docs.zip)
+**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.14.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.14.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/HopAxis-docs.zip)
 
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 
@@ -9,7 +9,18 @@ HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry port
   <img src="docs/images/qinglan-mobile-en.png" width="21%" alt="The same routes in the mobile console">
 </p>
 
-The screenshots show Qinglan Ferry, the default theme in **v2.12.0**, with local test nodes. Existing published themes are preserved on upgrade.
+**v2.14.0 uses Classic by default.** The screenshots show the optional Qinglan Ferry theme with local test nodes. Upgrades preserve published themes and personal colors. On Windows desktops, turn display scaling compensation on or off under Language and appearance.
+
+### Upgrade an existing Docker panel
+
+Upgrade the controller in Update Center, then update your nodes. On the Linux host that runs the one-click installation, verify the release source and run this once to install the maintenance commands and refresh the existing standalone supervisor.
+
+```sh
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+sudo hopaxis status
+```
+
+Use `hopaxis-cli` if the installer reports that name. In **Node channels → Edit listeners**, you can publish a port such as TCP 9801 on demand. Confirm the brief controller restart, restrict allowed sources and review your cloud firewall before switching nodes. [Host commands](handbook/en/maintenance.md) · [Node channels](handbook/en/connect.md)
 
 ## Install the panel
 

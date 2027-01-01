@@ -376,6 +376,7 @@ async function preview(action, version) {
           autoComplete: 'current-password',
         })}
         {p.mfa && input('动态码或恢复码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
+        {!back && d.sync_host && check('同时升级宿主机命令和监管服务', 'sync_host', false)}
         {check('已核对目标版本和切换影响', 'confirm', false)}
       </>
     ),
@@ -384,6 +385,7 @@ async function preview(action, version) {
       try {
         await request('/updates/apply', {
           ticket: p.ticket,
+          ...(values.has('sync_host') ? {sync_host: true} : {}),
           password: values.get('password'),
           otp: values.get('otp') || '',
           confirm: true,

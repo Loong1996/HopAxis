@@ -15,7 +15,7 @@ main {outline:none}
   -webkit-backdrop-filter:blur(30px) saturate(155%); backdrop-filter:blur(30px) saturate(155%);
 }
 .side-panel {
-  position:sticky; top:14px; height:calc(100dvh - 28px); display:flex; flex-direction:column;
+  position:sticky; top:14px; height:calc(var(--ha-viewport-height,100dvh) - 28px); display:flex; flex-direction:column;
   padding:9px 13px 13px; border-radius:29px; overflow:hidden;
 }
 .sidebar {flex:1; min-height:0; display:flex; flex-direction:column}
@@ -120,7 +120,7 @@ footer .status {display:none}
 .empty .symbol {width:60px; height:60px; border-radius:20px}
 .empty .symbol .icon {width:29px; height:29px}
 .welcome {
-  padding-block:52px 74px; min-height:clamp(435px,calc(100dvh - 194px),750px); position:relative; isolation:isolate;
+  padding-block:52px 74px; min-height:clamp(435px,calc(var(--ha-viewport-height,100dvh) - 194px),750px); position:relative; isolation:isolate;
   background:radial-gradient(ellipse at 50% 15%,var(--hover),transparent 66%),var(--surface);
 }
 .welcome h2 {font-size:25px; letter-spacing:-.5px; margin-top:24px}
@@ -154,9 +154,9 @@ footer .status {display:none}
 .search {display:block; position:relative; width:min(340px,44%)}
 .search .icon {position:absolute; top:50%; left:13px; transform:translateY(-50%); width:17px; color:var(--hint)}
 .search input[type=search] {padding:8px 11px 8px 37px; font-size:14px; border-radius:22px; min-height:39px; background:var(--recess); border-color:transparent}
-.workspace {display:grid; grid-template-columns:var(--side) minmax(0,1fr); min-height:clamp(490px,calc(100dvh - 258px),800px)}
+.workspace {display:grid; grid-template-columns:var(--side) minmax(0,1fr); min-height:clamp(490px,calc(var(--ha-viewport-height,100dvh) - 258px),800px)}
 .service-index {min-width:0; border-right:var(--line); background:var(--column)}
-.service-list {max-height:max(435px,calc(100dvh - 213px)); overflow:auto; padding:7px 12px 14px; scroll-padding:8px; scrollbar-width:thin}
+.service-list {max-height:max(435px,calc(var(--ha-viewport-height,100dvh) - 213px)); overflow:auto; padding:7px 12px 14px; scroll-padding:8px; scrollbar-width:thin}
 .list-section+.list-section {margin-top:6px}
 .list-section h3 {display:flex; align-items:center; gap:7px; padding:13px 10px 9px; font-size:12.5px; color:var(--hint); font-weight:550}
 .list-section h3 span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -191,7 +191,7 @@ footer .status {display:none}
 .service-item .icon {width:14px; height:14px}
 .service-item .status {font-size:11.5px; gap:4px}
 .no-matches {min-height:370px}
-.table-scroll {overflow:auto; scroll-padding:12px; max-height:max(445px,calc(100dvh - 235px))}
+.table-scroll {overflow:auto; scroll-padding:12px; max-height:max(445px,calc(var(--ha-viewport-height,100dvh) - 235px))}
 .route-table {border-collapse:separate; border-spacing:0; text-align:left; width:100%; font-size:14px; min-width:824px}
 .route-table th,.route-table td {padding:13px 14px; max-width:240px; vertical-align:middle; border-bottom:var(--line)}
 .route-table th {position:sticky; top:0; z-index:1; font-size:13px; color:var(--hint); font-weight:520; white-space:nowrap; background:var(--column)}

@@ -1,7 +1,7 @@
 /* The wizard owns a full page so dialog approvals keep their original focus
    and cancellation behaviour. Its rail mirrors the console's brand and art. */
 .panel-startup {
-  min-height:100vh;min-height:100dvh;display:grid;place-items:center;
+  min-height:100vh;min-height:var(--ha-viewport-height,100dvh);display:grid;place-items:center;
   padding:clamp(18px,5vw,72px);line-height:1.55;
 }
 .panel-startup .ps-card {

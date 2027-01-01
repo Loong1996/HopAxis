@@ -1,5 +1,7 @@
 # 用 Docker 部署 HopAxis
 
+使用一键 Docker 面板时，可在「节点管理通道 → 修改监听」[按需发布管理端口](secure-channels.md)。旧宿主机缺少升级命令或端口管理功能时，先看[维护命令和监管服务补装](manage.md)。
+
 控制器只管理配置。需要在管理机转发时，单独启动同一镜像的 Node 服务。两者使用不同进程和不同的持久卷。其他转发机只启动 Node。只有固定端口映射、没有 VPS 的 IX 在面板里登记为商家映射。
 
 新机可以直接[一键安装 Docker 管理面板](install-panel.md)，按当前源码、受信镜像或离线方式启动。
@@ -23,7 +25,7 @@ docker compose -f compose.yaml -f docs/examples/compose.packages.yaml up -d --pu
 
 ## 受管更新
 
-下方 v2.13.0 示例适用于手工部署。需要在[更新中心](update-center.md)更新整套镜像时，在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
+下方 v2.14.0 示例适用于手工部署。需要在[更新中心](update-center.md)更新整套镜像时，在宿主机给控制器和每个 Node 各接入一个更新服务。首次接入后，网页即可选择版本并升级或回滚，保留项目和数据卷。手工重建已接入服务时带上版本和通信目录叠加文件，避免启动原镜像。面板不需要 Docker 套接字。
 
 ## 选择可选组件
 
@@ -54,12 +56,12 @@ services:
 ```bash
 mkdir -p ~/hopaxis
 cd ~/hopaxis
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.13.0/compose.yaml -o compose.yaml
-curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.13.0/load-image.sh -o load-image.sh
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/compose.yaml -o compose.yaml
+curl -fLsS https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/load-image.sh -o load-image.sh
 sh load-image.sh
 ```
 
-控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.13.0`。如果访问镜像仓库受限，在联网环境从 [v2.13.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.13.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
+控制器与 Node 复用镜像 `ghcr.io/loong1996/hopaxis:2.14.0`。如果访问镜像仓库受限，在联网环境从 [v2.14.0 发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.14.0) 下载 `compose.yaml`、`SHA256SUMS` 和对应架构的镜像包。把三个文件复制到部署目录，改用下面的命令。架构可选 `amd64`、`arm64` 和 `armv7`。
 
 ```bash
 arch=amd64

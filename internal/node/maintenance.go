@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -18,23 +19,35 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/updater"
 )
 
-// A management client has exactly one destination. Freeze its proxy choice
-// before creating the pool. An HTTPS proxy needs normal hostname verification
-// and must never receive the controller's client certificate or SPKI pin.
-func proxyTransport(t *http.Transport, origin, address string, roots *x509.CertPool) error {
+func managementProxyURL(origin, address string) (*url.URL, error) {
 	u, err := spec.ProxyAddress(address)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if u == nil && address != "direct" {
 		request, err := http.NewRequest(http.MethodGet, origin, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		u, err = http.ProxyFromEnvironment(request)
 		if err != nil {
-			return errors.New("系统代理配置无效")
+			return nil, errors.New("系统代理配置无效")
 		}
+	}
+	return u, nil
+}
+func managementUsesProxy(origin, address string) bool {
+	u, e := managementProxyURL(origin, address)
+	return e != nil || u != nil
+}
+
+// A management client has exactly one destination. Freeze its proxy choice
+// before creating the pool. An HTTPS proxy needs normal hostname verification
+// and must never receive the controller's client certificate or SPKI pin.
+func proxyTransport(t *http.Transport, origin, address string, roots *x509.CertPool) error {
+	u, err := managementProxyURL(origin, address)
+	if err != nil {
+		return err
 	}
 	t.Proxy, t.DialTLSContext = nil, nil
 	if u != nil {

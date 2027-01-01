@@ -53,6 +53,7 @@ type Node struct {
 	secureLink       spec.SecureSelection
 	secureLocked     bool
 	secureTried      int64
+	secureFailure    string
 	secureAfter      time.Time
 	recorder         *auditQueue // central upload queue, also drains after a mode change
 	localRecorder    *auditQueue
@@ -303,7 +304,15 @@ func (n *Node) postVia(ctx context.Context, client *http.Client, path string, bo
 	if n.secureLink.Version > 0 {
 		req.Header.Set("X-HopAxis-Link", fmt.Sprint(n.secureLink.Version))
 	}
+	if path == "pulse" || path == "exchange" {
+		if n.secureFailure != "" {
+			req.Header.Set("X-HopAxis-Link-Failure", fmt.Sprint(n.secureTried, "/", n.secureFailure))
+		}
+	}
 	if path == "exchange" {
+		if reason := n.channelRestriction(); reason != "" {
+			req.Header.Set("X-HopAxis-Link-Restriction", reason)
+		}
 		req.Header.Set(spec.HoldHeader, "1")
 	}
 	stopSampling := n.sampleDuringRequest()

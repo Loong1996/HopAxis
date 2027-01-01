@@ -27,7 +27,7 @@
 #language-picker {border:var(--line); border-radius:var(--radius); width:min(420px,calc(100% - 24px)); margin:auto}
 #language-picker form {
   display:grid; gap:20px; padding:clamp(16px,5vw,26px);
-  max-height:calc(100dvh - 32px); overflow:auto; overscroll-behavior:contain
+  max-height:calc(var(--ha-viewport-height,100dvh) - 32px); overflow:auto; overscroll-behavior:contain
 }
 #language-picker fieldset {border:0; margin:0; padding:0; min-width:0}
 #language-picker legend {font-weight:570; font-size:14px; padding:0 0 8px}

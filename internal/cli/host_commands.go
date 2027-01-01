@@ -119,12 +119,13 @@ func localUninstall(fs *flag.FlagSet, args []string) error {
 type hostUpgrade struct {
 	hostCommand
 	address, pin, ca, id, version, password, otp, approval, bridge string
-	accelerate, systemCA                                           bool
+	accelerate, systemCA, syncHost                                 bool
 	timeout                                                        time.Duration
 }
 
 func localUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	var h hostUpgrade
+	fs.BoolVar(&h.syncHost, "sync-host", false, "同时升级标准 Docker 面板的宿主机命令和监管服务")
 	supervisor := fs.Bool("supervisor", false, "单独升级标准 Compose 部署的本机更新服务，须指定 node 或 controller")
 	fs.StringVar(&h.address, "controller", "", "面板管理通信的 HTTPS 根地址（不带 /admin）")
 	fs.StringVar(&h.pin, "fingerprint", "", "管理员核实的管理通信公钥指纹 SHA-256")
@@ -141,6 +142,9 @@ func localUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	if *supervisor {
+		if h.syncHost {
+			return errors.New("请单独使用 --supervisor 或 --sync-host")
+		}
 		if h.address != "" || h.pin != "" || h.ca != "" || h.systemCA || h.id != "" || h.accelerate || h.password != "" || h.otp != "" || h.approval != "" {
 			return errors.New("--supervisor 仅操作本机，不能同时提供面板地址、节点编号、加速或认证参数")
 		}
@@ -157,6 +161,9 @@ func localUpdate(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	}
 	if err := h.resolve("/etc/hopaxis", "/var/lib/hopaxis/controller"); err != nil {
 		return err
+	}
+	if h.syncHost && h.role != "controller" {
+		return errors.New("仅 Docker 面板支持 --sync-host")
 	}
 	client, err := h.client()
 	if err != nil {

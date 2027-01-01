@@ -28,6 +28,7 @@ type transaction struct {
 	ComposeLaunch string `json:",omitempty"`
 }
 type journal struct {
+	Ports     *PortPlan `json:",omitempty"`
 	Identity  string
 	DataMount string
 	Container string `json:",omitempty"`
@@ -89,6 +90,11 @@ func (h *Host) publish(phase, detail string) (Status, error) {
 		History: append([]Record(nil), h.record.History...), Generation: h.advertised.Generation}
 	if st.Generation == "" || phase == Idle {
 		st.Generation = rand.Text()
+		if d, ok := h.platform.(*composePlatform); ok && d.base.host != 0 {
+			if err := writeJSON(h.Bridge, portFile, PortState{SyncHost: d.SyncHost != nil, PortPlan: d.ports, Generation: st.Generation, Panel: d.base.host, Supervisor: d.Supervisor}, 0644); err != nil {
+				return Status{}, err
+			}
+		}
 		if h.Role == Node && h.mode == Docker {
 			if err := writeJSON(h.Bridge, protocolFile, st.Generation, 0644); err != nil {
 				return Status{}, err
@@ -184,13 +190,18 @@ func (h *Host) finish(outcome, msg string) error {
 		return err
 	}
 	if d, ok := h.platform.(*composePlatform); ok {
-		d.pruneDownload(req.Target, outcome == "succeeded" && req.Target == h.record.Active.Version)
+		if req.Action != PublishPorts {
+			d.pruneDownload(req.Target, outcome == "succeeded" && req.Target == h.record.Active.Version)
+		}
 	}
 	_, err := h.publish(Idle, "")
 	return err
 }
 func (h *Host) fallback(ctx context.Context, msg string) error {
 	old := h.record.Active
+	if d, ok := h.platform.(*composePlatform); ok {
+		d.ports = h.savedPorts()
+	}
 	st, err := h.publish(Recover, "")
 	if err == nil {
 		err = h.platform.replace(ctx, old)
@@ -206,6 +217,12 @@ func (h *Host) fallback(ctx context.Context, msg string) error {
 		return fmt.Errorf("更新失败，旧版本恢复未获确认: %w", err)
 	}
 	return h.finish("reverted", msg)
+}
+func (h *Host) savedPorts() PortPlan {
+	if h.record.Ports != nil {
+		return *h.record.Ports
+	}
+	return PortPlan{}
 }
 func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) {
 	req := job.Request
@@ -225,10 +242,22 @@ func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) 
 		return err
 	}
 	prev := h.record.Active
+	if req.SyncHost {
+		if d, ok := h.platform.(*composePlatform); !ok || d.base.host == 0 || d.SyncHost == nil {
+			return h.finish("failed", "宿主组件独立更新尚未就绪")
+		}
+	}
 	next := h.record.Previous
 	if err := h.platform.check(ctx, prev); err != nil {
 		log.Printf("当前版本复核失败: %v", err)
 		return h.finish("failed", "当前运行实例与更新记录不符，已取消切换")
+	}
+	if req.Action == PublishPorts {
+		d, ok := h.platform.(*composePlatform)
+		if !ok || d.base.host == 0 || req.PortPlan == d.ports {
+			return h.finish("failed", "未找到需要变更的受管端口")
+		}
+		next = prev
 	}
 	// Re-applying the exact previous version must not overwrite its only
 	// rollback copy. It is pinned by the journal and reverified below.
@@ -261,7 +290,15 @@ func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) 
 		}
 	}
 	if docker, ok := h.platform.(*composePlatform); ok {
-		if err := docker.checkOverlay(ctx, next); err != nil {
+		if req.Action == PublishPorts {
+			if err := docker.checkPorts(req.PortPlan); err != nil {
+				return h.finish("failed", err.Error())
+			}
+			docker.ports = req.PortPlan
+		}
+		err := docker.checkOverlay(ctx, next)
+		docker.ports = h.savedPorts()
+		if err != nil {
 			log.Printf("更新配置预检失败: %v", err)
 			return h.finish("failed", "未重建容器。请核对 Compose 启动参数、.env、角色和数据卷。")
 		}
@@ -281,7 +318,14 @@ func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) 
 	if d, ok := h.platform.(*composePlatform); ok {
 		// The backup may have taken long enough for .env to change. Avoid
 		// recording a switch (or trying to undo it) if no service was touched.
+		if req.Action == PublishPorts {
+			if err := d.checkPorts(req.PortPlan); err != nil {
+				return h.finish("failed", err.Error())
+			}
+			d.ports = req.PortPlan
+		}
 		if err = d.checkOverlay(ctx, next); err != nil {
+			d.ports = h.savedPorts()
 			return h.finish("failed", "备份后 Compose 配置已变化，请核对 .env 和服务配置。未重建容器。")
 		}
 		h.record.Pending.ComposeLaunch = d.launchDigest
@@ -307,8 +351,23 @@ func (h *Host) runTask(ctx context.Context, job deliveryRequest) (result error) 
 		} // next startup must recover
 		return h.fallback(ctx, "目标版本未就绪，已恢复切换前的程序和数据卷")
 	}
+	if req.Action == PublishPorts {
+		h.record.Ports = nil
+		if req.PortPlan != (PortPlan{}) {
+			h.record.Ports = &req.PortPlan
+		}
+		return h.finish("succeeded", "管理端口映射已更新，面板已通过健康检查")
+	}
 	h.record.Previous = prev
 	h.record.Active = next
+	if req.SyncHost {
+		d := h.platform.(*composePlatform)
+		if e := d.SyncHost(ctx, d.DockerConfig, next.Version); e != nil {
+			log.Printf("宿主组件同步未完成: %v", e)
+			return h.finish("succeeded", "面板已升级，宿主组件同步未完成，请在宿主机补装")
+		}
+		return h.finish("succeeded", "面板和命令已更新，监管程序已安排独立升级，请用 hopaxis status 核实")
+	}
 	return h.finish("succeeded", "目标版本已启动并通过健康检查")
 }
 func (h *Host) run(ctx context.Context) error {
@@ -358,11 +417,19 @@ func (h *Host) run(ctx context.Context) error {
 			return errors.New("容器数据卷未受管")
 		}
 		d.dataMount = h.record.DataMount
+		d.ports = h.savedPorts()
+		if d.ports != (PortPlan{}) && (h.Role != Controller || !d.ports.Valid(0)) {
+			return ErrStale
+		}
 		if p := h.record.Pending; p != nil && p.Switching {
 			if !imageID.MatchString(p.ComposeLaunch) {
 				return errors.New("上次切换缺少容器启动配置摘要，请在宿主机核对原实例后恢复")
 			}
 			d.launchDigest = p.ComposeLaunch
+			d.base = d.panelBase()
+			if p.Request.Action == PublishPorts && d.base.host == 0 {
+				return ErrStale
+			}
 		}
 	}
 	if _, err = h.publish("starting", ""); err != nil {

@@ -13,8 +13,9 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
-func dockerUpdateHost(ctx context.Context, fs *flag.FlagSet, args []string) error {
+func dockerUpdateHost(ctx context.Context, fs *flag.FlagSet, args []string, version string) error {
 	var cfg updatecenter.DockerConfig
+	cfg.Supervisor = version
 	fs.BoolVar(&cfg.CheckSetup, "check-setup", false, "首次接入前，只核对运行服务与合并后的 Compose 配置，不修改服务或创建日志")
 	fs.StringVar(&cfg.Project, "project", "", "允许更新的本机 Compose 项目")
 	fs.StringVar(&cfg.Service, "service", "", "允许重建的单一服务")
@@ -34,6 +35,11 @@ func dockerUpdateHost(ctx context.Context, fs *flag.FlagSet, args []string) erro
 	}
 	if cfg.Role != "controller" && cfg.Role != "node" {
 		return errors.New("只允许 controller 或 node 服务")
+	}
+	// A fresh installer starts the supervisor just before installing the
+	// standalone command. Revalidate both receipts at the actual upgrade.
+	if site := newSupervisorSite("", cfg.Role, ""); cfg.Role == updatecenter.Controller && cfg.Project == site.project && supervisorSameFile(site.program, "/proc/self/exe") {
+		cfg.SyncHost = syncHostCommand
 	}
 	return updatecenter.RunDocker(ctx, cfg)
 }

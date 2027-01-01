@@ -1,5 +1,20 @@
 # 通过 SSH 管理本机服务
 
+## 一键 Docker 面板的旧宿主机
+
+镜像、宿主机命令和监管程序有独立的版本。若已有 `hopaxis` 但没有升级或卸载命令，在面板宿主机核对下载来源后执行一次下方命令。
+
+```sh
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+sudo hopaxis status
+```
+
+安装器验证现有程序及安装记录，刷新独立命令和已接入的标准监管服务，保留数据与镜像。原生服务共用的程序和来源不明的程序保持原样。如提示备用名，改用 `sudo hopaxis-cli status`。若未接入监管服务，先按[更新中心](update-center.md)完成授权。
+
+后续在更新中心勾选「同时升级宿主机命令和监管服务」，或运行 `sudo hopaxis update controller --sync-host`。面板通过健康检查后，监管服务核验并安装本机命令，再安排自身独立升级。任务结束后用 `sudo hopaxis status` 核对三个版本。
+
+只需安装维护命令时可继续使用下方的 `--commands-only`。交互终端上的 `hopaxis version` 可显示面板组件信息，脚本捕获输出仍得到单行版本号。
+
 ## 直接升级或卸载
 
 在**安装服务的 Linux 宿主机**运行下列命令。原生安装使用已有的 `hopaxis` 程序。一键 Docker 面板、独立 Docker 节点和 Compose 节点的新装程序会从已校验的镜像或安装包中提取本机命令，校验发行清单，保留现有原生引导程序。Docker 面板要求 root 安装和本机标准 Docker 套接字。请勿在应用容器中执行。

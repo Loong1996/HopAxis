@@ -179,7 +179,7 @@
   .login img {width:67px; height:67px}
   .login h1 {font-size:31px}
   dialog,dialog.wide {margin:auto auto 0; width:100%; border-radius:25px 25px 0 0}
-  .sheet-form {max-height:calc(100dvh - 12px - env(safe-area-inset-top))}
+  .sheet-form {max-height:calc(var(--ha-viewport-height,100dvh) - 12px - env(safe-area-inset-top))}
   .sheet-head {padding:14px 17px}
   .sheet-head h2 {font-size:19px}
   .sheet-foot {padding:12px 16px max(12px,env(safe-area-inset-bottom))}

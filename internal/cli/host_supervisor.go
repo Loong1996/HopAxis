@@ -385,6 +385,7 @@ func (s *supervisorSite) binding() (string, string, error) {
 	raw, e := read(private + "/journal.json")
 	var state struct {
 		Identity, DataMount, Container string
+		Ports                          updatecenter.PortPlan
 		Pending                        any
 		Active                         struct{ Version, Digest string }
 	}
@@ -401,7 +402,11 @@ func (s *supervisorSite) binding() (string, string, error) {
 		}
 	} else {
 		tag := "hopaxis-local-update:" + strings.TrimPrefix(state.Active.Digest, "sha256:")
-		expected := `{"services":{"` + s.role + `":{"image":"` + tag + `","pull_policy":"never"}}}`
+		if !state.Ports.Valid(0) || (s.role != updatecenter.Controller && state.Ports != (updatecenter.PortPlan{})) {
+			return "", "", errors.New("端口覆盖记录无效")
+		}
+		raw, _ := json.Marshal(state.Ports.Overlay(s.role, tag))
+		expected := string(raw)
 		if e != nil || strings.TrimSpace(overlay) != expected || !supervisorHex(state.Container, 64) {
 			return "", "", errors.New("镜像覆盖文件或受管容器身份不符")
 		}

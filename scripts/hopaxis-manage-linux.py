@@ -809,7 +809,15 @@ class DockerInstall:
             require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(HEX, self.updated_cid)
                     and re.fullmatch(r"v2\.\d+\.\d+", self.version), "无法核实更新后的容器身份。")
             self.tag = "hopaxis-local-update:" + self.image.split(":")[1]
-            require(json.loads(read(overlay)) == {"services":{self.role:{"image":self.tag,"pull_policy":"never"}}},
+            expected = {"image": self.tag, "pull_policy": "never"}
+            plan = record.get("Ports")
+            if plan:
+                require(self.role == "controller" and isinstance(plan, dict) and
+                        set(plan) <= {"tcp_port", "http_port"} and
+                        all(type(v) is int and 1024 <= v <= 65535 and v not in (9800, 9810) for v in plan.values())
+                        and len(set(plan.values())) == len(plan), "受管端口记录异常。")
+                expected["ports"] = [f"0.0.0.0:{plan[k]}:{plan[k]}" for k in ("tcp_port", "http_port") if k in plan]
+            require(json.loads(read(overlay)) == {"services":{self.role:expected}},
                     "受管镜像覆盖文件不符。")
             self.compose_args += ["-f", overlay]
         else:
@@ -829,7 +837,7 @@ class DockerInstall:
                 "更新通信目录权限已变更。")
         # The container may write to the mailbox. Inspect file types only;
         # never read its bytes, follow a link or remove a non-regular entry.
-        messages = {"status.json", "request.json", "proof.json"}
+        messages = {"status.json", "request.json", "proof.json", "ports.json"}
         if self.role == "node":
             messages |= {"package-protocol.json", "package-request.json", "package-offer.json",
                          "package-progress.json", "package-body"}

@@ -27,10 +27,15 @@ type secureConfig struct {
 	spec.SecureSelection
 }
 type secureStatus struct {
-	Latency int64  `json:"latency_ms,omitempty"`
-	Mode    string `json:"mode"`
-	Seen    int64  `json:"seen"`
-	Version int64  `json:"version"`
+	Online      bool   `json:"online"`
+	Available   *bool  `json:"available,omitempty"`
+	Restriction string `json:"restriction,omitempty"`
+	Failure     string `json:"failure,omitempty"`
+	Attempt     int64  `json:"attempt,omitempty"`
+	Latency     int64  `json:"latency_ms,omitempty"`
+	Mode        string `json:"mode"`
+	Seen        int64  `json:"seen"`
+	Version     int64  `json:"version"`
 }
 type secureSettings struct {
 	listeners listenerGroup
@@ -39,7 +44,7 @@ type secureSettings struct {
 	live      map[string]secureStatus
 }
 
-func (s *Server) noteTransport(r *http.Request, peer *x509.Certificate) {
+func (s *Server) noteTransport(r *http.Request, peer *x509.Certificate, report *spec.NodeStatus) {
 	if peer == nil {
 		return
 	}
@@ -62,6 +67,26 @@ func (s *Server) noteTransport(r *http.Request, peer *x509.Certificate) {
 		status.Latency = v
 	}
 	status.Version, _ = strconv.ParseInt(r.Header.Get("X-HopAxis-Link"), 10, 64)
+	if report != nil {
+		available := slices.Contains(report.Drivers, spec.SecureFeature)
+		status.Available = &available
+		status.Restriction = ""
+		if !available {
+			switch reason := r.Header.Get("X-HopAxis-Link-Restriction"); reason {
+			case "mode", "address", "proxy", "relay":
+				status.Restriction = reason
+			}
+		}
+	}
+	status.Attempt, status.Failure = 0, ""
+	if raw, reason, ok := strings.Cut(r.Header.Get("X-HopAxis-Link-Failure"), "/"); ok {
+		if version, err := strconv.ParseInt(raw, 10, 64); err == nil && version > status.Version {
+			switch reason {
+			case "dns", "refused", "route", "timeout", "handshake", "proof", "config", "storage":
+				status.Attempt, status.Failure = version, reason
+			}
+		}
+	}
 	status.Seen = time.Now().UnixMilli()
 	s.links.live[id] = status
 }
@@ -90,6 +115,11 @@ func init() {
 				defer s.links.mu.Unlock()
 				return maps.Clone(s.links.live)
 			}()
+			now := time.Now()
+			for id, v := range live {
+				v.Online = recentNodeReport(time.UnixMilli(v.Seen), now)
+				live[id] = v
+			}
 			desired := map[string]spec.SecureSelection{}
 			for id, v := range s.links.policy {
 				desired[id] = v.SecureSelection

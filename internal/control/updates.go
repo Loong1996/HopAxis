@@ -31,15 +31,17 @@ type updateSettings struct {
 }
 
 type updateIntent struct {
-	Ticket     string    `json:"ticket"`
-	Action     string    `json:"action"`
-	Target     string    `json:"version"`
-	Current    string    `json:"current"`
-	Expires    time.Time `json:"expires"`
-	Revision   int64     `json:"revision"`
-	MFA        bool      `json:"mfa"`
-	Generation string    `json:"-"`
-	Session    string    `json:"-"`
+	SyncHost   bool                  `json:"-"`
+	Ports      updatecenter.PortPlan `json:"-"`
+	Ticket     string                `json:"ticket"`
+	Action     string                `json:"action"`
+	Target     string                `json:"version"`
+	Current    string                `json:"current"`
+	Expires    time.Time             `json:"expires"`
+	Revision   int64                 `json:"revision"`
+	MFA        bool                  `json:"mfa"`
+	Generation string                `json:"-"`
+	Session    string                `json:"-"`
 }
 type updateRuntime struct {
 	notice    atomic.Pointer[string]
@@ -141,6 +143,7 @@ func (s *Server) updateInfo() (any, error) {
 	if err != nil {
 		st = updatecenter.Status{Role: updatecenter.Controller}
 	}
+	ports, _ := updatecenter.ReadPorts(s.options.UpdateBridge, st)
 	st.Challenge, st.Generation = "", ""
 	if st.Task != nil {
 		st.Task.Generation = ""
@@ -156,7 +159,7 @@ func (s *Server) updateInfo() (any, error) {
 			submitted = approval.Ticket
 		}
 	}
-	return map[string]any{"settings": cfg, "host": st, "connected": on, "submitted": submitted,
+	return map[string]any{"sync_host": ports.SyncHost, "supervisor": ports.Supervisor, "settings": cfg, "host": st, "connected": on, "submitted": submitted,
 		"current": s.options.Version, "available": updatecenter.Newer(cfg.Release.Version, s.options.Version),
 		"external_db": s.db.External(), "index": mode, "supported": updatecenter.ValidVersion(s.options.Version)}, nil
 }
@@ -410,6 +413,7 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 }
 func (s *Server) applyUpdate(r *http.Request) (any, error) {
 	var req struct {
+		SyncHost bool   `json:"sync_host"`
 		Ticket   string `json:"ticket"`
 		Password string `json:"password"`
 		OTP      string `json:"otp"`
@@ -442,6 +446,13 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if req.SyncHost {
+		p, e := updatecenter.ReadPorts(s.options.UpdateBridge, h)
+		if preview.Action != "upgrade" || e != nil || !p.SyncHost {
+			return nil, problem(409, "请先补装独立宿主命令和监管服务")
+		}
+		preview.SyncHost = true
+	}
 	if preview.Generation != h.Generation || preview.Current != h.Version {
 		return nil, problem(409, updatecenter.ErrStale.Error())
 	}
@@ -466,12 +477,23 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 				return err
 			}
 		}
+		if preview.SyncHost {
+			if e := audit(tx, "admin", "host_sync", preview.Ticket); e != nil {
+				return e
+			}
+		}
 		return audit(tx, "admin", "controller_"+preview.Action, preview.Current+" → "+preview.Target+" / "+preview.Ticket)
 	}); err != nil {
 		return nil, err
 	}
 	delete(s.updates.tickets, session)
-	if err := updatecenter.Submit(s.options.UpdateBridge, updatecenter.Controller, preview.Current, preview.Action, preview.Target, preview.Ticket, preview.Generation); err != nil {
+	var submitErr error
+	if preview.SyncHost {
+		submitErr = updatecenter.SubmitHostUpgrade(s.options.UpdateBridge, preview.Current, preview.Target, preview.Ticket, preview.Generation)
+	} else {
+		submitErr = updatecenter.Submit(s.options.UpdateBridge, updatecenter.Controller, preview.Current, preview.Action, preview.Target, preview.Ticket, preview.Generation)
+	}
+	if err := submitErr; err != nil {
 		_ = audit(s.db, "admin", "controller_update_not_queued", preview.Ticket)
 		return nil, problem(409, err.Error())
 	}
@@ -504,6 +526,11 @@ func (s *Server) WatchUpdates(ctx context.Context, healthy func() bool) {
 				}
 				s.handoff.gate.Unlock()
 			}
+			if err == nil && h.Phase == updatecenter.Idle {
+				if e := s.reconcileListeners(h); e != nil {
+					log.Printf("保存管理监听失败: %v", e)
+				}
+			}
 			if err != nil || !h.CanProve(dir, s.options.Version) {
 				continue
 			}
@@ -515,6 +542,12 @@ func (s *Server) WatchUpdates(ctx context.Context, healthy func() bool) {
 				}
 			} else if !healthy() {
 				continue
+			} else if h.Task.Action == updatecenter.PublishPorts {
+				ready, e := s.listenerProof(h)
+				if !ready {
+					continue
+				}
+				err = e
 			}
 			if err != nil {
 				log.Printf("控制器切换前检查失败: %v", err)
@@ -534,7 +567,7 @@ func (s *Server) prepareRestart(parent context.Context, h updatecenter.Status) (
 	s.mu.Lock()
 	ticket := s.updates.approved
 	s.mu.Unlock()
-	if h.Task == nil || ticket.Ticket != h.Task.ID || ticket.Action != h.Task.Action || ticket.Target != h.Task.Target || ticket.Generation != h.Task.Generation {
+	if h.Task == nil || ticket.Ticket != h.Task.ID || ticket.Action != h.Task.Action || ticket.Target != h.Task.Target || ticket.Generation != h.Task.Generation || ticket.Ports != h.Task.PortPlan || ticket.SyncHost != h.Task.SyncHost {
 		return "", errors.New("未取得本机管理员的切换确认")
 	}
 	// Check the supervisor challenge before quiescing or creating any

@@ -94,7 +94,7 @@ function PortalHeader({data}) {
   return (
     <header className="portal-header">
       <div className="brand">
-        <img alt="" width="35" height="35" src="/assets/qinglan.svg" />
+        <img alt="" width="35" height="35" src="/assets/logo.svg" />
         HopAxis
       </div>
       <button type="button" className="btn small plain" data-language="">

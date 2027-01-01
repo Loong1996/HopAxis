@@ -43,6 +43,8 @@ var ErrBusy = errors.New("本机已有版本切换任务，请查看更新进度
 var ErrStale = errors.New("版本或更新服务已变更，请刷新后重试")
 
 type Request struct {
+	PortPlan
+	SyncHost   bool      `json:"sync_host,omitempty"`
 	ID         string    `json:"id"`
 	Role       string    `json:"role"`
 	Action     string    `json:"action"`
@@ -102,7 +104,17 @@ func (r Request) validate(s Status, now time.Time) error {
 		now.Sub(r.Created) > time.Minute || r.Created.After(now.Add(5*time.Second)) {
 		return ErrStale
 	}
+	if r.SyncHost && (r.Action != "upgrade" || s.Role != Controller || s.Mode != Docker) {
+		return ErrStale
+	}
+	if r.Action != PublishPorts && r.PortPlan != (PortPlan{}) {
+		return ErrStale
+	}
 	switch r.Action {
+	case PublishPorts:
+		if s.Mode != Docker || s.Role != Controller || r.From != r.Target || !r.Valid(0) {
+			return ErrStale
+		}
 	case "upgrade":
 		if semver.Compare(r.Target, r.From) <= 0 {
 			return errors.New("只能升级到更高的 v2.x.y 正式版")
@@ -221,14 +233,17 @@ func (s Status) Find(id string) (Record, bool) {
 	return Record{}, false
 }
 func Submit(dir, role, version, action, target, id, generation string) error {
-	return submit(dir, role, version, action, target, id, generation, false, false)
+	return submit(dir, role, version, action, target, id, generation, false, false, PortPlan{}, false)
 }
 
+func SubmitHostUpgrade(dir, version, target, id, generation string) error {
+	return submit(dir, Controller, version, "upgrade", target, id, generation, false, false, PortPlan{}, true)
+}
 func SubmitNode(dir, version, action, target, id, generation string, noOrigin, panel bool) error {
-	return submit(dir, Node, version, action, target, id, generation, noOrigin, panel)
+	return submit(dir, Node, version, action, target, id, generation, noOrigin, panel, PortPlan{}, false)
 }
 
-func submit(dir, role, version, action, target, id, generation string, noOrigin, panel bool) error {
+func submit(dir, role, version, action, target, id, generation string, noOrigin, panel bool, ports PortPlan, syncHost bool) error {
 	s, e := Read(dir, role)
 	now := time.Now().UTC()
 	if e != nil || !s.Fresh(now) {
@@ -243,7 +258,19 @@ func submit(dir, role, version, action, target, id, generation string, noOrigin,
 	if generation == "" {
 		generation = s.Generation
 	}
-	req := Request{ID: id, Role: role, Action: action, From: version, Target: target, Created: now, Generation: generation}
+	if action == PublishPorts {
+		state, err := ReadPorts(dir, s)
+		if err != nil || !ports.Valid(state.Panel) || ports == state.PortPlan {
+			return ErrStale
+		}
+	}
+	if syncHost {
+		state, err := ReadPorts(dir, s)
+		if err != nil || !state.SyncHost {
+			return ErrUnavailable
+		}
+	}
+	req := Request{SyncHost: syncHost, PortPlan: ports, ID: id, Role: role, Action: action, From: version, Target: target, Created: now, Generation: generation}
 	if err := req.validate(s, now); err != nil {
 		return err
 	}
@@ -255,7 +282,7 @@ func submit(dir, role, version, action, target, id, generation string, noOrigin,
 	}
 	var other deliveryRequest
 	if err := readJSON(dir, requestFile, &other); err == nil && other.validate(s, now) == nil {
-		if other.ID == id && other.Action == req.Action && other.Target == req.Target && other.NoOrigin == noOrigin && other.Panel == panel {
+		if other.ID == id && other.PortPlan == ports && other.SyncHost == syncHost && other.Action == req.Action && other.Target == req.Target && other.NoOrigin == noOrigin && other.Panel == panel {
 			return nil
 		}
 		return ErrBusy

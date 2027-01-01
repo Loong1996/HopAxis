@@ -117,7 +117,7 @@ class Visit:
         # The full artwork and setup status begin after its event fired.
         self.page.wait_for_load_state("networkidle")
         if not baseline:
-            for path in ("/assets/qinglan.png","/api/v2/setup/status"):
+            for path in ("/api/v2/setup/status",):
                 url = self.case.origin + path
                 if not any(req.url == url for req in self.completed):
                     self.page.wait_for_event("requestfinished", predicate=lambda req: req.url == url)
@@ -125,10 +125,7 @@ class Visit:
         assert len(self.started) == len(self.completed), Counter(self.started)-Counter(req.url.removeprefix(self.case.origin) for req in self.completed)
         loaded = self.page.evaluate("() => [...document.styleSheets].map(s=>new URL(s.href).pathname)")
         if not baseline:
-            assert styles[-1] == "/assets/qinglan-start.css", styles
-            styles = styles[:-1] + ["/assets/theme-surface.css", "/assets/qinglan.css"]
-            assert "/assets/qinglan.png" not in self.started[:home]
-            assert "/assets/qinglan.png" in self.started[home:]
+            assert not any(path.startswith("/assets/qinglan") for path in self.started)
         assert styles == loaded, (styles, loaded)
         later = self.started[home:]
         # The setup-capable console reads the wizard status once after state.

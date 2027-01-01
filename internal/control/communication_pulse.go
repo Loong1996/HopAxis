@@ -52,7 +52,7 @@ func (s *Server) nodePulse(w http.ResponseWriter, r *http.Request) {
 	}
 	result, e := s.processPulseVia(peer, p, viaNodeChannel(r))
 	if e == nil {
-		s.noteTransport(r, peer)
+		s.noteTransport(r, peer, nil)
 	}
 	if e != nil {
 		write(w, nil, e)

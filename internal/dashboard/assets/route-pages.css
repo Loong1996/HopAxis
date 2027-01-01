@@ -17,8 +17,8 @@
 .route-jump .tool:disabled {color:var(--faint)}
 .route-jump .tool .icon {width:17px; height:17px}
 @media(min-width:801px) {
-  .route-pages + .table-scroll {max-height:max(420px,calc(100dvh - 284px))}
-  .route-pages + .workspace .service-list {max-height:max(410px,calc(100dvh - 262px))}
+  .route-pages + .table-scroll {max-height:max(420px,calc(var(--ha-viewport-height,100dvh) - 284px))}
+  .route-pages + .workspace .service-list {max-height:max(410px,calc(var(--ha-viewport-height,100dvh) - 262px))}
 }
 @media(max-width:800px) {
   .route-area:has(.route-pages) {overflow:clip}

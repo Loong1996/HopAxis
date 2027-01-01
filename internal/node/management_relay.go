@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/managementrelay"
-	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -84,7 +83,7 @@ func (n *Node) managementRelayReport(r *spec.Report) {
 		r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayFrontFeature)
 	}
 	if len(r.Status.Drivers) < spec.MaxNodeCapabilities {
-		if !n.secureLocked && (n.channel.Mode == "" || n.channel.Mode == nodechannel.Auto) {
+		if !n.secureLocked && !n.modePinned() {
 			r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayTCPFeature)
 		} else if n.o.AllowManagementRelays {
 			r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayTCPFrontOnly)
@@ -135,7 +134,7 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 	}
 	supportsTCP := slices.Contains(reply.Features, spec.ManagementRelayTCPFeature)
 	tcpClient := spec.ValidManagementTCP(cfg.Direct) || len(cfg.Paths) > 0 && spec.ValidManagementTCP(cfg.Paths[0].Endpoint)
-	if len(cfg.Paths) > 0 && n.secureLocked || tcpClient && (!supportsTCP || n.secureLocked) {
+	if len(cfg.Paths) > 0 && n.secureLocked || tcpClient && (!supportsTCP || n.secureLocked || n.modePinned()) {
 		m.reportError = "invalid"
 		return
 	}

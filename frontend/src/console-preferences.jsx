@@ -27,6 +27,55 @@ const themes = {system: '跟随系统', light: '浅色', dark: '深色'}
 const colors = {site: '站点默认', blue: '蓝色', teal: '青色', violet: '紫色', custom: '自定义'}
 const media = matchMedia('(prefers-color-scheme: dark)')
 const root = document.documentElement
+// In Chromium on Windows DPR also changes with Ctrl +/- . Estimate the
+// browser's own zoom from the outer/inner width, then keep it independent.
+const windowsDesktop =
+  typeof window !== 'undefined' &&
+  window.top === window &&
+  /Windows NT/.test(navigator.userAgent) &&
+  !/Mobile|Phone/.test(navigator.userAgent) &&
+  CSS.supports('zoom', '1')
+const fitKey = 'hopaxis-windows-fit'
+let windowsFit = true
+function readWindowsFit() {
+  try {
+    windowsFit = localStorage.getItem(fitKey) !== 'off'
+  } catch {}
+}
+function fitWindows() {
+  const dpr = window.devicePixelRatio || 1
+  const browser = window.outerWidth && window.innerWidth ? window.outerWidth / window.innerWidth : 1
+  const ratio = browser > 0.4 && browser < 5 ? dpr / browser : dpr
+  const step = Math.round(ratio * 4) / 4
+  const scale = Math.min(3, Math.abs(step - ratio) < 0.055 ? step : ratio)
+  const z = windowsFit && scale > 1.03 && screen.width * scale >= 1024 ? String(1 / scale) : ''
+  if (root.style.zoom !== z) root.style.zoom = z
+  // CSS zoom scales lengths expressed in viewport units as well.
+  if (z) root.style.setProperty('--ha-viewport-height', 'calc(100dvh * ' + scale + ')')
+  else root.style.removeProperty('--ha-viewport-height')
+}
+function setWindowsFit(enabled) {
+  windowsFit = enabled
+  try {
+    localStorage.setItem(fitKey, enabled ? 'on' : 'off')
+  } catch {}
+  fitWindows()
+}
+if (windowsDesktop) {
+  readWindowsFit()
+  fitWindows()
+  let frame
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(fitWindows)
+  })
+  window.addEventListener('storage', e => {
+    if (!e.key || e.key === fitKey) {
+      readWindowsFit()
+      fitWindows()
+    }
+  })
+}
 const storage = {
   language: 'hopaxis-language',
   theme: 'hopaxis-theme',
@@ -234,6 +283,12 @@ function createPicker() {
         <legend>主题模式</legend>
         {choices(themes, 'theme')}
       </fieldset>
+      {windowsDesktop && (
+        <label className="check">
+          <input type="checkbox" name="fitWindows" />
+          <span>适配 Windows 显示缩放</span>
+        </label>
+      )}
       <small id="published-brand" data-i18n="" hidden>
         站点已统一品牌与配色，本地方案将在取消统一设置后生效。
       </small>
@@ -259,7 +314,15 @@ function createPicker() {
     </form>,
   )
   dialog.querySelector('.language-actions [type=button]').onclick = () => dialog.close()
-  dialog.resetDraft = bindThemes(dialog, {t, valid, brandName, save})
+  dialog.resetDraft = bindThemes(dialog, {
+    t,
+    valid,
+    brandName,
+    save: values => {
+      if (windowsDesktop) setWindowsFit(dialog.querySelector('[name=fitWindows]').checked)
+      save(values)
+    },
+  })
   document.body.append(dialog)
   return dialog
 }
@@ -269,6 +332,7 @@ export function openLanguage() {
   picker ??= createPicker()
   if (picker.open) return
   picker.resetDraft(personal)
+  if (windowsDesktop) picker.querySelector('[name=fitWindows]').checked = windowsFit
   picker.querySelector('#published-brand').hidden = !published
   updateLabels?.(picker)
   picker.showModal()

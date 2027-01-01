@@ -67,8 +67,8 @@ def exercise(args, engine, pw):
         loc("#password").fill(password)
         loc("#login [type=submit]").click()
         expect(loc('[data-theme-id=xboard]')).to_be_visible()
-        expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
-        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(1)
+        expect(loc("html[data-theme-layout]")).to_have_count(0)
+        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(0)
 
         def submit():
             loc("#sheet [type=submit]").click()
@@ -295,8 +295,8 @@ def exercise(args, engine, pw):
         assert not loc("link[data-theme-sheet=xboard]").count()
         loc("[data-do=theme-reset]").click()
         submit()
-        expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
-        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(1)
+        expect(loc("html[data-theme-layout]")).to_have_count(0)
+        expect(loc("link[data-theme-sheet=qinglan]")).to_have_count(0)
         assert not loc("html").get_attribute("data-theme-effects")
         assert not errors, errors
         print(engine, "PASS publication, artwork, effects, account sync, CSS export, responsive screens and rollback")

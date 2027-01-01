@@ -11,7 +11,7 @@ LC_ALL=C
 export LC_ALL
 roles=
 offline=
-upgrade=0 commands_only=0 auto_update=${HOPAXIS_ALLOW_UPDATES-1}
+upgrade=0 commands_only=0 repair_host=0 auto_update=${HOPAXIS_ALLOW_UPDATES-1}
 drivers=0 manage=0 manage_only=0 lite=0 init=auto sync_time=0
 tools= packages=0 fxp= fxp_sha= fxp_trust=0 fxp_release=0 allow_fxwg=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -32,6 +32,7 @@ while [ "$#" -gt 0 ]; do
         --manage) manage=1 ;;
         --manage-only) manage=1 manage_only=1 ;;
         --commands-only) commands_only=1 ;;
+        --repair-host) commands_only=1; repair_host=1 ;;
         --no-updates) auto_update=0 ;;
         --tools-only) tools_only=1 ;;
         --packages) packages=1 ;;
@@ -43,7 +44,7 @@ while [ "$#" -gt 0 ]; do
         --offline) [ "$#" -gt 1 ] && [ -d "$2" ] || fail 'Expected a trusted release directory.'; offline=$(CDPATH= cd -P -- "$2" && pwd -P); shift ;;
         --help|-h)
             printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--lite] [--upgrade] [--offline DIRECTORY]' \
-               '仅补装宿主机升级与卸载命令 --commands-only。标准 systemd 面板新装可加 --no-updates 保持关闭更新服务。' \
+               '仅补装宿主机升级与卸载命令 --commands-only。使用 --repair-host 同时刷新受管 Docker 面板命令和独立监管服务。标准 systemd 面板新装可加 --no-updates 保持关闭更新服务。' \
                '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
                '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp,forwardxwg' \
                '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
@@ -105,7 +106,7 @@ if [ "$commands_only" = 1 ]; then
         fail '--commands-only 不能同时安装服务、修改配置或升级引导程序。'
 fi
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.13.0}
+version=${HOPAXIS_VERSION:-v2.14.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -526,8 +527,35 @@ if [ "$manage_only$tools_only" = 00 ]; then
     checked "$binary" 134217728
     check_elf "$work/$binary"
     if [ "$commands_only" = 1 ]; then
-        install_host_command "$work/$binary" "$(checksum "$binary")" ||
+        expected=$(checksum "$binary")
+        if [ "$repair_host" = 1 ]; then
+            chmod 0700 "$work/$binary"
+            # The verified release checks the existing receipt and native
+            # service ownership before replacing an older standalone CLI.
+            for name in hopaxis hopaxis-cli; do
+                dst=/usr/local/bin/$name
+                if [ -e "$dst" ] && [ ! -L "$dst" ] && [ -f "/etc/hopaxis/.installed-$name" ]; then
+                    if [ -f "$dst" ] && [ "$(hash "$dst")" = "$expected" ]; then break; fi
+                    if "$work/$binary" refresh-host-command "$name" </dev/null; then break; fi
+                fi
+            done
+        fi
+        install_host_command "$work/$binary" "$expected" ||
             fail '宿主机目录或已有两个命令需人工核对，未覆盖已有程序。'
+        if [ "$repair_host" = 1 ]; then
+            for name in hopaxis hopaxis-cli; do
+                dst=/usr/local/bin/$name
+                [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "/etc/hopaxis/.installed-$name" ] &&
+                    [ "$(hash "$dst")" = "$expected" ] && [ "$(cat "/etc/hopaxis/.installed-$name")" = "$expected" ] || continue
+                if [ -f /var/lib/hopaxis-updates/hopaxis-panel/controller/supervisor.sha256 ]; then
+                    "$dst" update controller --supervisor --yes --version "$version" </dev/null
+                else
+                    printf '%s\n' '未检测到独立面板监管服务，已保留现有部署。请参考 docs/update-center.md 核对接入。'
+                fi
+                "$dst" status
+                break
+            done
+        fi
         exit 0
     fi
     mv "$work/$binary" "$work/hopaxis"

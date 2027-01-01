@@ -20,8 +20,11 @@ def exercise(lab):
             lab.out.mkdir(parents=True, exist_ok=True)
             tab.screenshot(path=lab.out / (shot+".png"), caret="initial")
 
-    def layout(tab, value="qinglan"):
-        expect(tab.locator("html")).to_have_attribute("data-theme-layout", value)
+    def layout(tab, value=None):
+        if value:
+            expect(tab.locator("html")).to_have_attribute("data-theme-layout", value)
+        else:
+            expect(tab.locator("html[data-theme-layout]")).to_have_count(0)
         assert not tab.locator(".ql-mobile-theme,.ql-appearance,.ql-map,.ql-caption").count()
 
     def preview(css, skin="qinglan", mode="false"):
@@ -49,7 +52,7 @@ def exercise(lab):
         tab.goto(lab.origin+path, wait_until="networkidle")
         layout(tab)
         expect(tab.locator("#login" if path=="/admin" else "#portal-login")).to_be_visible()
-        assert "/assets/qinglan.png" not in seen and "/assets/qinglan-mist.svg" in seen, name
+        assert "/assets/qinglan.png" not in seen and "/assets/qinglan-mist.svg" not in seen and "/assets/logo.svg" in seen, name
         fit(tab, name+"-default")
         tab.emulate_media(color_scheme="dark")
         tab.set_viewport_size({"width": 320, "height": 720})
@@ -61,7 +64,7 @@ def exercise(lab):
     layout(p)
     expect(loc(".theme-current")).to_contain_text("默认主题")
     snapshot = lab.call("themes")
-    assert snapshot["default_theme"] == "qinglan" and not snapshot["active"] and not snapshot["installed"]
+    assert snapshot["default_theme"] == "classic" and not snapshot["active"] and not snapshot["installed"]
     requests.clear()
     lab.button("theme-preview","qinglan")
     preview(".stage-grid")

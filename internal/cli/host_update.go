@@ -313,6 +313,7 @@ func (h *hostUpgrade) nodeUpdate(ctx context.Context, c *http.Client, s runningS
 
 func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s runningState, pass string) error {
 	type statusView struct {
+		SyncHost  bool `json:"sync_host"`
 		Connected bool
 		Current   string
 		Settings  struct {
@@ -341,6 +342,9 @@ func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s running
 			return fmt.Errorf("检查更新失败 %q", info.Settings.Error)
 		}
 		h.version = info.Settings.Release.Version
+	}
+	if h.syncHost && !info.SyncHost {
+		return errors.New("请先使用 --repair-host 补装独立宿主命令和监管服务")
 	}
 	if info.Current != s.Version || !updatecenter.ValidVersion(s.Version) || !updatecenter.ValidVersion(h.version) {
 		return errors.New("无法核实当前或目标面板版本")
@@ -384,7 +388,11 @@ func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s running
 		otp = code
 	}
 	var reply struct{ ID, Target string }
-	if err := call("updates/apply", map[string]any{"ticket": plan.Ticket, "password": pass, "otp": otp, "confirm": true}, &reply); err != nil {
+	payload := map[string]any{"ticket": plan.Ticket, "password": pass, "otp": otp, "confirm": true}
+	if h.syncHost {
+		payload["sync_host"] = true
+	}
+	if err := call("updates/apply", payload, &reply); err != nil {
 		return err
 	}
 	if reply.ID != plan.Ticket || reply.Target != h.version {

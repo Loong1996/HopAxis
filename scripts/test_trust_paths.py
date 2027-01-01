@@ -109,8 +109,9 @@ def exercise(binary, engine, audit):
             if not audit:
                 wait(lambda:"secure-link-v1" in next(n for n in request()["nodes"] if n["id"]=="mtls")["drivers"],"selection support")
                 request(channels,dict(node="mtls",address="tcp://"+IP+":"+str(spare_port(socket.AF_INET)),version=0,password=password,confirm=True))
-                time.sleep(1)
-                assert request(channels)["live"]["mtls"]["version"]==0
+                wait(lambda:request(channels)["live"]["mtls"].get("failure")=="refused","missing refused-port diagnosis",30)
+                proof=request(channels)["live"]["mtls"]
+                assert proof["version"]==0 and proof["attempt"]==1
                 for version,address,protocol in [(1,"tcp://"+tcp,"tcp"),(2,"http://"+http,"http"),(3,"","mtls")]:
                     request(channels,dict(node="mtls",address=address,version=version,password=password,confirm=True))
                     def switched():

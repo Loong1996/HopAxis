@@ -1,4 +1,4 @@
-import {ListenerFields, listenerPayload} from './channel-listeners.js'
+import {ListenerFields, listenerPayload, DockerNotice} from './channel-listeners.js'
 import {request, ui, name} from './state.js'
 import {title, status, details, icon, button, input, check, select, notice, size} from './ui.js'
 import {open, close, notify} from './sheet.js'
@@ -336,18 +336,53 @@ function listenerDialog(info, reload) {
         close()
         return
       }
-      await request('/security/listeners', {...listenerPayload(v), ...approval(d)})
+      const saved = await request('/security/listeners', {...listenerPayload(v), ...approval(d)})
       close()
-      notify(t('监听已更新，节点仍使用原地址，需单独切换。'))
+      notify(
+        t(
+          saved.docker?.busy
+            ? '正在更新端口映射，面板将短暂断开。'
+            : '监听已更新，节点仍使用原地址，需单独切换。',
+        ),
+      )
       reload()
     },
   })
 }
+function canSwitch(info, n) {
+  const live = info.live?.[n.id]
+  return live?.available ?? !!ui.state.nodes.find(v => v.id === n.id)?.drivers?.includes('secure-link-v1')
+}
+function channelHint(info, n, node, live, target) {
+  const locked = {
+    address: '本机已固定管理地址',
+    mode: '本机已固定管理协议',
+    proxy: '管理代理正在生效',
+    relay: '请在管理中继中设置',
+  }
+  const failures = {
+    dns: '域名解析失败',
+    timeout: '连接超时，请检查端口映射和防火墙',
+    refused: '连接被拒绝，请检查监听和端口映射',
+    route: '网络不可达',
+    handshake: '握手失败，请核对协议和目标端口',
+    proof: '控制器核验失败',
+    config: '管理地址配置无效',
+    storage: '节点无法保存设置',
+  }
+  if (!canSwitch(info, n))
+    return t(locked[live?.restriction] || (node?.enrolled ? '请升级节点或检查本机限制' : '等待节点接入'))
+  if (!(live?.online ?? node?.online)) return t('离线')
+  if (target && target.version !== live?.version) {
+    if (live?.attempt === target.version && failures[live.failure])
+      return t(failures[live.failure]) + ' · ' + t('保留原连接，将自动重试')
+    return t('等待节点核验新地址')
+  }
+  return t(target ? '已确认' : '当前连接')
+}
 function channelDialog(info, n, reload) {
   const desired = n && info.desired[n.id]
-  const targets = ui.state.catalog.nodes.filter(x =>
-    ui.state.nodes.find(v => v.id === x.id)?.drivers?.includes('secure-link-v1'),
-  )
+  const targets = ui.state.catalog.nodes.filter(x => canSwitch(info, x))
   const port = info.listeners.tcp.address.split(':').at(-1)
   const suggestion = 'tcp://' + location.hostname + ':' + port
   open({
@@ -424,9 +459,9 @@ function channelDialog(info, n, reload) {
 function ChannelView() {
   const [info, error, reload] = useStatus(channels)
   React.useEffect(() => {
-    const timer = setInterval(reload, 12000)
+    const timer = setInterval(reload, info?.listeners?.docker?.busy ? 3000 : 12000)
     return () => clearInterval(timer)
-  }, [reload])
+  }, [reload, info?.listeners?.docker?.busy])
   return (
     <>
       {title(
@@ -443,7 +478,13 @@ function ChannelView() {
             <h2>{t('管理监听')}</h2>
             <div className="actions">
               {button('page', t('管理通信'), 'pulse', 'small', 'management-traffic')}
-              <Act id="listeners" onClick={() => listenerDialog(info, reload)} primary glyph="edit">
+              <Act
+                id="listeners"
+                disabled={info.listeners.docker?.busy}
+                onClick={() => listenerDialog(info, reload)}
+                primary
+                glyph="edit"
+              >
                 {t('修改监听')}
               </Act>
             </div>
@@ -468,6 +509,24 @@ function ChannelView() {
               <strong>{size(info.listeners.tcp.rx + info.listeners.tcp.tx)}</strong>
             </div>
           </div>
+          <DockerNotice v={info.listeners} />
+          {info.listeners.docker?.managed && (
+            <small>
+              {t('宿主机端口映射')} · mTLS {info.listeners.docker.panel} → {info.listeners.panel_port}
+              {['tcp', 'http'].map(
+                k =>
+                  info.listeners[k].active && (
+                    <span key={k}>
+                      {' '}
+                      · {k.toUpperCase()}{' '}
+                      {info.listeners.docker[k + '_port']
+                        ? t('已发布') + ' ' + info.listeners.docker[k + '_port']
+                        : t('仅容器内监听')}
+                    </span>
+                  ),
+              )}
+            </small>
+          )}
           {['tcp', 'http'].map(
             k =>
               info.listeners[k].enabled &&
@@ -496,7 +555,7 @@ function ChannelView() {
             <Act
               id="bulk-links"
               onClick={() => channelDialog(info, null, reload)}
-              disabled={!ui.state.nodes.some(n => n.drivers?.includes('secure-link-v1'))}
+              disabled={!ui.state.catalog.nodes.some(n => canSwitch(info, n))}
             >
               {t('批量设置地址')}
             </Act>
@@ -505,7 +564,6 @@ function ChannelView() {
             const node = ui.state.nodes.find(v => v.id === n.id),
               live = info.live[n.id],
               target = info.desired[n.id]
-            const pending = target && target.version !== live?.version
             return (
               <div key={n.id} className="sec-channel">
                 <div>
@@ -521,20 +579,12 @@ function ChannelView() {
                 </div>
                 <div>
                   {safe(target?.address || t('使用节点设置'))}
-                  <small>
-                    {!node?.online
-                      ? t('离线')
-                      : pending
-                        ? t('等待节点核验新地址')
-                        : target
-                          ? t('已确认')
-                          : t('当前连接')}
-                  </small>
+                  <small>{channelHint(info, n, node, live, target)}</small>
                 </div>
                 <Act
                   id={'link-' + n.id}
                   onClick={() => channelDialog(info, n, reload)}
-                  disabled={!node?.drivers?.includes('secure-link-v1')}
+                  disabled={!canSwitch(info, n)}
                   glyph="edit"
                 >
                   {t('设置地址')}

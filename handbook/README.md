@@ -14,7 +14,7 @@
 work=$(mktemp -d)
 python3 -m venv "$work/env"
 "$work/env/bin/python" -m pip install --only-binary=:all: --require-hashes -r handbook/requirements.txt
-"$work/env/bin/python" scripts/build_handbook.py --version v2.13.0 --out "$work/site" --zip "$work/HopAxis-docs.zip"
+"$work/env/bin/python" scripts/build_handbook.py --version v2.14.0 --out "$work/site" --zip "$work/HopAxis-docs.zip"
 ```
 
 在安装了 Playwright、Chromium 和 WebKit 的环境中运行 `python3 -B scripts/test_handbook.py "$work/site"`。测试只访问临时回环服务和本地文件。

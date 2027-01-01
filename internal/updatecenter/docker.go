@@ -23,11 +23,15 @@ import (
 // DockerConfig is supplied only by the operator on the Docker host.
 // Compose inputs and their environment are as trusted as a local deployment.
 type DockerConfig struct {
+	SyncHost                                           func(context.Context, DockerConfig, string) error
+	Supervisor                                         string
 	Project, Service, Role, Bridge, StateDir, Packages string
 	Files                                              []string
 	CheckSetup                                         bool
 }
 type composePlatform struct {
+	base                          panelBase
+	ports                         PortPlan
 	panelFingerprint              string
 	archiveVersion, archiveDigest string
 	DockerConfig
@@ -282,6 +286,14 @@ func (d *composePlatform) current(ctx context.Context) (artifact, error) {
 	if err != nil {
 		return artifact{}, err
 	}
+	base := d.panelBase()
+	if base.marker != c.Config.Labels["io.hopaxis.install"] || !base.matches(c.HostConfig.PortBindings, d.ports) || dataVolume != "volume:hopaxis-panel-data" {
+		base = panelBase{}
+	}
+	if (d.ports != (PortPlan{}) || d.base.host != 0) && base.host == 0 {
+		return artifact{}, errors.New("管理端口或安装记录与受管配置不符")
+	}
+	d.base = base
 	d.panelFingerprint = trustedController(c.Config.Cmd, env)
 	d.containerID = id
 	d.dataMount = dataVolume
@@ -477,7 +489,7 @@ func (d *composePlatform) replace(ctx context.Context, a artifact) error {
 	if _, err := d.run(ctx, 15*time.Second, "image", "tag", a.Digest, tag); err != nil {
 		return err
 	}
-	overlay := map[string]any{"services": map[string]any{d.Service: map[string]string{"image": tag, "pull_policy": "never"}}}
+	overlay := d.overlay(tag)
 	if err := d.checkOverlay(ctx, a); err != nil {
 		return err
 	}
@@ -495,7 +507,7 @@ func (d *composePlatform) replace(ctx context.Context, a artifact) error {
 func (d *composePlatform) checkOverlay(ctx context.Context, a artifact) error {
 	const name = "image.check.json"
 	tag := "hopaxis-local-update:" + strings.TrimPrefix(a.Digest, "sha256:")
-	overlay := map[string]any{"services": map[string]any{d.Service: map[string]string{"image": tag, "pull_policy": "never"}}}
+	overlay := d.overlay(tag)
 	if err := writeJSON(d.StateDir, name, overlay, 0600); err != nil {
 		return err
 	}
@@ -546,6 +558,16 @@ func (d *composePlatform) validateCompose(ctx context.Context, name, tag string,
 			return ErrStale
 		}
 		defaultUser = user
+	}
+	if d.base.host != 0 || d.ports != (PortPlan{}) {
+		m := portMap{}
+		for _, b := range svc.Ports {
+			key := fmt.Sprint(b.Target) + "/" + b.Protocol
+			m[key] = append(m[key], binding{b.IP, b.Published})
+		}
+		if d.base != d.panelBase() || !d.base.matches(m, d.ports) {
+			return errors.New("合并后的端口映射与已授权配置不一致")
+		}
 	}
 	isolation, err := svc.isolation(defaultUser, m.Volumes)
 	if err != nil {

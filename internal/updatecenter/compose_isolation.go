@@ -20,12 +20,18 @@ type containerIsolation struct {
 }
 
 type engineHostConfig struct {
+	PortBindings                              portMap
 	Privileged, ReadonlyRootfs                bool
 	CapAdd, CapDrop, GroupAdd, SecurityOpt    []string
 	NetworkMode, PidMode, IpcMode, UsernsMode string
 }
 
 type composeService struct {
+	Ports []struct {
+		Target              uint16
+		IP                  string `json:"host_ip"`
+		Published, Protocol string
+	}
 	Image               string
 	Command, Entrypoint []string
 	Environment         map[string]string

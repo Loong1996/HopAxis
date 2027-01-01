@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Loong1996/HopAxis/v2/internal/control"
@@ -39,10 +40,24 @@ func Run(ctx context.Context, version string, args []string) error {
 	case "uninstall":
 		return localUninstall(fs, args)
 	case "update-host":
-		return dockerUpdateHost(ctx, fs, args)
+		return dockerUpdateHost(ctx, fs, args, version)
 	case "mirror":
 		return distribution.Run(ctx, args, os.Stdout)
+	case "status":
+		hostStatus(version)
+		return nil
+	case "refresh-host-command":
+		if len(args) != 1 {
+			return updatecenter.ErrUnavailable
+		}
+		return repairCommand(ctx, version, args[0])
 	case "version", "--version", "-v":
+		if st, e := os.Stdout.Stat(); e == nil && st.Mode()&os.ModeCharDevice != 0 && runtime.GOOS == "linux" {
+			if _, e := os.Stat("/opt/hopaxis/.install"); e == nil {
+				hostStatus(version)
+				return nil
+			}
+		}
 		fmt.Println(version)
 		return nil
 	case "help", "--help", "-h":
@@ -61,6 +76,7 @@ func Run(ctx context.Context, version string, args []string) error {
   hopaxis restore      将控制器备份恢复至新目录，主库加密快照使用 restore --primary --help
   hopaxis migrate      只读转换 realmctl 数据
   hopaxis merge        核对并增量合并到已有面板（默认仅预览）
+  hopaxis status       查看本机 Compose 版本、监管状态和端口
   hopaxis version      查看版本
 
 各命令可加 --help。` + workerNote)

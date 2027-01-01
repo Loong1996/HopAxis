@@ -87,7 +87,7 @@
 * {box-sizing:border-box}
 [hidden] {display:none!important}
 body,h1,h2,h3,p,dl,dd,ul {margin:0}
-body {position:relative; min-height:100vh; min-height:100dvh; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+body {position:relative; min-height:100vh; min-height:var(--ha-viewport-height,100dvh); overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 body:before {
   content:"";
   position:fixed; inset:0; pointer-events:none; z-index:-1;
@@ -212,7 +212,7 @@ details[open]>summary:before {transform:rotate(45deg)}
 }
 @keyframes spin {to {transform:rotate(1turn)}}
 
-.startup,.login-shell {min-height:100vh; min-height:100dvh; display:grid; place-content:center; justify-items:center; padding:20px}
+.startup,.login-shell {min-height:100vh; min-height:var(--ha-viewport-height,100dvh); display:grid; place-content:center; justify-items:center; padding:20px}
 .login-theme {position:absolute; top:max(20px,env(safe-area-inset-top)); right:25px}
 .login-theme .tool {background:var(--veil)}
 .login {
@@ -248,7 +248,7 @@ dialog.wide {width:min(680px,calc(100% - 30px))}
 dialog::backdrop {background:#0c27484f; -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px)}
 dialog[open] {animation:open .2s ease-out}
 @keyframes open {from {opacity:0; transform:scale(.984) translateY(6px)}}
-.sheet-form {display:flex; flex-direction:column; max-height:calc(100dvh - 40px)}
+.sheet-form {display:flex; flex-direction:column; max-height:calc(var(--ha-viewport-height,100dvh) - 40px)}
 .sheet-head,.sheet-foot {display:flex; align-items:center; padding:17px 25px; gap:10px; flex-wrap:wrap}
 .sheet-head {justify-content:space-between; border-bottom:var(--line); flex-wrap:nowrap}
 .sheet-head h2 {outline:none; font-size:21px}

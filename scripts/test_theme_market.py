@@ -61,7 +61,7 @@ def exercise(binary, engine, pw):
             click("theme-preview", "tide")
             loc("#theme-demo").get_by_text("HopAxis").first.wait_for()
             page.keyboard.press("Escape")
-            expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
+            expect(loc("html[data-theme-layout]")).to_have_count(0)
             click("theme-install", "tide")
             click("theme-publish", "tide")
             loc("#sheet [name=brand]").fill("海岸")

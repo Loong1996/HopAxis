@@ -108,7 +108,7 @@ func (svc *marketService) applyTheme(cmd themeCommand, images themeImages) (any,
 		}
 		return audit(tx, "admin", "theme_"+cmd.Action, id)
 	})
-	return themeResponse(c), err
+	return svc.server.themeResponse(c), err
 }
 
 type themeArchiveRequest struct {

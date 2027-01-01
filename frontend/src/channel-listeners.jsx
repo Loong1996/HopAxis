@@ -3,6 +3,22 @@ import {notice} from './ui.js'
 import {english} from './i18n-en.js'
 
 Object.assign(english, {
+  '自动发布 Docker 宿主机端口': 'Publish port on the Docker host',
+  已发布: 'Published',
+  仅容器内监听: 'Listening inside container only',
+  '请先接入或升级宿主监管服务。手工部署请自行配置端口映射。':
+    'Connect or upgrade the host supervisor. For manual deployments, publish the ports yourself.',
+  '正在更新端口映射，面板将短暂断开。': 'Updating port mappings. The panel will briefly disconnect.',
+  '已核对端口，允许重建面板容器并短暂中断管理连接':
+    'I reviewed the ports and allow container recreation with a brief interruption to management connections',
+  '在所有 IPv4 网卡发布，请限制来源并检查云安全组。':
+    'Published on all IPv4 interfaces. Limit access and check cloud firewall rules.',
+  '自动发布需要监听 0.0.0.0。': 'Automatic publishing requires a listener on 0.0.0.0.',
+  '宿主机端口不可用，请检查端口占用': 'The port is unavailable on the host.',
+  '端口映射未生效，已保留原设置。': 'Port change failed. Previous settings retained.',
+  宿主机端口映射: 'Host port mappings',
+  宿主机: 'Host',
+  容器: 'Container',
   '启用专用 TCP': 'Enable dedicated TCP',
   '启用 HTTP Upgrade': 'Enable HTTP Upgrade',
   管理监听设置: 'Listener settings',
@@ -54,12 +70,44 @@ function pack(b) {
       .filter(Boolean),
   }
 }
+function portPlan(v) {
+  if (!v.docker?.managed) return
+  const plan = {}
+  for (const k of ['tcp', 'http']) {
+    const b = v[k],
+      key = k + '_port'
+    const [ip, port] = parts(b)
+    plan[key] = !b.edited
+      ? v.docker[key] || 0
+      : b.enabled && ip === '0.0.0.0' && (b.publish ?? !!v.docker[key])
+        ? Number(port)
+        : 0
+  }
+  return plan
+}
+function rebuild(v) {
+  const plan = portPlan(v)
+  return !!plan && Object.keys(plan).some(k => plan[k] !== (v.docker[k] || 0))
+}
+export function DockerNotice({v}) {
+  const d = v.docker
+  if (!d) return null
+  if (!d.managed) return notice(t('请先接入或升级宿主监管服务。手工部署请自行配置端口映射。'), 'warn')
+  if (d.busy) return notice(t('正在更新端口映射，面板将短暂断开。'))
+  if (d.result && d.result !== 'succeeded')
+    return notice(t('端口映射未生效，已保留原设置。') + ' ' + t(d.message), 'warn')
+  return null
+}
 export function listenerPayload(v) {
   const q = {version: v.version, interrupt: !!v.interrupt}
   for (const key of ['tcp', 'http']) if (!v[key].locked && v[key].edited) q[key] = pack(v[key])
+  if (v.docker?.managed) {
+    q.ports = portPlan(v)
+    q.rebuild = !!v.rebuild
+  }
   return q
 }
-function Binding({kind, b, onChange}) {
+function Binding({kind, b, onChange, docker}) {
   const [ip, port] = parts(b)
   const patch = p => onChange({...b, ...p, edited: true})
   return (
@@ -70,7 +118,7 @@ function Binding({kind, b, onChange}) {
           name={kind + 'Enabled'}
           disabled={b.locked}
           checked={b.enabled}
-          onChange={e => patch({enabled: e.target.checked})}
+          onChange={e => patch({enabled: e.target.checked, publish: e.target.checked && (b.publish ?? true)})}
         />
         <span>{kind === 'tcp' ? t('启用专用 TCP') : t('启用 HTTP Upgrade')}</span>
       </label>
@@ -116,8 +164,32 @@ function Binding({kind, b, onChange}) {
             />
             <small>{t('填写 IP 或 CIDR，用逗号分隔。留空允许任意来源尝试认证。')}</small>
           </label>
-          {(ip === '0.0.0.0' || ip === '::') &&
-            notice(t('所有网卡都将接受连接。建议指定来源，防火墙和容器端口需另行配置。'), 'warn')}
+          {docker?.managed ? (
+            ip === '0.0.0.0' ? (
+              <>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    name={kind + 'Publish'}
+                    checked={b.publish ?? !!docker[kind + '_port']}
+                    onChange={e => patch({publish: e.target.checked})}
+                  />
+                  <span>{t('自动发布 Docker 宿主机端口')}</span>
+                </label>
+                {(b.publish ?? !!docker[kind + '_port']) && (
+                  <small>
+                    {t('宿主机')} {port} → {t('容器')} {port} ·{' '}
+                    {t('在所有 IPv4 网卡发布，请限制来源并检查云安全组。')}
+                  </small>
+                )}
+              </>
+            ) : (
+              <small>{t('自动发布需要监听 0.0.0.0。')}</small>
+            )
+          ) : (
+            (ip === '0.0.0.0' || ip === '::') &&
+            notice(t('所有网卡都将接受连接。建议指定来源，防火墙和容器端口需另行配置。'), 'warn')
+          )}
         </>
       )}
     </div>
@@ -126,29 +198,48 @@ function Binding({kind, b, onChange}) {
 export function ListenerFields({value: v, onChange}) {
   if (!v) return null
   const editor = kind => (
-    <Binding kind={kind} b={v[kind]} onChange={b => onChange({...v, [kind]: b, interrupt: false})} />
+    <Binding
+      kind={kind}
+      b={v[kind]}
+      docker={v.docker}
+      onChange={b => onChange({...v, [kind]: b, interrupt: false, rebuild: false})}
+    />
   )
   return (
     <>
       <small>
         {t('默认 mTLS 使用面板端口，无需额外设置。')} · {v.panel_port}
       </small>
+      <DockerNotice v={v} />
       {editor('tcp')}
       <details className="fold">
         <summary>{t('高级设置')} · HTTP / HTTPS</summary>
         {editor('http')}
         <small>{t('HTTPS Upgrade 复用面板端口。HTTP 和 HTTPS 都使用 SSH 加密的管理流。')}</small>
       </details>
-      {[v.tcp, v.http].some(b => b.active && b.edited) && (
+      {rebuild(v) ? (
         <label className="check">
           <input
+            name="rebuild"
             required
             type="checkbox"
-            checked={!!v.interrupt}
-            onChange={e => onChange({...v, interrupt: e.target.checked})}
+            checked={!!v.rebuild}
+            onChange={e => onChange({...v, rebuild: e.target.checked, interrupt: e.target.checked})}
           />
-          <span>{t('已核对受影响的节点和中继，允许中断旧连接')}</span>
+          <span>{t('已核对端口，允许重建面板容器并短暂中断管理连接')}</span>
         </label>
+      ) : (
+        [v.tcp, v.http].some(b => b.active && b.edited) && (
+          <label className="check">
+            <input
+              required
+              type="checkbox"
+              checked={!!v.interrupt}
+              onChange={e => onChange({...v, interrupt: e.target.checked})}
+            />
+            <span>{t('已核对受影响的节点和中继，允许中断旧连接')}</span>
+          </label>
+        )
       )}
     </>
   )

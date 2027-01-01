@@ -17,7 +17,7 @@ import (
 )
 
 const themeKey = "theme-market/v1"
-const defaultThemeID = "qinglan"
+const defaultThemeID = "classic"
 
 type themePackage struct {
 	ID      string       `json:"id"`
@@ -37,7 +37,7 @@ var themeCatalog = []themePackage{
 	{ID: "iris", Name: "鸢尾", Version: 1, Light: "#5f389e", Dark: "#ceb6ff"},
 	{ID: "copper", Name: "赤铜", Version: 1, Light: "#913c17", Dark: "#ffbc8e"},
 	{ID: "glacier", Name: "冰川", Version: 1, Light: "#0750aa", Dark: "#9ccaff"},
-	{ID: defaultThemeID, Name: "青岚渡", Version: 1, Light: "#12695e", Dark: "#97e7cf", Layout: "qinglan", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
+	{ID: "qinglan", Name: "青岚渡", Version: 1, Light: "#12695e", Dark: "#97e7cf", Layout: "qinglan", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
 	{ID: "xboard", Name: "Xboard", Version: 1, Light: "#3453c9", Dark: "#acbdff", Layout: "xboard", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
 	{ID: "lucent", Name: "流光 Lucent", Version: 1, Light: "#14635e", Dark: "#82ead1", Layout: "classic", Design: &themeDesign{Wallpaper: "dawn", Effects: "both", Shape: "round"}},
 }
@@ -192,12 +192,18 @@ func (c *themeConfig) change(cmd themeCommand) error {
 	return nil
 }
 
-func themeResponse(c themeConfig) any {
+func (s *Server) defaultLayout() string {
+	if s.startup.Layout != "" {
+		return s.startup.Layout
+	}
+	return defaultThemeID
+}
+func (s *Server) themeResponse(c themeConfig) any {
 	return struct {
 		themeConfig
 		Catalog []themePackage `json:"catalog"`
 		Default string         `json:"default_theme"`
-	}{c, themeCatalog, defaultThemeID}
+	}{c, themeCatalog, s.defaultLayout()}
 }
 
 // Each installed package owns at most one bounded slot. Reusing the slot
@@ -272,10 +278,7 @@ func (s *Server) publicTheme(w http.ResponseWriter, r *http.Request) {
 	// Never synthesize a publication in storage. Older apps depend on the
 	// empty JSON object and ignore the optional browser default.
 	if len(public) == 0 {
-		layout := s.startup.Layout
-		if layout == "" {
-			layout = defaultThemeID
-		}
+		layout := s.defaultLayout()
 		w.Header().Set("X-HopAxis-Default-Theme", layout)
 		if s.startup.Name != "" {
 			w.Header().Set("X-HopAxis-Site-Name", url.PathEscape(s.startup.Name))
@@ -333,7 +336,7 @@ func init() {
 		svc.mountThemeLinks(s, mux)
 		s.adminRoute(mux, "GET /themes", func(*http.Request) (any, error) {
 			c, err := loadThemes(s.db)
-			return themeResponse(c), err
+			return s.themeResponse(c), err
 		})
 		s.adminRoute(mux, "POST /themes", func(r *http.Request) (any, error) {
 			var cmd themeCommand

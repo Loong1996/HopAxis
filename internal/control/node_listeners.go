@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 )
 
 // Binding an interface is local to this controller, never inherited from
@@ -48,19 +50,24 @@ func (v listenerState) activeAddress() string {
 }
 
 type listenersView struct {
-	Version   int64         `json:"version"`
-	PanelPort int           `json:"panel_port"`
-	TCP       listenerState `json:"tcp"`
-	HTTP      listenerState `json:"http"`
+	Docker    *dockerListeners `json:"docker,omitempty"`
+	Version   int64            `json:"version"`
+	PanelPort int              `json:"panel_port"`
+	TCP       listenerState    `json:"tcp"`
+	HTTP      listenerState    `json:"http"`
 }
 type listenerGroup struct {
-	mu      sync.Mutex
-	running bool
-	port    int
-	cfg     listenerConfig
-	active  [2]*managedListener
-	next    http.Handler
-	tcpPort atomic.Uint32
+	recovering bool
+	pending    string
+	candidate  bool
+	deadline   time.Time
+	mu         sync.Mutex
+	running    bool
+	port       int
+	cfg        listenerConfig
+	active     [2]*managedListener
+	next       http.Handler
+	tcpPort    atomic.Uint32
 }
 
 func (s *Server) nodeTCPPort() uint16 { return uint16(s.links.listeners.tcpPort.Load()) }
@@ -165,11 +172,18 @@ func (s *Server) listenerView() listenersView {
 	g := &s.links.listeners
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	out := listenersView{Version: g.cfg.Version, PanelPort: g.port}
+	out := listenersView{Version: g.cfg.Version, PanelPort: g.port, Docker: s.dockerListeners()}
+	if out.Docker != nil && g.pending != "" {
+		out.Docker.Busy = true
+	}
 	for i, b := range s.bindings(g.cfg) {
 		v := listenerState{nodeBinding: b, Locked: []string{s.options.NodeTCP, s.options.NodeHTTP}[i] != ""}
-		if v.Address == "" && g.port+i+1 <= 65535 {
-			v.Address = net.JoinHostPort([]string{"0.0.0.0", "127.0.0.1"}[i], strconv.Itoa(g.port+i+1))
+		base := g.port
+		if out.Docker != nil && out.Docker.Panel != 0 {
+			base = int(out.Docker.Panel)
+		}
+		if v.Address == "" && base+i+1 <= 65535 {
+			v.Address = net.JoinHostPort([]string{"0.0.0.0", "127.0.0.1"}[i], strconv.Itoa(base+i+1))
 		}
 		if l := g.active[i]; l != nil {
 			l.mu.Lock()
@@ -300,6 +314,9 @@ func (s *Server) StartNodeListeners(port ...int) (func(), error) {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
+	if e := s.loadListenerStage(&cfg); e != nil {
+		return nil, e
+	}
 	var next [2]*managedListener
 	for i, b := range s.bindings(cfg) {
 		if !b.Enabled {
@@ -341,10 +358,12 @@ func init() {
 func (s *Server) changeListeners(r *http.Request) (any, error) {
 	var cmd struct {
 		lifecycleApproval
-		Version   int64        `json:"version"`
-		TCP       *nodeBinding `json:"tcp"`
-		HTTP      *nodeBinding `json:"http"`
-		Interrupt bool         `json:"interrupt"`
+		Version   int64                  `json:"version"`
+		TCP       *nodeBinding           `json:"tcp"`
+		HTTP      *nodeBinding           `json:"http"`
+		Interrupt bool                   `json:"interrupt"`
+		Ports     *updatecenter.PortPlan `json:"ports"`
+		Rebuild   bool                   `json:"rebuild"`
 	}
 	if e := decode(r, &cmd); e != nil {
 		return nil, e
@@ -354,6 +373,8 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 	var staged []*managedListener
 	var cfg listenerConfig
 	var temp string
+	var intent updateIntent
+	var queued error
 	locked := false
 	defer func() {
 		if locked {
@@ -371,7 +392,7 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 	err := s.approveLifecycle(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
 		g.mu.Lock()
 		locked = true
-		if !g.running || cmd.Version != g.cfg.Version {
+		if !g.running || g.pending != "" || cmd.Version != g.cfg.Version {
 			return problem(409, "监听设置已更新，请刷新")
 		}
 		cfg = g.cfg
@@ -411,7 +432,19 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 			staged = append(staged, l)
 			next[i] = l
 		}
-		raw, e := json.Marshal(cfg)
+		var err error
+		intent, err = s.planListeners(tx, cfg, cmd.Ports, cmd.Rebuild)
+		if err != nil {
+			return err
+		}
+		var data any = cfg
+		if intent.Ticket != "" {
+			data = listenerStage{ID: intent.Ticket, Ports: intent.Ports, listenerConfig: cfg}
+			if err := audit(tx, "admin", "docker_ports", fmt.Sprintf("%s TCP %d HTTP %d", intent.Ticket, intent.Ports.TCP, intent.Ports.HTTP)); err != nil {
+				return err
+			}
+		}
+		raw, e := json.Marshal(data)
 		if e != nil {
 			return e
 		}
@@ -428,9 +461,34 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 			return e
 		}
 		return audit(tx, "admin", "node_listeners", fmt.Sprintf("v%d TCP %t %s HTTP %t %s", cfg.Version, cfg.TCP.Enabled, cfg.TCP.Address, cfg.HTTP.Enabled, cfg.HTTP.Address))
+	}, func() {
+		if intent.Ticket == "" {
+			return
+		}
+		if e := os.Rename(temp, s.stageFile()); e != nil {
+			queued = e
+			return
+		}
+		temp = ""
+		queued = updatecenter.SubmitPorts(s.options.UpdateBridge, s.options.Version, intent.Ticket, intent.Generation, intent.Ports)
+		if queued != nil {
+			_ = os.Remove(s.stageFile())
+			return
+		}
+		s.updates.approved = intent
+		g.pending = intent.Ticket
+		g.deadline = intent.Expires
 	})
 	if err != nil {
 		return nil, err
+	}
+	if queued != nil {
+		return nil, problem(409, "端口变更未提交，请检查更新服务并刷新")
+	}
+	if intent.Ticket != "" {
+		g.mu.Unlock()
+		locked = false
+		return s.listenerView(), nil
 	}
 	if e := os.Rename(temp, s.listenerFile()); e != nil {
 		return nil, problem(500, "监听配置未能保存，已保留原监听")

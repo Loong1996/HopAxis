@@ -41,8 +41,8 @@ const presets = [
   ['custom', '自定义', '自行选择内置应用', null],
 ]
 const layouts = [
+  ['classic', '经典主题', '/assets/logo.svg'],
   ['qinglan', '青岚渡', '/assets/qinglan.svg'],
-  ['classic', '标准版', '/assets/logo.svg'],
 ]
 const brandArt = layout => layouts.find(v => v[0] === layout)?.[2] || layouts[0][2]
 const zoneName = zone => zone || t('跟随浏览器时区')
@@ -367,7 +367,7 @@ function Steps({info}) {
       draft?.selection || {
         name: setup.defaults.name || 'HopAxis',
         zone: setup.defaults.zone || '',
-        layout: setup.defaults.layout || 'qinglan',
+        layout: setup.defaults.layout || 'classic',
         enabled: info.available.filter(a => catalog.status[a.id] === 'enabled').map(a => a.id),
       },
   )
@@ -381,7 +381,7 @@ function Steps({info}) {
     !secret.new_password &&
     choice.name === (setup.defaults.name || 'HopAxis') &&
     choice.zone === (setup.defaults.zone || '') &&
-    choice.layout === (setup.defaults.layout || 'qinglan') &&
+    choice.layout === (setup.defaults.layout || 'classic') &&
     info.apps.every(a => (catalog.status[a.id] === 'enabled') === choice.enabled.includes(a.id))
   const [listeners, setListeners] = React.useState(info.listeners)
   const edited = listeners.tcp.edited || listeners.http.edited
@@ -427,6 +427,29 @@ function Steps({info}) {
           ...approval(data),
         })
         setListeners(saved)
+        if (saved.docker?.busy) {
+          setError(t('正在更新端口映射，面板将短暂断开。'))
+          let settled = false
+          for (let attempts = 0; attempts < 75; attempts++) {
+            await new Promise(r => setTimeout(r, 2500))
+            let latest
+            try {
+              latest = await request('/security/listeners')
+            } catch {
+              continue
+            }
+            if (latest.docker?.busy) continue
+            setListeners(latest)
+            if (latest.version !== listeners.version + 1) throw new Error(t('端口映射未生效，已保留原设置。'))
+            settled = true
+            setError('')
+            break
+          }
+          if (!settled) {
+            location.reload()
+            return
+          }
+        }
       }
       if (step === 6) {
         if (unchanged) return location.assign('/admin#settings')

@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 
 ## Verify the connection
 
-On v2.13.0, native Linux and Docker nodes accept on-demand management by default. Clear any permissions you do not need in the installation wizard. Installing a node does not enable BBR or create forwarding rules. Shutdown and plaintext FXP require separate approval.
+On v2.14.0, native Linux and Docker nodes accept on-demand management by default. Clear any permissions you do not need in the installation wizard. Installing a node does not enable BBR or create forwarding rules. Shutdown and plaintext FXP require separate approval.
 
 Primary administrators can open **Node permissions** in node details. Yellow indicates a dependency to check. Gray indicates a local opt-out. Set unwanted options to `0` before upgrading an existing node. See the [permission list](../../docs/node-permissions.md).
 
@@ -45,4 +45,11 @@ Keep existing keys and data during a temporary outage. For a replacement machine
 
 ## Choose a management transport
 
-The default mTLS connection uses the HTTPS port. For a management network that permits dedicated TCP, open Node channels and enable the listener. The suggested port is one above the local panel port. The initial bind address covers all IPv4 interfaces. Review allowed sources and publish the port separately if using Docker. An IX node can also use an approved [management relay](../../docs/management-relay.md). See [node channels](../../docs/secure-channels.md).
+The default mTLS connection uses the HTTPS port. For a management network that permits dedicated TCP, open Node channels and enable the listener. The suggested port is one above the local panel port. The initial bind address covers all IPv4 interfaces. Review allowed sources. One-click Docker panels can publish the port on demand. An IX node can also use an approved [management relay](../../docs/management-relay.md). See [node channels](../../docs/secure-channels.md).
+
+### Switch from mTLS to dedicated TCP
+
+1. Under **Edit listeners**, enable TCP. For example, listen on `0.0.0.0:9801` and allow the node's actual egress IP. Select **Publish port on the Docker host**. Older hosts may need a [supervisor upgrade](maintenance.md).
+2. A mapping change requires approval for a short interruption. The supervisor backs up the controller and recreates its container with the same data volume. Check the published port and the cloud firewall.
+3. Choose **Set address** next to the node. Replace the example hostname in `tcp://manager.example.org:9801`. The node verifies the controller before switching. If the connection times out or is refused, check the mapping, firewall and allowed sources. The node retains the original connection and retries.
+4. Restore the original node paths and check their heartbeats before closing the listener. Closing it removes its managed mapping.

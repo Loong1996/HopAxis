@@ -62,7 +62,7 @@ function render(el, data) {
               <span data-i18n="">已选的浏览器配色会保留。</span>
             </>
           ) : (
-            <h2 data-i18n="">使用浏览器偏好</h2>
+            <h2 data-i18n="">默认主题 · 经典</h2>
           )}
         </div>
         <div className="actions">

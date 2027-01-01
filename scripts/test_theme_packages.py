@@ -113,7 +113,7 @@ def exercise(args, engine, pw):
         fits(page, True)
         submit()
         expect(loc(f'[data-theme-id="{key}"]')).to_be_visible()
-        expect(loc("html")).to_have_attribute("data-theme-layout", "qinglan")
+        expect(loc("html[data-theme-layout]")).to_have_count(0)
         click("theme-publish", key)
         expect(loc('#sheet [name=brand]')).to_have_value("港湾网络")
         expect(loc('#sheet [name=layout]')).to_have_value("compact")

@@ -79,7 +79,7 @@ func (n *Node) configureTransport(t *http.Transport, origin, secure, proxy strin
 		return errors.New("请先解除本机固定管理地址和代理")
 	}
 	if secure != "" {
-		if proxy != "" && proxy != "direct" || c.Mode != "" && c.Mode != nodechannel.Auto {
+		if n.modePinned() || managementUsesProxy(origin, proxy) {
 			return errors.New("独立安全通道不能与代理或强制 WSS/直连模式混用")
 		}
 		roots, e := c.roots()

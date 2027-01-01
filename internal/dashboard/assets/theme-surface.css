@@ -37,7 +37,7 @@
   :root[data-theme-login=split][data-theme-wallpaper] body:has(#login,#portal-login)::before {--cover:color-mix(in srgb,var(--base) 96%,transparent)}
   :root[data-theme-login=split] :is(.login-shell,#portal:has(#portal-login)) {
     display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,48%);
-    min-height:100dvh;max-width:none;align-content:center;justify-items:center;
+    min-height:var(--ha-viewport-height,100dvh);max-width:none;align-content:center;justify-items:center;
     padding:88px 0 48px;position:relative;gap:0
   }
   :root[data-theme-login=split] :is(.login-shell,#portal:has(#portal-login))::before {

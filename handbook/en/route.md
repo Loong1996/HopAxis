@@ -11,7 +11,7 @@ Start with a single TCP entry and a test application you control. Add more entri
 
 ## Read the overview
 
-On `main`, the default Qinglan Ferry overview puts status and usage above the searchable route list. Select a route name or **Map** for topology, per-hop allowlists and diagnostics. A successful TCP handshake alone cannot confirm an application response. For UDP, send a request and check for its reply.
+In the optional Qinglan Ferry theme, the overview puts status and usage above the searchable route list. Select a route name or **Map** for topology, per-hop allowlists and diagnostics. A successful TCP handshake alone cannot confirm an application response. For UDP, send a request and check for its reply.
 
 ![Qinglan Ferry showing three test nodes and five forwarding routes](../../docs/images/qinglan-desktop-en.png)
 

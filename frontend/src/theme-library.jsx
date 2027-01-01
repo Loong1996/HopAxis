@@ -221,7 +221,15 @@ export function bindThemes(dialog, {t, valid, brandName, save}) {
   // A saved v1 profile must still open on older clients.
   function portable() {
     const v = draft()
-    return v.color === 'site' ? {...v, color: 'custom', light: '#12695e', dark: '#97e7cf'} : v
+    return v.color === 'site'
+      ? {
+          ...v,
+          color: 'custom',
+          ...(document.documentElement.dataset.themeLayout === 'qinglan'
+            ? {light: '#12695e', dark: '#97e7cf'}
+            : defaultAccents),
+        }
+      : v
   }
   const read = () => localThemes(valid)
   function list(items, selected = '') {

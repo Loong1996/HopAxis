@@ -320,7 +320,7 @@ func (s *Server) nodeAPI(r *http.Request, path string) (any, error) {
 	report.Status.ViaWSS = viaNodeChannel(r)
 	reply, err := s.exchange(peer, report)
 	if err == nil {
-		s.noteTransport(r, peer)
+		s.noteTransport(r, peer, &report.Status)
 	}
 	if err == nil && reply.Diverged && r.Header.Get(spec.HoldHeader) != "1" {
 		return nil, problem(409, "控制器与节点版本分歧，保留本机配置和未确认用量")

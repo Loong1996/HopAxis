@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"syscall"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -18,12 +20,47 @@ import (
 
 const secureLocalKey = "node/secure-link-v1"
 
+// The persisted one-paste preference is the restore path. Only a
+// startup override is an explicit operator pin.
+func (n *Node) modePinned() bool {
+	return n.o.ManagementMode == nodechannel.Direct || n.o.ManagementMode == nodechannel.WSS
+}
+func (n *Node) channelRestriction() string {
+	switch {
+	case n.secureLocked:
+		return "address"
+	case n.modePinned():
+		return "mode"
+	case len(n.managementRelay.client.Paths) != 0:
+		return "relay"
+	case managementUsesProxy(n.managementOrigin(), n.managementProxy()):
+		return "proxy"
+	}
+	return ""
+}
 func (n *Node) remoteChannelAllowed() bool {
-	return !n.secureLocked && n.auth.Pair.Cert != "" && n.channel.Mode != nodechannel.Direct && n.channel.Mode != nodechannel.WSS && len(n.managementRelay.client.Paths) == 0 && (n.proxy == "" || n.proxy == "direct")
+	return n.auth.Pair.Cert != "" && n.channelRestriction() == ""
+}
+
+func probeError(err error) string {
+	var dns *net.DNSError
+	var ne net.Error
+	switch {
+	case errors.As(err, &dns):
+		return "dns"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH):
+		return "route"
+	default:
+		return "handshake"
+	}
 }
 func (n *Node) loadSecure() error {
 	n.secureLocked = n.o.ManagementAddress != ""
-	if n.secureLocked || n.auth.Pair.Cert == "" {
+	if n.secureLocked || n.modePinned() || n.auth.Pair.Cert == "" {
 		return nil
 	}
 	if e := persist.Load(n.db, secureLocalKey, &n.secureLink); e != nil && !errors.Is(e, sql.ErrNoRows) {
@@ -40,6 +77,8 @@ func (n *Node) selectSecure(ctx context.Context, p *spec.SecureSelection) {
 		return
 	}
 	n.secureTried = p.Version
+	n.secureFailure = "config"
+	n.communication.quick = true
 	n.secureAfter = time.Now().Add(45 * time.Second)
 	if p.Address != "" {
 		u, e := nodechannel.Endpoint(p.Address)
@@ -71,16 +110,20 @@ func (n *Node) selectSecure(ctx context.Context, p *spec.SecureSelection) {
 	request.Header.Set("Content-Type", "application/json")
 	resp, e := client.Do(request)
 	if e != nil {
+		n.secureFailure = probeError(e)
 		return
 	}
 	defer resp.Body.Close()
+	n.secureFailure = "proof"
 	var reply spec.SecureProbe
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&reply) != nil || reply != q {
 		return
 	}
 	if e = persist.Save(n.db, secureLocalKey, *p); e != nil {
+		n.secureFailure = "storage"
 		return
 	}
+	n.secureFailure = ""
 	n.secureLink = *p
 	n.o.ManagementAddress = p.Address
 	if p.Address != "" {

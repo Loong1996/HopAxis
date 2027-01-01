@@ -31,14 +31,14 @@ def check(lab):
         tab.wait_for_function("getComputedStyle(document.body,'::before').backgroundImage.includes('qinglan.png')")
         assert tab.locator('link[data-theme-sheet=xboard]').count() == 0
 
-    # A fresh installation inherits Qinglan without creating a publication.
+    # A fresh installation uses Classic until Qinglan is published.
     page.goto(lab.origin + "/admin#themes", wait_until="networkidle")
     expect(loc("[data-theme-id=qinglan]")).to_be_visible()
-    layout(page)
-    assert lab.call("themes")["default_theme"] == "qinglan"
+    expect(loc("html[data-theme-layout]")).to_have_count(0)
+    assert lab.call("themes")["default_theme"] == "classic"
     assert not lab.call("public/theme")
     assert not lab.call("themes")["active"]
-    expect(loc("#theme-market .theme-current h2")).to_contain_text("青岚渡")
+    expect(loc("#theme-market .theme-current h2")).to_contain_text("经典")
     before = lab.call("themes")
     lab.button("theme-preview", "qinglan")
     expect(page.frame_locator("#theme-demo iframe").locator(".stage-grid")).to_be_visible()
@@ -168,7 +168,7 @@ def check(lab):
     loc(".hub-tabs [data-id=themes]").click()
     lab.button("theme-reset")
     lab.submit()
-    expect(loc("[data-theme-sheet=qinglan]")).to_have_count(1)
+    expect(loc("[data-theme-sheet=qinglan]")).to_have_count(0)
     expect(loc(".ql-appearance")).to_have_count(0)
     assert not lab.call("public/theme")
     lab.button("theme-uninstall", "qinglan")

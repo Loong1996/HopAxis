@@ -17,7 +17,7 @@ func TestThemeQinglanPublication(t *testing.T) {
 	published := func(want string) {
 		t.Helper()
 		raw, res := guest.call(t, "GET /public/theme", "", 200)
-		if marker := res.Header.Get("X-HopAxis-Default-Theme"); (want == "" && marker != "qinglan") || (want != "" && marker != "") {
+		if marker := res.Header.Get("X-HopAxis-Default-Theme"); (want == "" && marker != "classic") || (want != "" && marker != "") {
 			t.Fatalf("unexpected default marker %q for %q", marker, want)
 		}
 		if want == "" && strings.TrimSpace(string(raw)) != "{}" {
@@ -42,7 +42,7 @@ func TestThemeQinglanPublication(t *testing.T) {
 		Active    string                  `json:"active"`
 		Installed map[string]themePackage `json:"installed"`
 	}
-	if err := json.Unmarshal(defaults, &initial); err != nil || initial.Default != "qinglan" || initial.Active != "" || initial.Revision != 1 || len(initial.Installed) != 0 {
+	if err := json.Unmarshal(defaults, &initial); err != nil || initial.Default != "classic" || initial.Active != "" || initial.Revision != 1 || len(initial.Installed) != 0 {
 		t.Fatalf("mutated defaults: %s", defaults)
 	}
 	// Installing does not supersede a site administrator's existing layout.
