@@ -544,16 +544,7 @@ panel_main() {
     if [[ -z $pin && $version == v2.8.0 ]]; then pin=0bdc67876c06dd0b4d1f135fae6377cd1f030bd6153629a3e565e64116f0ca57; fi
     if [[ -z $pin && $version == v2.9.1 ]]; then pin=b0d8dbe920bbab5775c28548b333cccf45cb8089c29bf032e3394450d9bc8ff0; fi
     if [[ -z $pin && $version == v2.10.0 ]]; then pin=1bcf1e2c691f973e2f87db8ce6d33d226ad3ac80c9d05c917c5a1e77ee720920; fi
-    # SHA256SUMS includes this script. The tag cannot embed its own
-    # manifest digest. The release is pinned in the source repository
-    # after publication. Offline and mirror installs never request it.
-    if [[ -z $pin && $version == v2.11.0 && $action == install && $check == 0 &&
-          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
-        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
-            --max-filesize 128 --retry 2 \
-            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
-            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
-    fi
+    if [[ -z $pin && $version == v2.11.0 ]]; then pin=71d8ed20f27ecef69220d214153c3463410da874ab316b7a51242010cb0f9f60; fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then
