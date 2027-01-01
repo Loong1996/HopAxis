@@ -251,6 +251,6 @@ net.ipv4.tcp_slow_start_after_idle = 1
 
 安装随附「区域入站白名单」，在「操作与信任」授权指定主机，进入「管理入站策略」。除原生入口，协商 `ingress-managed-v1` 的节点还可选择 HopAxis 已分配的 GOST、Realm、socat 和 Nginx 业务入口。界面列出驱动、地址、协议、端口、业务和关联的访问组。切换驱动或更换监听后需重新预览。新增范围不包括外置服务、NAT、反向出口、共享或自助入口、WireGuard 和中继监听。
 
-v2.11.0 默认允许面板按需管理已生效入口。可用 `HOPAXIS_INGRESS_PORTS=tcp/30400,udp/30400` 进一步限定范围。只允许当前主机已生效的业务监听，拒绝管理通道、保留端口和未授权协议。选省份、全国或 ASN 及 CIDR 例外后可按端口选择白名单或拒绝，预览后再下发。区域过滤与[统一访问组](access-control.md)分别核验，跳过本插件只取消这一层限制。插件不会添加绕过主机防火墙的放行规则。策略清除、回退、撤权及租约仍按原流程处理。
+v2.12.0 默认允许面板按需管理已生效入口。可用 `HOPAXIS_INGRESS_PORTS=tcp/30400,udp/30400` 进一步限定范围。只允许当前主机已生效的业务监听，拒绝管理通道、保留端口和未授权协议。选省份、全国或 ASN 及 CIDR 例外后可按端口选择白名单或拒绝，预览后再下发。区域过滤与[统一访问组](access-control.md)分别核验，跳过本插件只取消这一层限制。插件不会添加绕过主机防火墙的放行规则。策略清除、回退、撤权及租约仍按原流程处理。
 
 可运行 `go test -p 2 -mod=readonly ./internal/market/... ./internal/plugins ./internal/control ./internal/node -run 'Market|Plugin|Ingress'`。已安装 Python Playwright 和对应浏览器时，设置 `HOPAXIS_TEST_MARKET_ADVANCED=webkit` 或 `chromium` 可覆盖批量登记、归档往返、侧栏和纯文本下载。

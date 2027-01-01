@@ -38,7 +38,7 @@
 
 ## A08、A11、A12　反向连接与托管专网
 
-1. 保留既有[手工 WireGuard 文件](wireguard.md)和多入口 [GOST 反向模板](policies.md)。面板托管的名称不能接管同名本地配置。v2.11.0 默认允许专网和已批准的相邻成员地址。可通过 `HOPAXIS_MANAGED_WG_PEERS` 收窄到具体对端 IP 或 CIDR，逗号分隔。填写空值不会授权任意地址。
+1. 保留既有[手工 WireGuard 文件](wireguard.md)和多入口 [GOST 反向模板](policies.md)。面板托管的名称不能接管同名本地配置。v2.12.0 默认允许专网和已批准的相邻成员地址。可通过 `HOPAXIS_MANAGED_WG_PEERS` 收窄到具体对端 IP 或 CIDR，逗号分隔。填写空值不会授权任意地址。
 2. 在「网络资源 → WireGuard 专网」增设 2–64 个成员和 1–256 条相邻授权。每个成员用独立同族私网地址，MTU 1280–1420。指定主动端、接收端及私网端口。接收端使用已登记的单播地址、1024 以上 UDP 监听和对应 NAT 端口。只拨出的成员可不开放外层端口。每个成员最多授权 4,096 个端点。
 3. Node 本机生成和保存私钥，控制器仅分发公钥和邻接授权。等待各端确认，再在模板选择专网。反向场景用单入口、单出口，由出口主动连接，分开填写入口可达地址、承载监听、私网回连端口和公开业务端口。等待回连期间不能将模板当成已可转发。已有 GOST 多入口反向组合保留。
 4. 轮换和撤销前先解除相关模板引用与监听，确认各成员和退组成员均完成清理。遇到离线先恢复管理通道。`GET/POST /managed-wireguard` 查询或变更版本，旧授权不能覆盖已有本机文件或其他专网。控制器离线期间依赖本地已生效配置，新的授权必须等控制器和成员都可用。
@@ -46,8 +46,8 @@
 | 传输 | 额外条件及结果 |
 |---|---|
 | 标准 WireGuard | 受管模式复用用户态网络栈。双 Node 实际 TCP、UDP、轮换、重启、撤销和私网 IPv6 配置校验通过。 |
-| ForwardxWG | 可按[独立适配组件](optional-transports.md)安装随版程序，也可在 Linux 上单独构建适配程序。按[上游固定版本](https://github.com/poouo/Forwardx/tree/379e6280278dbf686fe39f28cacbdb06767b091e)及适用许可自行取得 `forwardx_wireguard_bind.go`。`sh scripts/build-forwardxwg.sh /绝对路径/forwardx_wireguard_bind.go /新路径/adapter` 校验源文件，输出程序摘要。v2.11.0 正式包已提供默认组件。手动覆盖时请成对配置 `HOPAXIS_FORWARDXWG` 和 `HOPAXIS_FORWARDXWG_SHA256`。只接受指定版本及普通、不可被其他用户写入的文件。隔离 Linux ARM64 实测经独立程序回连和双协议回显，出口退出时阻断，重启、轮换和撤销通过。公开发行包将适配器、对应源码和许可放在独立归档内。 |
-| Mimic | 仅兼容已授权的 Linux amd64、arm64 Bookworm 0.7.1 官方可执行文件，固定摘要在 `internal/wgtunnel/mimic_linux.go`。使用已经具有对应内核支持及运行权限的专用测试机。v2.11.0 默认允许使用已配置的组件。由本机管理员设置 `HOPAXIS_MIMIC`、`HOPAXIS_MIMIC_INTERFACE`、`HOPAXIS_MIMIC_NETWORK` 和 `HOPAXIS_MIMIC_LOCAL`。最后两项分别为专网名称及接口已持有的单个 IP 和端口。专用非回环接口，MTU 1280，原始和对外端口必须相同。Debian 6.1 ARM64 实测识别官方程序及缺少模块时拒绝，不会代装依赖或改用直连。未验证具有模块环境的数据传输。 |
+| ForwardxWG | 可按[独立适配组件](optional-transports.md)安装随版程序，也可在 Linux 上单独构建适配程序。按[上游固定版本](https://github.com/poouo/Forwardx/tree/379e6280278dbf686fe39f28cacbdb06767b091e)及适用许可自行取得 `forwardx_wireguard_bind.go`。`sh scripts/build-forwardxwg.sh /绝对路径/forwardx_wireguard_bind.go /新路径/adapter` 校验源文件，输出程序摘要。v2.12.0 正式包已提供默认组件。手动覆盖时请成对配置 `HOPAXIS_FORWARDXWG` 和 `HOPAXIS_FORWARDXWG_SHA256`。只接受指定版本及普通、不可被其他用户写入的文件。隔离 Linux ARM64 实测经独立程序回连和双协议回显，出口退出时阻断，重启、轮换和撤销通过。公开发行包将适配器、对应源码和许可放在独立归档内。 |
+| Mimic | 仅兼容已授权的 Linux amd64、arm64 Bookworm 0.7.1 官方可执行文件，固定摘要在 `internal/wgtunnel/mimic_linux.go`。使用已经具有对应内核支持及运行权限的专用测试机。v2.12.0 默认允许使用已配置的组件。由本机管理员设置 `HOPAXIS_MIMIC`、`HOPAXIS_MIMIC_INTERFACE`、`HOPAXIS_MIMIC_NETWORK` 和 `HOPAXIS_MIMIC_LOCAL`。最后两项分别为专网名称及接口已持有的单个 IP 和端口。专用非回环接口，MTU 1280，原始和对外端口必须相同。Debian 6.1 ARM64 实测识别官方程序及缺少模块时拒绝，不会代装依赖或改用直连。未验证具有模块环境的数据传输。 |
 
 验证 Mimic 时，管理员可在已满足条件的独占测试接口上复用上述组网步骤，查看组件预检和握手，执行[独立承载测速](next-diagnostics.md)，用自有回显核对两个方向的载荷。停用后检查只释放专用监听，撤回本机授权后再次预检须显示不可用。保留原专网和旧版本备份，先撤销当前关联再恢复原模板。不要给普通面板容器增加宿主权限。
 
@@ -55,7 +55,7 @@
 
 **FXP** 继续按[原驱动手册](fxp.md)核验独立可执行文件、协议版本和可信对端。`fxp-v2udp` 支持多个入口、必经中继及候选出口，每个分支有独立端口和端到端凭据，必经中继只转发封装后的 UDP。前一跳到后一跳的专用地址使用 `reachable_from`。入口计量、限速和实际分支按业务入口核算。缺程序、摘要不匹配、旧能力或必经中继不可用时不降为直连。新版 V1、V3 的多跳、多出口和独立参数见 [FXP 手册](fxp.md)。用兼容的 2.2.126 程序实测两个入口、两名中继、两个出口，共 14 个监听。两种业务协议经分支合计回显 12,288 B。停止两个出口或第二个必经中继时没有载荷到达落地。
 
-**Stream** v2.11.0 默认允许使用随包组件。需要手动指定其他程序时，用 `HOPAXIS_NGINX` 指向支持 Stream 的受信 Nginx。管理端「网络资源 → Nginx Stream」创建协议、入口、出口和证书版本，再点「新建关联模板」「新增监听」。支持单固定出口或出口组。使用单独的进程目录与配置，停用或回退仅涉及 HopAxis 管理的监听。
+**Stream** v2.12.0 默认允许使用随包组件。需要手动指定其他程序时，用 `HOPAXIS_NGINX` 指向支持 Stream 的受信 Nginx。管理端「网络资源 → Nginx Stream」创建协议、入口、出口和证书版本，再点「新建关联模板」「新增监听」。支持单固定出口或出口组。使用单独的进程目录与配置，停用或回退仅涉及 HopAxis 管理的监听。
 
 - `GET/POST /streams` 使用管理员会话。TCP 支持明文与 TLS，TLS 需 SNI、证书链、配套私钥，可以分开选择文件、粘贴内容，或将合并 PEM、证书链和私钥文件一起拖到导入区。一次最多 10 个文件、128 KiB。先放叶证书，按顺序附上中间证书，只能有一份未加密的私钥。浏览器先拆分，确认后才上传。保存时核对匹配、有效性和使用范围，剩余有效期不足五分钟拒绝。私钥密封保存，按节点身份仅发送给所需的出口。界面只显示版本、到期时间与证书指纹。UDP 仍为独立数据报，不套用 TCP 的 TLS。
 - 双协议授权允许客户在模板授权内单选 TCP 或 UDP。仅使用 UDP 的监听不带 TCP 证书、私钥或域名。TCP 可向落地发送 PROXY v1 或 v2，不能叠加另一层 TLS、WSS、入站 PROXY 信任或 Fast Open。见[逐驱动验证](next-selfservice.md)。

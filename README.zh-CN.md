@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.11.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.11.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.11.0/HopAxis-docs.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.12.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.12.0/HopAxis-docs.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
@@ -9,7 +9,7 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
   <img src="docs/images/qinglan-mobile-zh-CN.png" width="21%" alt="手机控制台中的同一组线路">
 </p>
 
-截图来自 `main` 分支的青岚渡主题，使用本机测试节点。Docker 安装脚本当前选用 **v2.11.0**，正式版的默认主题和设置入口可能与 `main` 有差异。
+截图使用本机测试节点，展示 **v2.12.0** 默认主题青岚渡。升级后保留已发布的站点主题。
 
 ## 一键安装 Docker 面板
 

@@ -1,6 +1,6 @@
 # HopAxis
 
-**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.11.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.11.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.11.0/HopAxis-docs.zip)
+**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.12.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.12.0/HopAxis-docs.zip)
 
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 
@@ -9,7 +9,7 @@ HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry port
   <img src="docs/images/qinglan-mobile-en.png" width="21%" alt="The same routes in the mobile console">
 </p>
 
-The screenshots show the Qinglan Ferry theme on `main` using local test nodes. The Docker installer currently selects **v2.11.0**. The default theme and settings in `main` can differ from the release.
+The screenshots show Qinglan Ferry, the default theme in **v2.12.0**, with local test nodes. Existing published themes are preserved on upgrade.
 
 ## Install the panel
 

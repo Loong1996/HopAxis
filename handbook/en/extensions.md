@@ -4,13 +4,13 @@ Open **App center** from `/admin`. If you only want to change your language or l
 
 ## Configure a feature
 
-On `main`, open **App center → Features** or visit `/admin#features`. The [panel settings reference](../../docs/console-settings.md) covers built-in apps, node permissions, AI, connections and service settings. On the v2.11.0 release, built-in apps have their own tab.
+Open **App center → Features** or visit `/admin#features`. The [panel settings reference](../../docs/console-settings.md) covers built-in apps, node permissions, AI, connections and service settings.
 
 1. Choose the application or operation. Read its requirements and check whether the host already provides the component.
 2. For node permissions, choose all nodes or a specific node. A node may narrow the global permissions. Local restrictions still apply.
 3. Review the affected scope before saving. Granting permission does not change the kernel or start a task. Public pages, customer registration, source IP collection and outbound messages keep their own settings.
 
-For a running node, use [Node settings](../../docs/node-settings.md) and wait for the node to acknowledge the change. For startup options, file paths or host permissions, use the [host deployment workspace](../../docs/host-settings.md). These two references describe the current `main` branch and are in Chinese.
+For a running node, use [Node settings](../../docs/node-settings.md) and wait for the node to acknowledge the change. For startup options, file paths or host permissions, use the [host deployment workspace](../../docs/host-settings.md). These two references are in Chinese.
 
 ## Pick an extension
 
@@ -24,7 +24,7 @@ For a running node, use [Node settings](../../docs/node-settings.md) and wait fo
 
 ## Preview a theme
 
-Open `/admin#themes`. On `main`, Qinglan Ferry is the default when there is no published theme or saved browser color. The v2.11.0 release lets you install and publish it manually. An existing published appearance stays active through upgrades.
+Open `/admin#themes`. Qinglan Ferry is the default when there is no published theme or saved browser color. An existing published appearance stays active through upgrades.
 
 1. Select **Preview** on a theme card. Try the console, sign-in page, portal, checkout and public status in light or dark mode, at desktop or mobile width. The samples contain no customer data.
 2. Choose **Install** if needed. Open **Brand and layout**, review public images and labels, then choose **Publish site-wide**. Previewing or installing alone leaves the site unchanged.
