@@ -1,3 +1,4 @@
+import {AuditPlugin} from './security-records.js'
 import {mountRegion} from './react-root.js'
 import {hubHeader} from './app-hub.js'
 import {sourceActions, sourceButtons, uploadBody} from './market-sources.js'
@@ -281,6 +282,7 @@ function upgradeSummary(p) {
 }
 
 function pluginRow(p) {
+  if (p.auditNative) return <AuditPlugin key="audit-native" policy={p.auditNative} reload={mount} />
   const installed = p.installed
   const displayed = installed || p
   const update = updateAvailable(p)
@@ -644,6 +646,18 @@ async function mount() {
   if (current !== turn || !box.isConnected) return
   remote.sources ??= remote.enabled && remote.source ? [{...remote}] : []
   remote.packages ??= {}
+  if (result.audit)
+    result.items.unshift({
+      auditNative: result.audit,
+      name: '连接审计',
+      source: 'hopaxis',
+      description: '本地留存 集中归档 节点审计 audit',
+      id: 'connection-audit',
+      installed: result.audit.installed ? {sha256: 'native'} : null,
+      sha256: 'native',
+      actions: [],
+      enabled: result.audit.enabled,
+    })
   data = {...result, remote}
   draw()
 }

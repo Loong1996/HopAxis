@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>HopAxis v2.13.0 · 连接审计压测与容量估算</title>
+<style>
+*{box-sizing:border-box}body{--ink:#18352e;--teal:#056a57;--light:#e4ede7;--muted:#53685e;--sand:#f4f4ed;--brown:#a45822;--line:#ccd9d0;background:var(--sand);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums;margin:0}
+main{max-width:1160px;margin:auto;padding:30px 36px 50px}h1,h2,h3,p{margin:0}h1,h2,.brand{font-family:Georgia,"Songti SC",serif}h1{font-size:clamp(30px,4.2vw,48px);line-height:1.25;margin:28px 0 12px;letter-spacing:.018em}h2{font-size:25px;margin:6px 0 14px}h3{font-size:15px;margin:16px 0 5px}small,.kicker{font-size:13px;color:var(--muted)}.kicker{letter-spacing:.14em;color:var(--teal);font-weight:700}.top,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.top{border-bottom:1px solid var(--ink);padding-bottom:13px}.brand{font-size:23px;font-weight:bold}.brand span{color:var(--teal)}.lead{color:var(--muted);max-width:890px}
+.panel{margin:26px 0 15px;display:grid;grid-template-columns:1fr 1.48fr;background:#fff;border-radius:18px;border:1px solid var(--line);overflow:hidden}.form,.price{padding:27px 30px}.form{background:#0b483f;color:white}.form small{color:#cae8de}.form .kicker{color:#aadfd0}.numbers{display:flex;gap:14px;flex-wrap:wrap}.numbers label{display:block;width:38%;flex:auto}.numbers input{border-radius:7px;display:block;width:100%;border:1px solid #71968b;margin:6px 0;padding:8px 10px;background:#f9fcfa;color:var(--ink);font-weight:700;font-size:21px}input[type=range]{width:100%;accent-color:#aadfd0;margin:16px 0 12px}
+.price{display:flex;flex-direction:column;justify-content:center}.price .amount{font-size:clamp(23px,3.3vw,35px);font-weight:680;letter-spacing:-.025em;line-height:1.1}.price .line{margin-top:4px}.price b{color:var(--teal)}.bar{background:#e8eee9;height:10px;border-radius:12px;overflow:hidden;margin:10px 0 7px}.bar i{display:block;height:100%;background:#7da7a4;border-radius:10px}.double .bar i{background:var(--teal)}.double{margin-top:20px}
+section{border-top:1px solid var(--line);margin:29px 0 0;padding:23px 0 0}.grids{display:grid;grid-template-columns:1fr 1fr;gap:16px}.figure{background:#fff;border:1px solid var(--line);padding:16px 20px;border-radius:12px}.figure .line{font-size:14px}.figure h3{margin:0 0 8px}.figure .bar{height:7px;margin:3px 0 9px}.row-off .bar i{background:#9ba7a3}.row-both .bar i{background:var(--teal)}.figure p{font-size:14px;color:var(--brown)}
+.scroll{overflow:auto;max-width:100%;margin:14px 0}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}th,td{text-align:right;padding:9px 12px;border-bottom:1px solid var(--line)}th{font-weight:550;color:var(--muted);background:#e5ece6}td:first-child,th:first-child{text-align:left}td:last-child{color:var(--teal);font-weight:650}.caption{margin:10px 0 0;color:var(--muted);font-size:14px}footer{color:var(--muted);font-size:13px;margin-top:26px;border-top:1px solid var(--line);padding-top:13px}summary{cursor:pointer;font-weight:bold;padding:12px 0}.stack{display:flex;overflow:hidden;border-radius:6px;height:22px;margin:12px 0 10px}.split{display:flex;gap:24px;flex-wrap:wrap}.split span:before{display:inline-block;width:9px;height:9px;content:"";border-radius:50%;background:var(--c);margin-right:6px}
+@media(max-width:740px){h1{font-size:clamp(22px,7.3vw,33px)} main{padding:18px 15px 30px}.panel,.grids{grid-template-columns:1fr}.price,.form{padding:20px}.amount{font-size:26px}th,td{padding:7px 9px}h2{font-size:22px}.split{gap:6px 12px}}
+@media print{main{padding:0}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.panel,.grids,table,.figure{break-inside:avoid}details{display:none}.scroll{overflow:visible}th,td{font-size:11px;padding:6px}}
+a{color:var(--teal);text-underline-offset:3px}.summary{margin:16px 0 0;padding:15px 20px;background:var(--light);border-left:3px solid var(--teal)}.summary.warn{background:#f9e9d5;color:#793a11;border-color:#b16724}.summary p,.summary strong{display:block}.summary p+p{margin-top:5px}.summary p:empty{display:none}.summary p{font-size:14px}details p{margin-top:8px}code{overflow-wrap:anywhere;font-size:13px}.caption+.caption{margin-top:6px}.scroll th:first-child,.scroll td:first-child{position:sticky;left:0}.scroll td:first-child{background:var(--sand)}.scroll th:first-child{background:#e5ece6}.scroll:focus-visible{outline:2px solid var(--teal);outline-offset:3px}.caption strong{color:var(--teal)}.stack{margin-top:16px}.section-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}#wire tr:nth-child(2n){border-bottom:2px solid var(--line)}#wire th,#wire td{padding:9px 8px}section h2{line-height:1.3}.figure p{color:var(--muted)}.price:empty:before{content:"启用 JavaScript 可使用容量估算器。实测数据见下表。"}
+@media(max-width:740px){.summary{padding:12px 14px}.form,.price{padding:18px}.price .amount{font-size:25px}.numbers label{min-width:110px}#wire th,#wire td{padding:7px 8px}}
+</style></head>
+<body><main>
+<div class="top"><div class="brand">Hop<span>Axis</span></div><small>性能实验室　/　v2.13.0　·　测量起始日 $date</small></div>
+<h1>连接审计压测与容量估算</h1>
+<p class="lead">前置和主 IX 同时采集时，相比本次关闭审计，长连接吞吐中位数变化 <b>$bulk</b>，突发短连接处理量变化 <b>$burst</b>。与此前测试相比，双点审计每次会话的存储占用变化 <b>$saving</b>。吞吐对单机调度敏感，详见各轮范围。</p>
+<aside class="summary $quality"><strong>$verdict</strong><p>$totals</p><p>$issues</p></aside>
+<div class="panel">
+<div class="form"><div class="kicker">容量估算</div><h2>按日均新增会话计算</h2>
+<div class="numbers"><label>每秒新增会话<input type="number" id="rate" min="0" max="1000000" step="any" value="100"></label><label>留存天数<input type="number" id="days" min="1" max="1827" value="180"></label></div>
+<input id="slider" type="range" min="0" max="4" step="0.01" value="2" aria-label="每秒新增会话，对数刻度">
+<small id="volume"></small><br><small>按主测试有效页占用线性外推，含索引。未计备份、空闲页、保全、预留空间及临时文件。留存策略按自然月执行。</small>
+</div><div class="price" aria-live="polite" id="estimate" data-front="$front_bytes" data-both="$both_bytes"></div>
+</div>
+<small>容量用十进制 GB、TB。TCP 按新连接计，UDP 按新会话计。容量估算不能保证相应负载下的写入速度或记录完整性。</small>
+<section><div class="kicker">业务转发</div><h2>同一条线路，三种审计范围</h2>
+<div class="grids" id="cards">$curves</div>
+<div id="detail" class="scroll" tabindex="0">$samples</div>
+<p class="caption">固定前置 → 主 IX → 回环落地。主测试每组 $main_n 轮，混跑每组 $mixed_n 轮，轮换顺序，按指标取中位数。吞吐只计成功回显的一份有效负载。P95 从开始请求计至读完回显，短连接包含建连耗时。</p>
+<details><summary>各轮波动范围与负载说明</summary>
+<div class="scroll" tabindex="0">$bounds</div>
+<p>纯长连接使用 8 路 128 KiB 往返。TCP 小包为单路复用 256 B，UDP 为 12 个来源会话，每秒 10,000 包，每包 1,200 B。突发阶段为 32 个并发任务连续建立 12,000 个 1 KiB 短连接。混跑为 4 路长连接叠加每秒 1,000 个短连接。</p>
+<p>范围为同组最小值至最大值。单机调度和并行负载会影响结果，尤其是长连接和混跑场景。各项均保留未通过完整性检查的样本。</p>
+</details></section>
+<section><div class="kicker">归档压力</div><h2>高峰时还有多少记录在等待入库</h2>
+<div id="ramp" class="scroll" tabindex="0">$ramp</div>
+<p>最高档各轮停压后排空用时为 $high_drain 秒。另测两种场景。</p><p style="margin-top:10px">$steady</p>
+<p style="margin-top:10px">$paused</p>
+<p class="caption">双点阶梯共 $ramp_n 轮，每档持续约 $duration 秒，队列清空再升档，库大小逐档增加。缺失取各轮合计，其他取中位数。未确认条数包含最终缺失。控制器 CPU 以单核为 100%。每批的事件数会随负载变化。</p>
+</section>
+<section><div class="kicker">管理通信</div><h2>审计上报额外消耗的流量</h2>
+<div class="scroll" id="wire" tabindex="0">$network</div>
+<p class="caption">每档单独比较相同负载下开启与关闭审计的加密收发字节，扣除基础管理通信。<strong>GB 列按每档速率持续 30 天推算。</strong>仅前置是独立测量，IX 列为双点合计中的主 IX 部分。额外建连按整段样本统计。旧值只用作对照。</p>
+<p class="caption">该项单独跑测，不并入上方的完整性统计。未含 TCP/IP 头、重传、控制器到独立存储的传输及商家计费调整。不同频率的批次填充程度不同，无法用单一固定系数估计全部场景。</p>
+</section>
+<section><div class="kicker">磁盘</div><h2>长期留存与实际写入量</h2>
+<div class="scroll" tabindex="0">$storage</div>
+<h3>双点审计库的有效页分布</h3>
+<div class="stack" aria-hidden="true">$bar</div><div class="split">$legend</div>
+<p class="caption">空间按主测试结束后的 SQLite 有效页计算，含预热及少量管理记录。文件峰值为 DB、WAL 和 SHM 在同一采样时刻的总大小。每 200 ms 及各阶段边界采样，短暂峰值可能遗漏。进程写入取 Linux write_bytes，包含排空阶段，不代表物理 SSD 写入量。</p>
+</section>
+<section><div class="kicker">历史对照</div><div class="section-title"><h2>相同测试项的两次结果</h2><a href="bench-audit.html">查看此前测试</a></div>
+<div class="scroll" tabindex="0">$comparison</div>
+<p class="caption">此前数据来自独立运行的原版报告，仅用于比较。运行时机器负载可能变化，差值不能全部归因于代码改动。</p>
+</section>
+<footer>
+<p>$environment</p>
+<p>控制器、前置与两台 IX 进程在同一隔离容器内运行。业务走主 IX，管理使用 mTLS，另测专用 TCP 的流量。集中归档写到匿名 Linux 磁盘卷。无外网或真实客户。没有覆盖跨机时延、主备切换、长期清理、独立存储或节点本地留存的持续负载。</p>
+<p>工作区 $revision　·　主测试程序 SHA-256　<code>$digest</code></p>
+<p><a href="bench-audit-v213.csv" download>下载本次分轮 CSV</a>　·　<a href="bench-audit.csv" download>此前分轮 CSV</a></p>
+</footer>
+</main>
+<script>
+const byId=id=>document.getElementById(id)
+const amount=byId('estimate'),rate=byId('rate'),days=byId('days'),slider=byId('slider')
+const fmt=(x,n=1)=>x.toLocaleString('zh-CN',{minimumFractionDigits:n,maximumFractionDigits:n})
+const disk=x=>x>=1e12?fmt(x/1e12,2)+' TB':x>=1e9?fmt(x/1e9,2)+' GB':fmt(x/1e6,1)+' MB'
+function estimate(){
+ const r=rate.valueAsNumber,k=days.valueAsNumber
+ if(!rate.validity.valid || !days.validity.valid || !Number.isFinite(r) || !Number.isInteger(k)){
+   amount.textContent='每秒新增会话须在 0 至 1,000,000 之间，留存期可填 1 至 1,827 天的整数。'
+   byId('volume').textContent='';return
+ }
+ const daily=r*86400,peak=Math.max(+amount.dataset.front,+amount.dataset.both)
+ byId('volume').textContent='平均每天 '+fmt(daily,0)+' 次会话'
+ amount.innerHTML=['front','both'].map(i=>{
+    const b=Number(amount.dataset[i]),both=i==='both'
+    return '<div class="'+(both?'double':'')+'"><div class="line"><b>'+(both?'前置 + IX':'仅前置')+'</b><div class="amount">'+disk(b*daily*k)+'</div></div><div class="bar"><i style="width:'+(r?100*b/peak:0)+'%"></i></div><small>每次 '+fmt(b,1)+' B　·　每天 '+disk(b*daily)+'</small></div>'
+ }).join('')
+}
+rate.oninput=()=>{slider.value=Math.log10(Math.max(1,rate.valueAsNumber||1));estimate()}
+slider.oninput=()=>{rate.value=Math.round(10**slider.valueAsNumber);estimate()}
+days.oninput=estimate;estimate()
+</script></body></html>

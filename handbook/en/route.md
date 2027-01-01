@@ -23,7 +23,7 @@ On `main`, the default Qinglan Ferry overview puts status and usage above the se
 | --- | --- |
 | Use the same port on several entries | Create an [entry group](../../docs/groups.md) and check that the pools overlap |
 | Use a different IX per entry | Define each path in the template and set the destination once on the route |
-| Allow failover | Select an exit group and an explicit failover or balancing policy |
+| Keep a fixed entry and switch IX exits | Choose native forwarding and failover with 2–8 direct exits. Set warning, exclusion and optional disconnect thresholds for each IX under Node dispatch quotas. |
 | Join saved tunnels | Order members in a [forwarding group](../../docs/forward-groups.md) and preview adjacent endpoints |
 
 For a managed hop, leave the outbound IP blank on the upstream node to allow every DNS address of the matching family. Use a hostname you control. Upgraded peers also verify the source seen by the relay. Open **Automatic relay sources** in the template details to check the result. Enter one explicit IP to override automatic updates.

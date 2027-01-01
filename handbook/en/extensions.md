@@ -37,3 +37,7 @@ See the [theme guide](../../docs/themes.md) for templates, custom colors, media 
 Choose either `HopAxis-market.zip` or `HopAxis-market.tgz` from a release. Verify the source and public key independently. Review dependencies and permission changes before installing. Keep signing keys private.
 
 [Market reference](../../docs/market.md) · [Plugin reference](../../docs/plugins.md) · [Node permissions](../../docs/node-permissions.md)
+
+## Connection audit
+
+The plugin is absent on a fresh installation. Install it in Plugin center and open Audit center to select the collection scope, storage and retention. Central storage receives uploads. Local IX history stays on the node until requested. Uninstalling keeps existing records. Back up archives and their matching identities separately. See [audit coverage](../../docs/connection-audit.md).

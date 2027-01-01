@@ -81,6 +81,9 @@ export function templatePreview(t, c, prior) {
           </>,
           'warn',
         )}
+      {t.driver === 'native' && strategy && (
+        <small data-i18n>内置多出口直转，不增加 TLS 封装。请确认前置和所有出口均已升级。</small>
+      )}
       {prior?.entry_group && !entry && <small>解除入口组引用，以本次路径为准。</small>}
       {removed.length > 0 && notice('将移除入口 ' + removed.map(nodeLabel).join('、'), 'warn')}
       {entry && (
@@ -126,6 +129,7 @@ export function validatePath(p, driver, policy) {
     throw new Error((p.entry ? nodeLabel(p.entry) : '新增成员默认路径') + ' · ' + text)
   }
   if (hops.length > 8 || groups.length > hops.length) fail('最多 8 层，备选必须对应已有中转。')
+  if (policy && driver === 'native' && hops.length) fail('内置多出口要求前置直达各出口，请移除中转。')
   if (policy && p.mapping) fail('出口策略不能与商家映射混用。')
   if (policy?.strategy === 'reverse' && hops.length) fail('反向隧道不能添加中转。')
   if (combinations(p) > 8) fail('中转组合超过 8 条，请减少备选。')
@@ -191,10 +195,9 @@ function hopRow(chosen, ids = []) {
 
 function pathRow(p = {}, manual = false) {
   const entries = catalog().nodes
-  const mappings = catalog().mappings.map(m => [
-    m.id,
-    m.name + ' · ' + m.endpoint + (m.confirmed ? '' : '（未核对）'),
-  ])
+  const mappings = catalog()
+    .mappings.filter(m => !m.pool)
+    .map(m => [m.id, m.name + ' · ' + m.endpoint + (m.confirmed ? '' : '（未核对）')])
   return (
     <div className="path-row">
       {manual && (
@@ -380,6 +383,7 @@ export function updateRow(row, driver, strategy, carrier) {
   add.disabled =
     hops.length >= Math.min(8, catalog().nodes.length - 1) ||
     strategy === 'reverse' ||
+    (driver === 'native' && !!strategy) ||
     (wg && (!!strategy || hops.length > 0))
   let invalid = false
   hops.forEach((hop, i) => {

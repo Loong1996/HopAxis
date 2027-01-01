@@ -64,6 +64,16 @@ def extended_previews(writer, state, raw_preview):
                 assert tunnel.keys() <= {"relay_id", "protocol", "endpoint", "targets", "carrier"}
         return plan
 
+    transport = template.pop("transport", None)
+    template["policy"] = dict(strategy="failover", exits=["x","y"], retry_seconds=10,
+                              dial_timeout_ms=1250, probe_seconds=15, probe_failures=3, probe_successes=2, no_failback=True)
+    native = preview()
+    assert all("checks" not in l["native_route"] and "tunnel" not in l for l in native["listeners"])
+    front, = (l for l in native["listeners"] if l["role"] == "entry")
+    assert not front["target"] and front["native_route"]["branches"] == native["routes"][0]["exits"]
+    del template["policy"]
+    if transport is not None:
+        template["transport"] = transport
     template["wireguard"] = "wg-edge"
     catalog["destinations"][0]["target"] = "10.0.0.8:443"
     assert preview()["listeners"][0]["wireguard"] == "wg-edge"
@@ -258,10 +268,11 @@ def credential_fixture(cert, key):
                 "relay_paths": [{"relay_chain": [t], "exits": [t]}]}
 
     expected = [{"fxp": fxp}, listener(tunnel), {"fxp": v3},
-                {"stream": {"ref": "fixture"}, "fxp_alternates": [fxp, v3]}]
+                {"stream": {"ref": "fixture"}, "native_route": {"probe_seconds": 15}, "fxp_alternates": [fxp, v3]}]
     exposed = dict(tunnel, username="u", password="p", ca="ca", cert="c", key="k", server_name="s")
     listeners = [{"fxp": dict(fxp, key="k")}, listener(exposed), {"fxp": dict(v3, key="k")}]
     listeners.append({"stream": {"ref": "fixture", "material": {"private_key": "private"}},
+                      "native_route": {"probe_seconds": 15, "checks": {"ix": "private"}},
                       "fxp_alternates": [dict(fxp, key="secret"), dict(v3, key="hidden")],
                       "shared": [{"id": "private"}], "self_targets": {"public": True}})
     node = dict(id="edge", enrolled=True, online=True, last_seen=None, version="test", revision=1,
@@ -354,7 +365,7 @@ def controller(tmp, binary):
         with opener.open(req, timeout=5) as response:
             return json.load(response)
 
-    with run(binary, "controller", "--profile", "full", "--listen", addr, "--data", tmp / "ctl", "--password-file", password,
+    with run(binary, "controller", "--unattended-setup", "--profile", "full", "--listen", addr, "--data", tmp / "ctl", "--password-file", password,
              "--tls-cert", ca, "--tls-key", key):
         wait(ready)
         request("login", {"password": password.read_text()})

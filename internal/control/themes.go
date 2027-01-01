@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -271,7 +272,14 @@ func (s *Server) publicTheme(w http.ResponseWriter, r *http.Request) {
 	// Never synthesize a publication in storage. Older apps depend on the
 	// empty JSON object and ignore the optional browser default.
 	if len(public) == 0 {
-		w.Header().Set("X-HopAxis-Default-Theme", defaultThemeID)
+		layout := s.startup.Layout
+		if layout == "" {
+			layout = defaultThemeID
+		}
+		w.Header().Set("X-HopAxis-Default-Theme", layout)
+		if s.startup.Name != "" {
+			w.Header().Set("X-HopAxis-Site-Name", url.PathEscape(s.startup.Name))
+		}
 	}
 	write(w, public, nil)
 }

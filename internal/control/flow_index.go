@@ -46,6 +46,8 @@ func (h *heartbeatIndex) flowChain(ids []string, exits []spec.ExitBranch) {
 	for _, exit := range exits {
 		if len(exit.ListenerIDs) > 0 {
 			path(exit.ListenerIDs)
+		} else if len(ids) == 1 && exit.Mapping == "" {
+			connect(ids[0], exit.ListenerID)
 		} else if len(ids) >= 2 {
 			connect(ids[len(ids)-2], exit.ListenerID)
 		}

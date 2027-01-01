@@ -152,20 +152,39 @@ type ManagementSample struct {
 // StableReply is the complete allow-list for response reuse. In particular
 // an old task, quota grant, receipt or source-capture policy cannot be replayed
 // merely because a response body was omitted.
+const SecureFeature = "secure-link-v1"
+const SecureCheckPath = "/api/v2/node/link-check"
+
+type SecureSelection struct {
+	Version int64  `json:"version"`
+	Address string `json:"address"`
+}
+type SecureProbe struct {
+	Version int64  `json:"version"`
+	Nonce   string `json:"nonce"`
+}
 type StableReply struct {
-	Features      []string       `json:"features,omitempty"`
-	Interfaces    []string       `json:"interfaces"`
-	BlockedRelays []string       `json:"blocked_relays,omitempty"`
-	Communication *Communication `json:"communication,omitempty"`
-	OfflinePolicy *OfflinePolicy `json:"offline_policy,omitempty"`
+	Audit         *AuditLease      `json:"audit,omitempty"`
+	Secure        *SecureSelection `json:"secure_link,omitempty"`
+	Features      []string         `json:"features,omitempty"`
+	Interfaces    []string         `json:"interfaces"`
+	NativeTCPDown []string         `json:"native_tcp_down,omitempty"`
+	StopNative    []string         `json:"stop_native,omitempty"`
+	BlockedRelays []string         `json:"blocked_relays,omitempty"`
+	Communication *Communication   `json:"communication,omitempty"`
+	OfflinePolicy *OfflinePolicy   `json:"offline_policy,omitempty"`
 }
 
 func (r *Reply) Stable() StableReply {
-	return StableReply{r.Features, r.Interfaces, r.BlockedRelays, r.Communication, r.OfflinePolicy}
+	return StableReply{r.Audit, r.Secure, r.Features, r.Interfaces, r.NativeTCPDown, r.StopNative, r.BlockedRelays, r.Communication, r.OfflinePolicy}
 }
 func (r *Reply) SetStable(stable StableReply) {
+	r.Audit = stable.Audit
+	r.Secure = stable.Secure
 	r.Features, r.Interfaces, r.BlockedRelays, r.Communication = stable.Features, stable.Interfaces, stable.BlockedRelays, stable.Communication
 	r.OfflinePolicy = stable.OfflinePolicy
+	r.NativeTCPDown = stable.NativeTCPDown
+	r.StopNative = stable.StopNative
 }
 func (s StableReply) Digest() string {
 	b, _ := json.Marshal(s)

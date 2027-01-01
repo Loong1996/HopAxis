@@ -215,7 +215,7 @@ func (s *Server) sshBinding(tx *sql.Tx, i *sshItem, host sshinstall.Grant, first
 			return nil, problem(409, "请复核中继配置、IX 主机指纹和反向授权许可，不能叠加管理代理")
 		}
 	}
-	if !sshinstall.ValidOrigin(i.Controller, i.Relay) {
+	if !sshinstall.ValidNodeController(i.Controller, i.Relay) {
 		return nil, problem(422, "请提供目标机可达的控制器 HTTPS 地址。本机回环只能由已授权的管理中继指定")
 	}
 	return relay, nil

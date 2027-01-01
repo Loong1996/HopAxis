@@ -82,6 +82,8 @@ export type Node = {
   down_mbps?: number
 }
 export type Mapping = {
+  pool?: string
+  expires_at?: number
   location?: Location
   id: string
   name?: string
@@ -109,6 +111,12 @@ export type GroupPath = {
 }
 export type WireGuard = string
 export type ExitPolicy = {
+  probe_failures?: number
+  probe_successes?: number
+  probe_seconds?: number
+  retry_seconds?: number
+  dial_timeout_ms?: number
+  no_failback?: boolean
   publish_private?: boolean
   strategy: 'failover' | 'round_robin' | 'random' | 'ip_hash' | 'latency' | 'reverse'
   reverse_address?: string
@@ -246,11 +254,22 @@ export type StageEdge = {
   endpoint: string
 }
 export type ExitBranch = {
+  mapping?: string
+  expires_at?: number
   listener_ids?: string[]
   via?: string[]
   node_id: string
   endpoint: string
   listener_id: string
+}
+export type NativeRoute = {
+  branches?: ExitBranch[]
+  probe_failures?: number
+  probe_successes?: number
+  probe_seconds?: number
+  retry_seconds?: number
+  dial_timeout_ms?: number
+  no_failback?: boolean
 }
 export type StreamLink = {
   ref: string
@@ -296,6 +315,7 @@ export type Listener = {
   meter: boolean
   service_id: string
   role: 'entry' | 'transit'
+  native_route?: NativeRoute
   stream?: StreamLink
   fxp?: FXPLink
   fxp_alternates?: FXPLink[]
@@ -396,7 +416,7 @@ export type ExitStatus = {
   service_id: string
   connected: boolean
   branch: number
-  state?: 'waiting' | 'connecting' | 'unreachable' | 'authenticating' | 'connected' | 'reconnecting'
+  state?: 'waiting' | 'connecting' | 'unreachable' | 'authenticating' | 'connected' | 'reconnecting' | 'native_tcp_down'
   retried?: boolean
   relay_path?: number
   latency_ms: number
@@ -514,6 +534,7 @@ export class Client {
     for (const listener of data.plan?.listeners ?? []) {
       delete listener.self_targets
       delete listener.shared
+      if (listener.native_route) delete listener.native_route.checks
       if (listener.stream) delete listener.stream.material
       for (const link of [listener.fxp, ...(listener.fxp_alternates ?? [])]) {
         if (link) delete link.key

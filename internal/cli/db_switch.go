@@ -49,6 +49,12 @@ func serveDatabaseController(ctx context.Context, o control.Options, addr string
 }
 
 func runDatabaseController(ctx context.Context, o control.Options, ctl *control.Server, listener net.Listener, panel *control.PanelSession, h *haObserver) (bool, error) {
+	stopListeners, e := ctl.StartNodeListeners(listener.Addr().(*net.TCPAddr).Port)
+	if e != nil {
+		listener.Close()
+		return false, e
+	}
+	defer stopListeners()
 	restart := ctl.DatabaseRestart()
 	defer panel.WatchExpiry()()
 	srv := &http.Server{Handler: panel.Handler(), TLSConfig: panel.TLSConfig(), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 75 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}

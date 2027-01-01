@@ -21,9 +21,11 @@ const (
 )
 
 type managementPath struct {
-	Node    string `json:"node"`
-	Primary string `json:"primary"`
-	Backup  string `json:"backup"`
+	Node      string `json:"node"`
+	Primary   string `json:"primary"`
+	Backup    string `json:"backup"`
+	Failback  bool   `json:"failback,omitempty"`
+	DirectTCP bool   `json:"direct_tcp,omitempty"`
 }
 
 type managementPolicy struct {
@@ -69,12 +71,14 @@ type managementPathView struct {
 }
 
 type managementFront struct {
+	TCP     bool   `json:"tcp,omitempty"`
 	ID      string `json:"id"`
 	Enabled bool   `json:"enabled"`
 	Online  bool   `json:"online"`
 }
 
 type managementView struct {
+	TCPPort uint16                `json:"tcp_port,omitempty"`
 	Cleanup []managementRouteView `json:"cleanup,omitempty"`
 	Review  string                `json:"review"`
 	Routes  []managementRouteView `json:"routes"`
@@ -195,6 +199,10 @@ type managementCacheEntry struct {
 	saved      managementReceipt
 }
 
+func relayTCPFront(drivers []string) bool {
+	return slices.Contains(drivers, spec.ManagementRelayTCPFeature) || slices.Contains(drivers, spec.ManagementRelayTCPFrontOnly)
+}
+
 func (s *Server) commitManagementCache(id string, next *managementCacheEntry) {
 	if s.managementRelays == nil || len(s.managementRelays) > 2048 {
 		s.managementRelays = make(managementRelayCache)
@@ -222,6 +230,11 @@ func (s *Server) managementRelayExchange(tx *sql.Tx, peer *x509.Certificate, cat
 		return nil, nil
 	}
 	reply.Features = append(reply.Features, spec.ManagementRelayFeature)
+	supportsTCP := slices.Contains(r.Status.Drivers, spec.ManagementRelayTCPFeature)
+	forwardsTCP := relayTCPFront(r.Status.Drivers)
+	if forwardsTCP {
+		reply.Features = append(reply.Features, spec.ManagementRelayTCPFeature)
+	}
 	id := peer.Subject.CommonName
 	var update *managementCacheEntry
 	entry := s.managementRelays[id]
@@ -241,6 +254,13 @@ func (s *Server) managementRelayExchange(tx *sql.Tx, peer *x509.Certificate, cat
 		return nil, nil
 	}
 	cfg := entry.assignment.Config
+	if !supportsTCP {
+		// Do not renew or switch an older IX to an unsupported transport.
+		if spec.ValidManagementTCP(cfg.Direct) || slices.ContainsFunc(cfg.Paths, func(p spec.ManagementEndpoint) bool { return spec.ValidManagementTCP(p.Endpoint) }) {
+			return update, nil
+		}
+		cfg.Failback = false
+	}
 	if key := entry.assignment.DirectKey; key != "" {
 		if key != identity.Fingerprint(peer) || !slices.Contains(r.Status.Drivers, spec.LifecycleFeature) || reply.Target != nil ||
 			cfg.Direct != "" && !slices.Contains(s.trustedOrigins(), cfg.Direct) {
@@ -258,6 +278,12 @@ func (s *Server) managementRelayExchange(tx *sql.Tx, peer *x509.Certificate, cat
 		} else {
 			cfg.Routes = slices.DeleteFunc(slices.Clone(cfg.Routes), func(route spec.ManagementRelayRoute) bool {
 				_, exists := catalog.interfaces[route.Node]
+				if route.TCP() {
+					if !forwardsTCP {
+						return true
+					}
+					cfg.TCPPort = s.nodeTCPPort()
+				}
 				return !exists || route.Front != id || route.Validate() != nil
 			})
 		}
@@ -320,7 +346,7 @@ func (p managementPolicy) viewRoute(db persist.DB, r spec.ManagementRelayRoute) 
 	} else if !st.Online || st.Diverged {
 		v.Ready = false
 		v.Error = "offline"
-	} else if !slices.Contains(st.Drivers, spec.ManagementRelayFrontFeature) {
+	} else if !slices.Contains(st.Drivers, spec.ManagementRelayFrontFeature) || r.TCP() && !relayTCPFront(st.Drivers) {
 		v.Ready = false
 		v.Error = "disabled"
 	} else if !current {
@@ -334,8 +360,9 @@ func (p managementPolicy) viewRoute(db persist.DB, r spec.ManagementRelayRoute) 
 	return v, nil
 }
 
-func managementInfo(db persist.DB) (managementView, error) {
-	v := managementView{Routes: []managementRouteView{}, Paths: []managementPathView{}, Fronts: []managementFront{}}
+func (s *Server) managementView() (managementView, error) {
+	db := s.db
+	v := managementView{TCPPort: s.nodeTCPPort(), Routes: []managementRouteView{}, Paths: []managementPathView{}, Fronts: []managementFront{}}
 	p, err := managementPolicies(db)
 	if err != nil {
 		return v, err
@@ -353,7 +380,7 @@ func managementInfo(db persist.DB) (managementView, error) {
 		return v, err
 	}
 	for _, st := range statuses {
-		v.Fronts = append(v.Fronts, managementFront{ID: st.ID, Online: st.Online && !st.Diverged, Enabled: slices.Contains(st.Drivers, spec.ManagementRelayFrontFeature)})
+		v.Fronts = append(v.Fronts, managementFront{ID: st.ID, TCP: relayTCPFront(st.Drivers), Online: st.Online && !st.Diverged, Enabled: slices.Contains(st.Drivers, spec.ManagementRelayFrontFeature)})
 		route, ok := p.Paths[st.ID]
 		if !ok {
 			continue
@@ -376,6 +403,10 @@ func managementInfo(db persist.DB) (managementView, error) {
 		row, err := p.viewRoute(db, r)
 		if err != nil {
 			return v, err
+		}
+		if row.Ready && r.TCP() && v.TCPPort == 0 {
+			row.Ready = false
+			row.Error = "controller"
 		}
 		v.Routes = append(v.Routes, row)
 	}
@@ -410,6 +441,9 @@ func (s *Server) relayInstallPlan(tx *sql.Tx, node string) (*relayInstallPlan, e
 		r, ok := p.route(id)
 		if !ok || r.Node != node || r.Validate() != nil {
 			return nil, problem(409, "管理中继选择无效，请重新核对")
+		}
+		if r.TCP() && s.nodeTCPPort() == 0 {
+			return nil, problem(409, "请先在节点管理通道开启控制器 TCP 监听")
 		}
 		row, err := p.viewRoute(tx, r)
 		if err != nil {
@@ -509,6 +543,10 @@ func (s *Server) installationRelays(id string) ([]installationRelay, error) {
 		v, err := p.viewRoute(s.db, r)
 		if err != nil {
 			return nil, err
+		}
+		if r.TCP() && s.nodeTCPPort() == 0 {
+			v.Ready = false
+			v.Error = "controller"
 		}
 		result = append(result, installationRelay{ID: r.ID, Front: r.Front, Mode: r.Mode, Endpoint: r.Endpoint, Ready: v.Ready, Error: v.Error})
 	}

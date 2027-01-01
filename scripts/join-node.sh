@@ -23,6 +23,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     printf '%s\n' \
         'sh join-node.sh native|docker --id ID --controller https://主机:端口 --fingerprint SHA256' \
+        '已授权的 TCP 管理中继可用 --controller tcp://前置:端口，仅支持单节点令牌。' \
         'sh join-node.sh retry|repair|upgrade' \
         '选项  --compose（仅 Docker 新机）、--proxy（隐藏输入管理代理）' \
         '      --init auto|systemd|openrc|sysv、--manage（同时安装全局管理命令）' \
@@ -243,7 +244,16 @@ valid_origin() (
 case "$mode" in
     native|docker)
         valid_id "$id" || fail '节点 ID 无效。'
-        valid_origin "$controller" || fail '请只提供 HTTPS 管理地址和端口，不含路径、账号或查询参数。'
+        case "$controller" in
+            tcp://*:*)
+                valid_origin "https://${controller#tcp://}" || fail '请提供管理中继分配的 TCP 主机和端口。'
+                case "${controller##*:}" in ''|*[!0-9]*) fail 'TCP 管理中继需要明确的端口。' ;; esac
+                [ -z "$announce$one_paste" ] && [ "$proxy$panel_first$allow_relays" = 000 ] ||
+                    fail 'TCP 管理中继请使用单节点令牌，不能作为下载站、管理代理或中继前置。'
+                HOPAXIS_ALLOW_MANAGEMENT_RELAYS=0
+                export HOPAXIS_ALLOW_MANAGEMENT_RELAYS ;;
+            *) valid_origin "$controller" || fail '请只提供 HTTPS 管理地址和端口，不含路径、账号或查询参数。' ;;
+        esac
         hex "$fingerprint" || fail '指纹须为 64 位十六进制。'
         if [ -n "$announce" ]; then valid_host "$announce" || fail '批量发现需要有效的业务 IP 或域名，不含端口。'; fi
         if [ -n "$name" ]; then
@@ -318,7 +328,7 @@ else
 fi
 export HOPAXIS_MIRROR_ONLY
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.12.0}
+version=${HOPAXIS_VERSION:-v2.13.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -640,7 +650,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-if [ "$automated" = 0 ] && [ "$proxy" = 0 ] && [ -z "$offline" ] && [ -n "$controller" ]; then
+if [ "$automated" = 0 ] && [ "$proxy" = 0 ] && [ -z "$offline" ] && [ "$controller" != "${controller#https://}" ]; then
     case ${HOPAXIS_INSTALL_TRACE:-} in
         ''|*[!0-9a-f]*) ;;
         *) if [ "${#HOPAXIS_INSTALL_TRACE}" = 32 ]; then trace=$HOPAXIS_INSTALL_TRACE; fi ;;

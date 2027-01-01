@@ -361,7 +361,9 @@ func dnsPaused(svc spec.Service, st spec.NodeStatus, now time.Time) bool {
 
 // Dispatch quotas apply to dynamic exit choices, never to fixed relays.
 func dnsExitsExhausted(route spec.Route, blocked map[string]bool) bool {
-	return len(route.Exits) > 1 && !slices.ContainsFunc(route.Exits, func(b spec.ExitBranch) bool { return !blocked[b.NodeID] })
+	return len(route.Exits) > 1 && !slices.ContainsFunc(route.Exits, func(b spec.ExitBranch) bool {
+		return !blocked[b.NodeID] && (b.ExpiresAt == 0 || b.ExpiresAt > time.Now().Unix())
+	})
 }
 
 // Same current-path fingerprint and freshness policy as the latency view.

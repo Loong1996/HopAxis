@@ -138,14 +138,17 @@ export function routeBranches(model, row) {
       const exits = path.exits?.length ? path.exits : [null]
       for (const [branch, e] of exits.entries()) {
         const ids = [...(e?.listener_ids || path.listener_ids || [])]
-        if (e?.listener_id && ids.length > 1) ids[ids.length - 1] = e.listener_id
+        if (e?.mapping) ids.splice(1)
+        else if (e?.listener_id && ids.length === 1) ids.push(e.listener_id)
+        else if (e?.listener_id && ids.length > 1) ids[ids.length - 1] = e.listener_id
         const through = ids.slice(1).map(id => model.listeners.get(id)?.node_id)
         if (e && through.at(-1) === e.node_id) through.pop()
         // Primary and alternate exits of GOST share a chain prefix. Direct
         // branches in plans from older controllers may omit the extra IDs.
         const hops = through.length && through.every(Boolean) ? through : leg ? [] : config?.hops || []
         const chain = [at('nodes', r.entry), ...hops.map(id => at('nodes', id))]
-        if (e && chain.at(-1)?.item.id !== e.node_id) chain.push(at('nodes', e.node_id))
+        if (e?.mapping) chain.push(at('mappings', e.mapping))
+        else if (e && chain.at(-1)?.item.id !== e.node_id) chain.push(at('nodes', e.node_id))
         if (config?.mapping) chain.push(at('mappings', config.mapping))
         if (row.item.destination_id) chain.push(at('destinations', row.item.destination_id))
         else if (at('services', row.item.id)) chain.push(at('services', row.item.id))

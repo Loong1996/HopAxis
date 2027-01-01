@@ -1,5 +1,5 @@
 import {mountRegion, appendRegion, textPart} from './react-root.js'
-import {$, $$, input, select, notice, check, options, endpoint, makeID, stamp} from './ui.js'
+import {$, $$, button, input, select, notice, check, options, endpoint, makeID, stamp} from './ui.js'
 import {open} from './sheet.js'
 import {request} from './localized-request.js'
 import {t} from './i18n.js'
@@ -56,6 +56,27 @@ export function sourceCard(src, admin = false) {
       {src.valid && (
         <>
           {' '}
+          {g.ix && (
+            <div className="ix-binding">
+              <div>
+                <strong>{t('纯 IX 转发')}</strong> · {t('前置 IP')} {src.fronts?.length || 0} / {g.ix.max_ips}
+              </div>
+              {!!src.fronts?.length && <code translate="no">{src.fronts.join(' · ')}</code>}
+              {!admin &&
+                button(
+                  'self-fronts',
+                  src.fronts?.length ? t('更换前置 IP') : t('绑定前置 IP'),
+                  'edit',
+                  src.fronts?.length ? 'small' : 'small primary',
+                  src.id,
+                )}
+              {src.next_front_change * 1000 > Date.now() && (
+                <small>
+                  {t('可再次换绑时间')} {stamp(new Date(src.next_front_change * 1000))}
+                </small>
+              )}
+            </div>
+          )}
           <div className="self-window">
             <span data-i18n="">入口端口</span>
             <b>
@@ -199,6 +220,7 @@ export function openRule(data, id, save, {admin = false, copy = false, move = fa
   const sources = data.sources.filter(
     s =>
       s.valid &&
+      (!s.grant.ix || s.fronts?.length > 0) &&
       (move ? s.id !== prior.source && s.remaining > 0 : creating ? s.remaining > 0 : s.id === prior.source),
   )
   if (!sources.length) throw new Error(t('没有可用的授权名额，请先核对权限。'))

@@ -4,7 +4,7 @@ export {dismissResult} from './feedback.js'
 import {renderRegion} from './react-root.js'
 import {showRouteHealth} from './route-health.js'
 import {toggleMenu} from './menu-fold.js'
-import {panelWelcome} from './panel-setup.js'
+import {PanelSetup, panelWelcome} from './panel-setup.js'
 import {configureJoinAddress} from './join-address.js'
 import {budgetDetails} from './shared-budget.js'
 import {$, $$, button, stamp, status} from './ui.js'
@@ -78,6 +78,11 @@ export function update(data, background = false) {
   const previous = ui.state,
     page = currentPage()
   ui.state = data
+  if (first) {
+    const requested = new URLSearchParams(location.search).get('setup') === '1'
+    ui.setup = !data.staff && ui.hasPanelSetup && (requested || ui.requiresSetup)
+  }
+  if (ui.setup) return render()
   if (first) showSection(location.hash.slice(1))
   if (!canOpen(currentPage())) showSection('more')
   if (ui.nodeFilter && !find('nodes', ui.nodeFilter)) ui.nodeFilter = ''
@@ -169,6 +174,7 @@ function Console({page, data, offline, viewID, live, update}) {
 
 export function render(keep = false, active = document.activeElement, live = false) {
   if (!ui.state) return
+  if (ui.setup) return renderRegion(shell, <PanelSetup />)
   const openSections = keep && !live ? $$('main details').map(d => d.open) : []
   const navTop = $('.nav-scroll')?.scrollTop
   const featureQuery = keep ? $('#feature-search')?.value : ''
@@ -227,7 +233,7 @@ export function render(keep = false, active = document.activeElement, live = fal
   }
 }
 function changePage(page, persist = true) {
-  if (!ui.state) return
+  if (!ui.state || ui.setup) return
   close()
   $('#toast').classList.remove('visible')
   leaveSection()
@@ -238,7 +244,7 @@ function changePage(page, persist = true) {
   $('main').focus({preventScroll: true})
 }
 window.addEventListener('popstate', () => {
-  if (location.hash === pageHash()) return
+  if (ui.setup || location.hash === pageHash()) return
   if (ui.editing) {
     rememberPage(true)
     return
@@ -404,7 +410,7 @@ matchMedia('(max-width: 800px)').addEventListener('change', () => {
   if (ui.page === 'routes' && ui.state) render(true)
 })
 document.addEventListener('keydown', event => {
-  if (event.isComposing || ui.busy || ui.editing || !ui.state || $('dialog[open]')) return
+  if (event.isComposing || ui.busy || ui.editing || !ui.state || ui.setup || $('dialog[open]')) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     if (ui.page !== 'more') changePage('more')

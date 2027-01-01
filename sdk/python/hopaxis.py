@@ -127,6 +127,8 @@ class _Mapping(TypedDict):
 
 
 class Mapping(_Mapping, total=False):
+    pool: str
+    expires_at: int
     location: Location
     name: str
     sources: list[str] | None
@@ -164,6 +166,12 @@ class _ExitPolicy(TypedDict):
 
 
 class ExitPolicy(_ExitPolicy, total=False):
+    probe_failures: int
+    probe_successes: int
+    probe_seconds: int
+    retry_seconds: int
+    dial_timeout_ms: int
+    no_failback: bool
     publish_private: bool
     reverse_address: str
     reverse_port: int
@@ -344,8 +352,20 @@ class _ExitBranch(TypedDict):
 
 
 class ExitBranch(_ExitBranch, total=False):
+    mapping: str
+    expires_at: int
     listener_ids: list[str]
     via: list[str]
+
+
+class NativeRoute(TypedDict, total=False):
+    branches: list[ExitBranch]
+    probe_failures: int
+    probe_successes: int
+    probe_seconds: int
+    retry_seconds: int
+    dial_timeout_ms: int
+    no_failback: bool
 
 
 class _StreamLink(TypedDict):
@@ -408,6 +428,7 @@ class Listener(_Listener, total=False):
     drain_service: str
     access_group: str
     access_revision: str
+    native_route: NativeRoute
     stream: StreamLink
     fxp: FXPLink
     fxp_alternates: list[FXPLink]
@@ -537,7 +558,7 @@ class ExitStatus(_ExitStatus, total=False):
     preferred_target: int
     failed_targets: int
     checked_targets: int
-    state: Literal['waiting', 'connecting', 'unreachable', 'authenticating', 'connected', 'reconnecting']
+    state: Literal['waiting', 'connecting', 'unreachable', 'authenticating', 'connected', 'reconnecting', 'native_tcp_down']
     retried: bool
     relay_path: int
 
@@ -664,6 +685,8 @@ class Client:
             for listener in value.get("plan", {}).get("listeners") or []:
                 listener.pop("self_targets", None)
                 listener.pop("shared", None)
+                if listener.get("native_route"):
+                    listener["native_route"].pop("checks", None)
                 if listener.get("stream"):
                     listener["stream"].pop("material", None)
                 for link in [listener.get("fxp"), *(listener.get("fxp_alternates") or [])]:

@@ -37,6 +37,9 @@ func (c *config) routedChild() bool {
 	return c.Role == "entry" && (c.Stream != nil || c.FXP != nil && c.FXP.Routed)
 }
 func (c *config) branchID() string {
+	if c.nativeEdge != nil {
+		return c.nativeEdge.ListenerID
+	}
 	if c.Stream != nil {
 		return c.streamEdge.ListenerID
 	}
@@ -120,6 +123,9 @@ func (w *worker) answerRoute(peer netip.AddrPort, b []byte) bool {
 	if v := w.cfg.Stream; v != nil {
 		key = v.Material.Checks[w.cfg.ID]
 	}
+	if v := w.cfg.Native; v != nil {
+		key = v.Checks[w.cfg.ID]
+	}
 	if key == "" {
 		return false
 	}
@@ -127,7 +133,7 @@ func (w *worker) answerRoute(peer netip.AddrPort, b []byte) bool {
 	if body[len(routePrefix)] != 0 || !hmac.Equal(routeMAC(key, body), b[len(body):]) {
 		return false
 	}
-	if w.child == nil || !w.child.alive() {
+	if w.cfg.Native == nil && (w.child == nil || !w.child.alive()) {
 		return true
 	}
 	body[len(routePrefix)] = 1
@@ -163,11 +169,15 @@ func (t *routeTest) once(ctx context.Context, d carrierDialer, endpoint, key str
 		}
 		t.udp = c
 	}
+	return checkDatagram(ctx, t.udp, key)
+}
+
+func checkDatagram(ctx context.Context, conn net.Conn, key string) error {
 	until, ok := ctx.Deadline()
 	if !ok {
 		until = time.Now().Add(time.Second)
 	}
-	if err := t.udp.SetDeadline(until); err != nil {
+	if err := conn.SetDeadline(until); err != nil {
 		return err
 	}
 	challenge := append([]byte{}, routePrefix...)
@@ -175,11 +185,11 @@ func (t *routeTest) once(ctx context.Context, d carrierDialer, endpoint, key str
 	challenge = append(challenge, make([]byte, 16)...)
 	rand.Read(challenge[len(routePrefix)+1:])
 	packet := append(challenge, routeMAC(key, challenge)...)
-	if _, e := t.udp.Write(packet); e != nil {
+	if _, e := conn.Write(packet); e != nil {
 		return e
 	}
 	var answer [80]byte
-	n, e := t.udp.Read(answer[:])
+	n, e := conn.Read(answer[:])
 	if e != nil {
 		return e
 	}

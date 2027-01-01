@@ -124,6 +124,8 @@ for (const { driver, fxp } of plan.listeners ?? []) {
 
 `Carrier` 支持 `tls`、`wss`、`mux-tls`、`mux-wss`，以及受管 WireGuard 专用的 `tcp`、`mux-tcp`。后两种要求填写 `wireguard` 并由入口直达自管出口。双方须具备 `gost-wg-tcp-v1` 并逐对授权相应端口。详见[模板限制与所需能力](../docs/api.md#fxp-v3-与-gost-专网承载)。
 
+[内置多出口](../docs/native-exits.md)支持在 `driver: native` 模板中使用 `policy`，每个前置直达 2–8 个出口。可在 `mappings[].pool` 填池 ID、`expires_at` 填 Unix 秒。用 `@池ID` 与自管节点 ID 组成有序 `policy.exits` 或 `exit_groups[].nodes`。已分配的商家分支会返回 `mapping` 和可选的 `expires_at`。公开监听的 `native_route` 不包含 UDP 核验密钥。
+
 ## 维护类型
 
 维护 SDK 时先修改契约，再用 `python3 -B sdk/tests/models.py` 更新三个单文件客户端内的类型声明。该命令只改生成区段。以下检查不改源文件，在仓库根目录运行，需要 Python 临时环境。运行客户端无需安装这些测试包。

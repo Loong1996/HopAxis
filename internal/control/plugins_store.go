@@ -25,14 +25,25 @@ type pluginEvent struct {
 }
 
 type pluginStoreView struct {
-	Items  []pluginItem  `json:"items"`
-	Jobs   []pluginJob   `json:"jobs"`
-	Plans  []pluginPlan  `json:"plans"`
-	Events []pluginEvent `json:"events"`
+	Audit  *auditPluginStatus `json:"audit,omitempty"`
+	Items  []pluginItem       `json:"items"`
+	Jobs   []pluginJob        `json:"jobs"`
+	Plans  []pluginPlan       `json:"plans"`
+	Events []pluginEvent      `json:"events"`
+}
+
+type auditPluginStatus struct {
+	Installed  bool  `json:"installed"`
+	Enabled    bool  `json:"enabled"`
+	Generation int64 `json:"generation"`
+	Version    int64 `json:"version"`
 }
 
 func (s *Server) pluginStore() (pluginStoreView, error) {
 	var out pluginStoreView
+	if p := s.records.policy.Load(); p != nil {
+		out.Audit = &auditPluginStatus{p.Installed, p.Enabled, p.Generation, p.Version}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var err error

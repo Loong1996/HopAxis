@@ -1,8 +1,31 @@
 export const relayErrors = {
+  '直连 TCP 适用于已登记且未指定独立管理地址的节点，请核对节点管理通道':
+    'Direct TCP requires an enrolled node without a dedicated endpoint. Check Node channels.',
+  '请先在节点管理通道开启控制器 TCP 监听': 'Enable the TCP listener under Node channels first.',
+  '前置不支持 TCP 管理中继，请先升级前置': 'Upgrade this front to use a TCP management relay.',
+  '请先升级 IX 节点并解除本机固定管理地址': 'Upgrade the IX and remove its fixed local management address.',
+  主备中继须使用同一种管理协议: 'Choose the same protocol for both relay paths.',
+  '请填写 IX 可达的 https:// 或 tcp:// 中继地址和端口':
+    'Enter an https:// or tcp:// relay address and port reachable from this IX.',
+  自动回切需要同时选择主备管理中继: 'Select both relay paths to enable automatic failback.',
   '管理中继地址与现有或待确认的自助目标冲突。请先更改或停用受影响的规则，等待回执后重试':
     'This relay address conflicts with an active or pending customer destination. Change or suspend the affected rules and wait for node confirmation.',
 }
 export const relayLabels = {
+  恢复原直连方式: 'Restore original direct connection',
+  '直连控制器 · TCP': 'Direct to controller · TCP',
+  管理协议: 'Management protocol',
+  '中继地址与所选管理协议不符。': 'Use the selected management protocol in the relay address.',
+  'TCP 中继需要 v2.13.0 或更新版本的节点安装包。': 'TCP relays require Node v2.13.0 or later.',
+  '使用 TCP 前，请先在「节点管理通道」开启 TCP 监听。':
+    'Enable the TCP listener under Node channels to use TCP.',
+  '前置不支持 TCP 管理中继，请先升级前置': 'Upgrade this front to use a TCP management relay.',
+  'IX 与控制器通过 SSH 加密通信，前置只负责转送。请确认管理网允许此协议。':
+    'TCP uses SSH encryption between the IX and the controller. Check that your management network allows it.',
+  'IX 可达的 TCP 中继地址': 'TCP relay address reachable by IX',
+  主用恢复后自动回切: 'Automatically return to the primary path',
+  '使用备用时每分钟验证主用。关闭后会保持当前连接，直到手动切换或连接失败。':
+    'Check the primary every minute while using the backup. Leave off to stay on the current path until a manual change or a failure.',
   '填写 IX 能访问的前置地址，可与监听地址不同。跨机直连请用前置的内网 IP 或域名。':
     'Enter the address the IX can reach. For a different host, use the front node’s private IP or hostname.',
   '回环地址指向 IX 本机。只有已配置对应隧道时，才能用它连接前置。':
@@ -115,8 +138,8 @@ export const relayLabels = {
   '目标 IX': 'Target IX',
   已授权的前置: 'Authorized front',
   连接方式: 'Connection method',
-  '第一条路径自动成为主用，第二条成为备用。切换管理路径不会改动业务线路。':
-    'The first path is primary and the second is backup. Switching paths does not change service routes.',
+  '首条路径为主用，下一条同协议路径为备用。可在主备设置中调整。':
+    'The first route becomes primary. The next route using the same protocol becomes the backup. Adjust them in Primary and backup.',
   '前置监听 IP 与端口': 'Front IP and port',
   '仅绑定前置实际持有的 IP，端口须大于等于 1024。': 'Use an IP on the front and a port of 1024 or above.',
   '允许的单个 IX 来源 IP': 'Single allowed IX source IP',
@@ -137,8 +160,8 @@ export const relayLabels = {
   备用管理路径: 'Backup path',
   直连控制器: 'Direct to controller',
   不使用备用: 'No backup',
-  'IX 会先验证新路径。失败时保留原来的管理连接。切回直连须控制器配置可达的 --advertise 地址。':
-    'The IX verifies the new path before switching. On failure it keeps the previous connection. Direct mode requires a reachable --advertise address.',
+  '切回直连需要配置 --advertise。原直连方式可能使用 TLS，选择直连 TCP 则使用控制器 TCP 端口。验证失败会保留现有路径。':
+    'Direct access requires --advertise. The original path may use TLS. Direct TCP uses the dedicated controller port. Failed checks leave the working path in place.',
   授权并启动中继: 'Authorize and start relay',
   切换管理路径: 'Switch management paths',
   '前置将探测已固定指纹的控制器。已上线的 IX 也会核对主备路径。':

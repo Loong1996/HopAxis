@@ -22,5 +22,6 @@ linux: linux-amd64 linux-arm64 linux-armv7
 linux-amd64 linux-arm64 linux-armv7:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(subst armv7,arm,$(patsubst linux-%,%,$@)) GOARM=7 $(GO) build $(FLAGS) -o bin/hopaxis-$@ ./cmd/hopaxis
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(subst armv7,arm,$(patsubst linux-%,%,$@)) GOARM=7 $(GO) build $(FLAGS) -o bin/hopaxis-claim-$@ ./cmd/hopaxis-claim
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(subst armv7,arm,$(patsubst linux-%,%,$@)) GOARM=7 $(GO) build $(FLAGS) -o bin/hopaxis-archive-$@ ./cmd/hopaxis-archive
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t hopaxis:$(VERSION) .

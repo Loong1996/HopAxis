@@ -26,9 +26,11 @@ function view() {
 
 function state(d) {
   if (!d.enabled) return status('未启用', 'muted')
+  if (d.stopped) return status('已达到强制断开阈值', 'bad')
   if (d.excluded) return status('退出调度', 'bad')
   if (d.gap) return status('计量有缺口', 'warn')
   if (!d.reported) return status('等待上报', 'muted')
+  if (d.warning) return status('流量预警', 'warn')
   return status('未达阈值', 'ok')
 }
 
@@ -58,11 +60,23 @@ function record(d) {
             {size(d.quota_bytes)}
             {' · '}
             {d.threshold}% 时退出（{size(d.limit)}）
+            {!!d.warn_threshold && (
+              <>
+                {' '}
+                · <span data-i18n>预警</span> {d.warn_threshold}%
+              </>
+            )}
+            {!!d.stop_threshold && (
+              <>
+                {' '}
+                · <span data-i18n>内置多出口强制断开</span> {d.stop_threshold}%
+              </>
+            )}
           </>
         )}
       </p>
       <small>
-        {d.interface || '全部计量网卡'}
+        {d.node.startsWith('@') ? '前置估算' : d.interface || '全部计量网卡'}
         {' · '}
         {d.include_entries ? '入口组与动态出口' : '动态出口'}
         {d.adjustment && (
@@ -143,7 +157,7 @@ async function edit(id) {
           '启用自动退出调度',
           'enabled',
           d.enabled,
-          '仅授权从动态出口和多节点 DDNS 候选中移除此节点。关闭后解除额度限制。',
+          '达到退出阈值后停止向该动态出口分配新连接。已有连接默认保留。',
         )}
         <div className="fields">
           {input('周期额度（GiB）', 'quota', d.quota_bytes / GiB, {
@@ -152,6 +166,13 @@ async function edit(id) {
             step: 'any',
             required: true,
           })}
+          {input(
+            '预警阈值（%）',
+            'warn_threshold',
+            d.warn_threshold || '',
+            {type: 'number', min: '1', max: '99', placeholder: '可选'},
+            '低于退出阈值。请先配置告警渠道。',
+          )}
           {input('退出阈值（%）', 'threshold', d.threshold, {
             type: 'number',
             min: '1',
@@ -159,26 +180,43 @@ async function edit(id) {
             step: '1',
             required: true,
           })}
+          {input(
+            '强制断开阈值（%）',
+            'stop_threshold',
+            d.stop_threshold || '',
+            {type: 'number', min: '1', max: '100', placeholder: '可选'},
+            '仅断开经该 IX 的内置多出口会话。留空保持已有连接。',
+          )}
         </div>
+        {id.startsWith('@') ? (
+          notice('按各前置与商家端口之间的应用字节估算。RX 为发往商家，TX 为商家返回。可按实际账单校正。')
+        ) : (
+          <>
+            {select(
+              '计量网卡',
+              'interface',
+              [
+                ['', '全部计量网卡'],
+                ...Array.from(new Set([...(node(id)?.interfaces || []), d.interface].filter(Boolean))).map(
+                  x => [x, x],
+                ),
+              ],
+              d.interface || '',
+            )}
+            {check(
+              '同时退出入口组和多入口模板',
+              'include_entries',
+              d.include_entries,
+              '仅拒绝新的入口连接，保留已建立的会话和固定商家映射。',
+            )}
+          </>
+        )}
         {select(
-          '计量网卡',
-          'interface',
-          [
-            ['', '全部计量网卡'],
-            ...Array.from(new Set([...(node(id)?.interfaces || []), d.interface].filter(Boolean))).map(x => [
-              x,
-              x,
-            ]),
-          ],
-          d.interface || '',
+          id.startsWith('@') ? '商家计量方向' : '网卡计量方向',
+          'direction',
+          Object.entries(directions),
+          d.direction,
         )}
-        {check(
-          '同时退出入口组和多入口模板',
-          'include_entries',
-          d.include_entries,
-          '仅拒绝新的入口连接，保留已建立的会话和固定商家映射。',
-        )}
-        {select('网卡计量方向', 'direction', Object.entries(directions), d.direction)}
         {select('重置周期（UTC 00:00）', 'cycle', Object.entries(cycles), d.cycle)}
         {input(
           '每月重置日',
@@ -201,10 +239,14 @@ async function edit(id) {
         enabled: data.has('enabled'),
         quota_bytes: quota,
         threshold: Number(data.get('threshold')),
+        warn_threshold: Number(data.get('warn_threshold')) || undefined,
+        stop_threshold: Number(data.get('stop_threshold')) || undefined,
         direction: data.get('direction'),
         cycle: data.get('cycle'),
         reset_day: Number(data.get('reset_day') || 1),
       }
+      if (payload.warn_threshold >= payload.threshold || payload.stop_threshold < payload.threshold)
+        throw new Error('预警阈值须低于退出阈值，强制断开阈值须大于或等于退出阈值。')
       async function save() {
         await request(resource, payload)
         close()
@@ -225,7 +267,20 @@ async function edit(id) {
             {' 的 '}
             {payload.threshold}%
           </p>
-          {notice('达到阈值后，该节点将退出动态出口和多节点 DDNS 候选。请确认有其他可用节点。', 'warn')}
+          {notice(
+            id.startsWith('@')
+              ? '达到阈值后，整个商家池退出动态调度。'
+              : '达到阈值后，该节点将退出动态出口和多节点 DDNS 候选。请确认有其他可用节点。',
+            'warn',
+          )}
+          {!!payload.stop_threshold &&
+            notice(
+              <>
+                <span data-i18n>内置多出口强制断开</span> {payload.stop_threshold}% ·{' '}
+                <span data-i18n>会中断该出口的已有 TCP 和 UDP 会话。</span>
+              </>,
+              'warn',
+            )}
         </>,
         '确认启用',
         save,
@@ -256,7 +311,7 @@ async function correct(id) {
         <p>
           <strong translate="no">{d.name || d.node}</strong>
           {' · '}
-          {d.interface || '全部计量网卡'}
+          {d.node.startsWith('@') ? '前置估算' : d.interface || '全部计量网卡'}
           {' · '}
           {d.start}
           {' UTC · '}

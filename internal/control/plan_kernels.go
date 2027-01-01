@@ -132,7 +132,9 @@ func kernelScope(before, after snapshot) spec.Plan {
 			}
 			if t.Policy != nil {
 				for _, id := range t.Policy.Exits {
-					host(id)
+					if !strings.HasPrefix(id, "@") {
+						host(id)
+					}
 				}
 			}
 		}

@@ -15,6 +15,11 @@ import (
 // TLS material is added by the controller after preview. It must neither
 // force a change on every plan nor appear in preview/history messages.
 func withoutCredentials(l spec.Listener) spec.Listener {
+	if l.Native != nil {
+		x := *l.Native
+		x.Checks = nil
+		l.Native = &x
+	}
 	if l.Stream != nil {
 		x := *l.Stream
 		x.Material = nil
@@ -61,6 +66,13 @@ func label(l spec.Listener) string {
 		role = "入口 " + l.ServiceID
 	}
 	next := l.Target
+	if l.Native != nil && l.Role == "entry" {
+		var endpoints []string
+		for _, b := range l.Native.Branches {
+			endpoints = append(endpoints, b.Endpoint)
+		}
+		next = "Native " + l.Strategy + " [" + strings.Join(endpoints, "、") + "]"
+	}
 	if l.Stream != nil {
 		next = "Nginx Stream · " + l.Stream.Ref + " → " + next
 	}
@@ -220,7 +232,7 @@ func difference(old, l spec.Listener) string {
 	if old.Tunnel != nil && l.Tunnel != nil && old.Tunnel.Carrier != l.Tunnel.Carrier {
 		fields = append(fields, "GOST 承载类型调整")
 	}
-	if old.Strategy != l.Strategy || !reflect.DeepEqual(old.Alternatives, l.Alternatives) {
+	if old.Strategy != l.Strategy || !reflect.DeepEqual(old.Native, l.Native) || !reflect.DeepEqual(old.Alternatives, l.Alternatives) {
 		fields = append(fields, "出口策略调整")
 	}
 	if old.RelayHop != l.RelayHop || !reflect.DeepEqual(old.RelayChain, l.RelayChain) {
@@ -241,7 +253,7 @@ func difference(old, l spec.Listener) string {
 	if old.Bind != l.Bind || old.Port != l.Port {
 		fields = append(fields, "原监听 "+net.JoinHostPort(old.Bind, strconv.Itoa(old.Port)))
 	}
-	if old.Target != l.Target {
+	if old.Target != "" && old.Target != l.Target {
 		fields = append(fields, "原下一跳 "+old.Target)
 	}
 	if old.Driver != l.Driver {

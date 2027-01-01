@@ -230,7 +230,7 @@ func dispatchLegacyRisk(p dispatchPolicy, at time.Time) bool {
 	if !p.Rule.Enabled {
 		return false
 	}
-	if p.Rule.IncludeEntries || strings.TrimSpace(p.Rule.Interface) != "" {
+	if p.Rule.IncludeEntries || p.Rule.StopThreshold > 0 || p.Rule.WarnThreshold > 0 || strings.TrimSpace(p.Rule.Interface) != "" {
 		return true
 	}
 	start, _ := p.Rule.window(at)

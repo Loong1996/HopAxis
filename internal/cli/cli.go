@@ -95,10 +95,19 @@ func Run(ctx context.Context, version string, args []string) error {
 		fs.StringVar(&o.Advertise, "advertise", env("ADVERTISE", ""), "对外管理地址 https://域名:端口，默认使用当前访问地址")
 		fs.StringVar(&o.CertFile, "tls-cert", env("TLS_CERT", ""), "自有 PEM 证书链")
 		fs.StringVar(&o.KeyFile, "tls-key", env("TLS_KEY", ""), "自有 PEM 私钥")
+		fs.StringVar(&o.AuditServer, "audit-server", env("AUDIT_SERVER", ""), "独立审计存储 HTTPS 地址")
+		fs.StringVar(&o.AuditClientDir, "audit-client-dir", env("AUDIT_CLIENT_DIR", ""), "独立审计存储客户端证书目录")
+		fs.StringVar(&o.AuditDir, "audit-dir", env("AUDIT_DIR", ""), "审计独立存储目录，默认使用数据目录下的 security")
+		fs.StringVar(&o.NodeTCP, "node-tcp-listen", env("NODE_TCP_LISTEN", ""), "仅节点的安全 TCP 监听，默认关闭")
+		fs.StringVar(&o.NodeHTTP, "node-http-listen", env("NODE_HTTP_LISTEN", ""), "仅安全节点通道 HTTP Upgrade 监听，默认关闭")
 		addr := fs.String("listen", env("LISTEN", "127.0.0.1:9800"), "管理 HTTPS 监听")
+		fs.BoolVar(&o.UnattendedSetup, "unattended-setup", env("UNATTENDED_SETUP", "") == "1", "仅限首次无人值守部署，使用显式指定的管理员密码文件完成初始化")
 		pwd := fs.String("password-file", env("ADMIN_PASSWORD_FILE", ""), "首次启动管理员密码文件，仅 SQLite 会自动生成")
 		if err := parse(fs, args); err != nil {
 			return err
+		}
+		if o.UnattendedSetup && *pwd == "" {
+			return errors.New("无人值守初始化必须显式指定 --password-file 或 HOPAXIS_ADMIN_PASSWORD_FILE")
 		}
 		// Explicit opt-outs also cover the interactive release installer.
 		// Do not grant unrelated components the broader package permission.

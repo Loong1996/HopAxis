@@ -46,6 +46,7 @@ import assistant from './assistant.js'
 import plugins from './plugins.js'
 import statusboard from './statusboard.js'
 import pools from './pools.js'
+import {securityRecords, secureChannels} from './security-records.js'
 import dispatchQuota from './dispatch-quota.js'
 
 // Only explicitly linked modules can register interface actions.
@@ -61,6 +62,8 @@ export const modules = [
   dns,
   notifications,
   managementTraffic,
+  secureChannels,
+  securityRecords,
   hostOverview,
   logicalUsage,
   managedWG,

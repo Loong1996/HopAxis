@@ -183,7 +183,7 @@ func allowedChannelRequest(r *http.Request, anonymous, claim bool) bool {
 	switch r.Method {
 	case "POST":
 		switch p {
-		case "/api/v2/node/exchange", "/api/v2/node/pulse", "/api/v2/node/renew", "/api/v2/node/origin", "/api/v2/node/address-recovery":
+		case "/api/v2/node/link-check", "/api/v2/node/connection-audit", "/api/v2/node/audit-read", "/api/v2/node/exchange", "/api/v2/node/pulse", "/api/v2/node/renew", "/api/v2/node/origin", "/api/v2/node/address-recovery":
 			return true
 		}
 	case "GET":

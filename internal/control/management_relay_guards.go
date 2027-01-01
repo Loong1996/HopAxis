@@ -94,6 +94,9 @@ func (p *managementPolicy) drop(db persist.DB, r spec.ManagementRelayRoute) erro
 	if path.Backup == r.ID {
 		path.Backup = ""
 	}
+	if path.Backup == "" {
+		path.Failback = false
+	}
 	p.Routes = slices.DeleteFunc(p.Routes, func(v spec.ManagementRelayRoute) bool { return v.ID == r.ID })
 	if !slices.ContainsFunc(p.Routes, func(v spec.ManagementRelayRoute) bool { return v.Node == r.Node }) {
 		delete(p.Paths, r.Node)

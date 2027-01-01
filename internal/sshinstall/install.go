@@ -13,6 +13,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/bootstrap"
 	"github.com/Loong1996/HopAxis/v2/internal/distribution"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
 type Install struct {
@@ -22,8 +23,14 @@ type Install struct {
 	Drivers, Proxy, Relay                                bool
 }
 
+// Only a controller-approved relay plan may supply a TCP address. Keep the
+// ordinary SSH address and package origin validators HTTPS-only.
+func ValidNodeController(s string, relay bool) bool {
+	return ValidOrigin(s, relay) || relay && spec.ValidManagementTCP(s) && ValidOrigin("https://"+strings.TrimPrefix(s, "tcp://"), true)
+}
+
 func (in Install) validate() error {
-	if !validActions(in.KernelActions) || in.Relay && in.RelayFront || !grantID.MatchString(in.Node) || !ValidOrigin(in.Controller, in.Relay) || !distribution.ValidDigest(in.Fingerprint) ||
+	if !validActions(in.KernelActions) || in.Relay && in.RelayFront || !grantID.MatchString(in.Node) || !ValidNodeController(in.Controller, in.Relay) || !distribution.ValidDigest(in.Fingerprint) ||
 		!distribution.ValidVersion(in.Version) || !distribution.ValidDigest(in.Digest) ||
 		!slices.Contains([]string{"native", "docker", "compose"}, in.Mode) || in.Mode != "native" && in.Drivers || in.Relay && in.Proxy {
 		return errors.New("请核对节点 ID、控制器 HTTPS 地址、指纹、安装版本和模式")

@@ -664,6 +664,8 @@ export async function showInstall(
         ' · ' +
         name('nodes', r.front) +
         ' · ' +
+        (r.endpoint.startsWith('tcp://') ? 'TCP' : 'mTLS') +
+        ' · ' +
         t(r.mode === 'reverse_ssh' ? '反向 SSH' : '内网直连前置') +
         ' · ' +
         t(r.ready ? '前置已就绪' : '未就绪'),

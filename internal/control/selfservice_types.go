@@ -4,7 +4,12 @@ import "github.com/Loong1996/HopAxis/v2/internal/spec"
 
 // An absent mode is the original fixed-destination, manually selected port
 // grant. New modes require explicit opt-ins for every additional capability.
+type ixOptions struct {
+	MaxIPs        int `json:"max_ips"`
+	ChangeSeconds int `json:"change_seconds"`
+}
 type selfGrant struct {
+	IX                *ixOptions          `json:"ix,omitempty"`
 	Enabled           bool                `json:"enabled"`
 	Limit             int                 `json:"limit"`
 	First             int                 `json:"first"`
@@ -52,6 +57,7 @@ type selfTargets struct {
 }
 
 type selfCommand struct {
+	Fronts      []string          `json:"fronts,omitempty"`
 	DisplayDate string            `json:"display_date,omitempty"`
 	Reset       *selfReset        `json:"reset,omitempty"`
 	Batch       *selfBatch        `json:"batch,omitempty"`

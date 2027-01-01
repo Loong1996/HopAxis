@@ -162,6 +162,10 @@ func saveBatch(tx *sql.Tx, id string, b spec.Batch) error {
 	return err
 }
 
+func vendorGrantKey(front, pool string) string {
+	return "vendor-meter/" + identity.Hash(front+"/"+pool)
+}
+
 // A replay is acknowledged but must not advance live account totals twice.
 func recordUsageBatch(tx *sql.Tx, id string, b spec.Batch) (bool, error) {
 	if len(b.ID) < 8 || len(b.ID) > 96 || len(b.Usage) > 20000 {
@@ -190,7 +194,24 @@ func recordUsageBatch(tx *sql.Tx, id string, b spec.Batch) (bool, error) {
 		}
 		return false, nil
 	}
+	checked := map[string]bool{}
 	for _, u := range b.Usage {
+		if strings.HasPrefix(u.ListenerID, spec.VendorMeterPrefix+"@") {
+			key := vendorGrantKey(id, strings.TrimPrefix(u.ListenerID, spec.VendorMeterPrefix))
+			if !checked[key] {
+				var authorized bool
+				if e := persist.Load(tx, key, &authorized); e != nil && !errors.Is(e, sql.ErrNoRows) {
+					return false, e
+				}
+				if !authorized {
+					return false, problem(400, "前置未获授权上报此商家池")
+				}
+				checked[key] = true
+			}
+			if u.Role != "transit" || u.ServiceID != "" {
+				return false, problem(400, "商家池流量不能作为入口或主机用量")
+			}
+		}
 		_, e := time.Parse(time.DateOnly, u.Day)
 		if e != nil || u.NodeID != id || len(u.ServiceID) > 80 || len(u.ListenerID) > 256 || u.RX > 1<<60 || u.TX > 1<<60 ||
 			(u.Role != "host" && u.Role != "entry" && u.Role != "transit") {
@@ -374,6 +395,12 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 				reply.Features = append(reply.Features, feature)
 			}
 		}
+		if slices.Contains(st.Drivers, spec.SecureFeature) {
+			if choice, ok := s.links.policy[id]; ok && choice.Pin == identity.Fingerprint(peer) {
+				reply.Secure = &choice.SecureSelection
+			}
+		}
+		s.sendAuditPolicy(&reply, id, st.Drivers)
 		if hint := s.communicationHint(id, st.Drivers, catalog.billing[id]); hint != nil {
 			reply.Communication = hint
 			reply.Features = append(reply.Features, spec.CommunicationFeature)
@@ -390,11 +417,15 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 			// has acknowledged a replacement. An unsuccessful static replacement
 			// must not accidentally lift the previous quota policy.
 			if dynamic || len(catalog.candidates[id]) > 0 || (reply.Target != nil && d.Job.Status == "rolling_back") {
-				excluded, err := s.excludedNodes(tx, now)
+				excluded, stopped, err := dispatchMasks(tx, now)
 				if err != nil {
 					return err
 				}
-				reply.BlockedRelays = blockedForEntry(id, excluded, spec.Plan{Routes: catalog.candidates[id]}, d.Next.Plan, d.Previous.Plan)
+				plans := []spec.Plan{{Routes: catalog.candidates[id]}, d.Next.Plan, d.Previous.Plan}
+				reply.BlockedRelays = blockedForEntry(id, excluded, plans...)
+				if slices.Contains(st.Drivers, spec.NativeExitFeature) {
+					reply.StopNative = blockedForEntry(id, stopped, plans...)
+				}
 			}
 		}
 		if err := s.accessExchange(tx, id, a, r, &reply); err != nil {
@@ -465,6 +496,9 @@ func (s *Server) exchangeLocked(peer *x509.Certificate, r spec.Report, pulse *sp
 		s.deliveryExchange(r, &reply)
 		s.ixExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		if flowCurrent {
+			if s.heartbeat != nil && slices.Contains(r.Status.Drivers, spec.NativeExitFeature) {
+				reply.NativeTCPDown = s.heartbeat.nativeHealth(r.Status, time.Now())
+			}
 			s.flowExchange(r, &reply, identity.Fingerprint(peer), time.Now().UTC())
 		}
 		if s.carrier.active != nil {

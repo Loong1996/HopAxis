@@ -16,22 +16,24 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
-// exitSet never outlives its ingress listener. Each candidate has its own
-// pinned CA, identity and authorization; credentials are never exchanged.
+// An exitSet is scoped to a single entry worker. Credentials and session
+// retirement are bound to individual branches, independently of ranking.
 type exitSet struct {
-	dispatch *dispatchMask
-	mu       sync.Mutex
-	mode     string
-	choices  []*config
-	tcp, udp ranking
-	retried  bool
-	latest   int
-	path     int
-	latency  time.Duration
+	dispatch       *dispatchMask
+	nativeSessions []ingressSessions
+	mu             sync.Mutex
+	mode           string
+	choices        []*config
+	tcp, udp       ranking
+	retried        bool
+	latest         int
+	path           int
+	latency        time.Duration
 }
 type ranking struct {
-	cursor int
-	data   []performance
+	cursor    int
+	preferred int
+	data      []performance
 }
 type performance struct {
 	cost  time.Duration
@@ -40,6 +42,15 @@ type performance struct {
 }
 
 func (c *config) validateStrategy() error {
+	if c.Native != nil {
+		if c.Driver != "native" || c.WireGuard != "" || c.Targets != nil || c.Stream != nil || c.Tunnel != nil ||
+			c.FXP != nil || c.RelayHop || c.FXPRelayNext != "" ||
+			len(c.RelayChain)+len(c.RelayPaths)+len(c.FXPAlternates)+len(c.Alternatives) != 0 ||
+			c.Transport != nil && (c.Transport.TLSServerName != "" || c.Transport.WebSocketPath != "") {
+			return errors.New("incompatible native exit settings")
+		}
+		return nil
+	}
 	if c.Stream != nil {
 		return nil
 	}
@@ -197,7 +208,11 @@ func newExitSet(c *config) *exitSet {
 	}
 	choices := append([]*config{c}, c.additional...)
 	mode := spec.ExitMode(c.Strategy)
-	return &exitSet{mode: mode, choices: choices, latest: -1, tcp: ranking{data: make([]performance, len(choices))}, udp: ranking{data: make([]performance, len(choices))}}
+	s := &exitSet{mode: mode, choices: choices, latest: -1, tcp: ranking{data: make([]performance, len(choices))}, udp: ranking{data: make([]performance, len(choices))}}
+	if c.nativeEdge != nil {
+		s.nativeSessions = make([]ingressSessions, len(choices))
+	}
+	return s
 }
 func (s *exitSet) rank(network string) *ranking {
 	if network == "udp" {
@@ -212,13 +227,18 @@ func (s *exitSet) order(network string, now time.Time, from ...netip.Addr) []int
 	n := len(r.data)
 	active, cooling := make([]int, 0, n), make([]int, 0, n)
 	blocked := s.dispatch.snapshot()
+	native := s.choices[0].Native
+	checkTCP := native != nil && native.ProbeSeconds > 0 && network == "tcp"
 	for i := 0; i < n; i++ {
 		idx := i
 		if s.mode == "round_robin" {
 			idx = (i + r.cursor) % n
 		}
-		if n > 1 && len(blocked) > 0 && blocked[s.choices[idx].branchID()] {
-			continue
+		if n > 1 && (len(blocked) > 0 || checkTCP) {
+			id := s.choices[idx].branchID()
+			if blocked[id] || checkTCP && s.dispatch.downstreamDown(id, now) {
+				continue
+			}
 		}
 		if now.Before(r.data[idx].retry) {
 			cooling = append(cooling, idx)
@@ -258,8 +278,19 @@ func (s *exitSet) order(network string, now time.Time, from ...netip.Addr) []int
 		orderCandidates(s.mode, addr, active, s.choices)
 		orderCandidates(s.mode, addr, cooling, s.choices)
 	}
+	if native != nil && native.NoFailback {
+		if i := slices.Index(active, r.preferred); i > 0 {
+			copy(active[1:i+1], active[:i])
+			active[0] = r.preferred
+		}
+	}
 	order := append(active, cooling...)
 	if len(order) > 0 {
+		// Advance past the actual first choice. An excluded branch must not
+		// donate its turn to its neighbor on every rotation.
+		if native != nil && s.mode == "round_robin" {
+			r.cursor = (order[0] + 1) % n
+		}
 		r.data[order[0]].tried = now
 	}
 	return order
@@ -296,10 +327,15 @@ func (s *exitSet) recordPath(network string, index, path int, elapsed time.Durat
 	item := &s.rank(network).data[index]
 	item.tried = now
 	if !ok {
-		item.retry = now.Add(5 * time.Second)
+		cooldown := 5 * time.Second
+		if c := s.choices[index].Native; c != nil && c.RetrySeconds > 0 {
+			cooldown = time.Duration(c.RetrySeconds) * time.Second
+		}
+		item.retry = now.Add(cooldown)
 		return
 	}
 	item.retry = time.Time{}
+	s.rank(network).preferred = index
 	if item.cost == 0 {
 		item.cost = elapsed
 	} else {
@@ -341,6 +377,10 @@ func (m *Manager) ExitStatus() []spec.ExitStatus {
 	defer m.mu.Unlock()
 	var out []spec.ExitStatus
 	for id, w := range m.running {
+		if w.cfg.Native != nil && w.cfg.Role == "transit" && w.nativeDownUntil.Load() > time.Now().Unix() {
+			out = append(out, spec.ExitStatus{ListenerID: id, State: spec.NativeTCPDown, Branch: -1})
+			continue
+		}
 		if w.cfg.Strategy == "reverse-exit" {
 			index := w.reverseState.Load()
 			label := [...]string{"waiting", "connecting", "unreachable", "authenticating", "connected", "reconnecting"}[index]

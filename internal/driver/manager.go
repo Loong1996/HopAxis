@@ -117,7 +117,7 @@ func (m *Manager) GOSTWGGrants() map[string]string {
 func (m *Manager) Capabilities() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	result := []string{spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature, spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.ResponseFilterFeature, spec.EntryGateFeature}
+	result := []string{spec.VendorExitFeature, spec.NativeExitFeature, spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature, spec.AccessFeature, spec.SelfTargetFeature, "native", "gost-relay", "limits-v1", "transport-v1", "exit-policy-v1", spec.ExitSelectionFeature, "targets-v1", "gost-chain-v1", "gost-chain-v2", "gost-carrier-v1", "dispatch-v1", spec.AccountLimitFeature, spec.AccountSessionFeature, spec.FilterFeature, spec.ResponseFilterFeature, spec.EntryGateFeature}
 	if m.limitDB != nil {
 		result = append(result, spec.SharedFeature, spec.BonusFeature)
 	}
@@ -276,6 +276,7 @@ func (m *Manager) ApplyAccess(ctx context.Context, listeners []spec.Listener, gr
 		if err != nil {
 			return fmt.Errorf("listener %q: %w", s.ID, err)
 		}
+		c.auditRevision, _ = ctx.Value(auditRevisionKey{}).(int64)
 		if next[c.ID] != nil {
 			return fmt.Errorf("duplicate listener %s", c.ID)
 		}
@@ -393,6 +394,18 @@ func (m *Manager) replace(ctx context.Context, next map[string]*config) error {
 		c := next[id]
 		if c.Meter {
 			counters[id] = m.counterFor(c)
+		}
+		if c.Native.HasVendor() {
+			for _, choice := range append([]*config{c}, c.additional...) {
+				if choice.nativeEdge.Mapping == "" {
+					continue
+				}
+				key := spec.VendorMeterPrefix + choice.nativeEdge.NodeID
+				if counters[key] == nil {
+					counters[key] = m.counterFor(&config{Listener: spec.Listener{ID: key, Role: "transit"}})
+				}
+				choice.vendorMeter = counters[key]
+			}
 		}
 		if kept[id] != nil {
 			continue

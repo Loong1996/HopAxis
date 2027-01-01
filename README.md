@@ -1,6 +1,6 @@
 # HopAxis
 
-**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.12.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.12.0/HopAxis-docs.zip)
+**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.13.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.13.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.13.0/HopAxis-docs.zip)
 
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 
@@ -25,7 +25,7 @@ The panel listens on `127.0.0.1:9800` by default. For a remote server, run this 
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-1. Verify the certificate and read the initial password using the paths printed by the installer. Open [first-time setup](https://127.0.0.1:9800/setup) and change the password.
+1. Verify the certificate and read the initial password using the paths printed by the installer. Sign in to the [admin console](https://127.0.0.1:9800/admin) and finish the six-step setup. Keep mTLS as the default or configure a [dedicated node channel](docs/secure-channels.md). [Connection audit](docs/connection-audit.md) is opt-in through the plugin center.
 2. In the [admin console](https://127.0.0.1:9800/admin), open **Nodes**, add a node and copy its enrollment command. Run it once on the forwarding host. Keep the command private.
 3. [Create your first route](https://loong1996.github.io/HopAxis/en/route.html) and test it with the destination application. Customers sign in at [the root URL](https://127.0.0.1:9800/) or `/portal`.
 

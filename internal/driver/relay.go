@@ -355,12 +355,19 @@ func (w *worker) serveRequest(client net.Conn, f flow) {
 	}
 	sample := m.begin()
 	defer sample.finish()
+	if w.slots.recorder.Load() != nil && client.RemoteAddr() != nil && client.LocalAddr() != nil {
+		sample.audit = w.observe(network, client.RemoteAddr().String(), client.LocalAddr().String())
+	}
+	phase := "dial_failed"
+	defer func() { sample.audit.finish(phase) }()
 	remote, err := w.dial(network, target)
 	if err != nil {
 		m.failedDial(err)
 		_ = reply(relay.StatusHostUnreachable)
 		return
 	}
+	sample.audit.connected(remote)
+	phase = "closed"
 	defer remote.Close()
 	if err := reply(relay.StatusOK); err != nil {
 		m.failure("setup")

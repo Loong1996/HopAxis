@@ -12,7 +12,7 @@ export function AdminLogin({host = '', message = '', portal = true, dark = false
         {tool('theme', dark ? '切换为浅色' : '切换为深色', dark ? 'sun' : 'moon', dark ? 'light' : 'dark')}
       </div>
       <form id="login" method="post" className="glass login">
-        <img fetchPriority="low" src="/assets/logo.svg" width="80" height="80" alt="" />
+        <img fetchPriority="low" src="/assets/qinglan.svg" width="80" height="80" alt="" />
         <h1>HopAxis</h1>
         <p>登录转发控制台</p>
         <label htmlFor="admin-name">管理员账号</label>

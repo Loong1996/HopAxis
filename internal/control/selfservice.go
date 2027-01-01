@@ -59,7 +59,15 @@ func selfLoad(db persist.DB, account string) (selfRecord, error) {
 		}
 		switch j.Status {
 		case "succeeded":
-			if rec.Pending.Source != "" {
+			if rec.Pending.FrontAt > 0 {
+				src := rec.Sources[rec.Pending.Source]
+				if src.ID == "" || src.Grant.IX == nil {
+					return selfRecord{}, errors.New("纯 IX 授权已丢失")
+				}
+				src.Fronts, src.FrontAt = rec.Pending.Fronts, rec.Pending.FrontAt
+				src.Version++
+				rec.Sources[src.ID] = src
+			} else if rec.Pending.Source != "" {
 				rec.setEpoch(rec.Pending.Source, rec.Pending.Epoch)
 			} else {
 				rec.Grant = rec.Pending.Grant

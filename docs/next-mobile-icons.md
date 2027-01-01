@@ -18,7 +18,7 @@
 
 ## 实现与系统行为
 
-iOS 的 `mobile/ios/App.swift` 与 `Mobile.swift` 在独立 WebKit 内容环境中读取当前来源，先检查系统支持，再调用 [UIApplication.setAlternateIconName](https://developer.apple.com/documentation/uikit/uiapplication/setalternateiconname%28_%3Acompletionhandler%3A%29)。构建时通过资产目录给 iPhone 与 iPad 都声明一个主图标和七个备选图标。深色资产由 `swift mobile/tools/RenderNightIcons.swift mobile/ios/Assets.xcassets` 按项目矢量标志绘制。iOS 可显示系统图标更换提示，实际测试已观察到，需要用户在设备上点「好」。没有屏蔽系统提示或使用非公开 API。
+iOS 的 `mobile/ios/App.swift` 与 `Mobile.swift` 在独立 WebKit 内容环境中读取当前来源，先检查系统支持，再调用 [UIApplication.setAlternateIconName](https://developer.apple.com/documentation/uikit/uiapplication/setalternateiconname%28_%3Acompletionhandler%3A%29)。构建时通过资产目录给 iPhone 与 iPad 都声明一个主图标和七个备选图标。八套颜色均采用「飞燕成川」的燕翼和河道轮廓。全部图标由 `swift mobile/tools/RenderNightIcons.swift mobile/ios/Assets.xcassets` 按项目矢量标志绘制。iOS 可显示系统图标更换提示，实际测试已观察到，需要用户在设备上点「好」。没有屏蔽系统提示或使用非公开 API。
 
 Android 的 `mobile/android/src/main/AndroidManifest.xml` 通过 [activity-alias](https://developer.android.com/guide/topics/manifest/activity-alias-element) 保留原始启动组件名称，全部图标指向同一个私有 `PanelActivity`。提醒直接进入该组件，独立于当前图标。可选主题图标仍附带系统单色图层，设备着色效果和启动器缓存刷新速度由系统决定。应用不创建桌面快捷方式，不申请新增权限。`IconPalette.java` 解析有限枚举，`LauncherIcons.java` 在 Android 13 及以上用 [PackageManager.setComponentEnabledSettings](https://developer.android.com/reference/android/content/pm/PackageManager#setComponentEnabledSettings(java.util.List)) 原子切换。Android 9–12 先启用新入口，再禁用原入口，切换意图持久化，中断时下次启动收敛到一个入口。较早系统的启动器可能短暂缓存两个图标。没有 Android 设备或正式签名的验证结论。
 

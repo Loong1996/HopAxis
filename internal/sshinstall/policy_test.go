@@ -157,3 +157,15 @@ func TestSSHAuthenticationInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizedRelayControllerAddress(t *testing.T) {
+	const tcp = "tcp://[2001:db8::10]:19182"
+	if ValidOrigin(tcp, true) || ValidNodeController(tcp, false) || !ValidNodeController(tcp, true) {
+		t.Fatal("unexpected TCP authorization")
+	}
+	for _, s := range []string{"tcp://ix", "tcp://u:p@ix:1234", "tcp://ix:1234?q", "tcp://bad:1234/path", "tcp://example:0"} {
+		if ValidNodeController(s, true) {
+			t.Errorf("unsafe TCP controller address %s", s)
+		}
+	}
+}

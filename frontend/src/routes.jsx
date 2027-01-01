@@ -153,12 +153,13 @@ function topology(routes, service, template) {
         })
       })
       for (let i = row.length; i < depth; i++) put(i, 'direct', {role: 'pass'})
-      const id = branch.node_id
-      put(depth, JSON.stringify([id, branch.endpoint]), {
+      const id = branch.mapping || branch.node_id,
+        kind = branch.mapping ? 'mappings' : 'nodes'
+      put(depth, JSON.stringify([kind, id, branch.endpoint]), {
         role: 'transit',
-        kind: 'nodes',
+        kind,
         id,
-        label: name('nodes', id),
+        label: name(kind, id),
         address: branch.endpoint,
         reverse,
       })
@@ -369,7 +370,7 @@ function serviceDetails({item: service, template, paths: routes, stats, text, to
   const meter = template?.meter
   const warning = service.warn_bytes && stats?.total >= service.warn_bytes
   const alerts = [...new Set([...pathNodes(template), ...(template?.policy?.exits || [])])].filter(
-    id => !node(id).enrolled || !node(id).online || node(id).error,
+    id => !id.startsWith('@') && (!node(id).enrolled || !node(id).online || node(id).error),
   )
   return (
     <section className="service" data-row-key={id ?? ''}>
@@ -459,6 +460,31 @@ function serviceDetails({item: service, template, paths: routes, stats, text, to
                       <>
                         {' '}
                         <span data-i18n="">{last}</span>
+                        {template.driver === 'native' &&
+                          r.exits.map(br => {
+                            const down =
+                              node(br.node_id)?.online &&
+                              node(br.node_id)?.exits?.some(
+                                v => v.listener_id === br.listener_id && v.state === 'native_tcp_down',
+                              )
+                            const quota = ui.state.entry_visibility?.exits?.includes(br.node_id)
+                            return (
+                              (down ||
+                                quota ||
+                                (br.expires_at > 0 && br.expires_at * 1000 <= Date.now())) && (
+                                <small key={br.listener_id} className="warn">
+                                  <span translate="no">{name('nodes', br.node_id)}</span> ·{' '}
+                                  <span data-i18n>
+                                    {br.expires_at > 0 && br.expires_at * 1000 <= Date.now()
+                                      ? '已到期'
+                                      : quota
+                                        ? '退出调度'
+                                        : '出口到落地的 TCP 检查失败'}
+                                  </span>
+                                </small>
+                              )
+                            )
+                          })}
                         {state?.retried && template.policy.strategy !== 'reverse' ? (
                           <>
                             {' '}

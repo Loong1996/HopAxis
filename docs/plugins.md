@@ -1,5 +1,8 @@
 # 功能插件与 BBR 参数方案
 
+[连接审计](connection-audit.md)由本机提供，默认未安装。安装后在审计中心选择节点、存储位置及保留期，再单独启用。它独立于管理员操作日志，卸载不会清除历史记录。
+
+
 在「应用中心 → 功能插件」操作。仅主管理员会话可访问，读写 API 密钥都没有权限。商店只处理声明式 JSON，也支持传输它的单文件 ZIP 和 TGZ，默认离线。即使启用签名目录，控制器也只获取清单，不下载或加载插件代码，不执行外部命令，不把清单当作 HTML。Node 只接收内置白名单动作和受限参数。
 
 新增操作权限与随附插件详见[受控插件与限权操作](next-plugins.md)。
@@ -251,6 +254,6 @@ net.ipv4.tcp_slow_start_after_idle = 1
 
 安装随附「区域入站白名单」，在「操作与信任」授权指定主机，进入「管理入站策略」。除原生入口，协商 `ingress-managed-v1` 的节点还可选择 HopAxis 已分配的 GOST、Realm、socat 和 Nginx 业务入口。界面列出驱动、地址、协议、端口、业务和关联的访问组。切换驱动或更换监听后需重新预览。新增范围不包括外置服务、NAT、反向出口、共享或自助入口、WireGuard 和中继监听。
 
-v2.12.0 默认允许面板按需管理已生效入口。可用 `HOPAXIS_INGRESS_PORTS=tcp/30400,udp/30400` 进一步限定范围。只允许当前主机已生效的业务监听，拒绝管理通道、保留端口和未授权协议。选省份、全国或 ASN 及 CIDR 例外后可按端口选择白名单或拒绝，预览后再下发。区域过滤与[统一访问组](access-control.md)分别核验，跳过本插件只取消这一层限制。插件不会添加绕过主机防火墙的放行规则。策略清除、回退、撤权及租约仍按原流程处理。
+v2.13.0 默认允许面板按需管理已生效入口。可用 `HOPAXIS_INGRESS_PORTS=tcp/30400,udp/30400` 进一步限定范围。只允许当前主机已生效的业务监听，拒绝管理通道、保留端口和未授权协议。选省份、全国或 ASN 及 CIDR 例外后可按端口选择白名单或拒绝，预览后再下发。区域过滤与[统一访问组](access-control.md)分别核验，跳过本插件只取消这一层限制。插件不会添加绕过主机防火墙的放行规则。策略清除、回退、撤权及租约仍按原流程处理。
 
 可运行 `go test -p 2 -mod=readonly ./internal/market/... ./internal/plugins ./internal/control ./internal/node -run 'Market|Plugin|Ingress'`。已安装 Python Playwright 和对应浏览器时，设置 `HOPAXIS_TEST_MARKET_ADVANCED=webkit` 或 `chromium` 可覆盖批量登记、归档往返、侧栏和纯文本下载。

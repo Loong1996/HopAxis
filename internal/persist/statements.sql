@@ -398,8 +398,8 @@ SELECT service,expires FROM commerce_subscriptions UNION ALL SELECT service,1 FR
 SELECT id FROM commerce_orders WHERE state='awaiting' AND id>? ORDER BY id LIMIT 32
 SELECT count(*) FROM commerce_code_uses WHERE coupon=? AND account=?
 DELETE FROM kv WHERE k=?
-SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?
-  mysql SELECT day,node,listener,rx,tx,incomplete FROM `usage` WHERE role='host' AND service='' AND day BETWEEN ? AND ?
+SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE (role='host' OR (role='transit' AND listener LIKE 'vendor/@%')) AND service='' AND day BETWEEN ? AND ?
+  mysql SELECT day,node,listener,rx,tx,incomplete FROM `usage` WHERE (role='host' OR (role='transit' AND listener LIKE 'vendor/@%')) AND service='' AND day BETWEEN ? AND ?
 
 -- C10 batch vouchers
 SELECT id,kind,amount,remaining,expires,created FROM commerce_codes WHERE digest=?
@@ -514,3 +514,8 @@ DELETE FROM commerce_accounts WHERE id=? AND enabled=0 AND cents=0
 -- assistant_details.go, assistant_business.go
 SELECT id,email,enabled,cents FROM commerce_accounts WHERE ?='' OR id=? ORDER BY id
 SELECT account,plan,service,expires FROM commerce_subscriptions WHERE ?='' OR account=? ORDER BY expires DESC,account,plan
+
+-- Operator-authorized connection audit history
+SELECT revision,summary FROM versions WHERE revision>? ORDER BY revision LIMIT 16
+SELECT seq,at,actor,action,object FROM events WHERE seq>? ORDER BY seq LIMIT 500
+SELECT coalesce(max(seq),0) FROM events

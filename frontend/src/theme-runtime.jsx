@@ -236,11 +236,7 @@ function applyPage() {
     if (el.getAttribute('src') !== logo) el.src = logo
   }
   const favicon = $('link[rel=icon]')
-  if (
-    favicon &&
-    favicon.getAttribute('href') !== logo &&
-    !($('link[data-theme-sheet=qinglan-start]') && favicon.getAttribute('href') === '/assets/logo.svg')
-  ) {
+  if (favicon && favicon.getAttribute('href') !== logo) {
     favicon.type = publication?.logo ? 'image/png' : 'image/svg+xml'
     favicon.href = logo
   }
@@ -289,6 +285,7 @@ export function applySiteTheme(next, admin) {
   if (
     admin?.state &&
     !admin.editing &&
+    !admin.setup &&
     ((old?.layout !== next?.layout && [old?.layout, next?.layout].includes('qinglan')) ||
       (['resources', 'routes'].includes(admin.page) &&
         JSON.stringify(old?.design) !== JSON.stringify(next?.design)))

@@ -19,6 +19,7 @@ import (
 // Each config is owned by the driver. No mutable data is shared with the
 // request, the planner, or a subsequent revision.
 type config struct {
+	auditRevision int64
 	// Ephemeral internal ports are only chosen after the original tuple
 	// has been reserved. They never appear in assignments or reports.
 	servicePorts [2]int
@@ -27,6 +28,8 @@ type config struct {
 	targetAccess *access.Runtime
 	selfPeers    *managementPeers
 	streamEdge   spec.ExitBranch
+	nativeEdge   *spec.ExitBranch
+	vendorMeter  *counter
 	wire         *wgtunnel.Network
 	spec.Listener
 	additional   []*config
@@ -285,6 +288,8 @@ func (m *Manager) prepareAccess(s spec.Listener, groups *access.Runtime) (*confi
 		return nil, err
 	}
 	switch {
+	case c.Native != nil:
+		return c.prepareNative()
 	case c.Stream != nil:
 		return m.prepareStream(c)
 	case c.FXP != nil || spec.FXPDriver(c.Driver):

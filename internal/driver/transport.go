@@ -185,6 +185,12 @@ func (w *worker) forwardClient(conn net.Conn) {
 		w.serveRelay(conn)
 		return
 	}
+	var audit *observation
+	phase := "setup_failed"
+	if w.slots.recorder.Load() != nil {
+		audit = w.observe("tcp", auditSocket(conn.RemoteAddr()), auditSocket(conn.LocalAddr()))
+		defer func() { audit.finish(phase) }()
+	}
 	var client net.Conn = conn
 	if w.cfg.Role == "transit" && w.cfg.FXP != nil && w.cfg.FXP.Routed && w.cfg.Driver != "fxp-v2udp" {
 		client = w.routeTCPClient(conn)
@@ -203,7 +209,11 @@ func (w *worker) forwardClient(conn net.Conn) {
 			w.tcpStats.failure("protocol")
 			return
 		}
+		if audit != nil {
+			audit.event.Declared = p.from.String()
+		}
 		if !w.policy.Load().accepts(p.from.Addr()) {
+			phase = "denied"
 			w.reject(p.from.Addr(), "tcp")
 			return
 		}
@@ -212,6 +222,7 @@ func (w *worker) forwardClient(conn net.Conn) {
 	}
 	ctx, permit, accepted := w.admit(p.from.Addr())
 	if !accepted {
+		phase = "limited"
 		w.tcpStats.failure("limit")
 		return
 	}
@@ -222,16 +233,25 @@ func (w *worker) forwardClient(conn net.Conn) {
 		var allowed bool
 		client, allowed = w.slots.protocols.screen(client, filter)
 		if !allowed {
+			phase = "filtered"
 			w.tcpStats.failure("protocol")
 			return
 		}
 	}
 	sample := w.tcpStats.begin()
 	defer sample.finish()
+	sample.audit = audit
 	remote, err := w.dialTarget(ctx, "tcp", p.from.Addr())
 	if err != nil {
+		phase = "dial_failed"
 		w.tcpStats.failedDial(err)
 		return
+	}
+	rawRemote := remote
+	if n, ok := remote.(*nativeConn); ok {
+		remote = n.Conn
+		closeFlow := context.AfterFunc(n.retire, func() { conn.Close(); n.Close() })
+		defer closeFlow()
 	}
 	defer remote.Close()
 	if w.cfg.fxpHTTPHost != "" {
@@ -265,6 +285,8 @@ func (w *worker) forwardClient(conn net.Conn) {
 		remote = &responseStream{Conn: remote, counts: &w.slots.protocols, policy: filter}
 	}
 	sample.connected()
+	audit.connected(rawRemote)
+	phase = "closed"
 	w.pipeSourceTCP(ctx, client, remote, p.from.Addr(), permit, sample)
 }
 

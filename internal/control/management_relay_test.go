@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -418,5 +419,87 @@ func TestManagementRelayRemovalWaitsForCurrentIXReceipt(t *testing.T) {
 	view := managementApply(t, admin, remove)
 	if len(view.Routes) != 1 || view.Routes[0].ID != path.Primary {
 		t.Fatal("wrong relay removed")
+	}
+}
+
+func TestManagementRelayTCPNegotiationAndRouting(t *testing.T) {
+	s, err := Open(Options{DataDir: t.TempDir(), Password: "testing-credential-2026", Version: "dev", Advertise: "https://panel.example:9800", NodeTCP: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if job := submit(t, s, spec.Catalog{Nodes: []spec.Node{{ID: "a", Address: "10.0.0.1"}, {ID: "ix", Address: "10.0.0.2"}}}, 0); job.Status != "succeeded" {
+		t.Fatal(job)
+	}
+	front := join(t, s, "a")
+	admin := testConsole(t, s).login(t)
+	p := spec.Report{Status: spec.NodeStatus{ID: "a", Drivers: []string{"native", spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature}}}
+	send := func() *spec.ManagementRelayConfig {
+		reply, err := s.exchange(front, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply.ManagementRelay
+	}
+	send()
+	tcp := managementChange{Action: "create", Route: spec.ManagementRelayRoute{Node: "ix", Front: "a", Mode: "listen", Source: "10.0.0.2", Listen: "10.0.0.1:19182", Endpoint: "tcp://10.0.0.1:19182"}}
+	managementPreviewToken(t, admin, tcp, 409)
+	stop, err := s.StartNodeListeners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if s.nodeTCPPort() == 0 {
+		t.Fatal("TCP port not published")
+	}
+	managementPreviewToken(t, admin, tcp, 409) // old front
+	p.Status.Drivers = append(p.Status.Drivers, spec.ManagementRelayTCPFeature)
+	send()
+	view := managementApply(t, admin, tcp)
+	primary := view.Paths[0].Primary
+	cfg := send()
+	if cfg == nil || cfg.TCPPort != s.nodeTCPPort() || len(cfg.Routes) != 1 || cfg.Routes[0].ID != primary {
+		t.Fatalf("bad TCP grant %#v", cfg)
+	}
+	ix := join(t, s, "ix")
+	r := spec.Report{Status: spec.NodeStatus{ID: "ix", Drivers: []string{"native", spec.ManagementRelayFeature}}}
+	if legacy, e := s.exchange(ix, r); e != nil || legacy.ManagementRelay != nil {
+		t.Fatal("TCP given to an older IX", e)
+	}
+	r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayTCPFeature)
+	if reply, e := s.exchange(ix, r); e != nil || reply.ManagementRelay == nil || len(reply.ManagementRelay.Paths) != 1 ||
+		reply.ManagementRelay.Paths[0].Endpoint != tcp.Route.Endpoint || reply.ManagementRelay.TCPPort != 0 {
+		t.Fatal("bad IX assignment", e)
+	}
+	tls := tcp
+	tls.Route.Listen = "10.0.0.1:19181"
+	tls.Route.Endpoint = "https://10.0.0.1:19181"
+	view = managementApply(t, admin, tls)
+	if view.Paths[0].Backup != "" {
+		t.Fatal("TLS silently added as backup to TCP")
+	}
+	change := managementChange{Action: "path", Path: managementPath{Node: "ix", Primary: primary, Backup: view.Routes[1].ID}}
+	managementPreviewToken(t, admin, change, 422)
+	change.Path.Backup = ""
+	change.Path.Failback = true
+	managementPreviewToken(t, admin, change, 422)
+	change.Path = managementPath{Node: "ix", DirectTCP: true}
+	managementApply(t, admin, change)
+	next, e := s.exchange(ix, r)
+	want := "tcp://panel.example:" + strconv.Itoa(int(s.nodeTCPPort()))
+	if e != nil || next.ManagementRelay == nil || next.ManagementRelay.Direct != want || len(next.ManagementRelay.Paths) != 0 {
+		t.Fatal("unexpected direct TCP selection", e, next.ManagementRelay)
+	}
+	p.Status.Drivers[3] = spec.ManagementRelayTCPFrontOnly
+	if cfg := send(); cfg == nil || cfg.TCPPort != s.nodeTCPPort() || len(cfg.Routes) != 2 {
+		t.Fatal("locally fixed front was unable to relay IX traffic", cfg)
+	}
+	r.Status.Drivers[2] = spec.ManagementRelayTCPFrontOnly
+	if locked, e := s.exchange(ix, r); e != nil || locked.ManagementRelay != nil {
+		t.Fatal("changed a locally fixed IX to TCP", e)
+	}
+	p.Status.Drivers = p.Status.Drivers[:3]
+	if cfg := send(); cfg == nil || cfg.TCPPort != 0 || len(cfg.Routes) != 1 || cfg.Routes[0].TCP() {
+		t.Fatal("TCP grant survived downgrade", cfg)
 	}
 }

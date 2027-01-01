@@ -63,6 +63,7 @@ func (w *worker) receive() {
 		}
 		if !w.policy.Load().accepts(peer.Addr()) {
 			w.reject(peer.Addr(), "udp")
+			w.rejectObserved("udp", peer, w.udp.LocalAddr(), "denied")
 			continue
 		}
 		if w.answerRoute(peer, buf[:n]) {
@@ -103,6 +104,7 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 		case w.slots.udp <- struct{}{}:
 			ctx, permit, ok := w.admit(peer.Addr())
 			if !ok {
+				w.rejectObserved("udp", peer, w.udp.LocalAddr(), "limited")
 				w.udpStats.failure("limit")
 				w.slots.queued.Add(-size)
 				<-w.slots.udp
@@ -110,6 +112,9 @@ func (w *worker) enqueue(peer netip.AddrPort, b []byte) {
 			}
 			w.slots.opened.Add(1)
 			s = &udpSession{sample: w.udpStats.begin(), peer: peer, send: make(chan *datagram, 64), ctx: ctx, permit: permit}
+			if w.slots.recorder.Load() != nil {
+				s.sample.audit = w.observe("udp", peer.String(), w.udp.LocalAddr().String())
+			}
 			w.sessions[peer] = s
 			w.wg.Go(func() { w.runSession(s) })
 		default:
@@ -156,6 +161,8 @@ func (w *worker) wroteUDP(s *udpSession, l lane, n int) {
 
 func (w *worker) runSession(s *udpSession) {
 	defer s.sample.finish()
+	phase := "dial_failed"
+	defer func() { s.sample.audit.finish(phase) }()
 	defer s.permit.close()
 	defer func() {
 		w.sessionsMu.Lock()
@@ -171,6 +178,13 @@ func (w *worker) runSession(s *udpSession) {
 	if err != nil {
 		w.udpStats.failedDial(err)
 		return
+	}
+	s.sample.audit.connected(remote)
+	phase = "closed"
+	if n, ok := remote.(*nativeConn); ok {
+		remote = n.Conn
+		closeFlow := context.AfterFunc(n.retire, func() { n.Close() })
+		defer closeFlow()
 	}
 	s.sample.connected()
 	stop := context.AfterFunc(s.ctx, func() { remote.Close() })

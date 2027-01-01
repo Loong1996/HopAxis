@@ -38,6 +38,12 @@ def render():
         expect(page.locator("path[data-province]:not(.g0)")).to_have_count(3)
         expect(page.locator(".geo-side")).to_contain_text("美国")
         expect(page.locator(".geo-side")).to_contain_text("内部演练")
+        for address in ("223.5.5.5", "2400:3200::1"):
+            page.locator("[name=geoLookup]").fill(address)
+            page.locator("[data-do=geo-lookup]").click()
+            expect(page.locator(".geo-lookup-result")).to_contain_text("Hangzhou")
+            expect(page.locator(".geo-lookup-result")).to_contain_text("AS45102")
+            expect(page.locator(".geo-lookup-result")).to_contain_text("ALIBABA-CN-NET")
         page.locator("path[data-province=ZJ]").focus()
         page.keyboard.press("Enter")
         expect(page.locator(".geo-province")).to_contain_text("浙江")

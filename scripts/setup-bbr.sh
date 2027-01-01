@@ -306,7 +306,7 @@ trap 'exit 1' HUP INT TERM
 {
     printf 'HOPAXIS_NODE_ID=%s\nHOPAXIS_FINGERPRINT=%s\nHOPAXIS_ALLOW_BBR=%s\nHOPAXIS_ALLOW_BBR_PERSIST=%s\n' "$node" "$pin" "$bbr" "$persist"
     case ${HOPAXIS_CONTROLLER:-} in
-        https://*) printf '%s\n' "$HOPAXIS_CONTROLLER" | grep -Eq '^https://[][a-zA-Z0-9.:-]+$' && [ "$(printf %s "$HOPAXIS_CONTROLLER" | wc -l)" -eq 0 ] || fail '控制器地址无效。'
+        https://*|tcp://*) printf '%s\n' "$HOPAXIS_CONTROLLER" | grep -Eq '^(https|tcp)://[][a-zA-Z0-9.:-]+$' && [ "$(printf %s "$HOPAXIS_CONTROLLER" | wc -l)" -eq 0 ] || fail '控制器地址无效。'
             printf 'HOPAXIS_CONTROLLER=%s\n' "$HOPAXIS_CONTROLLER" ;;
     esac
     if [ "${HOPAXIS_INGRESS_PORTS+x}" = x ]; then

@@ -106,8 +106,11 @@ class Case:
             proc = stack.enter_context(process(binary, root, role, *args, **env))
             self.roles[role] = proc
 
+        initial = root / "initial-password"
+        initial.write_text(self.password)
+        initial.chmod(0o600)
         start("controller", "--profile", profile, "--listen", HOST + ":0",
-              HOPAXIS_ADMIN_PASSWORD=self.password)
+              HOPAXIS_ADMIN_PASSWORD_FILE=str(initial.resolve()), HOPAXIS_UNATTENDED_SETUP="1")
 
         def listen_port():
             self.check()

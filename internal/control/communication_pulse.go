@@ -40,17 +40,20 @@ func decodePulse(w http.ResponseWriter, r *http.Request, p *spec.Pulse) error {
 }
 
 func (s *Server) nodePulse(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 || r.URL.RawQuery != "" {
+	if nodePeer(r) == nil || r.URL.RawQuery != "" {
 		write(w, nil, problem(403, "未验证节点证书"))
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	var p spec.Pulse
 	if e := decodePulse(w, r, &p); e != nil {
 		write(w, nil, e)
 		return
 	}
 	result, e := s.processPulseVia(peer, p, viaNodeChannel(r))
+	if e == nil {
+		s.noteTransport(r, peer)
+	}
 	if e != nil {
 		write(w, nil, e)
 		return

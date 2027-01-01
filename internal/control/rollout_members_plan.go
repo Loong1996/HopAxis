@@ -54,12 +54,17 @@ func (r memberRefs) digest(c spec.Catalog, value any) (string, error) {
 			nodes[n.ID] = n
 		}
 	}
+	pools := map[string]bool{}
 	for _, m := range c.Mappings {
+		if m.Pool != "" && r.nodes["@"+m.Pool] {
+			pools["@"+m.Pool] = true
+			r.mappings[m.ID] = true
+		}
 		if r.mappings[m.ID] {
 			mappings[m.ID] = m
 		}
 	}
-	if len(nodes) != len(r.nodes) || len(mappings) != len(r.mappings) {
+	if len(nodes)+len(pools) != len(r.nodes) || len(mappings) != len(r.mappings) {
 		return "", problem(422, "扩容路径引用了不存在的节点或商家映射")
 	}
 	return memberHash([]any{value, nodes, mappings}), nil

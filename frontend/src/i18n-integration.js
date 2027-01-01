@@ -3,6 +3,40 @@ import {formatV24} from './i18n-v24.js'
 // Labels for the new administrative and customer workflows.
 // Never translate names, commands, credentials or business content.
 export const integrationEnglish = {
+  '出口到落地的 TCP 检查失败': 'TCP check from exit to destination failed',
+  '出口到落地的 TCP 检查间隔（秒）': 'Exit to destination TCP check interval (seconds)',
+  '留空不探测。启用后各 IX 定时连接落地。检查结果仅影响新 TCP 连接。':
+    'Leave blank to disable. Each IX checks the destination. Only new TCP connections are affected.',
+  '内置多出口由前置直连 2–8 台 IX，共用一个落地。节点间不加 TLS。UDP 新会话会先核验下一跳。':
+    'The entry connects directly to 2–8 IX exits for one destination. No TLS is added. New UDP sessions check the next hop first.',
+  '单出口超时（毫秒）': 'Timeout per exit (ms)',
+  '故障后降低优先级（秒）': 'Deprioritize failed exits (seconds)',
+  '关闭后继续使用当前可用出口。只对新连接和新 UDP 会话生效。':
+    'When off, keep the current working exit. Applies to new connections and UDP sessions only.',
+  '请在「节点调度额度」中分别设置每台 IX 的流量阈值。所有出口退出时拒绝新会话。':
+    'Set each IX threshold in Node dispatch quotas. New sessions are rejected if all exits are excluded.',
+  '正向多出口请选择内置转发、GOST、FXP 或受管 Nginx Stream，反向回连请选择 GOST 或 FXP V2 UDP。':
+    'Use native forwarding, GOST, FXP or managed Nginx Stream for multiple exits. Reverse connections require GOST or FXP V2 UDP.',
+  '内置多出口直转，不增加 TLS 封装。请确认前置和所有出口均已升级。':
+    'Native multi-exit forwarding adds no TLS. Upgrade the entry and all exits.',
+  '内置多出口要求前置直达各出口，请移除中转。':
+    'Native forwarding requires direct access to each exit. Remove intermediate hops.',
+  '内置 TCP / UDP 转发。可在「多出口与反向隧道」选择主备 IX 或其他出口策略。':
+    'Built-in TCP / UDP forwarding. Choose IX failover or another exit policy under Multiple exits and reverse tunnels.',
+  已达到强制断开阈值: 'Disconnect threshold reached',
+  流量预警: 'Traffic warning',
+  预警: 'Warning',
+  内置多出口强制断开: 'Disconnect native exit sessions',
+  '达到退出阈值后停止向该动态出口分配新连接。已有连接默认保留。':
+    'Stop sending new connections to this exit at the exclusion threshold. Existing sessions continue by default.',
+  '预警阈值（%）': 'Warning threshold (%)',
+  '低于退出阈值。请先配置告警渠道。': 'Below the exclusion threshold. Configure alerts first.',
+  '强制断开阈值（%）': 'Disconnect threshold (%)',
+  '仅断开经该 IX 的内置多出口会话。留空保持已有连接。':
+    'Only native multi-exit sessions through this IX are closed. Leave blank to keep them.',
+  '预警阈值须低于退出阈值，强制断开阈值须大于或等于退出阈值。':
+    'Set the warning below exclusion and disconnection at or above exclusion.',
+  '会中断该出口的已有 TCP 和 UDP 会话。': 'Existing TCP and UDP sessions on this exit will be disconnected.',
   面板运行日志: 'Controller logs',
   '仅保留当前进程最近 2048 条分类记录。隐藏请求内容和身份信息，忽略常规成功心跳与状态刷新。仅管理员可读。':
     'Only administrators can read the latest 2,048 entries in this process. Request content, identities, normal heartbeats and routine refreshes are excluded.',

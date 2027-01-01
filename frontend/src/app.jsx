@@ -24,6 +24,8 @@ function login(message = '') {
   $('#toast').classList.remove('visible')
   Object.assign(ui, {
     state: null,
+    setup: false,
+    requiresSetup: false,
     earth: null,
     routePager: null,
     page: 'routes',
@@ -145,7 +147,7 @@ async function loadError() {
 
 function schedule() {
   clearTimeout(pollTimer)
-  if (!ui.state) return
+  if (!ui.state || ui.setup) return
   pollTimer = setTimeout(
     async () => {
       if (!canRefresh()) return schedule()
@@ -162,6 +164,7 @@ function schedule() {
 }
 function canRefresh() {
   return (
+    !ui.setup &&
     !document.hidden &&
     !ui.busy &&
     !ui.editing &&

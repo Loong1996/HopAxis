@@ -105,18 +105,29 @@ function absolute(path) {
 }
 function endpoint(p) {
   if (!validID(p.id) || !sha(p.fingerprint)) throw new Error('请核对节点 ID 和控制器公钥指纹。')
-  const manager = origin(p.manager)
-  if (!manager) throw new Error('请填写新节点可达的 https://主机:端口，不含路径、账号和查询参数。')
+  // Only the exact pre-approved relay may use an SSH management endpoint.
+  const tcp = p.relay?.endpoint?.startsWith('tcp://')
+  const manager = tcp
+    ? /^tcp:\/\/[^/]+:\d{1,5}$/.test(p.manager) && origin(p.manager.replace(/^tcp:/, 'https:')) && p.manager
+    : origin(p.manager)
+  if (!manager)
+    throw new Error(
+      tcp
+        ? '管理路径与中继授权不符，请重新核对。'
+        : '请填写新节点可达的 https://主机:端口，不含路径、账号和查询参数。',
+    )
   if (p.relay) {
+    if (tcp && p.version !== 'dev' && Number(p.version?.split('.')[1]) < 13)
+      throw new Error('TCP 中继需要 v2.13.0 或更新版本的节点安装包。')
     if (!p.relay.ready) throw new Error('管理中继尚未就绪，请检查前置状态和 IX 授权。')
     if (
       p.proxy ||
       p.discovery ||
-      origin(p.relay.endpoint) !== manager ||
+      (tcp ? p.relay.endpoint : origin(p.relay.endpoint)) !== manager ||
       !['listen', 'reverse_ssh'].includes(p.relay.mode)
     )
       throw new Error('管理路径与中继授权不符，请重新核对。')
-    if (p.relay.mode === 'reverse_ssh' && !/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(manager))
+    if (p.relay.mode === 'reverse_ssh' && !/^(https|tcp):\/\/127\.0\.0\.1:[0-9]+$/.test(manager))
       throw new Error('反向 SSH 必须使用已授权的 IX 回环端口。')
   }
   // This exception is for the approved management port only. A configured
@@ -177,7 +188,8 @@ function rootsFor(r, config, p) {
   if (!p.relay && !p.proxy) candidates.push(p.manager)
   for (const value of candidates) {
     const base = mirror(value || '', p.tunnel)
-    if (base && (!p.relay || new URL(base).origin !== origin(p.relay.endpoint))) return [base + suffix]
+    if (base && (!p.relay || new URL(base).origin !== origin(p.relay.endpoint.replace(/^tcp:/, 'https:'))))
+      return [base + suffix]
   }
   return []
 }

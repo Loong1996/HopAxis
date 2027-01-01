@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -17,6 +18,7 @@ import (
 // still reads the active deployment in the same database transaction.
 type heartbeatIndex struct {
 	flows      map[string]*flowListener
+	nativeDown map[string]map[string]time.Time
 	entries    map[string]bool
 	groups     map[string][]entryTarget
 	revision   int64
@@ -149,7 +151,7 @@ type assignmentHead struct {
 
 func summarizeAssignment(a spec.Assignment) assignmentHead {
 	return assignmentHead{AccessNames: strings.Join(access.Domains(a.AccessGroups), ","), Generation: a.Generation, Operation: a.Operation, Dynamic: slices.ContainsFunc(a.Listeners, func(l spec.Listener) bool {
-		return len(l.Alternatives) > 0 || len(l.FXPAlternates) > 0 || l.Stream != nil && len(l.Stream.Branches) > 1
+		return l.Native != nil && len(l.Native.Branches) > 1 || len(l.Alternatives) > 0 || len(l.FXPAlternates) > 0 || l.Stream != nil && len(l.Stream.Branches) > 1
 	})}
 }
 
@@ -179,4 +181,40 @@ func heartbeatAssignment(tx *sql.Tx, id string, applied int64) (spec.Assignment,
 		header = fresh
 	}
 	return payload, header.Dynamic, nil
+}
+
+// Each authenticated sender can withdraw only its own current transit
+// listeners. The committed graph provides the recipient-specific allowlist.
+// The cache is rebuilt on every catalog change and expires missed reports.
+func (h *heartbeatIndex) nativeHealth(st spec.NodeStatus, now time.Time) []string {
+	delete(h.nativeDown, st.ID)
+	for _, v := range st.Exits {
+		if v.State != spec.NativeTCPDown {
+			continue
+		}
+		l := h.flowOwner(st.ID, v.ListenerID, "tcp")
+		if l == nil || l.Role != "transit" {
+			continue
+		}
+		if h.nativeDown == nil {
+			h.nativeDown = map[string]map[string]time.Time{}
+		}
+		if h.nativeDown[st.ID] == nil {
+			h.nativeDown[st.ID] = map[string]time.Time{}
+		}
+		h.nativeDown[st.ID][v.ListenerID] = now.Add(30 * time.Second)
+	}
+	if len(h.nativeDown) == 0 {
+		return nil
+	}
+	var ids []string
+	for _, r := range h.candidates[st.ID] {
+		for _, br := range r.Exits {
+			if now.Before(h.nativeDown[br.NodeID][br.ListenerID]) {
+				ids = append(ids, br.ListenerID)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }

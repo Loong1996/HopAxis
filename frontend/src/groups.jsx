@@ -1,6 +1,16 @@
 import {mountRegion, emptyRegion, appendRegion} from './react-root.js'
 import {$, $$, button, tool, tabs, title, empty, input, select, options, makeID, notice, size} from './ui.js'
-import {ui, catalog, request, node, nodeStatus, isoDay, usageSum, strategyNames} from './state.js'
+import {
+  ui,
+  vendorInventory,
+  catalog,
+  request,
+  node,
+  nodeStatus,
+  isoDay,
+  usageSum,
+  strategyNames,
+} from './state.js'
 import {open} from './sheet.js'
 import {catalogRows} from './route-pages.js'
 import {preview, edit} from './changes.js'
@@ -47,6 +57,7 @@ function usageIndex() {
       if (!id) continue
       for (const path of [r, ...(r.relay_paths || [])])
         for (const exit of path.exits || []) {
+          if (exit.mapping) continue
           if (!byListener.has(exit.listener_id)) byListener.set(exit.listener_id, new Set())
           byListener.get(exit.listener_id).add(id)
         }
@@ -72,7 +83,7 @@ function usageText(rows) {
 function usageNote() {
   return entryKind()
     ? '本月入口用量按当前成员和关联线路统计。统计周期为 UTC 自然月，≥ 表示上报有缺口。'
-    : '本月用量按关联线路当前使用的出口监听汇总，组内去重。共享监听可能包含其他业务，请勿跨组相加。'
+    : '仅统计自管出口监听，共享监听请勿跨组相加。商家池估算见节点调度额度。'
 }
 
 function view() {
@@ -87,7 +98,7 @@ function view() {
   )
   const hint = entryKind()
     ? '多个模板可引用同一组入口，各自设置新增成员路径。'
-    : '按优先级排列自管出口，引用时需在 GOST 模板选择策略。'
+    : '内置转发可混用自管出口与商家端口池。按顺序设置主备。'
   return (
     <>
       {' '}
@@ -108,7 +119,8 @@ function view() {
             {' '}
             {catalogRows(kind, groups(), g => {
               const {templates, services} = references(g.id)
-              const count = g.nodes.filter(id => online.has(id)).length
+              const count = g.nodes.filter(id => online.has(id)).length,
+                pools = g.nodes.filter(id => id.startsWith('@')).length
               return (
                 <div className="group-line">
                   <button type="button" className="group-info" data-do="group-show" data-id={g.id ?? ''}>
@@ -122,8 +134,9 @@ function view() {
                     <span>
                       {count}
                       {' / '}
-                      {g.nodes.length}
+                      {g.nodes.length - pools}
                       {' 在线'}
+                      {pools > 0 && <small>{pools} 个商家池</small>}
                       <small>
                         {templates.length}
                         {' 个模板 · '}
@@ -210,9 +223,11 @@ async function show(id) {
               <span>{i + 1}</span>
               <span>
                 {nodeLabel(member)}
-                <small>{usageText(rows.filter(r => r.node_id === member))}</small>
+                {!member.startsWith('@') && (
+                  <small>{usageText(rows.filter(r => r.node_id === member))}</small>
+                )}
               </span>
-              {nodeStatus(node(member))}
+              {member.startsWith('@') ? '商家端口池' : nodeStatus(node(member))}
             </div>
           ))}
         </div>
@@ -366,6 +381,12 @@ function editGroup(id) {
       await preview({kind, item, draft, label, groupSummary: diff(item, previous, draft)})
     },
   })
+  const choices = entryKind()
+    ? catalog().nodes
+    : [
+        ...catalog().nodes,
+        ...vendorInventory().pools.map(p => ({...p, address: '空闲 ' + p.free + ' / ' + p.total})),
+      ]
   const picker = $('#sheet [name=group_node]')
   const order = $('#group-order')
   const missing = $('#group-required')
@@ -376,14 +397,12 @@ function editGroup(id) {
       options(
         [
           ['', '选择节点 · 已选 ' + selected.length + ' / ' + limit()],
-          ...catalog()
-            .nodes.filter(n => !used.has(n.id))
-            .map(n => [n.id, (n.name || n.id) + ' · ' + n.address]),
+          ...choices.filter(n => !used.has(n.id)).map(n => [n.id, (n.name || n.id) + ' · ' + n.address]),
         ],
         '',
       ),
     )
-    picker.disabled = used.size >= Math.min(limit(), catalog().nodes.length)
+    picker.disabled = used.size >= Math.min(limit(), choices.length)
     mountRegion(
       order,
       selected.map((member, i) => (
@@ -502,7 +521,18 @@ export default {
     'group-delete': remove,
     'group-show': show,
     'group-reuse': id =>
-      edit('templates', '', false, '', entryKind() ? {entry_group: id} : {exit_group: id, driver: 'gost'}),
+      edit(
+        'templates',
+        '',
+        false,
+        '',
+        entryKind()
+          ? {entry_group: id}
+          : {
+              exit_group: id,
+              driver: groupByID(kind, id).nodes.some(x => x.startsWith('@')) ? 'native' : 'gost',
+            },
+      ),
     'add-candidate': (_, el) => editPath('add-candidate', el),
     'drop-candidate': (_, el) => editPath('drop-candidate', el),
   },

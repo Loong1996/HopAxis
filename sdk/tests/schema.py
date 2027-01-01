@@ -18,7 +18,7 @@ schemas = doc["components"]["schemas"]
 public = set("""
     AccessGroup AccessRule Catalog Location Destination EntryGroup ExitGroup Node PortMap Mapping Template Path Service SharedQuota TargetPool
     BonusGrant BonusUse BonusPolicy BonusReport DynamicLimit NodeLimits ServiceLimits LimitReport NICLimitReport LimitUsage Transport RelayPath RelayBranch
-    ExitPolicy ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink FXPV3Options StreamLink StageEdge State History
+    ExitPolicy NativeRoute ExitBranch ExitStatus Plan Route Listener Tunnel FXPLink FXPV3Options StreamLink StageEdge State History
     NodeStatus Job Usage Preview
 """.split())
 private = {
@@ -26,6 +26,7 @@ private = {
     "Listener": {"self_targets", "shared"},
     "Tunnel": {"username", "password", "ca", "cert", "key", "server_name"},
     "FXPLink": {"key"},
+    "NativeRoute": {"checks"},
     "StreamLink": {"material"},
     "NodeStatus": {"resources", "gost_wg_grants", "update"},
     "State": {"entry_visibility", "site_pages", "external_database", "disabled_pages", "hidden_pages", "update_available"},  # Administrator session only.
@@ -113,6 +114,15 @@ def check_models():
     assert set(schemas["PublishedEndpoint"]["properties"]) == {"entry", "endpoint"}
     validator("StreamLink").validate({"ref": "stream-demo"})
     assert not validator("StreamLink").is_valid({"ref": "stream-demo", "material": {"private_key": "no"}})
+    validator("NativeRoute").validate({})
+    assert not validator("NativeRoute").is_valid({"checks": {"x": "private"}})
+    native = dict(id="t", driver="native", protocol="both", paths=[dict(entry="a")], allow=["127.0.0.1"],
+                  policy=dict(strategy="failover", exits=["x","y"], no_failback=True, dial_timeout_ms=300,
+                              retry_seconds=10, probe_seconds=15, probe_failures=2, probe_successes=1))
+    validator("Template").validate(native)
+    for edit in (dict(driver="gost"),dict(protocol="udp"),dict(paths=[dict(entry="a", hops=["m"])]),
+                 dict(transport={"tls_server_name":"sample.test"})):
+        assert not validator("Template").is_valid(dict(native, **edit))
     models.sync(schemas)
 
 

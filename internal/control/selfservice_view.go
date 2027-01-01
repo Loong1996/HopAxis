@@ -77,7 +77,11 @@ func selfSourceView(c spec.Catalog, account string, source selfSource, admin boo
 		// still bounds any single grant even without a grant-specific cap.
 		remaining = max(0, spec.MaxServices-used)
 	}
-	return map[string]any{"id": source.handle(account), "kind": source.Kind, "label": source.Label, "valid": valid,
+	var next int64
+	if g.IX != nil && source.FrontAt > 0 {
+		next = source.FrontAt + int64(g.IX.ChangeSeconds)
+	}
+	return map[string]any{"fronts": source.Fronts, "next_front_change": next, "id": source.handle(account), "kind": source.Kind, "label": source.Label, "valid": valid,
 		"expired": source.Grant.expired(), "grant": selfGrantView(account, g, admin), "used": used, "remaining": remaining, "unlimited": valid && g.Limit == 0,
 		"reserved_first": source.ReservedFirst, "reserved_last": source.ReservedLast, "templates": opts,
 		"version": source.Version, "reason": reason}
@@ -388,6 +392,9 @@ func publicSelfPlan(p *spec.Plan) {
 	}
 	p.Listeners = slices.Clone(p.Listeners)
 	for i := range p.Listeners {
+		if p.Listeners[i].SelfTargets != nil && p.Listeners[i].Role == "entry" && strings.HasPrefix(p.Listeners[i].ServiceID, "ss-") {
+			p.Listeners[i].Allow = []string{}
+		}
 		p.Listeners[i].SelfTargets = nil
 		p.Listeners[i].Shared = nil
 	}

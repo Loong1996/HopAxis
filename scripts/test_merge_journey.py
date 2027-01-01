@@ -50,7 +50,7 @@ def controller(binary, directory):
     admin.write_text(secrets.token_urlsafe(30))
     port = spare_port(socket.AF_INET)
     with running(binary, ["controller","--listen",f"127.0.0.1:{port}","--data",directory,
-                          "--password-file",admin]):
+                          "--password-file",admin], HOPAXIS_UNATTENDED_SETUP="1"):
         ca = directory/"controller-ca.pem"
         until = time.monotonic()+20
         while True:

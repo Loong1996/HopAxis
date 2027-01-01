@@ -24,6 +24,18 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 		len(r.Stops) > 0 && !s.Disabled {
 		return t, errors.New("自助规则归属或停用状态不一致")
 	}
+	if r.IX {
+		if r.Mode != "custom" || r.Proxy != "" && r.Proxy != "inherit" {
+			return t, errors.New("纯 IX 仅允许直连自定义落地")
+		}
+		var err error
+		t.Allow, err = IXAllow(t, r.Fronts)
+		if err != nil {
+			return t, err
+		}
+	} else if len(r.Fronts) > 0 {
+		return t, errors.New("前置白名单仅供纯 IX 套餐使用")
+	}
 	if r.Protocol != "" {
 		if !validProtocol(r.Protocol) || t.Protocol != "both" && t.Protocol != r.Protocol {
 			return t, errors.New("协议超出模板范围")
@@ -33,6 +45,9 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 		if r.Protocol == "udp" && t.Protocol == "both" && t.Driver == "fxp-v3" {
 			t.FXPV3Transport = ""
 			t.FXPV3Options = nil
+		}
+		if r.Protocol == "udp" && t.Driver == "native" && t.Policy != nil && t.Policy.ProbeSeconds != 0 {
+			return t, errors.New("请关闭内置多出口的 TCP 探测后再单选 UDP")
 		}
 		t.Protocol = r.Protocol
 	}
@@ -82,7 +97,44 @@ func selfTemplate(t spec.Template, s spec.Service) (spec.Template, error) {
 	return t, nil
 }
 
+func IXTemplate(t spec.Template) bool {
+	return t.Driver == "native" && t.Meter && t.Policy == nil && t.ExitGroup == "" && t.WireGuard == "" && t.Transport == nil &&
+		t.AccessGroup == "" && len(t.Allow) > 0 && len(t.Paths) > 0 && !slices.ContainsFunc(t.Paths, func(p spec.Path) bool { return len(p.Hops)+len(p.HopCandidates) > 0 || p.Mapping != "" })
+}
+
+// Each IX grant narrows a static operator ACL. Never inherit a broad
+// template ACL when the customer has not bound a front yet.
+func IXAllow(t spec.Template, fronts []string) ([]string, error) {
+	if !IXTemplate(t) || len(fronts) == 0 || len(fronts) > 32 {
+		return nil, errors.New("纯 IX 需要已计量的内置直连模板和前置 IP")
+	}
+	base, e := allowed(t.Allow)
+	if e != nil {
+		return nil, e
+	}
+	out := make([]string, 0, len(fronts))
+	for _, s := range fronts {
+		ip, e := netip.ParseAddr(s)
+		if e != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() || !slices.ContainsFunc(base, func(p string) bool { prefix, e := netip.ParsePrefix(p); return e == nil && prefix.Contains(ip) }) {
+			return nil, errors.New("请填写模板授权范围内的单个前置 IP")
+		}
+		p := netip.PrefixFrom(ip, ip.BitLen()).String()
+		if slices.Contains(out, p) {
+			return nil, errors.New("前置 IP 不能重复")
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
+	if t.Policy != nil && slices.ContainsFunc(t.Policy.Exits, func(id string) bool { return strings.HasPrefix(id, "@") }) {
+		return errors.New("商家库存仅授权固定落地")
+	}
+	if t.Driver == "native" && t.Policy != nil && t.Policy.ProbeSeconds != 0 {
+		return errors.New("自定义落地不能使用内置多出口的定时探测")
+	}
 	if t.Driver == "external" || t.ExternalProfile != "" {
 		return errors.New("外部托管服务仅可引用运营方确认的固定落地")
 	}
@@ -97,7 +149,7 @@ func SelfTemplateSupport(t spec.Template, domains, multi bool) error {
 		if domains && t.Driver != "native" && !spec.ManagedNAT(t.Driver) && !managed {
 			return errors.New("域名和落地访问规则组只适用于内置转发或受管 GOST 出口")
 		}
-		if multi && !(t.Driver == "native" && len(path.Hops) == 0 && t.WireGuard == "" || managed && (t.Policy == nil || t.Policy.Strategy != "reverse")) {
+		if multi && !(t.Driver == "native" && t.Policy == nil && len(path.Hops) == 0 && t.WireGuard == "" || managed && (t.Policy == nil || t.Policy.Strategy != "reverse")) {
 			return errors.New("多目标需要内置直连或正向受管 GOST 出口")
 		}
 	}

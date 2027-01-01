@@ -6,11 +6,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/managementrelay"
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
@@ -24,16 +27,19 @@ type managementRouteState struct {
 }
 
 type managementRelayState struct {
-	client      managementRouteState
-	fronts      map[string]*managementrelay.Service
-	routes      []spec.ManagementRelayRoute
-	revision    int64
-	probe       int64
-	reportError string
-	clientError string
-	request     time.Time
-	retry       time.Time
-	latency     int64
+	client       managementRouteState
+	fronts       map[string]*managementrelay.Service
+	routes       []spec.ManagementRelayRoute
+	revision     int64
+	probe        int64
+	reportError  string
+	clientError  string
+	request      time.Time
+	tcpCert      string
+	tcpPort      uint16
+	primaryProbe time.Time
+	retry        time.Time
+	latency      int64
 }
 
 func (n *Node) closeManagementRelay() {
@@ -52,15 +58,22 @@ func (n *Node) loadManagementRelay() {
 }
 
 func validManagementPaths(paths []spec.ManagementEndpoint, direct string) bool {
-	if len(paths) > 2 || direct != "" && !spec.ValidManagementEndpoint(direct) || len(paths) > 0 && direct != "" {
+	if direct != "" {
+		return len(paths) == 0 && (spec.ValidManagementEndpoint(direct) || spec.ValidManagementTCP(direct))
+	}
+	if len(paths) > 2 {
 		return false
 	}
-	for i, p := range paths {
-		if !spec.ValidManagementRelayID(p.ID) || !spec.ValidManagementEndpoint(p.Endpoint) || i > 0 && (paths[0].ID == p.ID || paths[0].Endpoint == p.Endpoint) {
+	for _, p := range paths {
+		if !spec.ValidManagementRelayID(p.ID) || !(spec.ValidManagementEndpoint(p.Endpoint) || spec.ValidManagementTCP(p.Endpoint)) {
 			return false
 		}
 	}
-	return true
+	if len(paths) < 2 {
+		return true
+	}
+	a, b := paths[0], paths[1]
+	return a.ID != b.ID && a.Endpoint != b.Endpoint && strings.HasPrefix(a.Endpoint, "tcp://") == strings.HasPrefix(b.Endpoint, "tcp://")
 }
 
 func (n *Node) managementRelayReport(r *spec.Report) {
@@ -69,6 +82,13 @@ func (n *Node) managementRelayReport(r *spec.Report) {
 	}
 	if n.o.AllowManagementRelays && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
 		r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayFrontFeature)
+	}
+	if len(r.Status.Drivers) < spec.MaxNodeCapabilities {
+		if !n.secureLocked && (n.channel.Mode == "" || n.channel.Mode == nodechannel.Auto) {
+			r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayTCPFeature)
+		} else if n.o.AllowManagementRelays {
+			r.Status.Drivers = append(r.Status.Drivers, spec.ManagementRelayTCPFrontOnly)
+		}
 	}
 	m := &n.managementRelay
 	if !slices.Contains(n.features, spec.ManagementRelayFeature) || (m.revision == 0 && m.client.Active == "" && m.reportError == "") {
@@ -113,9 +133,15 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 		m.reportError = "invalid"
 		return
 	}
+	supportsTCP := slices.Contains(reply.Features, spec.ManagementRelayTCPFeature)
+	tcpClient := spec.ValidManagementTCP(cfg.Direct) || len(cfg.Paths) > 0 && spec.ValidManagementTCP(cfg.Paths[0].Endpoint)
+	if len(cfg.Paths) > 0 && n.secureLocked || tcpClient && (!supportsTCP || n.secureLocked) {
+		m.reportError = "invalid"
+		return
+	}
 	seen := make(map[string]bool, len(cfg.Routes))
 	for _, route := range cfg.Routes {
-		if route.Validate() != nil || route.Front != n.o.ID || seen[route.ID] {
+		if route.Validate() != nil || route.Front != n.o.ID || seen[route.ID] || route.TCP() && !supportsTCP {
 			m.reportError = "invalid"
 			return
 		}
@@ -128,9 +154,11 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 	if m.fronts == nil {
 		m.fronts = map[string]*managementrelay.Service{}
 	}
+	tcpChanged := m.tcpPort != cfg.TCPPort || m.tcpCert != n.auth.Pair.Cert
 	for _, route := range m.routes {
 		service := m.fronts[route.ID]
-		if service != nil && (!slices.Contains(cfg.Routes, route) || !n.o.AllowManagementRelays || !service.Renew(probe)) {
+		revoked := !n.o.AllowManagementRelays || !slices.Contains(cfg.Routes, route)
+		if service != nil && (revoked || route.TCP() && tcpChanged || !service.Renew(probe)) {
 			service.Close()
 			delete(m.fronts, route.ID)
 			if !seen[route.ID] && route.Mode == "reverse_ssh" {
@@ -138,6 +166,8 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 			}
 		}
 	}
+	m.tcpPort = cfg.TCPPort
+	m.tcpCert = n.auth.Pair.Cert
 	m.routes = slices.Clone(cfg.Routes)
 	for _, route := range cfg.Routes {
 		if len(m.client.Paths) > 0 {
@@ -160,7 +190,16 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 				continue
 			}
 		}
-		service, err := managementrelay.Start(ctx, route, n.managementOrigin(), n.auth.Pin, key)
+		var service *managementrelay.Service
+		if route.TCP() {
+			if cfg.TCPPort == 0 {
+				m.reportError = "controller"
+				continue
+			}
+			service, err = managementrelay.StartTCP(ctx, route, n.managementOrigin(), n.auth.Pin, key, cfg.TCPPort, n.auth.Pair)
+		} else {
+			service, err = managementrelay.Start(ctx, route, n.managementOrigin(), n.auth.Pin, key)
+		}
 		if err != nil {
 			m.reportError = "invalid"
 			continue
@@ -170,7 +209,9 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 	if len(cfg.Routes) > 0 {
 		return
 	}
-	if slices.Equal(cfg.Paths, m.client.Paths) && cfg.Direct == m.client.Direct && !probe && m.clientError == "" {
+	unchanged := slices.Equal(cfg.Paths, m.client.Paths) && cfg.Direct == m.client.Direct && !probe && m.clientError == ""
+	failback := unchanged && cfg.Failback && len(cfg.Paths) == 2 && cfg.Paths[1].ID == m.client.Active
+	if unchanged && (!failback || time.Now().Before(m.primaryProbe)) {
 		return
 	}
 	if !probe && time.Now().Before(m.retry) {
@@ -179,6 +220,11 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 	m.retry = time.Now().Add(8 * time.Second)
 	next := managementRouteState{Paths: slices.Clone(cfg.Paths), Direct: cfg.Direct}
 	targets := cfg.Paths
+	if failback {
+		// The currently healthy backup stays active during a failed probe.
+		m.primaryProbe = time.Now().Add(time.Minute)
+		targets = targets[:1]
+	}
 	if len(targets) == 0 {
 		// An absent or withdrawn grant is not permission for the IX to
 		// contact its old direct origin. Require the explicit direct policy.
@@ -192,18 +238,18 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 		}
 		targets = []spec.ManagementEndpoint{{Endpoint: origin}}
 	}
-	// Verify end-to-end TLS and a complete request before replacing a
+	// Verify the pinned controller and a complete request before replacing a
 	// working path. Failed management updates never touch driver state.
 	for _, target := range targets {
 		// Relay transport is always direct to its approved endpoint. Never
 		// ask an unrelated system proxy to connect to the IX loopback port.
 		proxy := n.proxy
 		detach := len(m.client.Paths) > 0 && target.ID == ""
-		if target.ID != "" || detach {
+		if target.ID != "" || detach || spec.ValidManagementTCP(target.Endpoint) {
 			proxy = "direct"
 		}
-		candidate := n.probeManagementOrigin(ctx, target.Endpoint, proxy)
-		if candidate != nil && target.ID == "" && slices.Contains(reply.Features, spec.LifecycleFeature) && !n.verifyDirect(ctx, candidate, target.Endpoint, cfg.Revision) {
+		candidate := n.probeManagementOrigin(ctx, target, proxy)
+		if candidate != nil && target.ID == "" && slices.Contains(reply.Features, spec.LifecycleFeature) && !n.verifyDirect(ctx, candidate, logicalManagementOrigin(target.Endpoint), cfg.Revision) {
 			candidate.CloseIdleConnections()
 			candidate = nil
 		}
@@ -228,29 +274,31 @@ func (n *Node) managementRelayReply(ctx context.Context, reply spec.Reply) {
 			n.proxy = proxy
 		}
 		m.client = next
+		if len(next.Paths) == 2 && next.Active == next.Paths[1].ID {
+			m.primaryProbe = time.Now().Add(time.Minute)
+		}
 		m.clientError = ""
 		m.retry = time.Time{}
 		n.client.CloseIdleConnections()
 		n.client = candidate
+		n.communication.force = true
+		n.communication.quick = true
 		return
 	}
-	m.clientError = "unreachable"
+	if !failback {
+		m.clientError = "unreachable"
+	}
 }
 
-func (n *Node) probeManagementOrigin(ctx context.Context, origin, proxy string) *http.Client {
+func (n *Node) probeManagementOrigin(ctx context.Context, target spec.ManagementEndpoint, proxy string) *http.Client {
+	origin := logicalManagementOrigin(target.Endpoint)
 	if n.client == nil || !spec.ValidManagementEndpoint(origin) {
 		return nil
 	}
-	transport, ok := n.client.Transport.(*http.Transport)
-	if !ok {
+	client, err := n.clientAt(n.auth.Pair, n.channel, target.Endpoint, proxy, target.ID != "")
+	if err != nil {
 		return nil
 	}
-	tr := transport.Clone()
-	if err := n.routeTransport(tr, origin, proxy, n.channel); err != nil {
-		return nil
-	}
-	client := *n.client
-	client.Transport = tr
 	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probe, http.MethodGet, origin+"/healthz", nil)
@@ -259,25 +307,52 @@ func (n *Node) probeManagementOrigin(ctx context.Context, origin, proxy string) 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		tr.CloseIdleConnections()
+		client.CloseIdleConnections()
 		return nil
 	}
+	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		tr.CloseIdleConnections()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		client.CloseIdleConnections()
 		return nil
 	}
-	return &client
+	return client
 }
 
 func (n *Node) managementProxy() string {
-	if len(n.managementRelay.client.Paths) > 0 {
+	if len(n.managementRelay.client.Paths) > 0 || strings.HasPrefix(n.managementEndpoint(), "tcp://") {
 		return "direct"
 	}
 	return n.proxy
 }
 
 func (n *Node) managementOrigin() string {
+	return logicalManagementOrigin(n.managementEndpoint())
+}
+
+// Use HTTPS as net/http's logical authority even for the SSH transport.
+func logicalManagementOrigin(endpoint string) string {
+	if addr, ok := strings.CutPrefix(endpoint, "tcp://"); ok {
+		return "https://" + addr
+	}
+	return endpoint
+}
+
+func (n *Node) managementSecureAddress() string {
+	return n.secureAddressFor(n.managementEndpoint(), len(n.managementRelay.client.Paths) > 0)
+}
+
+func (n *Node) secureAddressFor(endpoint string, relay bool) string {
+	if !relay && n.o.ManagementAddress != "" {
+		return n.o.ManagementAddress
+	}
+	if strings.HasPrefix(endpoint, "tcp://") {
+		return endpoint
+	}
+	return ""
+}
+
+func (n *Node) managementEndpoint() string {
 	m := &n.managementRelay
 	for _, target := range m.client.Paths {
 		if target.ID == m.client.Active {
@@ -309,9 +384,22 @@ func (n *Node) managementResult(err error) {
 	}
 	for _, target := range m.client.Paths {
 		if target.ID != m.client.Active {
+			if spec.ValidManagementTCP(target.Endpoint) {
+				client, e := n.clientAt(n.auth.Pair, n.channel, target.Endpoint, "direct", true)
+				if e != nil {
+					m.clientError = "invalid"
+					return
+				}
+				n.client.CloseIdleConnections()
+				n.client = client
+			} else {
+				n.client.CloseIdleConnections()
+			}
+			m.primaryProbe = time.Now().Add(time.Minute)
 			m.client.Active = target.ID
 			m.clientError = "switch"
-			n.client.CloseIdleConnections()
+			n.communication.force = true
+			n.communication.quick = true
 			return
 		}
 	}

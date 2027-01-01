@@ -16,6 +16,7 @@ import (
 
 // Bound Node-wide resource use independently of the number of listeners.
 type slots struct {
+	recorder     atomic.Pointer[connectionSink]
 	focus        flowFocus
 	offline      offlineGuard
 	entries      entryBlocks
@@ -37,6 +38,7 @@ func newSlots() *slots {
 
 type worker struct {
 	tcpStats, udpStats flowStats
+	nativeDownUntil    atomic.Int64
 	born               int64
 	paths              []*routeProcess
 	reverseState       atomic.Uint32
@@ -160,6 +162,9 @@ func start(ctx context.Context, c *config, f flow, s *slots) (*worker, error) {
 }
 
 func (w *worker) serve() {
+	if w.cfg.Role == "transit" && w.cfg.Native != nil && w.cfg.Native.ProbeSeconds > 0 {
+		w.wg.Go(w.observeNativeDestination)
+	}
 	if v := w.policy.Load(); v.Targets != nil && v.Targets.ProbeSeconds > 0 {
 		w.targets.changed = make(chan struct{}, 1)
 		w.wg.Go(w.observeTargets)
@@ -262,6 +267,7 @@ func (w *worker) accept() {
 		if w.ctx.Err() != nil || !w.policy.Load().trustedPeer(peer) {
 			if w.ctx.Err() == nil {
 				w.reject(peer, "tcp")
+				w.rejectObserved("tcp", conn.RemoteAddr().(*net.TCPAddr).AddrPort(), conn.LocalAddr(), "denied")
 			}
 			conn.Close()
 			continue
@@ -272,6 +278,7 @@ func (w *worker) accept() {
 			w.wg.Go(func() { w.forwardClient(conn) })
 		default:
 			w.tcpStats.failure("capacity")
+			w.rejectObserved("tcp", conn.RemoteAddr().(*net.TCPAddr).AddrPort(), conn.LocalAddr(), "capacity")
 			conn.Close()
 		}
 	}
@@ -325,6 +332,9 @@ func (w *worker) dialContext(ctx context.Context, network, target string, source
 			}
 			return nil
 		}
+	}
+	if w.cfg.nativeEdge != nil {
+		return w.dialNative(ctx, &dialer, network, source)
 	}
 	if w.exits != nil {
 		return w.exits.dial(ctx, &dialer, network, target, source)

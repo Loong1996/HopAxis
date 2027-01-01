@@ -1,0 +1,85 @@
+/* The wizard owns a full page so dialog approvals keep their original focus
+   and cancellation behaviour. Its rail mirrors the console's brand and art. */
+.panel-startup {
+  min-height:100vh;min-height:100dvh;display:grid;place-items:center;
+  padding:clamp(18px,5vw,72px);line-height:1.55;
+}
+.panel-startup .ps-card {
+  width:min(100%,980px);display:grid;grid-template-columns:minmax(218px,.42fr) minmax(0,1fr);
+  min-height:565px;border:var(--line);border-radius:var(--radius);overflow:hidden;
+  background:var(--surface);box-shadow:var(--pop)
+}
+.panel-startup .ps-guide {
+  display:flex;flex-direction:column;gap:38px;padding:40px 30px;min-width:0;
+  background:linear-gradient(155deg,var(--column),var(--picked));border-right:var(--line)
+}
+.panel-startup[data-layout=qinglan] .ps-guide {
+  background:linear-gradient(180deg,var(--column) 58%,color-mix(in srgb,var(--column) 90%,transparent) 75%,transparent),
+             linear-gradient(var(--ql-cover,transparent),var(--ql-cover,transparent)),
+             url('/assets/qinglan-mist.svg') 68% bottom/auto 38% no-repeat,var(--column)
+}
+.panel-startup .ps-badge {display:flex;align-items:center;gap:12px;font-size:24px;font-weight:680;letter-spacing:-.04em}
+.panel-startup[data-layout=qinglan] .ps-badge {font-family:Georgia,serif}
+.panel-startup ol {display:grid;gap:18px;list-style:none;margin:0;padding:0}
+.panel-startup li {display:flex;align-items:center;gap:14px;color:var(--hint);font-size:14px;position:relative}
+.panel-startup li b {
+  display:grid;place-items:center;flex:none;width:28px;height:28px;line-height:1;border-radius:50%;
+  background:var(--surface);border:var(--line);font-size:13px
+}
+.panel-startup li + li:before {
+  content:"";position:absolute;border-left:var(--line);height:16px;bottom:calc(100% + 1px);left:14px
+}
+.panel-startup li[aria-current] {color:var(--accent-ink);font-weight:670}
+.panel-startup li[aria-current] b {color:var(--surface);background:var(--accent-ink);border-color:transparent}
+.panel-startup .passed b {color:var(--accent-ink);border-color:var(--thin)}
+.panel-startup .passed .icon {width:16px;height:16px}
+.panel-startup .ps-form {
+  padding:clamp(26px,4vw,50px);display:flex;flex-direction:column;align-items:stretch;
+  min-width:0;gap:22px
+}
+.panel-startup .ps-head {font-size:13px;letter-spacing:.025em;color:var(--hint)}
+.panel-startup .ps-head .btn {padding:5px 0;min-height:32px}
+.panel-startup h1 {font-size:clamp(24px,3vw,32px);line-height:1.3;outline:none}
+.panel-startup .ps-body {
+  display:grid;align-content:start;gap:18px;margin:0;padding:0;border:0;min-width:0;
+  grid-template-columns:minmax(0,1fr);flex-grow:1
+}
+.panel-startup .ps-body .field {margin:0}
+.panel-startup .ps-body .fields,.panel-startup .ps-options,.panel-startup .ps-checks {
+  display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))
+}
+.panel-startup .ps-body .fold {margin:0}
+.panel-startup .ps-body .fold > *+* {margin-top:12px}
+.panel-startup .ps-checks {gap:8px 14px}
+.panel-startup .ps-choice {
+  display:flex;gap:12px;align-items:center;text-align:left;border:1px solid var(--thin);
+  border-radius:min(14px,var(--radius));padding:16px;min-width:0;transition:background .15s
+}
+.panel-startup .ps-choice:not(:disabled):hover {background:var(--hover)}
+.panel-startup .ps-choice[aria-pressed=true] {border-color:var(--accent);background:var(--hover);color:var(--accent-ink)}
+.panel-startup .ps-choice .icon {margin-left:auto;width:16px;height:16px}
+.panel-startup .ps-choice small {display:block;margin-top:3px}
+.panel-startup .ps-actions {display:flex;gap:10px;align-items:center;padding-top:18px;border-top:var(--line)}
+.panel-startup .ps-actions .primary {margin-left:auto}
+.panel-startup .ps-actions .btn {padding-inline:15px}
+.panel-startup .details>div {grid-template-columns:minmax(96px,26%) minmax(0,1fr)}
+@media(max-width:800px){
+  .panel-startup {padding:16px;place-items:start center}
+  .panel-startup .ps-card {grid-template-columns:minmax(0,1fr);min-height:0}
+  .panel-startup .ps-guide,.panel-startup[data-layout=qinglan] .ps-guide {gap:16px;padding:20px 22px;background:var(--column);border:0;border-bottom:var(--line)}
+  .panel-startup .ps-badge {font-size:21px;gap:8px}
+  .panel-startup .ps-badge img {width:34px;height:34px}
+  .panel-startup ol {display:flex;gap:8px;justify-content:space-between}
+  .panel-startup li span,.panel-startup li + li:before {display:none}
+  .panel-startup .ps-form {padding:22px;gap:16px}
+}
+@media(max-width:520px){
+  .panel-startup {padding:10px}
+  .panel-startup .ps-guide,.panel-startup[data-layout=qinglan] .ps-guide {padding:16px}
+  .panel-startup .ps-form {padding:16px}
+  .panel-startup .ps-body .fields,.panel-startup .ps-checks,.panel-startup .ps-options {grid-template-columns:1fr}
+  .panel-startup .ps-choice {padding:12px}
+  .panel-startup .ps-choice img {width:32px;height:32px}
+  .panel-startup .ps-actions .btn {padding-inline:10px;flex:auto}
+  .panel-startup .ps-actions .btn .icon {display:none}
+}

@@ -91,6 +91,8 @@ final class APIError extends RuntimeException {}
  *     down_mbps?: int
  * }
  * @phpstan-type Mapping array{
+ *     pool?: string,
+ *     expires_at?: int,
  *     location?: Location,
  *     id: string,
  *     name?: string,
@@ -118,6 +120,12 @@ final class APIError extends RuntimeException {}
  * }
  * @phpstan-type WireGuard string
  * @phpstan-type ExitPolicy array{
+ *     probe_failures?: int,
+ *     probe_successes?: int,
+ *     probe_seconds?: int,
+ *     retry_seconds?: int,
+ *     dial_timeout_ms?: int,
+ *     no_failback?: bool,
  *     publish_private?: bool,
  *     strategy: 'failover'|'round_robin'|'random'|'ip_hash'|'latency'|'reverse',
  *     reverse_address?: string,
@@ -255,11 +263,22 @@ final class APIError extends RuntimeException {}
  *     endpoint: string
  * }
  * @phpstan-type ExitBranch array{
+ *     mapping?: string,
+ *     expires_at?: int,
  *     listener_ids?: list<string>,
  *     via?: list<string>,
  *     node_id: string,
  *     endpoint: string,
  *     listener_id: string
+ * }
+ * @phpstan-type NativeRoute array{
+ *     branches?: list<ExitBranch>,
+ *     probe_failures?: int,
+ *     probe_successes?: int,
+ *     probe_seconds?: int,
+ *     retry_seconds?: int,
+ *     dial_timeout_ms?: int,
+ *     no_failback?: bool
  * }
  * @phpstan-type StreamLink array{
  *     ref: string,
@@ -305,6 +324,7 @@ final class APIError extends RuntimeException {}
  *     meter: bool,
  *     service_id: string,
  *     role: 'entry'|'transit',
+ *     native_route?: NativeRoute,
  *     stream?: StreamLink,
  *     fxp?: FXPLink,
  *     fxp_alternates?: list<FXPLink>,
@@ -405,7 +425,7 @@ final class APIError extends RuntimeException {}
  *     service_id: string,
  *     connected: bool,
  *     branch: int,
- *     state?: 'waiting'|'connecting'|'unreachable'|'authenticating'|'connected'|'reconnecting',
+ *     state?: 'waiting'|'connecting'|'unreachable'|'authenticating'|'connected'|'reconnecting'|'native_tcp_down',
  *     retried?: bool,
  *     relay_path?: int,
  *     latency_ms: int
@@ -538,7 +558,7 @@ final class Client
         }
         foreach ($value['plan']['listeners'] ?? [] as $index => $listener) {
             $public = &$value['plan']['listeners'][$index];
-            unset($public['fxp']['key'], $public['stream']['material'], $public['self_targets'], $public['shared']);
+            unset($public['native_route']['checks'], $public['fxp']['key'], $public['stream']['material'], $public['self_targets'], $public['shared']);
             foreach ($listener['fxp_alternates'] ?? [] as $i => $_) {
                 unset($public['fxp_alternates'][$i]['key']);
             }

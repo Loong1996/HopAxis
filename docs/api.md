@@ -142,7 +142,8 @@ print(preview["id"], preview["plan"]["changes"])
 | `templates[].wireguard` | [本地配置名](wireguard.md)限 1 至 63 位。支持 `native` 直达私网落地、`gost` 固定多跳与备用中转、GOST 或 FXP 的多入口多出口。逐跳使用同地址族的私网 IP。托管专网另可使用单入口、单出口反向连接，需明确授权对端方向与端口 |
 | `templates[].paths[].hops` | GOST 不设出口策略时，依次经过指定的 1 至 8 台自管 IX，最后一台为唯一出口。空列表表示没有自管 IX |
 | `templates[].paths[].hop_candidates` | 仅正向 GOST。二维节点 ID 数组，为同位置的中转增加有序备用节点。每级最多 7 个备选，空数组保留固定层级，固定末级出口不能设置备用。将每层的主节点数 1 加上备选数后逐层相乘，含主路径最多 8 种组合。见[备用中转](policies.md#显式备用中转) |
-| `templates[].policy` | 受管 GOST、FXP 和 Stream 的 `failover`、`round_robin`、`latency`、`random` 和 `ip_hash` 要求按顺序指定 2 至 8 个出口。GOST 和 FXP 可在 `paths[].hops` 中指定固定中转，Stream 出口组不支持该叠加。GOST 和 FXP V2 UDP 的 `reverse` 指定一个出口，分别回连每个入口，需留空固定中转。两种模式都不能用商家映射。见[出口策略](policies.md) |
+| `mappings[].pool`、`expires_at` | 可选池 ID 和 Unix 到期秒数。旧固定映射不填二者。使用池时可在 `exit_groups[].nodes` 或 `policy.exits` 写 `@池ID`。每条启用线路独占一条匹配映射。`routes[].exits[].mapping` 返回映射 ID，分支的 `listener_id` 供调度识别，不对应实际商家监听。见[商家端口池](native-exits.md#商家端口池) |
+| `templates[].policy` | [内置多出口](native-exits.md)、受管 GOST、FXP 和 Stream 的 `failover`、`round_robin`、`latency`、`random` 和 `ip_hash` 要求按顺序指定 2 至 8 个出口。GOST 和 FXP 可在 `paths[].hops` 中指定固定中转，内置和 Stream 出口组需要直达。内置还支持 `retry_seconds`、`dial_timeout_ms`、可选 `probe_seconds`、`probe_failures`、`probe_successes` 和主备专用 `no_failback`。GOST 和 FXP V2 UDP 的 `reverse` 指定一个出口，分别回连每个入口，需留空固定中转。策略出口不可在路径上另设固定映射。内置正向模式支持以 `@池ID` 引用商家池。见[出口策略](policies.md) |
 | `templates[].driver` | [FXP](fxp.md) 的 `fxp-v1` 和 `fxp-v3` 支持 `tcp`、`udp` 或 `both`。`fxp-v2udp` 的 `udp` 沿用原能力要求，`tcp` 或 `both` 另需入口和出口均上报 `fxp-v2-stream-v1`。三个驱动均可在 `hops` 设置顺序中继并用 `policy.exits` 指定多个出口，`fxp_alternates` 返回备选链路，`routed` 和 `next` 标识多段和第一跳。FXP 不接受商家映射、备选中转或多落地组合 |
 | `templates[].fxp_v3_options` | TLS 可指定 `server_name`，HTTP 或 WebSocket 可指定 `host`、`path` 和 `user_agent`。可选 `multiplex`，须具备 `fxp-v3-options-v1`，请求字段不能保存密钥 |
 | `templates[].listen_family`、`templates[].target_family` | 用户态直连分别锁定 `ipv4`、`ipv6`，留空自动。`services[]` 可选同名字段，不能覆盖模板已有的限制 |
@@ -169,7 +170,7 @@ GOST 的 `tcp`、`mux-tcp` 由用户态 WireGuard 提供节点间加密与身份
 - 目标组出现在入口的 `listeners[].targets`，路由的 `target` 保留首选落地。出口的 `tunnel.targets` 是授权地址列表。两者都不会增加订阅入口数。
 - 多出口的 `routes[].via` 按顺序列出固定中转和首选出口，`routes[].exits` 列出全部分支。带固定中转时，入口的 `relay_chain` 逐级列出中转，`strategy` 带 `chain-` 前缀，如 `chain-round_robin`。模板仍填写 `round_robin`。中转监听标记 `relay_hop: true`。固定多级单出口的入口策略为 `chain-fixed`，有备用路径时为 `chain-backup-fixed` 或 `chain-backup-<出口策略>`。预览的 `routes[].relay_paths` 只列备用组合，每项含 `listener_ids`、`via` 和可选的 `exits`。对应的入口 `listeners[].relay_paths` 按同一顺序列出每条备用路径的中转链 `relay_chain` 和完整出口列表 `exits`。
 - 每个反向入口对应独立的 `reverse-accept` 承载监听和 `reverse-exit` 主动连接端。后者的 `port` 为 0。状态中的 `nodes[].exits[].branch` 为最近成功选择的出口下标，从 0 开始，-1 表示尚无记录。最近成功的中转路径下标 `relay_path` 为 0 或缺省时表示主路径，1 起对应 `relay_paths` 中的备用路径。
-- 提交前检查 `nodes[].drivers`。目标组入口需要 `targets-v1`，多出口、固定多级或反向连接需要 `exit-policy-v1`，有 `relay_chain` 的入口还需要 `gost-chain-v1`。固定多级单出口、备用中转、目标组与出口策略或 WireGuard 组合时，入口还需 `gost-chain-v2`。WireGuard 多出口入口、固定中转和接受多个来源的中转监听另需 `wireguard-mesh-v1`。FXP 两端都要上报对应驱动名。`dispatch-v1` 表示入口可按调度额度过滤候选出口。
+- 提交前检查 `nodes[].drivers`。内置多出口要求所有参与节点支持 `native-exits-v1` 和 `dispatch-v1`。目标组入口需要 `targets-v1`，多出口、固定多级或反向连接需要 `exit-policy-v1`，有 `relay_chain` 的入口还需要 `gost-chain-v1`。固定多级单出口、备用中转、目标组与出口策略或 WireGuard 组合时，入口还需 `gost-chain-v2`。WireGuard 多出口入口、固定中转和接受多个来源的中转监听另需 `wireguard-mesh-v1`。FXP 两端都要上报对应驱动名。`dispatch-v1` 表示入口可按调度额度过滤候选出口。
 
 ## 从 realmctl 切换
 

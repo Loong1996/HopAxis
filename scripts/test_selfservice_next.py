@@ -7,6 +7,7 @@ The local TLS adapter can only connect to this run's loopback controller.
 No Internet targets, user accounts or global Docker configuration are used.
 """
 import argparse
+from fixture_setup import finish_installation
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -254,6 +255,8 @@ def isolated(args):
                     return item.call
                 admin = client()
                 admin("login", {"password": password})
+                if not previous:
+                    password = finish_installation(admin, password)
                 yield ctl, block, admin, client, port, password
         finally:
             for api in sessions:

@@ -12,7 +12,9 @@ export function wizardFields(catalog = {}) {
         !['iptables', 'nftables', 'external'].includes(v.driver) &&
         !v.external_profile &&
         (!v.wireguard || v.driver === 'gost') &&
-        !v.paths?.some(p => p.mapping),
+        !v.paths?.some(p => p.mapping) &&
+        !v.policy?.probe_seconds &&
+        !v.policy?.exits?.some(id => id.startsWith('@')),
     )
     .map(([i, v]) => [i, v.name + ' · ' + v.protocol.toUpperCase()])
   const n = (label, name, value, min = 1, max = 65535) =>

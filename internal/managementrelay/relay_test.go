@@ -1,6 +1,7 @@
 package managementrelay
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"golang.org/x/crypto/ssh"
 )
@@ -240,5 +242,37 @@ func TestManagementRelayScope(t *testing.T) {
 	if service, err := Start(t.Context(), base, base.Endpoint, strings.Repeat("0", 64), nil); err == nil {
 		service.Close()
 		t.Fatal("allowed relay loop")
+	}
+}
+
+func TestManagementRelayProtocolFilter(t *testing.T) {
+	tls := Service{route: testRoute(t)}
+	tcp := Service{route: tls.route}
+	tcp.route.Endpoint = "tcp://" + tcp.route.Listen
+	if err := tcp.route.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		b                  string
+		allowTLS, allowTCP bool
+	}{
+		{"\x16\x03\x01\x00\x10", true, false},
+		{nodechannel.ClientVersion + "\r\n", false, true},
+		{"SSH-2.0-Other\r\n", false, false},
+		{"CONNECT host.test HTTP/1.1\r\n\r\n", false, false},
+		{"", false, false},
+	} {
+		if tls.acceptsHeader(bufio.NewReader(strings.NewReader(tt.b))) != tt.allowTLS ||
+			tcp.acceptsHeader(bufio.NewReader(strings.NewReader(tt.b))) != tt.allowTCP {
+			t.Errorf("unexpected protocol handling for %q", tt.b)
+		}
+	}
+	for _, v := range []string{"tcp://user@host:9801", "tcp://bad:65536", "tcp://host", "tcp://host:0", "tcp://host:1/r", "tcp://*:8080", "tcp://0.0.0.0:9801", "tcp://[::]:9801", "tcp://test:1#x"} {
+		if spec.ValidManagementTCP(v) {
+			t.Errorf("invalid TCP endpoint %q", v)
+		}
+	}
+	if spec.ValidManagementEndpoint("tcp://panel.example:9801") || !spec.ValidManagementTCP("tcp://[2001:db8::a]:9801") {
+		t.Fatal("scheme confused with ordinary HTTPS")
 	}
 }

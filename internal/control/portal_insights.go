@@ -367,7 +367,13 @@ func insightPaths(db *geodata.Database, c spec.Catalog, listeners map[string]spe
 			if len(branch.ListenerIDs) > 0 {
 				ids = branch.ListenerIDs
 			}
+			if len(ids) == 1 && branch.Mapping == "" && branch.NodeID != "" {
+				ids = []string{ids[0], branch.ListenerID}
+			}
 			stages := []insightStage{entry}
+			if branch.Mapping != "" && len(ids) == 1 {
+				stages = append(stages, insightStage{Role: "hop"})
+			}
 			for j, id := range ids {
 				if j == 0 {
 					continue

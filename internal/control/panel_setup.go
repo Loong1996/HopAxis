@@ -21,10 +21,11 @@ const firstSetupKey = "panel/first-setup/v1"
 func init() {
 	register(module{Settings: "panel-access,panel-ca", Routes: func(s *Server, m *http.ServeMux) {
 		m.HandleFunc("GET /setup", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/admin?setup=1#database", http.StatusSeeOther)
+			http.Redirect(w, r, "/admin?setup=1", http.StatusSeeOther)
 		})
 		for pattern, fn := range map[string]func(*PanelSession, *http.Request) (any, error){
 			"GET /setup/status":    (*PanelSession).status,
+			"POST /setup/progress": (*PanelSession).progress,
 			"POST /setup/finish":   (*PanelSession).finish,
 			"GET /panel/status":    (*PanelSession).panelStatus,
 			"POST /panel/preview":  (*PanelSession).review,
@@ -65,7 +66,11 @@ func (p *PanelSession) status(r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"pending": pending, "trial": p.trial != nil, "otp": factor.Mode == "enabled"}, nil
+	draft, err := setupDraft(p.s.db)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"pending": pending, "trial": p.trial != nil, "otp": factor.Mode == "enabled", "defaults": p.s.startup, "draft": draft, "zones": setupZones}, nil
 }
 func (s *Server) panelReady(tx *sql.Tx, revision int64) error {
 	if s.options.UpdateBridge != "" {
@@ -79,24 +84,28 @@ func (s *Server) panelReady(tx *sql.Tx, revision int64) error {
 func (p *PanelSession) finish(r *http.Request) (any, error) {
 	var q struct {
 		lifecycleApproval
-		New      string `json:"new_password"`
-		Revision int64  `json:"revision"`
-		Pending  bool   `json:"pending"`
-		Driver   string `json:"driver"`
-		Profile  string `json:"profile"`
-		Apps     int64  `json:"apps_revision"`
+		New       string          `json:"new_password"`
+		Revision  int64           `json:"revision"`
+		Pending   bool            `json:"pending"`
+		Driver    string          `json:"driver"`
+		Profile   string          `json:"profile"`
+		Apps      int64           `json:"apps_revision"`
+		Selection *setupSelection `json:"selection,omitempty"`
+		Sequence  int64           `json:"sequence,omitempty"`
 	}
 	if e := decode(r, &q); e != nil {
 		return nil, e
 	}
-	if strings.TrimSpace(q.New) != q.New || len(q.New) < 12 || len(q.New) > 72 || q.New == q.Password {
-		return nil, problem(422, "请设置与原口令不同的 12 至 72 字节新密码，首尾不留空白")
+	if q.New != "" || p.s.startup.Required || q.Selection == nil {
+		if strings.TrimSpace(q.New) != q.New || len(q.New) < 12 || len(q.New) > 72 || q.New == q.Password {
+			return nil, problem(422, "请设置与原口令不同的 12 至 72 字节新密码，首尾不留空白")
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.s
-	s.apps.gate.RLock()
-	defer s.apps.gate.RUnlock()
+	s.apps.gate.Lock()
+	defer s.apps.gate.Unlock()
 	d := &s.database
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -130,15 +139,20 @@ func (p *PanelSession) finish(r *http.Request) (any, error) {
 		if c.Root != s.auth.Root || !bytes.Equal(c.PasswordHash, s.auth.PasswordHash) {
 			return problem(409, "控制器身份已变化，请重新登录")
 		}
-		c.PasswordHash, e = bcrypt.GenerateFromPassword([]byte(q.New), 12)
-		if e != nil {
+		if e = s.applyStartup(tx, q.Selection, q.Sequence); e != nil {
 			return e
 		}
-		if e = persist.Save(tx, "auth", c); e != nil {
-			return e
-		}
-		if e = audit(tx, "admin", "password", "admin"); e != nil {
-			return e
+		if q.New != "" {
+			c.PasswordHash, e = bcrypt.GenerateFromPassword([]byte(q.New), 12)
+			if e != nil {
+				return e
+			}
+			if e = persist.Save(tx, "auth", c); e != nil {
+				return e
+			}
+			if e = audit(tx, "admin", "password", "admin"); e != nil {
+				return e
+			}
 		}
 		if e = persist.Save(tx, firstSetupKey, false); e != nil {
 			return e

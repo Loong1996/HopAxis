@@ -36,6 +36,15 @@ func diagnosisPaths(r spec.Route, listeners map[string]spec.Listener) []spec.Rou
 			continue
 		}
 		for _, exit := range exits {
+			if exit.Mapping != "" {
+				continue
+			}
+			if n == 1 && len(path.Exits) > 1 && listeners[exit.ListenerID].NodeID != "" {
+				v.ListenerIDs = []string{path.ListenerIDs[0], exit.ListenerID}
+				v.Via = []string{exit.Endpoint}
+				out = append(out, v)
+				continue
+			}
 			if n < 2 || exit.ListenerID == "" || listeners[exit.ListenerID].NodeID == "" {
 				continue
 			}

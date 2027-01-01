@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/geodata"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 )
@@ -29,6 +30,8 @@ type sourceGeoFilter struct {
 	Lookup   string `json:"lookup"`
 }
 type sourceGeoLabel struct {
+	geodata.Detail
+	Operator string `json:"operator,omitempty"`
 	Kind     string `json:"kind"`
 	Country  string `json:"country,omitempty"`
 	Province string `json:"province,omitempty"`
@@ -114,6 +117,21 @@ func (r sourceGeoResolver) lookup(ip netip.Addr) sourceGeoLabel {
 	label := r.data.Lookup(ip)
 	return sourceGeoLabel{Kind: label.Kind, Country: label.Country, Province: label.Province}
 }
+func (r sourceGeoResolver) exact(ip netip.Addr) sourceGeoLabel {
+	label := r.lookup(ip)
+	if label.Kind != "custom" {
+		label.Detail = r.data.Details(ip)
+		if id := access.OperatorID(label.ASN); id != "" {
+			for _, op := range access.Operators() {
+				if op.ID == id {
+					label.Operator = op.Name
+					break
+				}
+			}
+		}
+	}
+	return label
+}
 func sourceMask(ip netip.Addr, exact bool) string {
 	if exact {
 		return ip.String()
@@ -193,6 +211,14 @@ func (out *sourceGeoReport) aggregate(rows map[sourceRecord]sourceCounters, reso
 		return cmp.Or(compare(a.sourceGeoArea, b.sourceGeoArea), cmp.Compare(a.Address, b.Address))
 	})
 	out.Sources = out.Sources[:min(len(out.Sources), 200)]
+	if out.Exact {
+		for i := range out.Sources {
+			rank := &out.Sources[i]
+			if ip, e := netip.ParseAddr(rank.Address); e == nil {
+				rank.sourceGeoLabel = resolver.exact(ip)
+			}
+		}
+	}
 }
 func (s *Server) sourceGeography(r *http.Request) (any, error) {
 	var q sourceGeoFilter
@@ -287,7 +313,7 @@ func (s *Server) sourceGeography(r *http.Request) (any, error) {
 		if e != nil || addr.Zone() != "" {
 			return nil, problem(422, "请填写单个 IPv4 或 IPv6 地址")
 		}
-		label := resolver.lookup(addr.Unmap())
+		label := resolver.exact(addr.Unmap())
 		out.Lookup = &label
 	}
 	out.filterDaily(rows, resolver, q)

@@ -113,6 +113,7 @@ type inventory struct {
 	accessGroups    map[string]spec.AccessGroup
 	accessRevisions map[string]string
 	nodes           map[string]*node
+	pools           map[string][]spec.Mapping
 	vendors         map[string]spec.Mapping
 	templates       map[string]spec.Template
 	services        []spec.Service
@@ -214,6 +215,7 @@ func fixedIPv4(target string) bool {
 }
 
 func (inv *inventory) mappings(rows []spec.Mapping) error {
+	inv.pools = map[string][]spec.Mapping{}
 	endpoints := map[string]occupied{}
 	for _, m := range rows {
 		_, ok := inv.vendors[m.ID]
@@ -245,6 +247,13 @@ func (inv *inventory) mappings(rows []spec.Mapping) error {
 				return fmt.Errorf("商家映射 %s 的上游节点 %s 不存在或重复", m.ID, id)
 			}
 			seen[id] = true
+		}
+		if m.ExpiresAt < 0 || m.ExpiresAt > 253402300799 || m.Pool == "" && m.ExpiresAt != 0 || m.Pool != "" && !idPattern.MatchString(m.Pool) {
+			return fmt.Errorf("商家映射 %s 需填写有效的库存池 ID 和到期时间", m.ID)
+		}
+		if m.Pool != "" {
+			key := "@" + m.Pool
+			inv.pools[key] = append(inv.pools[key], m)
 		}
 		inv.vendors[m.ID] = m
 	}
@@ -434,6 +443,8 @@ func (inv *inventory) path(t spec.Template, p spec.Path) error {
 		switch {
 		case !ok:
 			return fmt.Errorf("商家映射 %s 不存在", p.Mapping)
+		case m.Pool != "":
+			return fmt.Errorf("商家映射 %s 属于独占端口池，不能用作固定路径", m.ID)
 		case m.Protocol != "both" && m.Protocol != t.Protocol:
 			return fmt.Errorf("商家映射 %s 不支持 %s", m.ID, t.Protocol)
 		case len(m.Sources) > 0 && !slices.Contains(m.Sources, prev.ID):

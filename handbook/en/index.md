@@ -23,9 +23,9 @@ The default HTTPS listener is local to the host on port 9800. For remote nodes, 
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. Open `https://127.0.0.1:9800/setup`. Sign in as the primary administrator, confirm the database, select apps and change the password. SQLite works for a new local deployment.
+3. Sign in at `https://127.0.0.1:9800/admin`. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
 
-![First-run database selection showing the active SQLite store](../../docs/images/first-setup.png)
+![Application presets in the first-run wizard](../../docs/images/first-setup.png)
 
 4. Sign in again at `/admin` and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
 

@@ -57,6 +57,8 @@ type PortMap struct {
 	External int `json:"external"`
 }
 type Mapping struct {
+	Pool      string    `json:"pool,omitempty"`
+	ExpiresAt int64     `json:"expires_at,omitempty"`
 	Location  *Location `json:"location,omitempty"`
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -190,6 +192,7 @@ func FXPDriver(driver string) bool {
 }
 
 type Listener struct {
+	Native          *NativeRoute    `json:"native_route,omitempty"`
 	GroupReceiver   bool            `json:"group_receiver,omitempty"`
 	StageEdges      []StageEdge     `json:"stage_edges,omitempty"`
 	FXPRelayNext    string          `json:"fxp_relay_next,omitempty"`

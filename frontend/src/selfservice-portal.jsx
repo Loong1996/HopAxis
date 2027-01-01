@@ -1,7 +1,7 @@
 import {mountRegion} from './react-root.js'
-import {$, button, notice, makeID} from './ui.js'
+import {$, button, notice, makeID, input, stamp} from './ui.js'
 import {request} from './localized-request.js'
-import {close, notify, ask} from './sheet.js'
+import {open, close, notify, ask} from './sheet.js'
 import {t} from './i18n.js'
 import {openRule, sourceCard} from './self-editor.js'
 import {waiting, feedback, confirmRule, copyAddresses} from './self-list.js'
@@ -34,7 +34,7 @@ function render(data) {
           {button('self-refresh', '刷新', 'refresh', 'small')}
           {!waiting(data) &&
             !data.no_create &&
-            available.some(s => s.valid && s.remaining > 0) &&
+            available.some(s => s.valid && s.remaining > 0 && (!s.grant.ix || s.fronts?.length)) &&
             button('self-create', '新建规则', 'add', 'small primary')}
         </div>
       </div>
@@ -130,6 +130,48 @@ const actions = {
     )
   },
   'self-refresh': mount,
+  'self-fronts': id => {
+    const snapshot = current,
+      src = snapshot.sources.find(s => s.id === id)
+    if (!src?.valid || !src.grant.ix || waiting(snapshot)) throw new Error(t('暂不可用'))
+    if (src.next_front_change * 1000 > Date.now())
+      throw new Error(t('可再次换绑时间') + ' ' + stamp(new Date(src.next_front_change * 1000)))
+    const key = makeID('front')
+    open({
+      title: t('绑定前置 IP'),
+      apply: t('保存白名单'),
+      body: (
+        <>
+          <strong translate="no">{src.label}</strong>
+          {notice(
+            t('填写 IX 实际看到的前置出口 IP。保存会替换这份订阅下全部规则的白名单，并可能中断已有连接。'),
+            'warn',
+          )}
+          {input(
+            t('前置 IP'),
+            'fronts',
+            (src.fronts || []).join(', '),
+            {required: true, spellCheck: false, maxLength: 2048, autoComplete: 'off'},
+            t('多个 IP 用逗号分隔，不支持域名和网段。'),
+          )}
+          <small>
+            {t('前置 IP 上限')} {src.grant.ix.max_ips} · {t('换绑间隔（秒）')} {src.grant.ix.change_seconds}
+          </small>
+        </>
+      ),
+      confirm: d =>
+        save(snapshot, {
+          action: 'ix_fronts',
+          source: id,
+          fronts: d
+            .get('fronts')
+            .trim()
+            .split(/[,，\s]+/)
+            .filter(Boolean),
+          key,
+        }),
+    })
+  },
   'self-create': () => openRule(current, null, save),
   'self-edit': id => openRule(current, id, save),
   'self-copy': id => openRule(current, id, save, {copy: true}),

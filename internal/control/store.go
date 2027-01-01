@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, ac
 `
 
 type Options struct {
+	UnattendedSetup                                          bool
+	AuditDir, AuditServer, AuditClientDir                    string
+	NodeHTTP, NodeTCP                                        string
 	HAID, HAPin                                              string
 	SSHTargets                                               string
 	NodePackageDir, NodePackageSources                       string
@@ -64,6 +67,9 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	startup          panelStartup
+	links            secureSettings
+	records          recordService
 	settingsCache    map[string]settingsRecord
 	console          controllerSettings
 	channels         channelPool
@@ -213,6 +219,14 @@ func Open(o Options) (*Server, error) {
 	}
 	s.access.wake = make(chan struct{}, 1)
 	s.ix.wake = make(chan struct{}, 1)
+	if e = s.loadLinks(); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = s.startRecords(); e != nil {
+		db.Close()
+		return nil, e
+	}
 	s.startWorkers()
 	return s, nil
 }
@@ -227,6 +241,7 @@ func (s *Server) startWorkers() {
 	}
 }
 func (s *Server) Close() error {
+	s.links.listeners.stop()
 	s.database.close()
 	s.CloseManagementEvents()
 	s.channels.wait.Wait()
@@ -240,7 +255,7 @@ func (s *Server) Close() error {
 		s.stop()
 		s.workers.Wait()
 	}
-	return s.db.Close()
+	return errors.Join(s.records.close(), s.db.Close())
 }
 func (s *Server) TLSConfig() *tls.Config {
 	cfg := s.tls.Clone()
@@ -272,7 +287,12 @@ func (s *Server) init(host string) error {
 			if e := persist.Save(tx, "auth", s.auth); e != nil {
 				return e
 			}
-			if err := persist.Save(tx, firstSetupKey, true); err != nil {
+			// Only creation of a controller identity can require the new wizard.
+			s.startup.Required = !s.options.UnattendedSetup
+			if err := persist.Save(tx, startupKey, s.startup); err != nil {
+				return err
+			}
+			if err := persist.Save(tx, firstSetupKey, s.startup.Required); err != nil {
 				return err
 			}
 			if err := persist.Save(tx, appKey, appDefaults(s.options.Profile)); err != nil {
@@ -288,6 +308,9 @@ func (s *Server) init(host string) error {
 		})
 	}
 	if err != nil {
+		return err
+	}
+	if err := persist.Load(s.db, startupKey, &s.startup); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	var cert tls.Certificate
@@ -575,7 +598,7 @@ func (s *Server) readState(controller string, admin bool, cur snapshot, view sta
 			st.Drivers = slices.DeleteFunc(st.Drivers, func(d string) bool {
 				switch d {
 				case "delivery-host-legacy", spec.PathProbeFeature, spec.AutoPortFeature, spec.DeliveryFeature, spec.RouteHealthFeature, spec.RouteProbeFeature, spec.IXFeature, spec.ContinuityFeature, spec.PluginBBRAuto, spec.SourceFeature, spec.ExternalServiceFeature, spec.LifecycleFeature, hostguard.Recovery, hostguard.Conntrack,
-					spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature,
+					spec.SelfTargetFeature, spec.ManagementRelayFeature, spec.ManagementRelayFrontFeature, spec.ManagementRelayTCPFeature, spec.ManagementRelayTCPFrontOnly,
 					spec.KernelFeature, spec.PluginFeature, spec.PluginBBRWrite, spec.PluginBBRFeature, spec.PluginBBRAdvanced, spec.IngressManaged,
 					spec.PowerFeature, spec.SupportFeature, spec.IngressFeature, spec.IngressNFT, spec.IngressIPTables,
 					spec.ManagedWGFeature, spec.ForwardxWGFeature, spec.MimicFeature, spec.HealthFeature, spec.CarrierFeature:

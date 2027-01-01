@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -178,6 +179,16 @@ func commerceBinding(c spec.Catalog, p commercePlan) (string, error) {
 			chain = append(chain, tpl.Policy.Exits...)
 		}
 		for _, id := range chain {
+			if strings.HasPrefix(id, "@") {
+				// Bind the pool and fixed destination, not a particular stock item.
+				if !slices.ContainsFunc(c.Mappings, func(m spec.Mapping) bool {
+					return "@"+m.Pool == id && m.Confirmed && m.Target == target.Target && (m.Protocol == "both" || m.Protocol == tpl.Protocol) && (len(m.Sources) == 0 || slices.Contains(m.Sources, path.Entry))
+				}) {
+					return "", problem(422, "商家池没有与套餐来源、协议和落地匹配的映射")
+				}
+				parts = append(parts, id)
+				continue
+			}
 			if n, ok := nodes[id]; ok {
 				parts = append(parts, []any{n.ID, n.Address, n.Bind, n.EgressIP, n.ReachableFrom, n.NAT})
 			} else {

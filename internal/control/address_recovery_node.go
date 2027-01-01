@@ -41,11 +41,11 @@ func guardHostOperation(db persist.DB, ids ...string) error {
 }
 
 func (s *Server) recoveryReceipt(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+	if nodePeer(r) == nil {
 		write(w, nil, problem(403, "需要已验证的执行节点证书"))
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	var q hostguard.Poll
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if e := decode(r, &q); e != nil {

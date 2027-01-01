@@ -84,7 +84,7 @@ func TestExitPolicyValidation(t *testing.T) {
 	reject(t, c, "不能与固定中转")
 	c = exitsCatalog()
 	c.Templates[0].Driver = "realm"
-	reject(t, c, "正向多出口仅支持 GOST、FXP 和 Nginx Stream")
+	reject(t, c, "正向多出口仅支持内置转发、GOST、FXP 和 Nginx Stream")
 	c.Templates[0].Policy = &spec.ExitPolicy{Strategy: "reverse", Exits: []string{"x"}}
 	for _, driver := range []string{"realm", "fxp-v1", "fxp-v3"} {
 		c.Templates[0].Driver = driver

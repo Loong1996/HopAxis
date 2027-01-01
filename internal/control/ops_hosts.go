@@ -347,15 +347,23 @@ func opsBillStatus(b hostBill, now time.Time) string {
 	return "normal"
 }
 func opsBillConditions(book hostBook, st spec.State, reports map[string]*dispatchReport, now time.Time, next map[string]string) {
+	for id, d := range reports {
+		if strings.HasPrefix(id, "@") && d != nil && d.Warning {
+			next["host-traffic/"+id] = fmt.Sprintf("商家池 %s 前置估算达到预警阈值 %d%% · %s", id, d.WarnThreshold, d.Start)
+		}
+	}
 	for _, n := range st.Catalog.Nodes {
 		v := book[n.ID]
 		b := v.Bill
-		if b.Provider == "" || b.MutedUntil > now.Unix() {
-			continue
-		}
 		label := n.Name
 		if label == "" {
 			label = n.ID
+		}
+		if d := reports[n.ID]; d != nil && d.Warning && !book.muted(n.ID, "traffic", now) {
+			next["host-traffic/"+n.ID] = fmt.Sprintf("%s 主机流量达到预警阈值 %d%% · %s", label, d.WarnThreshold, d.Start)
+		}
+		if b.Provider == "" || b.MutedUntil > now.Unix() {
+			continue
 		}
 		if b.Renewal {
 			suffix := ""
@@ -369,7 +377,7 @@ func opsBillConditions(book hostBook, st spec.State, reports map[string]*dispatc
 				next["renew/"+n.ID] = label + " · " + b.Provider + " " + suffix + " · " + b.Due + " " + b.Zone
 			}
 		}
-		if d := reports[n.ID]; d != nil && d.Enabled && d.Reported && b.Traffic && d.Used >= d.Limit {
+		if d := reports[n.ID]; d != nil && d.Enabled && d.WarnThreshold == 0 && d.Reported && b.Traffic && d.Used >= d.Limit {
 			next["host-traffic/"+n.ID] = label + " 主机流量达到提醒阈值 · " + d.Start
 		}
 	}

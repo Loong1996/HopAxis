@@ -35,10 +35,14 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 
 ## Verify the connection
 
-On v2.12.0, native Linux and Docker nodes accept on-demand management by default. Clear any permissions you do not need in the installation wizard. Installing a node does not enable BBR or create forwarding rules. Shutdown and plaintext FXP require separate approval.
+On v2.13.0, native Linux and Docker nodes accept on-demand management by default. Clear any permissions you do not need in the installation wizard. Installing a node does not enable BBR or create forwarding rules. Shutdown and plaintext FXP require separate approval.
 
 Primary administrators can open **Node permissions** in node details. Yellow indicates a dependency to check. Gray indicates a local opt-out. Set unwanted options to `0` before upgrading an existing node. See the [permission list](../../docs/node-permissions.md).
 
 Check the authenticated heartbeat, version, node identity and advertised drivers. You will test the data path separately in the next chapter.
 
 Keep existing keys and data during a temporary outage. For a replacement machine, use the [replacement workflow](../../docs/onboarding.md) and verify the new heartbeat before retiring the original.
+
+## Choose a management transport
+
+The default mTLS connection uses the HTTPS port. For a management network that permits dedicated TCP, open Node channels and enable the listener. The suggested port is one above the local panel port. The initial bind address covers all IPv4 interfaces. Review allowed sources and publish the port separately if using Docker. An IX node can also use an approved [management relay](../../docs/management-relay.md). See [node channels](../../docs/secure-channels.md).

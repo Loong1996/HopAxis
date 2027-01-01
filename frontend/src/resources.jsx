@@ -12,6 +12,7 @@ import {fxpV3Description} from './fxp-v3.js'
 import {title, symbol, button, empty, tool, details, notice, tabs, status} from './ui.js'
 import {
   ui,
+  vendorInventory,
   catalog,
   find,
   name,
@@ -175,7 +176,9 @@ function templateRow(item) {
     </>
   )
 }
-function mappingRow(item) {
+function mappingRow(item, inventory) {
+  const expired = item.expires_at && item.expires_at * 1000 <= Date.now()
+  const service = inventory?.used.get(item.id)
   return (
     <>
       {' '}
@@ -188,7 +191,19 @@ function mappingRow(item) {
       </div>
       {pathChain([item.endpoint, item.target])}
       <div>
-        {item.confirmed ? status('已核对', 'ok') : status('待核对', 'warn')}
+        {expired
+          ? status('已到期', 'bad')
+          : !item.confirmed
+            ? status('待核对', 'warn')
+            : item.pool
+              ? status(service ? '已分配' : '空闲', service ? 'muted' : 'ok')
+              : status('已核对', 'ok')}
+        {item.pool && (
+          <small translate="no">
+            @{item.pool}
+            {service ? ' · ' + name('services', service) : ''}
+          </small>
+        )}
         <small>{item.sources?.length ? item.sources.length + ' 个指定上游' : '允许所有上游'}</small>
       </div>
     </>
@@ -221,6 +236,7 @@ const rows = {nodes: nodeRow, destinations: destinationRow, templates: templateR
 export function resourcesPage() {
   const kind = ui.resource,
     items = catalog()[kind]
+  const inventory = kind === 'mappings' ? vendorInventory() : null
   const noNode = kind === 'templates' && !catalog().nodes.length
   const add = noNode
     ? button('new-nodes', '接入节点', 'add', 'primary')
@@ -237,7 +253,7 @@ export function resourcesPage() {
         data-id={item.id ?? ''}
         className="inventory-body"
       >
-        {custom || rows[kind](item)}
+        {custom || (inventory ? mappingRow(item, inventory) : rows[kind](item))}
         {strip}
       </button>
       <div className="actions">
@@ -255,6 +271,14 @@ export function resourcesPage() {
       {title(headings[kind], items.length ? explain[kind] : '', items.length > 0 && add)}
       <div className="surface block resources">
         {tabs('select-resource', resources, kind, '资源类型')}
+        {inventory?.pools.map(pool => (
+          <div key={pool.id} className="between">
+            <strong translate="no">{pool.name}</strong>
+            <small>
+              空闲 {pool.free} / {pool.total} · 已到期 {pool.expired}
+            </small>
+          </div>
+        ))}
         {items.length ? (
           kind === 'nodes' ? (
             hostRows(items, render, drivers, startNodeUsage)
@@ -368,6 +392,13 @@ function templateDetails(item) {
 function mappingDetails(item) {
   return details([
     ['映射 ID', item.id],
+    ...(item.pool
+      ? [
+          ['商家端口池', item.pool],
+          ['到期时间', item.expires_at ? new Date(item.expires_at * 1000).toLocaleString() : '长期有效'],
+          ['分配线路', name('services', vendorInventory().used.get(item.id)) || '未分配'],
+        ]
+      : []),
     ['接入地址', item.endpoint],
     ['固定落地', item.target],
     ['协议', protocolName(item.protocol)],

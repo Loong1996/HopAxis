@@ -64,6 +64,7 @@ func guardSubscriptions(db persist.DB, old, next spec.Catalog) error {
 	// 比较实际在用的资源。旧版本已偏离套餐快照时，仍可维护无关线路，
 	// 同时禁止继续改变旧订阅的绑定。共享模板和节点只检查一次。
 	nodes, mappings := map[string]bool{}, map[string]bool{}
+	pooled := false
 	for _, t := range old.Templates {
 		if !templates[t.ID] {
 			continue
@@ -82,7 +83,29 @@ func guardSubscriptions(db persist.DB, old, next spec.Catalog) error {
 		}
 		if t.Policy != nil {
 			for _, exit := range t.Policy.Exits {
+				if strings.HasPrefix(exit, "@") {
+					pooled = true
+					continue
+				}
 				nodes[exit] = true
+			}
+		}
+	}
+	if pooled {
+		// Permit adding inventory without silently redirecting a live
+		// subscription's reserved socket. Contract expiry can be updated.
+		cur, err := current(db)
+		if err != nil {
+			return err
+		}
+		for _, r := range cur.Plan.Routes {
+			if !locks[r.ServiceID] {
+				continue
+			}
+			for _, br := range r.Exits {
+				if br.Mapping != "" {
+					mappings[br.Mapping] = true
+				}
 			}
 		}
 	}
@@ -95,7 +118,14 @@ func guardSubscriptions(db persist.DB, old, next spec.Catalog) error {
 		return err
 	}
 	if err := checkSubscriptionResources("商家映射", mappings, old.Mappings, next.Mappings,
-		func(m spec.Mapping) (string, spec.Mapping) { return m.ID, m }); err != nil {
+		func(m spec.Mapping) (string, spec.Mapping) {
+			if m.Pool != "" {
+				m.ExpiresAt = 0
+				m.Name = ""
+				m.Location = nil
+			}
+			return m.ID, m
+		}); err != nil {
 		return err
 	}
 	return checkSubscriptionResources("节点", nodes, old.Nodes, next.Nodes, func(n spec.Node) (string, spec.Node) {

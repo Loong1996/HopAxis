@@ -28,9 +28,15 @@ func UsesSourceSelection(strategy string) bool {
 	return false
 }
 
-// ExitPolicy is an explicit opt-in. Exits are managed Node IDs in priority
+// ExitPolicy is an explicit opt-in. Exits are Node IDs or @pool selectors in priority
 // order. The service independently controls which targets are authorized.
 type ExitPolicy struct {
+	ProbeFailures  int      `json:"probe_failures,omitempty"`
+	ProbeSuccesses int      `json:"probe_successes,omitempty"`
+	ProbeSeconds   int      `json:"probe_seconds,omitempty"`
+	RetrySeconds   int      `json:"retry_seconds,omitempty"`
+	DialTimeoutMS  int      `json:"dial_timeout_ms,omitempty"`
+	NoFailback     bool     `json:"no_failback,omitempty"`
 	PublishPrivate bool     `json:"publish_private,omitempty"`
 	ReverseAddress string   `json:"reverse_address,omitempty"`
 	ReversePort    int      `json:"reverse_port,omitempty"`
@@ -38,7 +44,56 @@ type ExitPolicy struct {
 	Exits          []string `json:"exits"`
 }
 
+const NativeExitFeature = "native-exits-v1"
+const NativeTCPDown = "native_tcp_down"
+
+// NativeRoute pins an unframed, single-destination forwarding path. Only the
+// entry gets the ordered alternatives. UDP check keys are filled at delivery.
+type NativeRoute struct {
+	ProbeFailures  int               `json:"probe_failures,omitempty"`
+	ProbeSuccesses int               `json:"probe_successes,omitempty"`
+	ProbeSeconds   int               `json:"probe_seconds,omitempty"`
+	Branches       []ExitBranch      `json:"branches,omitempty"`
+	Checks         map[string]string `json:"checks,omitempty"`
+	RetrySeconds   int               `json:"retry_seconds,omitempty"`
+	DialTimeoutMS  int               `json:"dial_timeout_ms,omitempty"`
+	NoFailback     bool              `json:"no_failback,omitempty"`
+}
+
+func (p ExitPolicy) NativeOptions() NativeRoute {
+	return NativeRoute{ProbeSeconds: p.ProbeSeconds, ProbeFailures: p.ProbeFailures, ProbeSuccesses: p.ProbeSuccesses, RetrySeconds: p.RetrySeconds, DialTimeoutMS: p.DialTimeoutMS, NoFailback: p.NoFailback}
+}
+
+func (p NativeRoute) ValidOptions(strategy string) bool {
+	if p.ProbeSeconds == 0 {
+		if p.ProbeFailures != 0 || p.ProbeSuccesses != 0 {
+			return false
+		}
+	} else if p.ProbeSeconds < 5 || p.ProbeSeconds > 3600 || p.ProbeFailures < 0 || p.ProbeFailures > 10 || p.ProbeSuccesses < 0 || p.ProbeSuccesses > 10 {
+		return false
+	}
+	return p.RetrySeconds >= 0 && p.RetrySeconds <= 3600 &&
+		(p.DialTimeoutMS == 0 || p.DialTimeoutMS >= 100 && p.DialTimeoutMS <= 10000) &&
+		(!p.NoFailback || strategy == "failover")
+}
+
+const VendorExitFeature = "native-vendors-v1"
+const VendorMeterPrefix = "vendor/"
+
+func (r *NativeRoute) HasVendor() bool {
+	if r != nil {
+		for _, b := range r.Branches {
+			if b.Mapping != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type ExitBranch struct {
+	Mapping     string   `json:"mapping,omitempty"`
+	ExpiresAt   int64    `json:"expires_at,omitempty"`
 	ListenerIDs []string `json:"listener_ids,omitempty"`
 	Via         []string `json:"via,omitempty"`
 	NodeID      string   `json:"node_id"`

@@ -22,7 +22,7 @@ IPv4 和 IPv6 是地址族。GOST、TLS、WebSocket、WireGuard 等可以用于�
 
 | 模板驱动 | Node 必须上报的能力 | 适用范围 |
 | --- | --- | --- |
-| `native` | `native` | 内置 TCP、UDP、多跳，支持 IPv4、IPv6 和目标域名 |
+| `native` | `native` | 内置 TCP、UDP、固定多跳及[直达多个 IX](native-exits.md)，支持 IPv4、IPv6 和目标域名 |
 | `realm` | `realm` | Linux 外置 Realm 2.9.6，固定下一跳 |
 | `gost` 直连 | `gost` | Linux 外置 GOST 3.3.3，固定下一跳 |
 | `gost` 经自管 IX | 各节点均有 `gost-relay`，多级及组合策略另见[入口能力](api.md#核对计划和节点能力) | 内置 GOST Relay + TLS 1.3，共用出口 TCP 端口，同时承载 TCP 和 UDP 业务 |
@@ -80,7 +80,7 @@ GOST 共享隧道使用[官方 Relay 协议库](https://github.com/go-gost/relay
 
 ## nftables
 
-仅建议在受控的独立 Linux 网络环境使用。需要 `nft`、网络管理权限、已启用的 IPv4 转发和转发链放行。v2.12.0 节点默认允许，设置 `HOPAXIS_ENABLE_NFT=0` 可关闭。新版向导将受限操作交给[宿主机服务](node-permissions.md)，不向节点容器添加特权。驱动不修改系统转发开关，不清空其他表。
+仅建议在受控的独立 Linux 网络环境使用。需要 `nft`、网络管理权限、已启用的 IPv4 转发和转发链放行。v2.13.0 节点默认允许，设置 `HOPAXIS_ENABLE_NFT=0` 可关闭。新版向导将受限操作交给[宿主机服务](node-permissions.md)，不向节点容器添加特权。驱动不修改系统转发开关，不清空其他表。
 
 只支持本机明确的非回环 IPv4、固定远端 IPv4、IPv4 来源和外部进入的连接。支持可选的[双向 IP 层计量](nat-meter.md)，拒绝节点或入口限速、会话限制和配额。Node 保留对应的 TCP/UDP 端口，使用私有表进行来源过滤、[DNAT 和 masquerade](https://netfilter.org/projects/nftables/manpage.html)。不要与其他 NAT 规则争用同一地址和端口。既有连接可能沿用连接跟踪记录直到超时。正常退出会移除私有表，异常退出后应使用原数据目录重新启动并核对规则。
 

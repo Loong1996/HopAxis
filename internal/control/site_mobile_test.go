@@ -117,7 +117,7 @@ func TestSiteLightNeverExposesConsoleAtRoot(t *testing.T) {
 			if w.Code != tc.code || method == "GET" && !strings.Contains(w.Body.String(), tc.content) {
 				t.Fatalf("%s %s returned %d %s", method, tc.path, w.Code, w.Body)
 			}
-			if tc.path == "/setup" && w.Header().Get("Location") != "/admin?setup=1#database" {
+			if tc.path == "/setup" && w.Header().Get("Location") != "/admin?setup=1" {
 				t.Fatal("setup route")
 			}
 			if tc.path == "/" && (strings.Contains(w.Body.String(), "/admin") || strings.Contains(w.Body.String(), "/assets/app.js") ||

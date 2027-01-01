@@ -1,5 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" fill="none" stroke="#12695e">
- <circle cx="22" cy="22" r="21" fill="#fbf8e9"/>
- <circle cx="22" cy="22" r="18"/>
- <path d="M2 16 9 5l7 11M9 16 16 4l6 12M2 19q6-3 10 0t10 0M4 22q4-2 8 0" transform="translate(9 7) scale(1.09)" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+ <title>HopAxis · 飞燕成川</title>
+ <defs>
+  <radialGradient id="sky" cx=".26" cy=".04" r="1.1">
+   <stop stop-color="#62ab88"/>
+   <stop offset=".48" stop-color="#187366"/>
+   <stop offset="1" stop-color="#0a463f"/>
+  </radialGradient>
+  <linearGradient id="river" x2=".15" y2="1">
+   <stop offset=".36" stop-color="#fffbed"/>
+   <stop offset="1" stop-color="#e1eac2"/>
+  </linearGradient>
+  <clipPath id="disc"><circle cx="50" cy="50" r="50"/></clipPath>
+ </defs>
+ <circle cx="50" cy="50" r="49.25" fill="#f8f3dc" stroke="#196659" stroke-width="1.5"/>
+ <g transform="translate(4 4) scale(.92)" clip-path="url(#disc)">
+  <circle cx="50" cy="50" r="50" fill="url(#sky)" stroke="#063832" stroke-opacity=".58" stroke-width="2"/>
+  <path id="swallow" fill="url(#river)" d="M 23 13 C 45 14 63 19 72 34 C 75 34 77 30 83 33 L 90 36 C 80 39 81 48 66 55 C 54 60 40 60 39 67 C 38 73 87 75 60 100 L 60 105 L 26 105 L 26 96 C 45 91 44 83 28 79 C 22 78 21 72 16 72 L 1 72 L 1 69 L 15 69 C 27 61 43 58 54 50 C 43 49 28 50 7 50 C 30 47 56 44 56 38 C 56 29 38 17 23 13 Z"/>
+  <path id="shore" fill="#edf1d1" d="M 65 80 L 70 69 L 73 67 L 78 60 L 101 53 L 101 56 L 80 63 L 75 70 L 72 71 Z"/>
+  <circle cx="69" cy="17" r="6.3" fill="#ee5337"/>
+ </g>
 </svg>

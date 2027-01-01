@@ -56,6 +56,12 @@ func dispatchWake(tx *sql.Tx, cur snapshot, id string) {
 	}
 }
 func validateDispatchScope(tx *sql.Tx, cur snapshot, r dispatchRule) error {
+	if strings.HasPrefix(r.Node, "@") {
+		if r.IncludeEntries || r.Interface != "" {
+			return problem(422, "商家池仅支持前置侧流量估算")
+		}
+		return nil
+	}
 	if !r.Enabled {
 		return nil
 	}
@@ -154,7 +160,7 @@ func (s *Server) dispatchCorrections(mux *http.ServeMux) {
 				return err
 			}
 			p.Rule.Version++
-			p.ExcludedSince = ""
+			p.ExcludedSince, p.StoppedSince = "", ""
 			rules[cmd.Node] = p
 			if err = persist.Save(tx, dispatchKey, rules); err != nil {
 				return err

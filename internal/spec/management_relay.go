@@ -14,6 +14,11 @@ import (
 const (
 	ManagementRelayFeature      = "management-relay-v1"
 	ManagementRelayFrontFeature = "management-relay-front-v1"
+	// Negotiated separately so a legacy peer is never told to dial TCP as TLS.
+	ManagementRelayTCPFeature = "management-relay-tcp-v1"
+	// A locally fixed management route can still forward a different
+	// node's TCP channel, but cannot accept route changes for itself.
+	ManagementRelayTCPFrontOnly = "management-relay-tcp-front-v1"
 	MaxManagementRelays         = 64
 )
 
@@ -41,6 +46,10 @@ type ManagementEndpoint struct {
 // A front can only forward to the controller from its own startup options.
 // The endpoints here are for the receiving IX, never front-side destinations.
 type ManagementRelayConfig struct {
+	// The controller fills this from its active management listener, never
+	// from a route submitted by an operator or the connecting IX.
+	TCPPort  uint16                 `json:"tcp_port,omitempty"`
+	Failback bool                   `json:"failback,omitempty"`
 	Revision int64                  `json:"revision"`
 	Routes   []ManagementRelayRoute `json:"routes,omitempty"`
 	Paths    []ManagementEndpoint   `json:"paths,omitempty"`
@@ -99,6 +108,19 @@ func ValidManagementEndpoint(value string) bool {
 	return true
 }
 
+// ValidManagementTCP is deliberately separate from ValidManagementEndpoint.
+// Ordinary console, update and bootstrap URLs continue to require HTTPS.
+func ValidManagementTCP(endpoint string) bool {
+	addr, ok := strings.CutPrefix(endpoint, "tcp://")
+	if !ok || !ValidManagementEndpoint("https://"+addr) {
+		return false
+	}
+	host, port, err := net.SplitHostPort(addr)
+	return err == nil && port != "" && len(port) <= 5 && net.JoinHostPort(host, port) == addr
+}
+
+func (r ManagementRelayRoute) TCP() bool { return strings.HasPrefix(r.Endpoint, "tcp://") }
+
 func (r ManagementRelayRoute) Validate() error {
 	if !ValidManagementRelayID(r.ID) || !managementNodeID.MatchString(r.Node) || !managementNodeID.MatchString(r.Front) || r.Node == r.Front {
 		return errors.New("中继、前置或目标节点标识无效，不能向自身中继")
@@ -107,8 +129,8 @@ func (r ManagementRelayRoute) Validate() error {
 	if err != nil || listen.Port() < 1024 || !validManagementHost(listen.Addr().String()) || listen.String() != r.Listen {
 		return errors.New("请使用明确的本机 IP 和 1024 至 65535 端口，禁止通配地址")
 	}
-	if !ValidManagementEndpoint(r.Endpoint) {
-		return errors.New("请填写 IX 可达的 HTTPS 中继根地址")
+	if !ValidManagementEndpoint(r.Endpoint) && !ValidManagementTCP(r.Endpoint) {
+		return errors.New("请填写 IX 可达的 https:// 或 tcp:// 中继地址和端口")
 	}
 	switch r.Mode {
 	case "listen":
@@ -121,7 +143,7 @@ func (r ManagementRelayRoute) Validate() error {
 			return errors.New("请明确指定中继对外端口")
 		}
 	case "reverse_ssh":
-		if listen.Addr().String() != "127.0.0.1" || r.Endpoint != "https://"+r.Listen || r.Source != "" {
+		if listen.Addr().String() != "127.0.0.1" || (r.Endpoint != "https://"+r.Listen && r.Endpoint != "tcp://"+r.Listen) || r.Source != "" {
 			return errors.New("反向 SSH 只允许在目标 IX 的 127.0.0.1 监听")
 		}
 		host, port, err := net.SplitHostPort(r.SSHAddress)

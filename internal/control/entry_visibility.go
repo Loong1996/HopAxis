@@ -126,7 +126,9 @@ func publishedRoutesWithHolds(db persist.DB, cur snapshot) ([]spec.Route, map[st
 				stop = true
 			}
 		}
-		if len(r.Exits) > 1 && !slices.ContainsFunc(r.Exits, func(b spec.ExitBranch) bool { return !hasEntryItem(decision.Exits, b.NodeID) }) {
+		if len(r.Exits) > 1 && !slices.ContainsFunc(r.Exits, func(b spec.ExitBranch) bool {
+			return !hasEntryItem(decision.Exits, b.NodeID) && (b.ExpiresAt == 0 || b.ExpiresAt > time.Now().Unix())
+		}) {
 			stop = true
 			add(r.ServiceID, "exit_quota")
 		}

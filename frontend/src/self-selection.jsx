@@ -12,7 +12,8 @@ export function matchSources(sources, draft) {
   return sources
     .filter(s => {
       const g = s.grant
-      if (!s.valid || s.remaining <= 0 || s.quota?.exhausted) return false
+      if (!s.valid || (s.grant?.ix && !s.fronts?.length) || s.remaining <= 0 || s.quota?.exhausted)
+        return false
       const line = s.templates.find(v => v.id === draft.template && v.protocols.includes(draft.protocol))
       if (
         !line ||

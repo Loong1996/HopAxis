@@ -49,7 +49,9 @@ def exercise(binary, work):
     src, dst, node = work/'old', work/'new', work/'node'
     source, destination, listener, other = spare_ports()
     original, replacement = f'127.0.0.1:{source}', f'127.0.0.1:{destination}'
-    password = src/'admin-password'
+    password = work/'admin-password'
+    password.write_text(os.urandom(24).hex())
+    password.chmod(0o600)
     secret = work/'passphrase'
     secret.write_text(os.urandom(20).hex())
 
@@ -97,7 +99,7 @@ def exercise(binary, work):
         server = stack.enter_context(socketserver.ThreadingTCPServer(('127.0.0.1',0), Echo))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
-        old = start('controller','--data',src,'--listen',original)
+        old = start('controller','--data',src,'--listen',original,'--password-file',password,'--unattended-setup')
         api = connect(original,src/'controller-ca.pem')
         pin = api('state')['fingerprint']
         catalog = {'nodes':[{'id':'a','address':'127.0.0.1','bind':'127.0.0.1'}]}

@@ -60,6 +60,14 @@ func (l Listener) TraceEndpoint(nextID string) string {
 	if l.Driver == "external" || l.ExternalProfile != "" || l.WireGuard != "" || l.RelayHop || nextID == "" || (l.Role != "entry" && l.Role != "transit") {
 		return ""
 	}
+	if l.Native != nil && l.Role == "entry" {
+		for _, br := range l.Native.Branches {
+			if br.Mapping == "" && br.ListenerID == nextID {
+				return br.Endpoint
+			}
+		}
+		return ""
+	}
 	if len(l.RelayChain) > 0 {
 		first := l.RelayChain[0]
 		if l.Role == "entry" && first.RelayID == nextID && (l.Strategy == "chain-fixed" || l.Strategy == "chain-failover" || l.Strategy == "chain-round_robin" || l.Strategy == "chain-latency" || l.Strategy == "chain-random" || l.Strategy == "chain-ip_hash") {
@@ -214,6 +222,9 @@ func (l Listener) SpeedAllowed() bool {
 func (l Listener) SpeedEndpoint(next, endpoint string) bool {
 	if !l.SpeedAllowed() || endpoint == "" || next == "" || next == l.ID {
 		return false
+	}
+	if l.Native != nil && l.Role == "entry" {
+		return l.TraceEndpoint(next) == endpoint
 	}
 	if l.StageEndpoint(next, endpoint) {
 		return true

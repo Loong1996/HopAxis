@@ -77,6 +77,7 @@ func (m *flowStats) failedDial(err error) {
 }
 
 type streamSample struct {
+	audit         *observation
 	stats         *flowStats
 	start         time.Time
 	upload, reply atomic.Bool
@@ -97,6 +98,7 @@ func (s *streamSample) add(down bool, n int) {
 	if s == nil || n <= 0 {
 		return
 	}
+	s.audit.add(down, int64(n))
 	if down {
 		s.stats.down.Add(uint64(n))
 		if !s.reply.Load() && s.reply.CompareAndSwap(false, true) {
@@ -155,6 +157,7 @@ func copyObserved(dst, src net.Conn, l lane) error {
 	}
 	n, err := io.Copy(dst, src)
 	if l.sample != nil && n > 0 {
+		l.sample.audit.add(l.down, n)
 		if l.down {
 			l.sample.stats.down.Add(uint64(n))
 		} else {

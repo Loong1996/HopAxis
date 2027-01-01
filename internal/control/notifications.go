@@ -486,6 +486,7 @@ func (s *Server) checkNotices(ctx context.Context) error {
 	next := map[string]string{}
 	if c.Enabled {
 		next = noticeCondition(c, st, now)
+		s.auditConditions(next, now)
 		if err := powerAlerts(s.db, next); err != nil {
 			return err
 		}
@@ -505,13 +506,12 @@ func (s *Server) checkNotices(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
-		if len(book) > 0 {
-			reports, e := entryBlocked(s.db, now)
-			if e != nil {
-				return e
-			}
-			opsBillConditions(book, st, reports, now, next)
+		reports, e := entryBlocked(s.db, now)
+		if e != nil {
+			return e
 		}
+		opsBillConditions(book, st, reports, now, next)
+		nativeQuotaAlerts(st, reports, next)
 		alerts, err := s.observeAlerts()
 		if err != nil {
 			return err

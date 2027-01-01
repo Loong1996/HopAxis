@@ -84,11 +84,11 @@ func init() {
 
 func (s *Server) verifyDirect(w http.ResponseWriter, r *http.Request) {
 	nonce := r.Header.Get("X-HopAxis-Nonce")
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 || !spec.ValidManagementRelayID(nonce) {
+	if nodePeer(r) == nil || !spec.ValidManagementRelayID(nonce) {
 		write(w, nil, problem(403, "未验证节点身份"))
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var a managementAssignment

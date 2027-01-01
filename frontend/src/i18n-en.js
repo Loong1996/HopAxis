@@ -860,6 +860,31 @@ export const english = {
   全部非回环网卡: 'All non-loopback interfaces',
   落地地址与端口: 'Destination host and port',
   '例如 hk.example.org:443 或 [2001:db8::1]:443': 'For example, hk.example.org:443 or [2001:db8::1]:443',
+  '商家端口池 ID（可选）': 'Provider pool ID (optional)',
+  '留空用作固定映射。相同池 ID 的端口共享调度额度，每条线路独占一个端口。':
+    'Leave blank for a fixed mapping. Ports in one pool share dispatch quota. Each service reserves a dedicated port.',
+  '池内端口到期时间（本地）': 'Port expiry (local time)',
+  '留空长期有效。到期时前置停止使用该端口。':
+    'Leave blank for no expiry. The front stops using the port at expiry.',
+  '内置转发可混用自管出口与商家端口池。按顺序设置主备。':
+    'Native forwarding supports managed exits and provider port pools in priority order.',
+  '前置直连 2–8 个 IX，共用一个落地，不加 TLS。自管 IX 支持 UDP 核验和 TCP 落地探测。商家池只能判断 TCP 接入失败，无法检测 UDP 静默丢包。':
+    'The front uses 2–8 IX exits to one destination without extra TLS. Managed exits support UDP checks and TCP destination probes. Provider ports can detect TCP dial failure only, not silent UDP loss.',
+  '留空不探测。启用后自管 IX 定时连接落地，只影响新 TCP 连接。':
+    'Leave blank to disable. Managed IX exits probe the destination for new TCP connections only.',
+  '仅统计自管出口监听，共享监听请勿跨组相加。商家池估算见节点调度额度。':
+    'Managed exit listeners only. Avoid adding shared listeners across groups. See Dispatch quotas for provider estimates.',
+  批量登记池内端口: 'Add multiple ports to a pool',
+  更多接入地址: 'Additional endpoints',
+  '每行一个地址和端口，共用上述池、协议、有效期、来源限制和下方固定落地。请逐一核对商家配置。':
+    'One endpoint per line. Ports share the pool, protocol, expiry, permitted sources and fixed destination. Verify each mapping with the provider.',
+  前置估算: 'Front estimate',
+  商家端口池: 'Provider port pool',
+  商家计量方向: 'Provider traffic direction',
+  '按各前置与商家端口之间的应用字节估算。RX 为发往商家，TX 为商家返回。可按实际账单校正。':
+    'Estimated payload across fronts. RX goes to the provider, TX returns from it. Adjust to match the bill.',
+  '达到阈值后，整个商家池退出动态调度。': 'At threshold, the entire provider pool leaves dynamic selection.',
+  商家端口已到期: 'Provider port expired',
   商家支持的协议: 'Provider protocol',
   商家分配的接入地址: 'Provider entry',
   商家绑定的落地地址: 'Fixed destination',

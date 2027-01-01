@@ -280,6 +280,9 @@ func (p *PanelSession) Handler() http.Handler {
 			write(w, nil, problem(503, "管理入口试用中，请先确认或撤销"))
 			return
 		}
+		if p.s.startup.Required && !p.allowSetupRequest(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
 			r = r.WithContext(context.WithValue(r.Context(), panelContextKey{}, p))
 		}

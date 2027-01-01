@@ -69,8 +69,8 @@ Object.assign(english, {
   离线地址库: 'Offline address index',
   数据与许可: 'Data and licensing',
   库版本: 'Index version',
-  '仅保留国家或地区、省级编码和 ASN。版本与原始文件摘要的顺序如下。':
-    'Only country or region, province codes and ASNs are retained. The digests follow the source order below.',
+  '主索引包含国家或地区、省级编码和 ASN。内置展示索引另含部分城市和 AS 名称。':
+    'The primary index holds country, province codes and ASNs. The built-in display index adds available cities and AS names.',
 })
 export const provinceName = key => t(provinces[key] || key)
 export function attribution() {
@@ -97,7 +97,7 @@ export function offlineData(data) {
           {' · '}
           {data?.version || '—'}
         </summary>
-        <p>{t('仅保留国家或地区、省级编码和 ASN。版本与原始文件摘要的顺序如下。')}</p>
+        <p>{t('主索引包含国家或地区、省级编码和 ASN。内置展示索引另含部分城市和 AS 名称。')}</p>
         <b>
           {t('离线地址库')}
           {' · SHA-256'}

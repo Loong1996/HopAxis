@@ -584,20 +584,22 @@ const actions = {
             {button('biz-add-period', '添加周期', 'add', 'small')}
           </div>
           <div id="biz-periods">{(p.periods || []).map(periodRow)}</div>
-          {input(
-            '在线直付等待时间（分钟）',
-            'payment_minutes',
-            p.payment_minutes ?? '',
-            {type: 'number', min: '0', max: '10080', step: '1', placeholder: '30'},
-            '留空按 30 分钟，0 表示不自动关闭。未付订单会持续预占库存、端口和优惠，支付渠道的入口仍可能提前失效。',
-          )}
-          {input(
-            '每单最多购买期数',
-            'max_quantity',
-            p.max_quantity || 1,
-            {required: true, type: 'number', min: '1', max: '3650'},
-            '默认仅购 1 期。按天销售可设 1 天一期。多期仅延长同一订阅，赠送和自动续费沿用上方默认周期。',
-          )}
+          <div className="fields">
+            {input(
+              '在线直付等待时间（分钟）',
+              'payment_minutes',
+              p.payment_minutes ?? '',
+              {type: 'number', min: '0', max: '10080', step: '1', placeholder: '30'},
+              '默认 30 分钟。填 0 不自动关闭，未付订单会持续占用库存。',
+            )}
+            {input(
+              '每单最多购买期数',
+              'max_quantity',
+              p.max_quantity || 1,
+              {required: true, type: 'number', min: '1', max: '3650'},
+              '多期延长同一订阅，赠送和自动续费沿用默认周期。',
+            )}
+          </div>
           <div className="fields">
             {select(
               '库存计算方式',
@@ -621,12 +623,8 @@ const actions = {
               </>,
             )}
           </div>
-          {notice(
-            <span data-i18n="">
-              在用订阅到期或停用后返还名额，上限
-              5000。累计售出按期数扣减，含续费和赠送，不随到期返还。累计新订阅每份只占一席，续费不再占，取消或过期不返还。发布后只可补货。
-            </span>,
-          )}
+          <small data-stock-hint="" />
+          <h3 data-i18n="">带宽与额度</h3>
           <div className="fields">
             {input('上传 (Mbit/s)', 'up', p.up || 0, integer)}
             {input('下载 (Mbit/s)', 'down', p.down || 0, integer)}
@@ -747,10 +745,25 @@ const actions = {
     bindMeter(form)
     bindDescription(form)
     bindSelfProduct(form)
+    const stockHints = {
+      active: '到期或停用后返还名额，上限 5000。',
+      sold: '含续费和赠送，按售出期数累计，不返还。',
+      subscription: '每份新订阅只占一席，续费不重复占用，到期不返还。',
+    }
+    const updateStock = () => {
+      $('[data-stock-hint]', form).textContent = tr(stockHints[form.elements.stock_mode.value])
+    }
+    form.elements.stock_mode.addEventListener('change', updateStock)
+    updateStock()
+    const ipLabel = $('[name=ip]', form).closest('label').querySelector('span')
     const quotaLabel = $('[name=quota]', form).closest('label').querySelector('span')
     const syncLabel = () => {
-      quotaLabel.textContent =
-        form.elements.self_product_type.value === 'selfservice' ? '套餐共享流量 (GiB)' : '每入口流量 (GiB)'
+      ipLabel.textContent = tr(
+        form.elements.self_product_type.value === 'ix' ? '同时在线前置 IP 数' : '同时使用 IP 数',
+      )
+      quotaLabel.textContent = tr(
+        form.elements.self_product_type.value !== 'fixed' ? '套餐共享流量 (GiB)' : '每入口流量 (GiB)',
+      )
     }
     form.elements.self_product_type.addEventListener('change', syncLabel)
     syncLabel()

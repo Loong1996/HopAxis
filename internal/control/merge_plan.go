@@ -127,7 +127,7 @@ func (p *mergePlan) name(kind, old string) string {
 	if name := p.names[kind][old]; name != "" {
 		return name
 	}
-	prefix := map[string]string{"node": "mn-", "access": "ma-", "template": "mt-", "service": "mr-", "entry": "me-", "exit": "mx-", "mapping": "mm-", "destination": "md-", "plan": "mp-", "account": "mu-", "payment": "HM", "ticket": "mi-", "group": "mg-", "grant": "sg-", "tunnel": "mw-", "schedule": "ms-"}[kind]
+	prefix := map[string]string{"vendorpool": "mv-", "node": "mn-", "access": "ma-", "template": "mt-", "service": "mr-", "entry": "me-", "exit": "mx-", "mapping": "mm-", "destination": "md-", "plan": "mp-", "account": "mu-", "payment": "HM", "ticket": "mi-", "group": "mg-", "grant": "sg-", "tunnel": "mw-", "schedule": "ms-"}[kind]
 	if kind == "service" {
 		switch {
 		case strings.HasPrefix(old, "ss-"):

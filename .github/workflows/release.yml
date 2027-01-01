@@ -171,6 +171,7 @@ jobs:
           make -j3 VERSION="$GITHUB_REF_NAME" linux
           test "$(bin/hopaxis-linux-amd64 version)" = "$GITHUB_REF_NAME"
           test "$(bin/hopaxis-claim-linux-amd64 version)" = "$GITHUB_REF_NAME"
+          test "$(bin/hopaxis-archive-linux-amd64 version)" = "$GITHUB_REF_NAME"
           python3 scripts/smoke.py bin/hopaxis-linux-amd64
       - name: Package verified workers, Docker images, offline files and SDKs
         run: |
@@ -288,7 +289,7 @@ jobs:
           if [[ -s HopAxis-android.apk ]]; then mobile+=(HopAxis-android.apk); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "HopAxis $GITHUB_REF_NAME" --latest --notes-file notes.md \
-            hopaxis-linux-* hopaxis-claim-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
+            hopaxis-linux-* hopaxis-claim-linux-* hopaxis-archive-linux-* hopaxis-offline-linux.tar.gz hopaxis-docker-linux-*.tar.gz \
             hopaxis-lite-linux-* hopaxis-lite-bundle-linux-*.tar.gz hopaxis-module-*.gz \
             hopaxis-drivers.json hopaxis-drivers-linux-*.tar.gz hopaxis-tools-linux-*.tar.gz hopaxis-forwardxwg-linux.tar.gz \
             HopAxis-market.zip HopAxis-market.tgz HopAxis-docs.zip hopaxis-sdk.zip install.sh fetch-drivers.sh load-image.sh hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh setup-bbr.sh setup-updates.sh install-panel-docker.sh compose.yaml hopaxis-*.service *.ipk "${mobile[@]}" SHA256SUMS

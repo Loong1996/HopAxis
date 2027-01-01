@@ -125,6 +125,8 @@ func selfFields(cmd selfCommand, fields map[string]json.RawMessage) error {
 	common := []string{"account", "version", "revision", "key", "action", "preview"}
 	allowed := common
 	switch cmd.Action {
+	case "ix_fronts":
+		allowed = append(allowed, "source", "fronts")
 	case "display_date":
 		allowed = append(allowed, "display_date", "id")
 	case "batch", "layout", "group", "reset":

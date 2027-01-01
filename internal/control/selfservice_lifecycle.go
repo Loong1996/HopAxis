@@ -17,6 +17,8 @@ import (
 // A rejected assignment or a restart cannot turn an old target into one
 // authorized under a different grant.
 type selfGrantTransition struct {
+	Fronts        []string
+	FrontAt       int64
 	Source, Epoch string
 	Grant         selfGrant
 	Binding       string
@@ -53,6 +55,9 @@ func (s *Server) selfGrantWrite(r *http.Request, cmd selfCommand) (any, error) {
 				return problem(400, "缺少授权范围")
 			}
 			policy = *cmd.Grant
+			if policy.IX != nil {
+				return problem(422, "纯 IX 请通过订阅套餐授权")
+			}
 			if policy.Limits != nil && policy.Limits.ProductRate != (spec.ProductRate{}) {
 				return problem(422, "商品动态策略须在套餐或按量资源中设置")
 			}

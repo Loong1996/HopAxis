@@ -124,6 +124,18 @@ func TestSourceGeoPrivacySharedOwnerAndRetention(t *testing.T) {
 		return r, string(raw)
 	}
 	r, text := fetch("{}")
+	if strings.Contains(text, `"city"`) || strings.Contains(text, `"asn"`) {
+		t.Fatal("masked detail leak")
+	}
+	exact, _ := fetch(`{"lookup":"223.5.5.5","exact":true,"confirm":true}`)
+	if exact.Lookup == nil || exact.Lookup.City == "" || exact.Lookup.ASName == "" || exact.Lookup.ASN == 0 {
+		t.Fatal("missing details", exact.Lookup)
+	}
+	for _, s := range exact.Sources {
+		if s.Address == "223.5.5.5" && s.Detail != exact.Lookup.Detail {
+			t.Fatal(s)
+		}
+	}
 	if !r.Gap || !r.Limited || r.Shared != 1 || r.Total != 5 || r.Matched != 4 || r.IPv6 != 1 || r.IPv4 != 4 || r.RX != 28 {
 		t.Fatal("bad aggregation", r)
 	}

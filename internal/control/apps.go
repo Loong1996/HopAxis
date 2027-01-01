@@ -118,7 +118,11 @@ func (c appConfig) off() []string {
 }
 func (s *Server) disabledPages() []string {
 	if v := s.apps.value.Load(); v != nil {
-		return v.off()
+		pages := v.off()
+		if p := s.records.policy.Load(); p == nil || !p.Installed {
+			pages = append(pages, "security-records")
+		}
+		return pages
 	}
 	return nil
 }
@@ -396,30 +400,8 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 	default:
 		return nil, problem(400, "不支持的应用操作")
 	}
-	if err := validateApps(cfg); err != nil {
-		return nil, err
-	}
-	if nativepack.Split {
-		for _, id := range nativepack.IDs {
-			if cfg.Status[id] == "enabled" && old.Status[id] != "enabled" && !nativepack.Ready(id) {
-				return nil, problem(409, nativepack.Missing.Error()+" · "+id)
-			}
-		}
-	}
 	err := s.db.Update(func(tx *sql.Tx) error {
-		if old.Status["commerce"] == "enabled" && cfg.Status["commerce"] != "enabled" {
-			var n int
-			if err := tx.QueryRow("SELECT count(*) FROM commerce_accounts").Scan(&n); err != nil {
-				return err
-			}
-			if n != 0 {
-				return problem(409, "已有客户账户，请保留用户与套餐应用。仅精简界面时请在菜单偏好中隐藏。")
-			}
-		}
-		if err := marketAppChange(tx, old.appConfig, cfg, cmd.Action == "light"); err != nil {
-			return err
-		}
-		if err := persist.Save(tx, appKey, cfg); err != nil {
+		if err := saveAppConfig(tx, old.appConfig, cfg, cmd.Action == "light"); err != nil {
 			return err
 		}
 		return audit(tx, "admin", "app_"+cmd.Action, cmd.ID)
@@ -433,6 +415,37 @@ func (s *Server) changeApps(cmd appCommand) (any, error) {
 	}
 	close(old.changed)
 	return appResponse(cfg), nil
+}
+
+// The setup wizard commits the app selection and the new credentials together.
+// Keep normal app validation, module dependencies and customer safeguards intact.
+func saveAppConfig(tx *sql.Tx, old, cfg appConfig, light bool) error {
+	if err := validateApps(cfg); err != nil {
+		return err
+	}
+	if nativepack.Split {
+		for _, id := range nativepack.IDs {
+			if cfg.Status[id] == "enabled" && old.Status[id] != "enabled" && !nativepack.Ready(id) {
+				return problem(409, nativepack.Missing.Error()+" · "+id)
+			}
+		}
+	}
+	if old.Status["commerce"] == "enabled" && cfg.Status["commerce"] != "enabled" {
+		var n int
+		if err := tx.QueryRow("SELECT count(*) FROM commerce_accounts").Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			return problem(409, "已有客户账户，请保留用户与套餐应用。仅精简界面时请在菜单偏好中隐藏。")
+		}
+	}
+	if err := marketAppChange(tx, old, cfg, light); err != nil {
+		return err
+	}
+	if err := persist.Save(tx, appKey, cfg); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Validate the whole dependency chain before the transaction commits.

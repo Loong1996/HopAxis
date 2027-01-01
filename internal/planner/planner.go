@@ -16,8 +16,9 @@ import (
 )
 
 type builder struct {
-	wg       spec.ManagedWGRoutes
-	upstream map[string][]string
+	portsByExit map[[2]string]spec.Mapping
+	wg          spec.ManagedWGRoutes
+	upstream    map[string][]string
 	*inventory
 	prior     map[string]spec.Listener
 	listeners map[string]*spec.Listener
@@ -60,6 +61,9 @@ func Build(c spec.Catalog, previous spec.Plan) (spec.Plan, error) {
 			return zero, fmt.Errorf("已有配置包含重复的监听 ID %s", l.ID)
 		}
 		b.prior[l.ID] = l
+	}
+	if err := b.reserveVendors(previous); err != nil {
+		return zero, err
 	}
 	aclCount, hopCount := 0, 0
 	for _, s := range inv.services {
@@ -201,6 +205,10 @@ func (b *builder) expand(s spec.Service, t spec.Template) error {
 			entry.preferred = prior.Port
 		}
 		b.listeners[id] = l
+		if t.Driver == "native" && t.Policy != nil {
+			b.routes = append(b.routes, b.expandNative(t, p, l, policy))
+			continue
+		}
 		if t.StreamProfile != "" {
 			b.routes = append(b.routes, b.expandStream(t, p, l, policy))
 			continue

@@ -20,6 +20,8 @@ const manualSelfSource = "manual"
 // ports with a different source's destinations. Only source handles leave
 // the administrative API.
 type selfSource struct {
+	Fronts                                []string `json:",omitempty"`
+	FrontAt                               int64    `json:",omitempty"`
 	ID, Kind, Label, Plan, Binding, Epoch string
 	Grant                                 selfGrant
 	ReservedFirst, ReservedLast           int
@@ -220,6 +222,9 @@ func (g selfGrant) policy(template string) (*spec.SelfDialPolicy, error) {
 }
 
 func (g selfGrant) validate(c spec.Catalog) error {
+	if x := g.IX; x != nil && (x.MaxIPs < 1 || x.MaxIPs > 32 || x.ChangeSeconds < 0 || x.ChangeSeconds > 2592000 || g.mode() != "custom" || g.AllowProxy) {
+		return problem(422, "纯 IX 需自定义落地、1–32 个前置 IP、0–2592000 秒换绑间隔，且不能覆盖 PROXY 协议")
+	}
 	if g.Limit < 0 || g.Limit > 5000 || g.First < 1 || g.First > g.Last || g.Last > 65535 || len(g.Templates) == 0 || len(g.Templates) > 128 ||
 		len(g.Destinations) > 512 || !g.manual() && !g.Auto && !g.Random || g.Random && g.DestinationMode == "" {
 		return problem(422, "请核对规则上限、可用模板、入口端口范围和选号方式")
@@ -266,6 +271,9 @@ func (g selfGrant) validate(c spec.Catalog) error {
 			return problem(422, "模板已移除")
 		}
 		t := c.Templates[i]
+		if g.IX != nil && !planner.IXTemplate(t) {
+			return problem(422, "纯 IX 请选择开启计量、使用静态来源列表的内置直连模板")
+		}
 		if len(g.protocols(t)) == 0 {
 			return problem(422, "模板与允许协议没有交集")
 		}

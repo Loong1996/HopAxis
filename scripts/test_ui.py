@@ -64,21 +64,30 @@ def spare_port(*families):
 @contextlib.contextmanager
 def running(binary, args, **env):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("HOPAXIS_")}
-    with subprocess.Popen(
-        [binary, *args],
-        env={**clean, "HOPAXIS_PROFILE":"full", **env},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ) as proc:
-        try:
-            yield proc
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=6)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+    # Tests that supply a synthetic administrator credential exercise an
+    # already-configured site. Explicit password-file fixtures can exercise
+    # the real first-login wizard instead.
+    with contextlib.ExitStack() as files:
+        if args[0] == "controller" and env.get("HOPAXIS_ADMIN_PASSWORD") and "--password-file" not in args:
+            initial = files.enter_context(tempfile.NamedTemporaryFile(mode="w"))
+            initial.write(env.pop("HOPAXIS_ADMIN_PASSWORD"))
+            initial.flush()
+            env.update(HOPAXIS_ADMIN_PASSWORD_FILE=initial.name, HOPAXIS_UNATTENDED_SETUP="1")
+        with subprocess.Popen(
+            [binary, *args],
+            env={**clean, "HOPAXIS_PROFILE":"full", **env},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as proc:
+            try:
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
 
 
 def launch(playwright, browser):

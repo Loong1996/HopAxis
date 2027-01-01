@@ -17,6 +17,8 @@ import time
 import urllib.error
 import urllib.request
 
+from fixture_setup import finish_installation
+
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "armv7l": "armv7"}
 
 
@@ -97,6 +99,7 @@ def check(url, password, packages, damage):
                 raise
             time.sleep(.15)
     api("login", {"password": password})
+    password = finish_installation(api, password)
     cfg = api()
     rev = cfg["revision"]
     assert {p["id"] for p in cfg["native"]} == {"assistant", "dns", "notifications"}
@@ -124,6 +127,7 @@ def check(url, password, packages, damage):
     api("apps/native", dict(remove, revision=api()["revision"]))
     assert next(x for x in api()["native"] if x["id"] == "dns")["state"] == "missing"
     print("PASS 原生组件白名单、离线摘要、启用依赖、权限损坏、修复、版本冲突和停用卸载", flush=True)
+    return password
 
 
 def exercise(browser, url, password, shots, name):
@@ -174,7 +178,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="hopaxis-lite-") as tmp:
         pwd = secrets.token_urlsafe(20)
         with service(packages, binary, pwd, opts.version, Path(tmp), opts.docker) as (url, corrupt):
-            check(url, pwd, packages, corrupt)
+            pwd = check(url, pwd, packages, corrupt)
             if opts.browser:
                 from playwright.sync_api import sync_playwright
                 from test_ui import launch

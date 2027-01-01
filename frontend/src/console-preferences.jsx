@@ -73,8 +73,10 @@ const valid = ({language, theme, color}) =>
     [colors, color],
   ].every(([options, v]) => typeof v === 'string' && Object.hasOwn(options, v))
 export const storedThemes = () => localThemes(valid)
-let published,
+let layoutPreview,
+  published,
   inherited = false,
+  siteName = '',
   themeFetch = 0
 const qinglan = {
   implicit: true,
@@ -100,7 +102,11 @@ export async function refreshBrand() {
     if (turn !== themeFetch || !data) return
     const next = siteTheme(data)
     const builtIn = !next && response.headers.get('X-HopAxis-Default-Theme') === 'qinglan'
-    if (builtIn === inherited && JSON.stringify(next) === JSON.stringify(published)) return
+    const name = response.headers.get('X-HopAxis-Site-Name')
+    const display = name ? brandName(decodeURIComponent(name)) : ''
+    if (display === siteName && builtIn === inherited && JSON.stringify(next) === JSON.stringify(published))
+      return
+    siteName = display
     inherited = builtIn
     published = next
     applyPreferences()
@@ -152,9 +158,11 @@ function applyTheme() {
 }
 function applyPreferences() {
   Object.assign(prefs, personal)
-  const skin = published || (inherited && personal.color === 'site' ? qinglan : null)
+  if (siteName && personal.brand === 'HopAxis') prefs.brand = siteName
+  const showQinglan = layoutPreview ? layoutPreview === 'qinglan' : inherited && personal.color === 'site'
+  const skin = published || (showQinglan ? qinglan : null)
   if (skin) {
-    const {brand = personal.brand, layout, light, dark} = skin
+    const {brand = prefs.brand, layout, light, dark} = skin
     Object.assign(prefs, {brand, light, dark, color: 'custom'})
     root.dataset.themeLayout = layout
   } else delete root.dataset.themeLayout
@@ -174,6 +182,11 @@ function save(values) {
   } catch {
     /* Private browsing can make these preferences page-local. */
   }
+  applyPreferences()
+}
+// Preview either built-in layout without persisting a site publication.
+export function previewSetupLayout(layout) {
+  layoutPreview = layout
   applyPreferences()
 }
 export function setTheme(theme) {

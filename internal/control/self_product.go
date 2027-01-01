@@ -139,7 +139,7 @@ func selfProductView(_ *sql.Tx, p commercePlan, _ string) (any, error) {
 			restrictions = append(restrictions, extra)
 		}
 	}
-	return map[string]any{"destination_mode": g.mode(), "templates": templates, "protocols": g.Protocols,
+	return map[string]any{"ix": g.IX, "destination_mode": g.mode(), "templates": templates, "protocols": g.Protocols,
 		"restrictions": restrictions,
 		"first":        g.First, "last": g.Last, "manual": g.manual(), "auto": g.Auto, "random": g.Random, "limit": g.Limit,
 		"reserve": p.Self.Reserve, "address_mode": g.AddressMode, "addresses": g.Addresses, "target_ports": g.TargetPorts,
@@ -241,6 +241,9 @@ func selfProductSource(p commercePlan, o commerceOrder, q renewalQuote, rec self
 	src := prev
 	if prev.ID != "" && (prev.Plan != p.ID || prev.Kind != "subscription") {
 		return src, problem(409, "权益来源不一致")
+	}
+	if prev.ID != "" && o.Kind != "stop" && ((prev.Grant.IX != nil) != (p.Self.Grant.IX != nil) || p.Self.Grant.IX != nil && len(prev.Fronts) > p.Self.Grant.IX.MaxIPs) {
+		return src, problem(409, "现有前置绑定与新授权不兼容")
 	}
 	src.ID, src.Plan, src.Label, src.Kind = o.Service, o.Plan, p.Name, "subscription"
 	src.Version++
@@ -491,6 +494,10 @@ func selfRebind(tx *sql.Tx, c spec.Catalog, rec selfRecord, account string, src 
 		}
 		v := &c.Services[i]
 		v.Self = selfCloneRule(old)
+		if src.Grant.IX != nil {
+			v.Self.IX = true
+			v.Self.Fronts = slices.Clone(src.Fronts)
+		}
 		if !src.Grant.AllowProxy {
 			v.Self.Proxy = ""
 		}

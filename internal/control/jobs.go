@@ -297,6 +297,12 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 			if l.UsesAccess() && !slices.Contains(n.Drivers, spec.AccessFeature) {
 				return nil, problem(409, "节点 "+id+" 需升级后才能应用访问规则组")
 			}
+			if l.Native.HasVendor() && !slices.Contains(n.Drivers, spec.VendorExitFeature) {
+				return nil, problem(409, "节点 "+id+" 需升级后才能使用商家端口池")
+			}
+			if l.Native != nil && (!slices.Contains(n.Drivers, spec.NativeExitFeature) || !slices.Contains(n.Drivers, "dispatch-v1")) {
+				return nil, problem(409, "节点 "+id+" 需升级后才能使用内置多出口和调度额度")
+			}
 			if l.Stream != nil && !slices.Contains(n.Drivers, spec.StreamFeature) {
 				return nil, problem(409, "节点 "+id+" 未允许 Nginx Stream 隧道")
 			}
@@ -627,8 +633,53 @@ type relaySecret struct {
 // Inject per-tunnel secrets only in the specific Node delivery, never into
 // the preview, audit trail or the catalog returned to administration clients.
 func hydrate(tx *sql.Tx, a *spec.Assignment) error {
+	granted := map[string]bool{}
 	for i := range a.Listeners {
 		l := &a.Listeners[i]
+		if l.Native.HasVendor() {
+			for _, edge := range l.Native.Branches {
+				if edge.Mapping == "" {
+					continue
+				}
+				// Keep eligibility for delayed batches from retired workers. A Node
+				// never assigned this supplier cannot steer its quota by reporting it.
+				key := vendorGrantKey(l.NodeID, edge.NodeID)
+				if !granted[key] {
+					if e := persist.Save(tx, key, true); e != nil {
+						return e
+					}
+					granted[key] = true
+				}
+			}
+		}
+		if l.Native != nil && l.Protocol != "tcp" {
+			// Copy the plan descriptor before adding per-listener probe secrets.
+			route := *l.Native
+			l.Native = &route
+			route.Checks = map[string]string{}
+			ids := []string{l.ID}
+			if l.Role == "entry" {
+				ids = nil
+				for _, br := range route.Branches {
+					if br.Mapping == "" {
+						ids = append(ids, br.ListenerID)
+					}
+				}
+			}
+			for _, id := range ids {
+				name := "native-check/" + id
+				var key string
+				err := persist.Load(tx, name, &key)
+				if errors.Is(err, sql.ErrNoRows) {
+					key = identity.Hash(identity.Random() + identity.Random() + identity.Random())
+					err = persist.Save(tx, name, key)
+				}
+				if err != nil {
+					return err
+				}
+				route.Checks[id] = key
+			}
+		}
 		if l.FXP != nil {
 			v := *l.FXP
 			l.FXP = &v

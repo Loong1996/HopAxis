@@ -163,6 +163,8 @@ func (s *Server) hostInventory(r *http.Request) (any, error) {
 	}
 	_, db, _ := s.sources.geo.current(s.db)
 	detected := map[string]string{}
+	detail := map[string]sourceGeoLabel{}
+	resolver := geoResolver(db, nil)
 	now := time.Now()
 	for i, n := range nodes {
 		for _, ip := range dnsAddresses(n, statuses[i], now) {
@@ -171,11 +173,12 @@ func (s *Server) hostInventory(r *http.Request) (any, error) {
 			}
 			if cc := db.Lookup(ip).Country; cc != "" {
 				detected[n.ID] = cc
+				detail[n.ID] = resolver.exact(ip)
 				break
 			}
 		}
 	}
-	return map[string]any{"directory": out, "detected": detected, "codes": strings.Fields(hostCountries), "observe": s.appEnabled("observe"), "notifications": s.appEnabled("notifications")}, nil
+	return map[string]any{"directory": out, "detected": detected, "details": detail, "codes": strings.Fields(hostCountries), "observe": s.appEnabled("observe"), "notifications": s.appEnabled("notifications")}, nil
 }
 
 func init() {

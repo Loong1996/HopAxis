@@ -280,11 +280,11 @@ func (s *Server) kernelExchange(tx *sql.Tx, id string, r spec.Report, reply *spe
 }
 
 func (s *Server) serveKernelPackage(w http.ResponseWriter, r *http.Request) {
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+	if nodePeer(r) == nil {
 		http.NotFound(w, r)
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	id := peer.Subject.CommonName
 	name := r.PathValue("name")
 	q := kernelQueue{}

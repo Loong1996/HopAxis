@@ -81,7 +81,7 @@ func (s *Server) accessCheck(r *http.Request) (any, error) {
 		return nil, err
 	}
 	geo := db.Lookup(ip)
-	return map[string]any{"result": rt.Match(cmd.Group.ID, ip), "ip": ip.String(), "location": geo, "operator": access.OperatorID(geo.ASN)}, nil
+	return map[string]any{"result": rt.Match(cmd.Group.ID, ip), "ip": ip.String(), "location": geo, "detail": db.Details(ip), "operator": access.OperatorID(geo.ASN)}, nil
 }
 
 func (s *Server) accessRefresh(r *http.Request) (any, error) {

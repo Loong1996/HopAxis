@@ -33,7 +33,7 @@ func (l Listener) HealthEndpointAllowed(b HealthBinding, target string) bool {
 		}
 		return l.SpeedEndpoint(b.Next, target)
 	case "final":
-		if b.Next != "" || l.RelayHop || l.FXP != nil && l.Role == "entry" || l.Stream != nil && len(l.Stream.Branches) > 0 {
+		if b.Next != "" || l.Native != nil && l.Role == "entry" || l.RelayHop || l.FXP != nil && l.Role == "entry" || l.Stream != nil && len(l.Stream.Branches) > 0 {
 			return false
 		}
 		if l.Tunnel != nil {

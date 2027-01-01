@@ -61,6 +61,7 @@ def package(work):
     for arch in MACHINES:
         (source / "bin" / f"hopaxis-linux-{arch}").write_bytes(program(arch))
         (source / "bin" / f"hopaxis-claim-linux-{arch}").write_bytes(program(arch))
+        (source / "bin" / f"hopaxis-archive-linux-{arch}").write_bytes(program("archive-" + arch))
         drivers = source / f"fetch-{arch}"
         drivers.mkdir()
         for name in DRIVERS:
@@ -189,6 +190,20 @@ class Distribution(unittest.TestCase):
         for name in ("", "../signing.key", "server.key", "notes.md"):
             self.assertEqual(self.request(name)[0], 404)
         self.assertEqual(self.request(SUMS + ".sig"), (200, (self.release / (SUMS + ".sig")).read_bytes()))
+
+    def test_archive_service_assets(self):
+        import tarfile
+        sums = {f: h for h, f in (line.split() for line in (self.dist / SUMS).read_text().splitlines())}
+        with tarfile.open(self.dist / "hopaxis-offline-linux.tar.gz") as package:
+            inner = {f: h for h, f in (line.split() for line in package.extractfile("hopaxis/" + SUMS).read().decode().splitlines())}
+            for arch in MACHINES:
+                name = f"hopaxis-archive-linux-{arch}"
+                raw = program("archive-" + arch)
+                self.assertEqual((self.dist / name).read_bytes(), raw)
+                self.assertEqual(package.extractfile("hopaxis/" + name).read(), raw)
+                self.assertEqual(sums[name], sandbox.digest(raw))
+                self.assertEqual(inner[name], sums[name])
+                self.assertEqual(self.request(name), (200, raw))
 
     def test_market_archives(self):
         import tarfile

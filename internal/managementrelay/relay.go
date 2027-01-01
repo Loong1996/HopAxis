@@ -1,23 +1,26 @@
-// Package managementrelay provides an opaque TLS byte stream to one pinned
-// local controller origin. No incoming request can select the destination.
+// Package managementrelay forwards an end-to-end mTLS or HopAxis SSH stream
+// to the front's own controller. An incoming request cannot select a destination.
 package managementrelay
 
 import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"golang.org/x/crypto/ssh"
 )
@@ -44,6 +47,23 @@ type Service struct {
 }
 
 func Start(parent context.Context, r spec.ManagementRelayRoute, origin, pin string, key ed25519.PrivateKey) (*Service, error) {
+	return start(parent, r, origin, pin, key, 0, identity.Pair{})
+}
+
+// StartTCP receives the port from the authenticated controller heartbeat.
+// A front uses its own identity for readiness checks only. Each IX performs
+// an independent, pinned handshake directly with the controller.
+func StartTCP(parent context.Context, r spec.ManagementRelayRoute, origin, pin string, key ed25519.PrivateKey, tcpPort uint16, front identity.Pair) (*Service, error) {
+	if !r.TCP() || tcpPort == 0 {
+		return nil, errors.New("控制器未开启 TCP 管理监听")
+	}
+	return start(parent, r, origin, pin, key, tcpPort, front)
+}
+
+func start(parent context.Context, r spec.ManagementRelayRoute, origin, pin string, key ed25519.PrivateKey, tcpPort uint16, front identity.Pair) (*Service, error) {
+	if r.TCP() != (tcpPort != 0) {
+		return nil, errors.New("管理中继协议不匹配")
+	}
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
@@ -52,20 +72,36 @@ func Start(parent context.Context, r spec.ManagementRelayRoute, origin, pin stri
 	}
 	u, _ := url.Parse(origin)
 	port := u.Port()
+	if r.TCP() {
+		port = strconv.Itoa(int(tcpPort))
+	}
 	if port == "" {
 		port = "443"
 	}
 	target := net.JoinHostPort(u.Hostname(), port)
-	if target == r.Listen {
+	if target == r.Listen || "tcp://"+target == r.Endpoint {
 		return nil, errors.New("不能监听控制器自身端口")
 	}
 	config, err := identity.Pin(pin)
 	if err != nil {
 		return nil, err
 	}
+	transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
+	if r.TCP() {
+		cert, err := front.TLS()
+		if err != nil || cert.Leaf == nil || cert.Leaf.Subject.CommonName != r.Front {
+			return nil, errors.New("TCP 管理中继缺少本机节点证书")
+		}
+		config.Certificates = []tls.Certificate{cert}
+		transport.DisableKeepAlives = false
+		transport.IdleConnTimeout = 30 * time.Second
+		if err = nodechannel.ConfigureSecure(transport, origin, "tcp://"+target, pin, r.Front, "", nil); err != nil {
+			return nil, err
+		}
+	}
 	s := &Service{route: r, origin: origin, target: target, expiry: time.Now().Add(leaseDuration),
 		state: spec.ManagementRelayStatus{ID: r.ID}, probe: make(chan struct{}, 1), done: make(chan struct{}),
-		health: &http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		health: &http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if r.Mode == "reverse_ssh" {
 		if len(key) != ed25519.PrivateKeySize {
 			return nil, errors.New("缺少中继专用密钥")
@@ -176,8 +212,9 @@ func (s *Service) check(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
+	_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 	res.Body.Close()
-	if res.StatusCode != 200 {
+	if err != nil || res.StatusCode != 200 {
 		return false
 	}
 	s.set(true, "", time.Since(start).Milliseconds())
@@ -285,18 +322,28 @@ func (s *Service) accept(remote net.Addr) bool {
 	return true
 }
 
+func (s *Service) acceptsHeader(reader *bufio.Reader) bool {
+	if s.route.TCP() {
+		const prefix = nodechannel.ClientVersion + "\r\n"
+		header, err := reader.Peek(len(prefix))
+		return err == nil && string(header) == prefix
+	}
+	header, err := reader.Peek(5)
+	return err == nil && header[0] == 22 && header[1] == 3 && header[2] <= 4 && header[3] <= 64
+}
+
 func (s *Service) forward(ctx context.Context, in net.Conn) {
 	defer func() { s.mu.Lock(); s.state.Connections--; s.mu.Unlock() }()
 	defer in.Close()
 	stop := context.AfterFunc(ctx, func() { _ = in.Close() })
 	defer stop()
-	// Only a TLS client hello is forwarded. There is no HTTP CONNECT,
-	// SOCKS, SSH session, generic dialing or application-layer termination.
+	// Match only the explicitly selected protocol. This is an early filter,
+	// not authentication. The controller still verifies the end-to-end peer.
 	timeout := time.AfterFunc(6*time.Second, func() { _ = in.Close() })
 	reader := bufio.NewReader(in)
-	header, err := reader.Peek(5)
+	ok := s.acceptsHeader(reader)
 	timeout.Stop()
-	if err != nil || header[0] != 22 || header[1] != 3 || header[2] > 4 || header[3] > 64 {
+	if !ok {
 		return
 	}
 	out, err := (&net.Dialer{Timeout: 6 * time.Second, KeepAlive: 20 * time.Second}).DialContext(ctx, "tcp", s.target)

@@ -23,8 +23,24 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 	if p.Strategy == "reverse" && t.Driver != "gost" && t.Driver != "fxp-v2udp" {
 		return fmt.Errorf("反向连接仅支持 GOST 和 FXP V2 UDP")
 	}
-	if t.Driver != "gost" && !spec.FXPDriver(t.Driver) && t.StreamProfile == "" {
-		return fmt.Errorf("正向多出口仅支持 GOST、FXP 和 Nginx Stream")
+	if t.Driver == "native" {
+		options := p.NativeOptions()
+		if !options.ValidOptions(p.Strategy) || p.ProbeSeconds != 0 && t.Protocol == "udp" {
+			return fmt.Errorf("请核对内置多出口的重试、超时和回切选项。TCP 探测间隔应为 5–3600 秒，连续次数为 1–10")
+		}
+		if t.WireGuard != "" || t.Transport != nil && (t.Transport.TLSServerName != "" || t.Transport.WebSocketPath != "") {
+			return fmt.Errorf("内置多出口不能叠加专网、TLS 或 WebSocket")
+		}
+		for _, path := range t.Paths {
+			if len(path.Hops) > 0 || len(path.HopCandidates) > 0 {
+				return fmt.Errorf("内置多出口要求前置直达各出口，请移除固定中转和备选中转")
+			}
+		}
+	} else if p.ProbeSeconds != 0 || p.ProbeFailures != 0 || p.ProbeSuccesses != 0 || p.RetrySeconds != 0 || p.DialTimeoutMS != 0 || p.NoFailback {
+		return fmt.Errorf("仅内置多出口可配置重试间隔、超时和回切")
+	}
+	if t.Driver != "native" && t.Driver != "gost" && !spec.FXPDriver(t.Driver) && t.StreamProfile == "" {
+		return fmt.Errorf("正向多出口仅支持内置转发、GOST、FXP 和 Nginx Stream")
 	}
 	if p.ReversePort < 0 || p.ReversePort > 65535 || p.Strategy != "reverse" && (p.ReverseAddress != "" || p.ReversePort != 0) {
 		return fmt.Errorf("回连地址和独立承载端口仅适用于反向隧道")
@@ -47,7 +63,11 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 		return fmt.Errorf("无效的出口策略")
 	}
 	for i, id := range p.Exits {
-		if inv.nodes[id] == nil || slices.Contains(p.Exits[:i], id) {
+		pool := len(inv.pools[id]) > 0
+		if pool && (t.Driver != "native" || p.Strategy == "reverse") {
+			return fmt.Errorf("商家端口池仅支持内置正向多出口")
+		}
+		if !pool && inv.nodes[id] == nil || slices.Contains(p.Exits[:i], id) {
 			return fmt.Errorf("出口 %s 不存在或重复", id)
 		}
 	}
@@ -77,6 +97,9 @@ func (inv *inventory) validatePolicy(t spec.Template) error {
 			}
 		}
 		for _, id := range p.Exits {
+			if len(inv.pools[id]) > 0 {
+				continue
+			}
 			from, to := last, inv.nodes[id]
 			if p.Strategy == "reverse" {
 				from, to = to, from
@@ -216,10 +239,54 @@ func (b *builder) expandRelay(t spec.Template, path spec.Path, l *spec.Listener,
 	return r
 }
 
+// Keep these ports distinct from fixed paths: the IX consumes authenticated
+// UDP checks itself. Entries may share an IX port for the same target and ACL.
+func (b *builder) expandNative(t spec.Template, p spec.Path, l *spec.Listener, policy string) spec.Route {
+	r := spec.Route{Entry: p.Entry, ServiceID: l.ServiceID, Target: l.Target}
+	l.Strategy = t.Policy.Strategy
+	options := t.Policy.NativeOptions()
+	l.Native = &options
+	scope := identity("native-exits", policy, fmt.Sprint(t.Policy.ProbeSeconds, t.Policy.ProbeFailures, t.Policy.ProbeSuccesses))
+	for _, id := range t.Policy.Exits {
+		if m, ok := b.portsByExit[[2]string{l.ServiceID, id}]; ok {
+			if len(r.ListenerIDs) == 0 {
+				r.ListenerIDs = []string{l.ID}
+				r.Via = []string{m.Endpoint}
+			}
+			r.Exits = append(r.Exits, spec.ExitBranch{NodeID: id, ListenerID: identity("vendor", id, m.ID), Mapping: m.ID, Endpoint: m.Endpoint, ExpiresAt: m.ExpiresAt})
+			continue
+		}
+		next := b.transit(t, scope, b.nodes[id], b.nodes[p.Entry], r.Target, "")
+		b.listeners[next].Native = &spec.NativeRoute{ProbeSeconds: options.ProbeSeconds, ProbeFailures: options.ProbeFailures, ProbeSuccesses: options.ProbeSuccesses}
+		if len(r.ListenerIDs) == 0 {
+			r.ListenerIDs = []string{l.ID, next}
+		}
+		r.Exits = append(r.Exits, spec.ExitBranch{NodeID: id, ListenerID: next})
+	}
+	// No direct business address is ever supplied to the front.
+	l.Target = ""
+	return r
+}
+
 func (b *builder) resolvePolicies() error {
 	for i := range b.routes {
 		r := &b.routes[i]
 		l := b.listeners[r.ListenerIDs[0]]
+		if l.Native != nil {
+			seen := map[string]bool{}
+			for j := range r.Exits {
+				br := &r.Exits[j]
+				if br.Mapping == "" {
+					br.Endpoint = b.dialEndpoint(r.Entry, br.ListenerID)
+				}
+				if seen[br.Endpoint] {
+					return fmt.Errorf("入口 %s 的多个内置出口使用同一连接地址 %s", r.Entry, br.Endpoint)
+				}
+				seen[br.Endpoint] = true
+			}
+			l.Native.Branches = slices.Clone(r.Exits)
+			continue
+		}
 		if l.Stream != nil {
 			if err := b.resolveStream(r, l); err != nil {
 				return err
@@ -318,6 +385,18 @@ func branchRoutes(routes []spec.Route) []spec.Route {
 	var out []spec.Route
 	add := func(r spec.Route) {
 		r.RelayPaths = nil
+		if slices.ContainsFunc(r.Exits, func(br spec.ExitBranch) bool { return br.Mapping != "" }) {
+			for _, br := range r.Exits {
+				clone := r
+				clone.ListenerIDs = []string{r.ListenerIDs[0]}
+				if br.Mapping == "" {
+					clone.ListenerIDs = append(clone.ListenerIDs, br.ListenerID)
+				}
+				clone.Via = []string{br.Endpoint}
+				out = append(out, clone)
+			}
+			return
+		}
 		out = append(out, r)
 		if len(r.Exits) < 2 || len(r.ListenerIDs) < 2 || len(r.Via) == 0 {
 			return

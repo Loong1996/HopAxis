@@ -273,11 +273,11 @@ func assetArch(name string) string {
 
 func (s *Server) serveUpgrade(w http.ResponseWriter, r *http.Request) {
 	fail := func() { http.NotFound(w, r) }
-	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Range") != "" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Range") != "" || nodePeer(r) == nil {
 		fail()
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	id, name := r.PathValue("id"), r.PathValue("name")
 	task, err := s.deliveryTask(peer, id, name)
 	if err != nil {

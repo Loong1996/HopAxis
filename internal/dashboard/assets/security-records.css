@@ -1,0 +1,36 @@
+.sec-records {display:grid;gap:18px;min-width:0;overflow-wrap:anywhere}
+.sec-records .between,.sec-records .inline,.sec-records .actions {flex-wrap:wrap;gap:10px}
+.sec-records h2,.sec-records h3 {margin:0}
+.sec-strip {margin-block:16px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--picked);border:var(--line);border-radius:14px;overflow:hidden}
+.sec-strip>div {padding:14px 18px;display:grid;gap:6px;align-content:start}
+.sec-strip strong {font-size:clamp(16px,1.7vw,23px);color:var(--accent-ink);font-variant-numeric:tabular-nums;line-height:1.3}
+.sec-records small {display:block;line-height:1.6}
+.sec-fields {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.sec-query {margin-top:18px}
+.sec-query :is(input,select,.field) {margin:0;min-width:0;max-width:100%;width:100%}
+.sec-query-line {display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:12px 0}
+.sec-query-line .field {flex:1 1 230px}
+.sec-results>.between {padding:16px 0}
+.sec-row,.sec-channel {display:grid;align-items:center;gap:16px;padding:16px 0;border-top:var(--line);grid-template-columns:1fr 1.65fr .9fr auto;font-variant-numeric:tabular-nums}
+.sec-row>div,.sec-channel>div {min-width:0;overflow-wrap:anywhere}
+.sec-row strong,.sec-channel strong {font-weight:600;line-height:1.6}
+.sec-row small,.sec-channel small {margin-top:3px}
+.sec-channel {grid-template-columns:1fr 1.4fr 1.6fr auto}
+.sec-detail,.sec-detail dd {overflow-wrap:anywhere}
+@media(max-width:1120px){
+ .sec-fields,.sec-strip,.sec-channel,.sec-row {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sec-channel .btn,.sec-row .actions {justify-self:end}
+}
+@media(max-width:620px){
+ .sec-fields,.sec-row,.sec-channel {grid-template-columns:minmax(0,1fr);gap:10px}
+ .sec-channel .btn,.sec-row .actions {justify-self:start}
+ .sec-strip>div {padding:10px}
+ .sec-records .surface {min-width:0}
+}
+@media(max-width:440px){
+ .sec-channel strong,.sec-strip strong {font-size:14px}
+ .sec-records .sec-strip>div {padding-inline:8px}
+}
+.sec-binding {display:grid;gap:12px;margin:12px 0;min-width:0}
+.sec-binding .field {min-width:0}
+.sec-targets {max-height:32vh;overflow:auto}

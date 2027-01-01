@@ -127,7 +127,7 @@ export function meterFields(l = {}) {
     <>
       {' '}
       {productFields(l)}
-      <div className="fields">
+      <div className="fields" data-meter-options="">
         {select(
           '流量重置',
           'cycle',
@@ -171,6 +171,8 @@ export function bindMeter(form) {
   })
   const update = () => {
     const tracked = +e.quota.value > 0
+    e.cycle.closest('[data-meter-options]').hidden = !tracked
+    e.reset_day.closest('label').hidden = e.cycle.value !== 'monthly'
     e.cycle.disabled = e.direction.disabled = e.multiplier.disabled = !tracked
     e.multiplier.readOnly = e.direction.value === 'total2'
     e.reset_day.disabled = !tracked || e.cycle.value !== 'monthly'

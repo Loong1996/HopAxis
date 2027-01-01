@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -12,7 +14,7 @@ import (
 )
 
 const dispatchKey = "dispatch-quota/v1"
-const dispatchUsage = "SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE role='host' AND service='' AND day BETWEEN ? AND ?"
+const dispatchUsage = "SELECT day,node,listener,rx,tx,incomplete FROM usage WHERE (role='host' OR (role='transit' AND listener LIKE 'vendor/@%')) AND service='' AND day BETWEEN ? AND ?"
 
 type dispatchRule struct {
 	IncludeEntries bool   `json:"include_entries,omitempty"`
@@ -22,6 +24,8 @@ type dispatchRule struct {
 	Enabled        bool   `json:"enabled"`
 	QuotaBytes     uint64 `json:"quota_bytes"`
 	Threshold      int    `json:"threshold"`
+	WarnThreshold  int    `json:"warn_threshold,omitempty"`
+	StopThreshold  int    `json:"stop_threshold,omitempty"`
 	Direction      string `json:"direction"`
 	Cycle          string `json:"cycle"`
 	ResetDay       int    `json:"reset_day"`
@@ -32,6 +36,7 @@ type dispatchPolicy struct {
 	Rule        dispatchRule
 	// Remember a confirmed exclusion through late gap reports and restarts.
 	ExcludedSince string
+	StoppedSince  string
 }
 
 type dispatchReport struct {
@@ -48,6 +53,8 @@ type dispatchReport struct {
 	Reported bool   `json:"reported"`
 	Gap      bool   `json:"gap"`
 	Excluded bool   `json:"excluded"`
+	Warning  bool   `json:"warning,omitempty"`
+	Stopped  bool   `json:"stopped,omitempty"`
 }
 
 func init() { register(module{Routes: (*Server).dispatchQuotaRoutes}) }
@@ -72,6 +79,25 @@ func loadDispatch(db persist.DB) (map[string]dispatchPolicy, error) {
 	return rules, nil
 }
 
+func dispatchResources(c spec.Catalog) []spec.Node {
+	out := slices.Clone(c.Nodes)
+	seen := map[string]bool{}
+	for _, m := range c.Mappings {
+		if m.Pool != "" && !seen[m.Pool] {
+			out = append(out, spec.Node{ID: "@" + m.Pool, Name: "商家池 · " + m.Pool})
+			seen[m.Pool] = true
+		}
+	}
+	return out
+}
+func dispatchResource(c spec.Catalog, id string) bool {
+	if strings.HasPrefix(id, "@") {
+		return slices.ContainsFunc(c.Mappings, func(m spec.Mapping) bool { return m.Pool != "" && "@"+m.Pool == id })
+	}
+	_, ok := getNode(c, id)
+	return ok
+}
+
 // Called by commitVersion so a recycled node ID cannot inherit an opt-in.
 func pruneDispatchQuotas(tx *sql.Tx, next spec.Catalog) error {
 	rules, err := loadDispatch(tx)
@@ -80,7 +106,7 @@ func pruneDispatchQuotas(tx *sql.Tx, next spec.Catalog) error {
 	}
 	before := len(rules)
 	for id := range rules {
-		if _, ok := getNode(next, id); !ok {
+		if !dispatchResource(next, id) {
 			delete(rules, id)
 		}
 	}
@@ -92,6 +118,8 @@ func pruneDispatchQuotas(tx *sql.Tx, next spec.Catalog) error {
 
 func (r dispatchRule) valid() bool {
 	return r.Node != "" && r.QuotaBytes > 0 && r.QuotaBytes <= 1<<53-1 && r.Threshold >= 1 && r.Threshold <= 100 &&
+		r.WarnThreshold >= 0 && r.WarnThreshold < r.Threshold &&
+		(r.StopThreshold == 0 || r.StopThreshold >= r.Threshold && r.StopThreshold <= 100) &&
 		(r.Direction == "both" || r.Direction == "tx" || r.Direction == "rx" || r.Direction == "max") &&
 		(r.Cycle == "monthly" || r.Cycle == "daily" || r.Cycle == "weekly") && r.ResetDay >= 1 && r.ResetDay <= 31
 }
@@ -130,9 +158,14 @@ func (d *dispatchReport) add(rx, tx uint64, gap bool) {
 	d.TX += tx
 }
 
+func (r dispatchRule) thresholdBytes(percent int) uint64 {
+	// QuotaBytes <= 2^53-1, so even a 100 percent threshold fits.
+	return (r.QuotaBytes*uint64(percent) + 99) / 100
+}
+
 func (d *dispatchReport) calculate() {
 	// Round up to a whole byte. The browser-safe quota bound also keeps the product in range.
-	d.Limit = (d.QuotaBytes*uint64(d.Threshold) + 99) / 100
+	d.Limit = d.thresholdBytes(d.Threshold)
 	switch d.Direction {
 	case "rx":
 		d.Used = d.RX
@@ -159,7 +192,11 @@ func dispatchReports(db persist.DB, rules map[string]dispatchPolicy, now time.Ti
 		}
 		start, reset := p.Rule.window(now)
 		first = min(first, start)
-		reports[id] = &dispatchReport{dispatchRule: p.Rule, Start: start, Reset: reset, Excluded: p.Rule.Enabled && p.ExcludedSince == start}
+		reports[id] = &dispatchReport{
+			dispatchRule: p.Rule, Start: start, Reset: reset,
+			Excluded: p.Rule.Enabled && p.ExcludedSince == start,
+			Stopped:  p.Rule.Enabled && p.Rule.StopThreshold > 0 && p.StoppedSince == start,
+		}
 	}
 	if len(reports) == 0 {
 		return reports, nil
@@ -174,6 +211,10 @@ func dispatchReports(db persist.DB, rules map[string]dispatchPolicy, now time.Ti
 		if err := rows.Scan(&u.Day, &u.NodeID, &u.ListenerID, &u.RX, &u.TX, &u.Incomplete); err != nil {
 			return nil, err
 		}
+		if strings.HasPrefix(u.ListenerID, spec.VendorMeterPrefix+"@") {
+			u.NodeID = strings.TrimPrefix(u.ListenerID, spec.VendorMeterPrefix)
+			u.ListenerID = ""
+		}
 		if d := reports[u.NodeID]; d != nil && u.Day >= d.Start && (d.Interface == "" || d.Interface == u.ListenerID) {
 			d.add(u.RX, u.TX, u.Incomplete)
 		}
@@ -184,19 +225,20 @@ func dispatchReports(db persist.DB, rules map[string]dispatchPolicy, now time.Ti
 	for id, d := range reports {
 		d.calculate()
 		d.correct(rules[id].Adjustments)
-		if !preview && d.Excluded {
-			continue
-		}
-		reached := d.Reported && !d.Gap && d.Used >= d.Limit
-		if preview || reached {
+		warn := d.Reported && d.WarnThreshold > 0 && d.Used >= d.thresholdBytes(d.WarnThreshold)
+		reached := d.Reported && d.Used >= d.Limit
+		stop := d.StopThreshold > 0 && d.Used >= d.thresholdBytes(d.StopThreshold)
+		if !strings.HasPrefix(id, "@") && (preview || !d.Gap && (warn || reached && !d.Excluded || stop && !d.Stopped)) {
 			st, err := status(db, id)
 			if err != nil {
 				return nil, err
 			}
 			d.Gap = d.Gap || st.MeterError != ""
 		}
-		if d.Enabled && reached && !d.Gap {
-			d.Excluded = true
+		if d.Enabled && !d.Gap {
+			d.Warning = warn
+			d.Excluded = d.Excluded || reached
+			d.Stopped = d.Stopped || reached && stop
 		}
 	}
 	return reports, nil
@@ -214,15 +256,20 @@ func (s *Server) excludedNodes(db persist.DB, now time.Time) (map[string]bool, e
 		})
 		return result, err
 	}
+	excluded, _, err := dispatchMasks(db, now)
+	return excluded, err
+}
+
+func dispatchMasks(db persist.DB, now time.Time) (map[string]bool, map[string]bool, error) {
 	rules, err := loadDispatch(db)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reports, err := dispatchReports(db, rules, now, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	excluded := map[string]bool{}
+	excluded, stopped := map[string]bool{}, map[string]bool{}
 	changed := false
 	for id, d := range reports {
 		p := rules[id]
@@ -232,21 +279,35 @@ func (s *Server) excludedNodes(db persist.DB, now time.Time) (map[string]bool, e
 			since = d.Start
 			action = "dispatch_exclude"
 		}
-		if p.ExcludedSince != since {
-			p.ExcludedSince = since
-			rules[id] = p
+		stopSince := ""
+		if d.Stopped {
+			stopped[id] = true
+			stopSince = d.Start
+		}
+		if p.StoppedSince != stopSince {
+			p.StoppedSince = stopSince
 			changed = true
-			if err := audit(db, "system", action, id+" "+d.Start); err != nil {
-				return nil, err
+			if d.Stopped {
+				if err := audit(db, "system", "dispatch_stop_native", id+" "+d.Start); err != nil {
+					return nil, nil, err
+				}
 			}
 		}
+		if p.ExcludedSince != since {
+			p.ExcludedSince = since
+			changed = true
+			if err := audit(db, "system", action, id+" "+d.Start); err != nil {
+				return nil, nil, err
+			}
+		}
+		rules[id] = p
 	}
 	if changed {
 		if err := persist.Save(db, dispatchKey, rules); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return excluded, nil
+	return excluded, stopped, nil
 }
 
 func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
@@ -262,7 +323,7 @@ func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			for _, node := range cur.Catalog.Nodes {
+			for _, node := range dispatchResources(cur.Catalog) {
 				if _, ok := rules[node.ID]; !ok {
 					rules[node.ID] = dispatchPolicy{Rule: dispatchRule{Node: node.ID, QuotaBytes: 1 << 40, Threshold: 90, Direction: "both", Cycle: "monthly", ResetDay: 1}}
 				}
@@ -271,7 +332,7 @@ func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			for _, node := range cur.Catalog.Nodes {
+			for _, node := range dispatchResources(cur.Catalog) {
 				d := reports[node.ID]
 				d.Name = node.Name
 				out = append(out, d)
@@ -286,14 +347,14 @@ func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		if !rule.valid() {
-			return nil, problem(422, "请检查节点、正整数字节额度、1–100% 阈值、计量方向、周期和 1–31 日重置日")
+			return nil, problem(422, "请核对节点、额度、方向和账期。预警须低于退出阈值，强制断开不得早于退出，百分比为 1–100")
 		}
 		err := s.db.Update(func(tx *sql.Tx) error {
 			cur, err := current(tx)
 			if err != nil {
 				return err
 			}
-			if _, ok := getNode(cur.Catalog, rule.Node); !ok {
+			if !dispatchResource(cur.Catalog, rule.Node) {
 				return problem(404, "未找到节点")
 			}
 			rules, err := loadDispatch(tx)
@@ -327,4 +388,32 @@ func (s *Server) dispatchQuotaRoutes(mux *http.ServeMux) {
 		})
 		return rule, err
 	})
+}
+
+// Notify once per active template, even when many ports and entries share it.
+func nativeQuotaAlerts(st spec.State, reports map[string]*dispatchReport, next map[string]string) {
+	if len(reports) == 0 {
+		return
+	}
+	active := map[string]bool{}
+	for _, svc := range st.Catalog.Services {
+		if !svc.Disabled {
+			active[svc.TemplateID] = true
+		}
+	}
+	for _, t := range st.Catalog.Templates {
+		if !active[t.ID] || t.Driver != "native" || t.Policy == nil || len(t.Policy.Exits) < 2 {
+			continue
+		}
+		exhausted := true
+		for _, id := range t.Policy.Exits {
+			if d := reports[id]; d == nil || !d.Excluded {
+				exhausted = false
+				break
+			}
+		}
+		if exhausted {
+			next["native-exhausted/"+t.ID] = t.Name + " (" + t.ID + ") 全部内置出口已达调度额度，暂停新会话"
+		}
+	}
 }

@@ -51,7 +51,7 @@ export const strategies = [
   ['ip_hash', '来源 IP 哈希'],
 ]
 
-export function grantFields(g = {}, catalog = {}, prefix = '', product = false) {
+export function grantFields(g = {}, catalog = {}, prefix = '', product = false, reserve = 0) {
   const key = field => prefix + field
   const access = (catalog.access_groups || []).map(v => [v.id, v.label || v.name])
   function options(kind) {
@@ -105,10 +105,17 @@ export function grantFields(g = {}, catalog = {}, prefix = '', product = false) 
       <div className="fields">
         {enumSelect('目标模式', key('destination_mode'), modes, g.destination_mode || 'fixed')}
         {number('规则上限（含已停用）', key('limit'), g.templates?.length ? (g.limit ?? 1) : 1, 5000, 0)}
+        {product && number('连续保留端口数', 'self_product_reserve', reserve, 65535, 0)}
         {number('起始端口', key('first'), g.first || '', 65535)}
         {number('结束端口', key('last'), g.last || '', 65535)}
       </div>
-      <small data-i18n="">规则上限填 0 表示本授权不限条数，仍受账户、端口池和系统容量限制。</small>
+      {product ? (
+        <small data-i18n="">
+          规则上限填 0 不限条数。连续保留填 0 按实时空闲分配，其他值会为每份订阅在全部入口预留同一段端口。
+        </small>
+      ) : (
+        <small data-i18n="">规则上限填 0 表示本授权不限条数，仍受账户、端口池和系统容量限制。</small>
+      )}
       <div className="self-checks">
         {check('允许手动选择入口端口', key('manual'), g.manual || !g.destination_mode)}
         {check('允许自动分配入口端口', key('auto'), g.auto)}
@@ -276,8 +283,10 @@ export function bindGrant(section) {
     field('target_ports').required = custom
     field('addresses').required = custom && field('address_mode').value === 'allow'
     for (const el of section.querySelectorAll('.self-option')) {
-      const selected = el.querySelector('input[type=checkbox]').checked
-      el.querySelector('input[maxlength="60"]').required = selected
+      const selected = el.querySelector('input[type=checkbox]').checked && !el.hidden
+      const alias = el.querySelector('input[maxlength="60"]')
+      alias.required = selected
+      if (section.dataset.selfPrefix === 'sp_') alias.closest('label').hidden = !selected
       const more = el.querySelector('details')
       if (more) more.hidden = !selected
     }

@@ -16,6 +16,10 @@ import (
 func (p *mergePlan) remap(kind string, ids []string) []string {
 	out := slices.Clone(ids)
 	for i, id := range ids {
+		if kind == "node" && strings.HasPrefix(id, "@") {
+			out[i] = "@" + p.name("vendorpool", id[1:])
+			continue
+		}
 		out[i] = p.name(kind, id)
 	}
 	return out
@@ -178,13 +182,14 @@ func (p *mergePlan) addMappings(in spec.Catalog) error {
 		}
 		reuse := false
 		v.Sources = p.remap("node", v.Sources)
+		v.Pool = p.name("vendorpool", v.Pool)
 		if !exists {
 			for _, m := range p.cur.Catalog.Mappings {
 				if !strings.EqualFold(m.Endpoint, v.Endpoint) || m.Protocol != v.Protocol && m.Protocol != "both" && v.Protocol != "both" {
 					continue
 				}
 				options := []string{"endpoint"}
-				if m.Target == v.Target && m.Protocol == v.Protocol && m.Confirmed == v.Confirmed && slices.Equal(m.Sources, v.Sources) {
+				if m.Pool == v.Pool && m.ExpiresAt == v.ExpiresAt && m.Target == v.Target && m.Protocol == v.Protocol && m.Confirmed == v.Confirmed && slices.Equal(m.Sources, v.Sources) {
 					options = append(options, "reuse")
 				}
 				choice := p.conflict("mapping", old, m.ID, "商家映射端点冲突。请填写另行核实的新端点，或明确复用完全一致的目标映射", options...)

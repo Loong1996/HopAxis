@@ -16,6 +16,8 @@ import (
 const SelfTargetFeature = "self-target-v1"
 
 type SelfRule struct {
+	IX       bool               `json:"ix,omitempty"`
+	Fronts   []string           `json:"fronts,omitempty"`
 	Source   string             `json:"source"`
 	Mode     string             `json:"mode"`
 	Protocol string             `json:"protocol,omitempty"`

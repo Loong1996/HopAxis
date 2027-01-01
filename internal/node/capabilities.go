@@ -18,7 +18,7 @@ func legacyCapabilities(drivers []string) []string {
 			spec.EntryGateFeature, spec.SharedFeature, spec.GOSTWireGuardFeature, spec.ManagedWGFeature,
 			spec.BonusFeature, spec.SelfTargetFeature, spec.FilterFeature, spec.NICLimitFeature, spec.StreamFeature:
 			return 0
-		case spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature,
+		case spec.NativeExitFeature, spec.StageFeature, spec.TargetProbeFeature, spec.AddressFamilyFeature,
 			spec.SocatUDPFeature, spec.FXPReverseFeature, spec.FXPMultiFeature, spec.FXPOptionsFeature, spec.FXPWGFeature,
 			spec.PluginBBRAdvanced, spec.IngressManaged, "nftables-managed", "iptables-managed":
 			return 2

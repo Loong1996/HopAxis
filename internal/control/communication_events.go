@@ -175,11 +175,11 @@ func (s *Server) canStream(peer *x509.Certificate) error {
 	return nil
 }
 func (s *Server) managementEvents(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" || r.URL.RawQuery != "" || r.ContentLength != 0 || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+	if r.Method != "GET" || r.URL.RawQuery != "" || r.ContentLength != 0 || nodePeer(r) == nil {
 		write(w, nil, problem(403, "需要已登记的节点证书"))
 		return
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	if err := s.canStream(peer); err != nil {
 		write(w, nil, err)
 		return

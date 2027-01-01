@@ -106,8 +106,10 @@ async function trial(_, trigger) {
     const labels = [
       geo.country && area(geo.country),
       geo.province && provinceName(geo.province),
+      d.detail?.city,
       d.operator && carrier(d.operator),
       geo.asn && 'AS' + geo.asn,
+      d.detail?.as_name,
     ].filter(Boolean)
     const hit = decision.rule ? t('命中规则') + ' ' + decision.rule : t('默认动作')
     mountRegion(

@@ -4,6 +4,7 @@ import {$, options, select, check, input, stamp, notice, icon} from './ui.js'
 import {ui, request, node, nodeStatus, limitText, lastSeen, speed} from './state.js'
 import {open, close, back, notify, guarded, restoreAction} from './sheet.js'
 import {catalogRows} from './route-pages.js'
+import {attribution} from './region-labels.js'
 import {syncAccount} from './theme-account.js'
 
 const path = '/hosts/inventory'
@@ -69,13 +70,20 @@ function act(key, label, extra = '', css = 'small') {
 function step(key, label, disabled) {
   return act(key, label, disabled ? 'disabled' : '')
 }
+function hostDetail(data, id) {
+  const v = data?.details?.[id]
+  return [v?.city, v?.operator, v?.asn && 'AS' + v.asn, v?.as_name].filter(Boolean).join(' · ')
+}
 function country(data, id) {
   const override = data?.directory.countries[id]
   const code = override || data?.detected[id]
   return code ? (
     <>
       {' '}
-      <span translate="no">{code}</span>
+      <span translate="no" title={override ? undefined : hostDetail(data, id)}>
+        {code}
+      </span>
+      {!override && data?.details?.[id]?.city && <small translate="no">{data.details[id].city}</small>}
       {override && <small>手动修正</small>}
     </>
   ) : (
@@ -191,6 +199,7 @@ export function hostRows(items, render, drivers, startLive) {
             <p>此分组暂无主机。打开“分组与排序”添加成员。</p>
           )}
         </div>
+        {!!Object.keys(data?.details || {}).length && attribution()}
       </>
     )
   }
@@ -529,6 +538,8 @@ async function editCountry(item) {
           [['', '自动识别 · ' + (v.detected[item.id] || '未知')], ...codes],
           d.countries[item.id] || '',
         )}
+        {hostDetail(v, item.id) && <p translate="no">{hostDetail(v, item.id)}</p>}
+        {v.detected[item.id] && attribution()}
         <p>仅修正主机清单标记，不影响来源地域、访问控制或 DNS。</p>
       </>
     ),

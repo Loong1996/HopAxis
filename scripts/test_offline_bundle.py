@@ -15,7 +15,8 @@ ARCH = {"amd64": ("x86_64", 2, 62), "arm64": ("aarch64_generic", 2, 183),
 DRIVERS = ("realm", "gost", "LICENSE.realm", "LICENSE.gost")
 COMMON = {"HopAxis-market.tgz", "HopAxis-market.zip", "install.sh", "fetch-drivers.sh", "hopaxis-manage.sh", "hopaxis-manage-linux.py", "join-node.sh", "setup-bbr.sh", "setup-updates.sh", "install-panel-docker.sh",
           "hopaxis-controller.service", "hopaxis-node.service",
-          *(f"hopaxis-linux-{a}" for a in ARCH), *(f"hopaxis-claim-linux-{a}" for a in ARCH)}
+          *(f"hopaxis-linux-{a}" for a in ARCH), *(f"hopaxis-claim-linux-{a}" for a in ARCH),
+          *(f"hopaxis-archive-linux-{a}" for a in ARCH)}
 LINUX = "hopaxis-dev-linux.tar.gz"
 SOURCE = "hopaxis-dev-source.tar.gz"
 SUMS = "SHA256SUMS"
@@ -83,7 +84,7 @@ def linux_bundle(path, outer):
             else:
                 files[name] = digest(stream)
     require(files, SDK | {"README.md", "README.zh-CN.md", "plugins/node-info.json", "licenses/LICENSE-Go",
-                          "docs/linux.md", "docs/docker.md", "docs/china-install.md", "docs/update-center.md",
+                          "docs/linux.md", "docs/docker.md", "docs/china-install.md", "docs/update-center.md", "docs/audit-server.md",
                           "docs/portal.md", "docs/next-validation.md", "licenses/NOTICE-geo.md",
                           "docs/install-panel.md", "docs/next-progress.md", "internal/geodata/README.md", "themes/harbor/theme.json",
                           "modules/maintenance.json", "plugins/handover-v2.json"}, LINUX)
@@ -204,10 +205,11 @@ def verify(root, pin=None, complete=False):
     ipk(luci, "all", None)
     for arch, (target, bits, machine) in ARCH.items():
         binary = f"hopaxis-linux-{arch}"
-        with paths[binary].open("rb") as stream:
-            header = stream.read(20)
-        check(header[:6] == b"\x7fELF" + bytes((bits, 1)) and
-              int.from_bytes(header[18:], "little") == machine, f"{binary} ELF 架构错误")
+        for asset in (binary, f"hopaxis-archive-linux-{arch}"):
+            with paths[asset].open("rb") as stream:
+                header = stream.read(20)
+            check(header[:6] == b"\x7fELF" + bytes((bits, 1)) and
+                  int.from_bytes(header[18:], "little") == machine, f"{asset} ELF 架构错误")
         image(paths[f"hopaxis-docker-linux-{arch}.tar.gz"], arch, files)
         node = f"hopaxis-node_{version}_{target}.ipk"
         require(paths, {node}, "OpenWrt 交付目录")
@@ -218,7 +220,7 @@ def verify(root, pin=None, complete=False):
             names = {name for name, _ in entries(archive)}
         prefixes = {name.removesuffix("cmd/hopaxis/main.go") for name in names
                     if name.endswith("cmd/hopaxis/main.go")}
-        check(any({prefix + file for file in ("go.mod", "scripts/package.sh", "install.sh", "scripts/join-node.sh",
+        check(any({prefix + file for file in ("go.mod", "cmd/hopaxis-archive/main.go", "scripts/package.sh", "install.sh", "scripts/join-node.sh",
                                             "scripts/setup-bbr.sh", "scripts/setup-updates.sh", "scripts/install-panel-docker.sh", "internal/updatecenter/host.go",
                                             "internal/dashboard/assets/updates.js", "mobile/android/build.py",
                                             "mobile/ios/App.swift", "docs/next-validation.md", "internal/geodata/regions.hx.gz",

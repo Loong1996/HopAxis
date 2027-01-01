@@ -23,9 +23,9 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. 打开 `https://127.0.0.1:9800/setup`。使用主管理员身份登录，在向导中核对主库、选择应用、更改初始密码。新用户可保留 SQLite。
+3. 登录 `https://127.0.0.1:9800/admin`，新安装的控制器会自动进入[初始化向导](../../docs/panel-setup.md)。修改初始密码，核对面板设置和通信方式，再选择应用预设。可以保留 SQLite 和默认 mTLS。
 
-![首次设置中确认当前 SQLite 数据库](../../docs/images/first-setup.png)
+![初始化向导中的功能预设](../../docs/images/first-setup.png)
 
 4. 到 `/admin` 重新登录，打开「节点管理」。若 Node 在其他主机，需先配置可达的管理地址与相应的 HTTPS 证书。SSH 隧道仅供当前电脑访问。
 

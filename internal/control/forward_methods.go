@@ -70,7 +70,7 @@ func methodMatch(t spec.Template, key string) bool {
 		}
 		switch key {
 		case "mode/mapping":
-			return p.Mapping != ""
+			return p.Mapping != "" || t.Policy != nil && slices.ContainsFunc(t.Policy.Exits, func(x string) bool { return strings.HasPrefix(x, "@") })
 		case "mode/direct":
 			return depth == 0 && p.Mapping == "" && t.StreamProfile == ""
 		case "mode/chain":

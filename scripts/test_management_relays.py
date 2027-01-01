@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the management-relay UI against two fresh Node processes and mTLS on loopback."""
+"""Run the management-relay UI on loopback. --tcp exercises the dedicated SSH transport and recovery."""
 import argparse
 import contextlib
 from pathlib import Path
@@ -21,10 +21,15 @@ def run(options, engine, pw):
         port = spare_port(socket.AF_INET)
         addr = f"127.0.0.1:{port}"
         origin = f"https://{addr}"
-        server = stack.enter_context(running(
-            options.binary, ["controller", "--profile", "light", "--listen", addr,
-                             "--data", work / "ctl", "--advertise", origin],
-            HOPAXIS_ADMIN_PASSWORD=password))
+        passwd = work / "admin"
+        passwd.write_text(password)
+        passwd.chmod(0o600)
+        ctrl = ["controller", "--profile", "light", "--listen", addr, "--unattended-setup",
+                "--password-file", passwd, "--data", work / "ctl", "--advertise", origin]
+        if options.tcp:
+            ctrl += ["--node-tcp-listen", "127.0.0.1:" + str(spare_port(socket.AF_INET))]
+        server = stack.enter_context(running(options.binary, ctrl))
+        nodes = {}
         for _ in range(150):
             if server.poll() is not None:
                 raise RuntimeError("isolated controller stopped")
@@ -63,8 +68,8 @@ def run(options, engine, pw):
               .filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>[x.tagName,x.className,x.scrollWidth,x.clientWidth])""")
             assert not overflow, overflow
 
-        def wait_for(test):
-            for _ in range(125):
+        def wait_for(test, timeout=25):
+            for _ in range(timeout * 5):
                 out = test()
                 if out:
                     return out
@@ -102,17 +107,20 @@ def run(options, engine, pw):
             if allow:
                 args.append("--allow-management-relays")
             process = stack.enter_context(running(options.binary, args))
+            nodes[node_id] = (process,args)
             wait_for(lambda: api("onboarding/" + node_id)["online"])
             assert process.poll() is None
             return api("onboarding/" + node_id)["node_key"]
 
-        def create():
+        def create(front="front"):
             port = spare_port(socket.AF_INET)
             bind = "127.0.0.1:" + str(port)
-            route = "https://" + bind
+            route = ("tcp://" if options.tcp else "https://") + bind
             click("relay-create")
             loc("[name=relayNode]").select_option("ix")
-            loc("[name=relayFront]").select_option("front")
+            loc("[name=relayFront]").select_option(front)
+            if options.tcp:
+                loc("[name=relayTransport]").select_option("tcp")
             expect(loc("[name=relayEndpoint]")).to_have_value("")
             loc("[name=relayListen]").fill(bind)
             loc("[name=relaySource]").fill("127.0.0.1")
@@ -138,9 +146,14 @@ def run(options, engine, pw):
         guide.locator("summary").click()
         catalog = {"nodes":[{"id":"front","name":"内网前置","address":"127.0.0.1"},
                             {"id":"ix","name":"独立 IX","address":"127.0.0.1"}]}
+        if options.tcp:
+            catalog["nodes"].append({"id":"standby", "name":"备用前置","address":"127.0.0.1"})
         preview = api("plans", {"revision":0, "catalog":catalog})
         api("plans/" + preview["id"] + "/apply", {})
         node("front", origin, allow=True)
+        if options.tcp:
+            node("standby",origin,allow=True)
+            wait_for(lambda: all(n["tcp"] for n in api()["fronts"] if n["id"] != "ix" and n["online"]))
         click("refresh")
         expect(loc("#management-relays")).to_contain_text("内网前置")
         main = create()
@@ -194,12 +207,14 @@ def run(options, engine, pw):
         click("page", "management-relays")
         ix_key = node("ix", main["endpoint"])
         wait_for(lambda: api()["paths"][0].get("active")==main["id"])
-        backup = create()
+        if options.tcp:
+            wait_for(lambda: api("security/channels")["live"]["ix"]["mode"]=="tcp")
+        backup = create("standby" if options.tcp else "front")
         wait_for(lambda: api()["paths"][0].get("active")==main["id"])
         click("refresh")
         expect(loc("#management-relays .status").filter(has_text="前置已就绪")).to_have_count(2)
         expect(loc("#management-relays")).to_contain_text("IX 当前使用")
-        expect(loc(".side-base .fleet")).to_contain_text("2 / 2")
+        expect(loc(".side-base .fleet")).to_contain_text("3 / 3" if options.tcp else "2 / 2")
         page.wait_for_selector("body:not(.busy)", state="attached")
         fit()
         snapshot("desktop")
@@ -210,6 +225,8 @@ def run(options, engine, pw):
         click("relay-path", "ix")
         loc("[name=primary]").select_option(backup["id"])
         loc("[name=backup]").select_option(main["id"])
+        if options.tcp:
+            loc("[name=failback]").check()
         accept()
         wait_for(lambda: api()["paths"][0].get("active")==backup["id"])
         assert api("onboarding/ix")["node_key"]==ix_key
@@ -229,12 +246,58 @@ def run(options, engine, pw):
         fit()
         snapshot("mobile-en")
         assert not errors, errors
-        print("PASS", engine, "live two-Node mTLS, primary/backup switch, identity, desktop/mobile and English")
+        print("PASS", engine, "TCP" if options.tcp else "mTLS", "relay, enrollment, manual switch, identity, desktop/mobile and English", flush=True)
+        if options.tcp:
+            assert api()["paths"][0]["failback"]
+            # Stop only the newly spawned test front. The IX must retain
+            # its own certificate while reaching the second authorized front.
+            proc, args = nodes["standby"]
+            proc.terminate()
+            proc.wait(timeout=8)
+            wait_for(lambda: api()["paths"][0].get("active") == main["id"], 45)
+            assert api("security/channels")["live"]["ix"]["mode"] == "tcp"
+            print("PASS",engine,"TCP automatic failover",flush=True)
+            restored = stack.enter_context(running(options.binary,args))
+            wait_for(lambda: api()["paths"][0].get("active") == backup["id"], 95)
+            assert restored.poll() is None and api("onboarding/ix")["node_key"] == ix_key
+            assert api("security/channels")["live"]["ix"]["mode"] == "tcp"
+            print("PASS",engine,"TCP verified automatic failback and stable identity",flush=True)
+            def set_path(**changes):
+                preview = api("management-relays/preview", {"action":"path", "review":api()["review"],
+                                                          "path":{"node":"ix", **changes}})
+                api("management-relays/apply", {"approval":preview["approval"]})
+            def direct(mode):
+                p = api()["paths"][0]
+                return not p.get("active") and not p.get("error") and api(
+                    "security/channels")["live"]["ix"]["mode"] == mode
+            page.reload(wait_until="networkidle")
+            expect(loc("#management-relays")).to_contain_text("Active on IX")
+            click("relay-path", "ix")
+            loc("[name=primary]").select_option("direct-tcp")
+            expect(loc("[name=backup]")).to_have_value("")
+            expect(loc("[name=failback]")).to_be_hidden()
+            fit()
+            snapshot("direct-tcp")
+            accept()
+            wait_for(lambda: direct("tcp"))
+            # Stop the active relay frontend explicitly. Registration and
+            # updates on the approved direct address must keep working.
+            tick = api("security/channels")["live"]["ix"]["seen"]
+            restored.terminate()
+            restored.wait(timeout=8)
+            wait_for(lambda: api("security/channels")["live"]["ix"]["seen"] > tick)
+            assert api("onboarding/ix")["node_key"] == ix_key
+            set_path(primary=main["id"])
+            wait_for(lambda: api()["paths"][0].get("active")==main["id"])
+            set_path()
+            wait_for(lambda: direct("mtls"))
+            print("PASS",engine,"direct TCP and explicit return to mTLS",flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--tcp", action="store_true", help="Use the dedicated TCP relay with two real fronts")
     parser.add_argument("--work", type=Path, default=ROOT/"bin/node-packages-qa")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--browser", choices=["webkit","chromium","both"], default="both")

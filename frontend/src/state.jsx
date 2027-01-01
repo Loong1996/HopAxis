@@ -48,7 +48,25 @@ export const protocols = {both: 'TCP + UDP', tcp: 'TCP', udp: 'UDP'}
 export const activeJob = () => ui.state.jobs.find(j => ['pending', 'rolling_back'].includes(j.status))
 export const catalog = () => ui.state.catalog
 export const find = (kind, id) => catalog()[kind].find(item => item.id === id)
-export const name = (kind, id) => find(kind, id)?.name || id
+export const name = (kind, id) =>
+  kind === 'nodes' && id?.startsWith('@') ? '商家池 · ' + id.slice(1) : find(kind, id)?.name || id
+export function vendorInventory() {
+  const used = new Map(),
+    pools = new Map(),
+    now = Date.now() / 1000
+  for (const r of ui.state.plan?.routes || [])
+    for (const b of r.exits || []) if (b.mapping) used.set(b.mapping, r.service_id)
+  for (const m of catalog().mappings || []) {
+    if (!m.pool) continue
+    const id = '@' + m.pool
+    if (!pools.has(id)) pools.set(id, {id, name: name('nodes', id), free: 0, total: 0, expired: 0})
+    const group = pools.get(id)
+    group.total++
+    if (m.expires_at && m.expires_at <= now) group.expired++
+    else if (m.confirmed && !used.has(m.id)) group.free++
+  }
+  return {used, pools: [...pools.values()]}
+}
 export const node = id => ui.state.nodes.find(n => n.id === id) || {}
 export const driverName = key => drivers[key] || key
 export const protocolName = key => protocols[key] || key
@@ -134,7 +152,11 @@ export function entryReasons(template, r) {
   )
     reasons.push('入口达到调度阈值')
   if (!reasons.length && data.applied.has(r.listener_ids?.[0])) reasons.push('等待入口恢复回执')
-  if (r.exits?.length > 1 && r.exits.every(b => data.exits.has(b.node_id))) reasons.push('无可用调度出口')
+  if (
+    r.exits?.length > 1 &&
+    r.exits.every(b => data.exits.has(b.node_id) || (b.expires_at > 0 && b.expires_at * 1000 <= Date.now()))
+  )
+    reasons.push('无可用调度出口')
   return reasons
 }
 export function routeHealth(
@@ -192,7 +214,13 @@ export function routeHealth(
   }
   if (exits.length) {
     // Management reachability is independent from any particular user session.
-    const issues = exits.map(getNode).filter(n => !n.online || !n.enrolled || n.error || n.diverged)
+    const managed = exits.filter(id => !id.startsWith('@'))
+    if (managed.length !== exits.length) {
+      const active = routes || currentRoutes(service.id)
+      if (active.some(r => r.exits?.some(b => b.expires_at > 0 && b.expires_at * 1000 <= Date.now())))
+        return ['商家端口已到期', 'warn', 'attention']
+    }
+    const issues = managed.map(getNode).filter(n => !n.online || !n.enrolled || n.error || n.diverged)
     const offline = issues.filter(n => !n.online || !n.enrolled)
     if (offline.length === exits.length) return ['出口离线', 'bad', 'attention']
     if (issues.length === exits.length) return ['出口异常', 'bad', 'attention']
@@ -347,6 +375,12 @@ export async function request(path, payload, method = payload === undefined ? 'G
     if (path === '/state' && result.ok) {
       ui.themePreferences = result.headers?.get?.('X-HopAxis-Appearance') || ''
       ui.hasPanelSetup = result.headers?.get?.('X-HopAxis-Setup') === 'v1'
+      ui.requiresSetup = result.headers?.get?.('X-HopAxis-Setup-Required') === '1'
+      const zone = result.headers?.get?.('X-HopAxis-Time-Zone')
+      if (typeof document !== 'undefined') {
+        if (zone) document.documentElement.dataset.panelZone = zone
+        else delete document.documentElement.dataset.panelZone
+      }
       ui.hasPluginPages = result.headers?.get?.('X-HopAxis-Plugin-Pages') === 'enabled'
     }
     if (

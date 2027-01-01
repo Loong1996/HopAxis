@@ -15,6 +15,7 @@ const txt = key => <span data-i18n="">{key}</span>
 const raw = value => <code translate="no">{value}</code>
 const nodeName = id => <strong data-i18n-skip="">{name('nodes', id)}</strong>
 const modes = {listen: '内网直连前置', reverse_ssh: '前置主动 SSH 到 IX'}
+const isTCP = route => !!route?.endpoint?.startsWith('tcp://')
 
 export function relayChoices(data, nodeID) {
   const path = data?.paths?.find(p => p.node === nodeID)
@@ -185,7 +186,7 @@ function leg(r, path) {
 }
 
 function render(data) {
-  const fronts = data.fronts.filter(n => n.enabled && n.online)
+  const fronts = data.fronts.filter(n => n.enabled && n.online && !data.routes.some(r => r.node === n.id))
   const nodes = [...new Set(data.routes.map(r => r.node))]
   return (
     <>
@@ -231,6 +232,8 @@ function render(data) {
                   ? '等待 IX 确认当前管理路径。'
                   : errors[path.error] || errors.invalid,
               )}
+            {path?.failback && <small>{txt('主用恢复后自动回切')}</small>}
+            {path?.direct_tcp && <small>{txt('直连控制器 · TCP')}</small>}
             {!path?.primary && notice(txt('已选择直连。请核对 IX 当前连接后再移除原中继。'))}
             {routes.map(r => leg(r, path))}
           </section>
@@ -287,7 +290,7 @@ async function refresh() {
 
 async function create(nodeID = '', data, wizard) {
   data ??= await request(endpoint)
-  const fronts = data.fronts.filter(n => n.enabled && n.online)
+  const fronts = data.fronts.filter(n => n.enabled && n.online && !data.routes.some(r => r.node === n.id))
   if (!fronts.length)
     return open({
       title: '添加管理中继',
@@ -306,6 +309,7 @@ async function create(nodeID = '', data, wizard) {
       body: warn('请选择与目标不同、并且未通过其他前置管理的在线节点。'),
     })
   const front = choices[0] || fronts[0]
+  const preferTCP = isTCP(relayChoices(data, ix.id)[0]) && data.tcp_port && front.tcp
   open({
     title: '添加管理中继',
     push: !!wizard,
@@ -328,14 +332,26 @@ async function create(nodeID = '', data, wizard) {
             front.id,
           )}
         </div>
-        {select(
-          '连接方式',
-          'relayMode',
-          Object.entries(modes).map(([key, label]) => [key, t(label)]),
-          'listen',
-        )}
+        <div className="fields">
+          {select(
+            '连接方式',
+            'relayMode',
+            Object.entries(modes).map(([key, label]) => [key, t(label)]),
+            'listen',
+          )}
+          {select(
+            '管理协议',
+            'relayTransport',
+            [
+              ['https', 'mTLS'],
+              ['tcp', 'TCP · SSH'],
+            ],
+            preferTCP ? 'tcp' : 'https',
+          )}
+        </div>
+        <small id="relay-transport-hint" aria-live="polite"></small>
         <div className="relay-stack" id="relay-fields"></div>
-        {notice(txt('第一条路径自动成为主用，第二条成为备用。切换管理路径不会改动业务线路。'))}
+        {notice(txt('首条路径为主用，下一条同协议路径为备用。可在主备设置中调整。'))}
         <small data-i18n="">
           不能将自助转发正在使用的目标设为管理地址。使用公网映射时，还会核对获准域名的可能解析结果。
         </small>
@@ -349,10 +365,14 @@ async function create(nodeID = '', data, wizard) {
         mode,
         listen: d.get('relayListen').trim(),
       }
-      if (mode === 'listen')
-        Object.assign(route, {source: d.get('relaySource').trim(), endpoint: d.get('relayEndpoint').trim()})
-      else
+      const scheme = d.get('relayTransport') + '://'
+      if (mode === 'listen') {
+        const endpoint = d.get('relayEndpoint').trim()
+        if (!endpoint.startsWith(scheme)) throw new Error(t('中继地址与所选管理协议不符。'))
+        Object.assign(route, {source: d.get('relaySource').trim(), endpoint})
+      } else
         Object.assign(route, {
+          endpoint: scheme + route.listen,
           ssh_address: d.get('relaySSH').trim(),
           host_fingerprint: d.get('relayFingerprint').trim(),
         })
@@ -366,7 +386,22 @@ async function create(nodeID = '', data, wizard) {
     const address = id => (host(id).includes(':') ? '[' + host(id) + ']' : host(id))
     const target = fields.relayNode.value,
       entry = fields.relayFront.value
-    const endpoint = host(entry) ? 'https://' + address(entry) + ':19181' : ''
+    const canTCP = !!data.tcp_port && fronts.find(f => f.id === entry)?.tcp
+    const protocol = fields.relayTransport
+    protocol.options[1].disabled = !canTCP
+    if (!canTCP) protocol.value = 'https'
+    const tcp = protocol.value === 'tcp'
+    const hint = $('#relay-transport-hint')
+    hint.textContent = !data.tcp_port
+      ? t('使用 TCP 前，请先在「节点管理通道」开启 TCP 监听。')
+      : !canTCP
+        ? t('前置不支持 TCP 管理中继，请先升级前置')
+        : tcp
+          ? t('IX 与控制器通过 SSH 加密通信，前置只负责转送。请确认管理网允许此协议。')
+          : ''
+    hint.hidden = !hint.textContent
+    const port = tcp ? ':19182' : ':19181'
+    const endpoint = host(entry) ? protocol.value + '://' + address(entry) + port : ''
     const attrs = {required: true, spellCheck: 'false', autoComplete: 'off'}
     mountRegion(
       $('#relay-fields'),
@@ -376,7 +411,7 @@ async function create(nodeID = '', data, wizard) {
           {input(
             '前置监听 IP 与端口',
             'relayListen',
-            ip(entry) ? ip(entry) + ':19181' : '',
+            ip(entry) ? ip(entry) + port : '',
             attrs,
             '仅绑定前置实际持有的 IP，端口须大于等于 1024。',
           )}
@@ -388,7 +423,7 @@ async function create(nodeID = '', data, wizard) {
             '使用前置实际看到的源地址。拒绝其他来源。',
           )}
           {input(
-            'IX 可达的 HTTPS 中继地址',
+            tcp ? 'IX 可达的 TCP 中继地址' : 'IX 可达的 HTTPS 中继地址',
             'relayEndpoint',
             loopback(endpoint) ? '' : endpoint,
             attrs,
@@ -412,7 +447,7 @@ async function create(nodeID = '', data, wizard) {
           {input(
             'IX 回环监听',
             'relayListen',
-            '127.0.0.1:19183',
+            tcp ? '127.0.0.1:19184' : '127.0.0.1:19183',
             attrs,
             '只允许 127.0.0.1 和单个非特权端口。',
           )}
@@ -429,7 +464,8 @@ async function create(nodeID = '', data, wizard) {
       show()
     }
   }
-  for (const control of [fields.relayNode, fields.relayFront, fields.relayMode]) control.onchange = update
+  for (const control of [fields.relayNode, fields.relayFront, fields.relayMode, fields.relayTransport])
+    control.onchange = update
   update()
 }
 
@@ -439,6 +475,10 @@ async function editPath(node, data, wizard) {
   const selected = data.paths.find(p => p.node === node)
   if (!choices.length) return create(node, data, wizard)
   const options = choices.map(r => [r.id, routeText(r)])
+  const directOptions = [['', t('恢复原直连方式')]]
+  const current = ui.state.nodes.find(v => v.id === node)
+  if (selected?.direct_tcp || (data.tcp_port && current?.drivers?.includes('management-relay-tcp-v1')))
+    directOptions.push(['direct-tcp', t('直连控制器 · TCP')])
   open({
     title: '主备设置',
     push: !!wizard,
@@ -447,21 +487,58 @@ async function editPath(node, data, wizard) {
     body: (
       <div className="relay-stack relay-controls">
         {nodeName(node)}
-        {select('主用管理路径', 'primary', [['', '直连控制器'], ...options], selected?.primary || '')}
+        {select(
+          '主用管理路径',
+          'primary',
+          [...directOptions, ...options],
+          selected?.direct_tcp ? 'direct-tcp' : selected?.primary || '',
+        )}
         {select('备用管理路径', 'backup', [['', '不使用备用'], ...options], selected?.backup || '')}
+        <div id="relay-failback">
+          {check(
+            '主用恢复后自动回切',
+            'failback',
+            selected?.failback,
+            '使用备用时每分钟验证主用。关闭后会保持当前连接，直到手动切换或连接失败。',
+          )}
+        </div>
         {notice(
-          txt('IX 会先验证新路径。失败时保留原来的管理连接。切回直连须控制器配置可达的 --advertise 地址。'),
+          txt(
+            '切回直连需要配置 --advertise。原直连方式可能使用 TLS，选择直连 TCP 则使用控制器 TCP 端口。验证失败会保留现有路径。',
+          ),
         )}
       </div>
     ),
     confirm: async d =>
       change(
-        {action: 'path', path: {node, primary: d.get('primary'), backup: d.get('backup')}},
+        {
+          action: 'path',
+          path: {
+            node,
+            primary: d.get('primary') === 'direct-tcp' ? '' : d.get('primary'),
+            direct_tcp: d.get('primary') === 'direct-tcp',
+            backup: d.get('backup'),
+            failback: d.has('failback'),
+          },
+        },
         data,
         true,
         wizard,
       ),
   })
+  const fields = $('#sheet form').elements
+  const sync = () => {
+    const primary = choices.find(r => r.id === fields.primary.value)
+    for (const option of fields.backup.options) {
+      if (!option.value) continue
+      const route = choices.find(r => r.id === option.value)
+      option.disabled = !primary || route === primary || isTCP(route) !== isTCP(primary)
+    }
+    if (fields.backup.selectedOptions[0]?.disabled) fields.backup.value = ''
+    fields.failback.disabled = $('#relay-failback').hidden = !fields.backup.value
+  }
+  fields.primary.onchange = fields.backup.onchange = sync
+  sync()
 }
 
 async function change(req, data, push = false, wizard) {
@@ -526,13 +603,16 @@ async function change(req, data, push = false, wizard) {
             <p>
               {txt('主用')}
               {'　'}
-              {path.primary ? describe(path.primary) : txt('直连控制器')}
+              {path.primary
+                ? describe(path.primary)
+                : txt(path.direct_tcp ? '直连控制器 · TCP' : '恢复原直连方式')}
             </p>
             <p>
               {txt('备用')}
               {'　'}
               {path.backup ? describe(path.backup) : txt('不使用备用')}
             </p>
+            {path.failback && txt('主用恢复后自动回切')}
           </>
         )}
         {req.action === 'check' &&

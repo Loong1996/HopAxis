@@ -1,16 +1,19 @@
 """Exercise the released CLI roles against a temporary loopback controller."""
 
 import contextlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 import stat
 import subprocess
 import tempfile
 import time
 
+from fixture_setup import finish_installation
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +30,26 @@ def wait(probe, process):
     raise TimeoutError("local server did not become ready")
 
 
+def setup_client(origin, folder):
+    # Never follow redirects, inherit a proxy or trust a certificate outside
+    # this disposable controller's own root.
+    tls = ssl.create_default_context(cafile=str(folder / "controller-ca.pem"))
+    port = int(origin.rsplit(":", 1)[1])
+    headers = {"Content-Type": "application/json"}
+
+    def request(path, data=None, method=None):
+        with contextlib.closing(http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=8)) as conn:
+            conn.request(method or ("GET" if data is None else "POST"), "/api/v2/" + path,
+                         None if data is None else json.dumps(data), headers)
+            res = conn.getresponse()
+            assert res.status == 200, (path, res.status)
+            if path == "login":
+                headers["Cookie"] = res.getheader("Set-Cookie").split(";", 1)[0]
+            return json.loads(res.read())
+
+    return request
+
+
 def check(work):
     binary = work / "hopaxis"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HOPAXIS_")}
@@ -34,15 +57,18 @@ def check(work):
     subprocess.run(["go", "build", "-o", binary, "./cmd/hopaxis"],
                    cwd=ROOT, check=True, env=env, timeout=120)
     ctl, node = work / "controller", work / "node"
-    initial = ctl / "admin-password"
+    generated = ctl / "admin-password"
+    initial = work / "configured-password"
     replacement = work / "new-password"
     replacement.write_text(secrets.token_urlsafe(24) + "\n")
 
-    def run(*args, stdin=None, ok=True):
+    def run(*args, stdin=None, ok=True, status=None):
         result = subprocess.run([binary, *args], cwd=work, env=env, capture_output=True,
                                 input=stdin, timeout=15)
         if (result.returncode == 0) != ok:
             raise RuntimeError(f"{args[0]} returned {result.returncode}: {result.stderr.decode()}")
+        if status is not None:
+            assert not ok and f"HTTP {status} ".encode() in result.stderr, (args[0], status)
         return result.stdout
 
     @contextlib.contextmanager
@@ -72,28 +98,53 @@ def check(work):
             address, pin = wait(endpoint, proc).groups()
             flags = ["--controller", address, "--fingerprint", pin]
 
-            def admin(action, *args, secret=password, ok=True):
-                raw = run("admin", *flags, "--password-file", secret,
-                          "--action", action, *args, ok=ok)
+            def admin(action, *args, secret=password, key=None, ok=True, status=None):
+                auth = ["--key-file", key] if key else ["--password-file", secret]
+                raw = run("admin", *flags, *auth, "--action", action, *args, ok=ok, status=status)
                 return json.loads(raw) if raw else None
 
             yield admin, flags
 
     snapshot = work / "backup.db"
     with controller(ctl, initial) as (admin, flags):
+        api = setup_client(flags[1], ctl)
+        bootstrap = generated.read_text().strip()
+        api("login", {"password": bootstrap})
+        with initial.open("x") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(finish_installation(api, bootstrap) + "\n")
+        admin("state", secret=generated, ok=False, status=401)
         state = admin("state")
         assert state["revision"] == 0 and state["fingerprint"] == flags[-1]
         run("admin", "--controller", flags[1], "--fingerprint", "0" * 64,
             "--password-file", initial, ok=False)
         catalog = work / "catalog.json"
         catalog.write_text(json.dumps({"nodes": [{"id": "edge", "address": "127.0.0.1"}]}))
-        plan = admin("plan", "--revision", "0", "--catalog", catalog)
+        # Each password login creates a separate browser session. Its plan
+        # cannot be applied by a later login, even for the same admin.
+        preview = admin("plan", "--revision", "0", "--catalog", catalog)
+        admin("apply", "--id", preview["id"], ok=False, status=409)
         assert admin("state")["revision"] == 0
-        job = admin("apply", "--id", plan["id"])["job"]
-        assert job["status"] == "succeeded" and job["revision"] == 1
-        assert admin("apply", "--id", plan["id"])["job"] == job
+        with tempfile.NamedTemporaryFile(mode="w", dir=work) as token_file:
+            pair = api("keys", {"name": "temporary CLI test", "scope": "write"})
+            key = token_file.name
+            try:
+                token_file.write(pair["token"])
+                token_file.flush()
+                assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
+                admin("audit", key=key, ok=False, status=403)
+                plan = admin("plan", "--revision", "0", "--catalog", catalog, key=key)
+                assert admin("state", key=key)["revision"] == 0
+                job = admin("apply", "--id", plan["id"], key=key)["job"]
+                assert job["status"] == "succeeded" and job["revision"] == 1
+                assert admin("apply", "--id", plan["id"], key=key)["job"] == job
+                assert admin("job", "--id", job["id"], key=key) == job
+                admin("plan", "--revision", "0", "--catalog", catalog, key=key, ok=False, status=409)
+            finally:
+                api("keys/" + pair["key"]["id"], method="DELETE")
+            admin("state", key=key, ok=False, status=401)
         assert admin("job", "--id", job["id"]) == job
-        admin("plan", "--revision", "0", "--catalog", catalog, ok=False)
+        admin("plan", "--revision", "0", "--catalog", catalog, ok=False, status=409)
         assert admin("audit")
         print("PASS pinned state, preview, apply, retry, stale revision, job and audit", flush=True)
 
@@ -111,7 +162,7 @@ def check(work):
             admin("backup", "--out", snapshot)
             assert snapshot.read_bytes().startswith(b"SQLite format 3\x00")
             admin("backup", "--out", snapshot, ok=False)
-        for path in (saved, imported, initial, snapshot):
+        for path in (saved, imported, generated, initial, snapshot):
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
         run("passwd", "--data", ctl, stdin=replacement.read_bytes(), ok=False)
         print("PASS private token, enrollment, online Node, backup and password lock", flush=True)

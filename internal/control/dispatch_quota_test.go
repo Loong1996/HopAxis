@@ -202,3 +202,46 @@ func TestDispatchQuotaMeterError(t *testing.T) {
 		report.Batch = nil
 	}
 }
+
+func TestVendorDispatchLedger(t *testing.T) {
+	s, c := fixture(t)
+	admin := testConsole(t, s).login(t)
+	c.Mappings = append(c.Mappings, spec.Mapping{ID: "supplier", Pool: "hk", Protocol: "both", Endpoint: "ix.example.net:19000", Target: "test.example.org:443", Confirmed: true})
+	submit(t, s, c, 1)
+	rule := dispatchRule{Node: "@hk", Enabled: true, QuotaBytes: 100, Threshold: 80, WarnThreshold: 70, StopThreshold: 95, Cycle: "monthly", ResetDay: 1, Direction: "both"}
+	send := func(code int) { b, _ := json.Marshal(rule); admin.call(t, "POST /dispatch-quota", string(b), code) }
+	rule.IncludeEntries = true
+	send(422)
+	rule.IncludeEntries = false
+	send(200)
+	now := time.Now().UTC()
+	if err := s.db.Update(func(tx *sql.Tx) error {
+		return saveBatch(tx, "a", spec.Batch{ID: "untrusted-pool", Usage: []spec.Usage{{NodeID: "a", ListenerID: "vendor/@hk", Day: now.Format(time.DateOnly), Role: "transit", RX: 300}}})
+	}); err == nil {
+		t.Fatal("unassigned vendor meter accepted")
+	}
+	for _, id := range []string{"a", "ix"} {
+		err := s.db.Update(func(tx *sql.Tx) error {
+			if err := hydrate(tx, &spec.Assignment{Listeners: []spec.Listener{{NodeID: id, Role: "entry", Protocol: "tcp", Native: &spec.NativeRoute{Branches: []spec.ExitBranch{{NodeID: "@hk", Mapping: "supplier"}}}}}}); err != nil {
+				return err
+			}
+			return saveBatch(tx, id, spec.Batch{ID: "vendor-meter-" + id, Usage: []spec.Usage{
+				{NodeID: id, Day: now.Format(time.DateOnly), Role: "host", ListenerID: "wan", RX: 300},
+				{NodeID: id, Day: now.Format(time.DateOnly), Role: "transit", ListenerID: "vendor/@hk", RX: 30, TX: 18},
+			}})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := admin.call(t, "GET /dispatch-quota", "", 200)
+	var out []dispatchReport
+	if err := json.Unmarshal(b, &out); err != nil || len(out) != 3 || out[2].Node != "@hk" || out[2].Used != 96 || !out[2].Stopped || out[0].Used != 300 {
+		t.Fatal(string(b), err)
+	}
+	alerts := map[string]string{}
+	opsBillConditions(nil, spec.State{Catalog: c}, map[string]*dispatchReport{"@hk": &out[2]}, now, alerts)
+	if alerts["host-traffic/@hk"] == "" {
+		t.Fatal("provider quota alert missing")
+	}
+}

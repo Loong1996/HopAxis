@@ -16,6 +16,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,8 @@ import (
 )
 
 type Options struct {
+	NoConnectionAudit                               bool
+	ManagementAddress                               string
 	ManagementMode, ManagementCA                    string
 	AllowManagementRelays                           bool
 	AllowKernels                                    bool
@@ -47,6 +50,13 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	secureLink       spec.SecureSelection
+	secureLocked     bool
+	secureTried      int64
+	secureAfter      time.Time
+	recorder         *auditQueue // central upload queue, also drains after a mode change
+	localRecorder    *auditQueue
+	auditPending     bool
 	settings         nodeSettingsState
 	ixPorts          map[string]ixPortLease
 	download         nodeDownload
@@ -94,8 +104,11 @@ type Node struct {
 
 func Run(ctx context.Context, o Options) error {
 	u, e := url.Parse(o.Controller)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || o.ID == "" {
-		return errors.New("请设置 --controller https://主机:端口 和 --id 节点标识")
+	if e != nil || u.Scheme != "https" && !spec.ValidManagementTCP(o.Controller) || u.User != nil || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || o.ID == "" {
+		return errors.New("请设置 --controller https://主机:端口 或获准的 tcp:// 中继地址和 --id 节点标识")
+	}
+	if u.Scheme == "tcp" && (o.ManagementAddress != "" || o.Announce != "") {
+		return errors.New("TCP 中继登记请使用单节点令牌，不可同时指定独立地址或批量发现")
 	}
 	db, e := persist.Open(o.Driver.DataDir, "node", nodeSchema)
 	if e != nil {
@@ -111,8 +124,12 @@ func Run(ctx context.Context, o Options) error {
 	if e != nil {
 		return e
 	}
-	defer m.Close()
 	n := Node{db: db, driver: m, o: o}
+	if _, e := os.Stat(filepath.Join(o.Driver.DataDir, "audit-outbox.db")); e == nil {
+		n.auditPending = true
+	}
+	defer n.closeAuditRecorders()
+	defer m.Close()
 	n.initManagedWG()
 	defer func() { n.network.close() }()
 	n.initIngress()
@@ -181,6 +198,16 @@ func (n *Node) start() error {
 		return e
 	}
 	n.loadManagementRelay()
+	if e := n.loadSecure(); e != nil {
+		return e
+	}
+	if n.o.ManagementAddress != "" {
+		u, e := nodechannel.Endpoint(n.o.ManagementAddress)
+		if e != nil {
+			return e
+		}
+		n.driver.RememberManagementPeer(u.Hostname())
+	}
 	if e := n.loadChannel(); e != nil {
 		return e
 	}
@@ -228,7 +255,7 @@ func (n *Node) start() error {
 		if err := n.restoreAccess(); err != nil {
 			return fmt.Errorf("恢复入口访问策略失败: %w", err)
 		}
-		if e := n.driver.ApplyAccess(n.firewallContext(ctx, n.applied), n.applied.Listeners, n.access.runtime); e != nil {
+		if e := n.driver.ApplyAccess(driver.AuditRevision(n.firewallContext(ctx, n.applied), n.applied.Revision), n.applied.Listeners, n.access.runtime); e != nil {
 			return fmt.Errorf("恢复已确认配置失败: %w", e)
 		}
 		n.network.finish(n.applied.Host)
@@ -270,6 +297,12 @@ func (n *Node) postVia(ctx context.Context, client *http.Client, path string, bo
 	if compressed {
 		req.Header.Set("Content-Encoding", "gzip")
 	}
+	if n.managementRelay.latency > 0 {
+		req.Header.Set("X-HopAxis-Rtt", fmt.Sprint(n.managementRelay.latency))
+	}
+	if n.secureLink.Version > 0 {
+		req.Header.Set("X-HopAxis-Link", fmt.Sprint(n.secureLink.Version))
+	}
 	if path == "exchange" {
 		req.Header.Set(spec.HoldHeader, "1")
 	}
@@ -294,7 +327,7 @@ func (n *Node) postVia(ctx context.Context, client *http.Client, path string, bo
 	if link != nil && (path == "pulse" || path == "exchange") && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent) {
 		n.viaWSS.Store(nodechannel.Carried(link.Conn))
 	}
-	if resp.TLS != nil && n.driver != nil {
+	if (resp.TLS != nil || link != nil && nodechannel.Secure(link.Conn)) && n.driver != nil {
 		n.driver.RememberManagementPeer(req.URL.Hostname())
 		if link != nil && link.Conn != nil && link.Conn.RemoteAddr() != nil {
 			n.driver.RememberManagementPeer(link.Conn.RemoteAddr().String())
@@ -370,6 +403,15 @@ func (n *Node) register(ctx context.Context) error {
 	policy := n.channel
 	var body any = req
 	client := n.client
+	if n.managementSecureAddress() != "" && path == "enroll" {
+		policy.Token = req.Token
+		client, err = n.managementClient(n.auth.Pair, policy)
+		policy.Token = ""
+		if err != nil {
+			return err
+		}
+		defer client.CloseIdleConnections()
+	}
 	if attempt != 0 && strings.HasPrefix(req.Token, nodechannel.LeasePrefix) {
 		lease, e := nodechannel.DecodeLease(req.Token)
 		if e != nil || lease.ID != n.o.ID || lease.Controller != n.o.Controller || lease.Controller != n.managementOrigin() || lease.Fingerprint != n.auth.Pin || lease.Version != n.o.Version ||
@@ -471,13 +513,13 @@ func (n *Node) update(ctx context.Context, a spec.Assignment, dns *spec.AccessDN
 	}
 	apply, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := n.driver.ApplyAccess(n.firewallContext(apply, a), a.Listeners, nextAccess.runtime); err != nil {
+	if err := n.driver.ApplyAccess(driver.AuditRevision(n.firewallContext(apply, a), a.Revision), a.Listeners, nextAccess.runtime); err != nil {
 		return err
 	}
 	if e := n.saveWithAccess(disk, dns); e != nil {
 		undo, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		return errors.Join(e, n.driver.ApplyAccess(n.firewallContext(undo, n.applied), n.applied.Listeners, n.access.runtime))
+		return errors.Join(e, n.driver.ApplyAccess(driver.AuditRevision(n.firewallContext(undo, n.applied), n.applied.Revision), n.applied.Listeners, n.access.runtime))
 	}
 	n.network.finish(a.Host)
 	n.access = nextAccess
@@ -497,6 +539,15 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	}
 	n.discoverNetwork(false)
 	st := spec.NodeStatus{ID: n.o.ID, Version: n.o.Version, Revision: n.applied.Revision, Drivers: n.networkDrivers(append(n.driver.Capabilities(), spec.RestartFeature)), Error: n.lastError, Interfaces: n.meter.names, RXRate: n.meter.rx, TXRate: n.meter.tx}
+	if n.remoteChannelAllowed() && len(st.Drivers) < spec.MaxNodeCapabilities {
+		st.Drivers = append(st.Drivers, spec.SecureFeature)
+	}
+	if !n.o.NoConnectionAudit && len(st.Drivers) < spec.MaxNodeCapabilities {
+		st.Drivers = append(st.Drivers, spec.AuditFeature)
+		if len(st.Drivers) < spec.MaxNodeCapabilities {
+			st.Drivers = append(st.Drivers, spec.AuditWireFeature)
+		}
+	}
 	if slices.Contains(n.features, spec.GOSTWireGuardFeature) {
 		st.GOSTWGGrants = n.driver.GOSTWGGrants()
 	}
@@ -602,6 +653,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 	}
 	n.features = reply.Features
+	n.selectSecure(ctx, reply.Secure)
 	n.ixReply(ctx, reply)
 	n.carrierReply(ctx, reply)
 	n.supportReply(reply)
@@ -609,6 +661,7 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		return false, err
 	}
 	n.managementRelayReply(ctx, reply)
+	n.auditLink(reply.Audit)
 	n.ingressReply(reply)
 	if reply.Plugin != nil && reply.Plugin.Command != nil || reply.Maintenance != nil && reply.Maintenance.ID != "" && reply.Maintenance.ID != n.download.id && n.o.UpdateBridge == "" {
 		n.communication.quick = true
@@ -631,6 +684,12 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		}
 		n.driver.SetBlockedRelays(reply.BlockedRelays)
 		n.blockedRelays = reply.BlockedRelays
+	}
+	if slices.Contains(reply.Features, "dispatch-v1") {
+		n.driver.SetNativeTCPDown(reply.NativeTCPDown)
+	}
+	if slices.Contains(reply.Features, "dispatch-v1") && len(reply.StopNative) > 0 {
+		n.driver.StopNativeExits(reply.StopNative)
 	}
 	n.observeReply(ctx, reply)
 	n.healthReply(ctx, reply)

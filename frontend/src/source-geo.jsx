@@ -11,6 +11,8 @@ Object.assign(english, {
     'One CIDR and label per line, up to 512 rows. The longest prefix wins. Other addresses use the offline index.',
   '仅主管理员可见。离线查看已授权的入口来源分布。':
     'For the main administrator only. Explore authorized ingress sources offline.',
+  '内置库对部分网段补充城市和自治系统名称。城市仅供参考，AS 名称不一定是接入运营商。':
+    'Where available, the built-in index adds an estimated city and AS name. The AS may differ from the access provider.',
   地址库与地图: 'Location index and map',
   '按 UTC 日期筛选': 'Filter by UTC dates',
   起始日期: 'From',
@@ -111,6 +113,9 @@ function country(code) {
   }
 }
 function place(v) {
+  return [region(v), v.city, v.operator, v.asn && 'AS' + v.asn, v.as_name].filter(Boolean).join(' · ')
+}
+function region(v) {
   if (v.custom) return v.custom
   if (v.province) return provinceName(v.province)
   if (v.country) return country(v.country) + (v.country === 'CN' ? ' · ' + t('未细分到省') : '')
@@ -412,6 +417,9 @@ export async function loadGeography(box, q = {}) {
             })}
             {button('geo-lookup', t('查找'), 'search', 'small')}
           </div>
+          <small>
+            {t('内置库对部分网段补充城市和自治系统名称。城市仅供参考，AS 名称不一定是接入运营商。')}
+          </small>
           <div className="geo-lookup-result" role="status">
             {t('只在控制器本地进行查询，不录入来源数据。')}
           </div>

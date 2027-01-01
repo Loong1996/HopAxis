@@ -8,9 +8,11 @@ case "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" in
 esac
 mode=${1:-fxp}
 case "$mode" in
- dispatch|shared|account)
+ native|vendor|dispatch|shared|account)
   image=alpine:3.24
   case "$mode" in
+    native) testname=TestNativeExitDelivery ;;
+    vendor) testname=TestVendorExitDelivery ;;
     dispatch) testname=TestEntryDispatchLive ;;
     shared) testname=TestSharedBudgetLive ;;
     account) testname=TestAccountAdmissionLive ;;

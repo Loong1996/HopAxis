@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.12.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.12.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.12.0/HopAxis-docs.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.13.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.13.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.13.0/HopAxis-docs.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
@@ -25,11 +25,13 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-1. 按安装器打印的路径核对证书、读取初始密码，打开[首次设置](https://127.0.0.1:9800/setup)并改密。
+1. 按安装器打印的路径核对证书、读取初始密码，登录[管理台](https://127.0.0.1:9800/admin)，按[六步向导](docs/panel-setup.md)完成初始化。可保留默认 mTLS，稍后再配置[专用 TCP 和管理中继](docs/secure-channels.md)。[连接审计](docs/connection-audit.md)在插件中心按需安装。
 2. 登录[管理台](https://127.0.0.1:9800/admin)，进入「节点管理 → 接入节点」，保存后复制一键接入命令，在转发主机上粘贴一次。命令含临时凭据，请勿转发。
 3. [建立第一条线路](https://loong1996.github.io/HopAxis/route.html)，用实际应用验证收发。客户可以从[根地址](https://127.0.0.1:9800/)或 `/portal` 进入用户中心。
 
 控制器负责管理配置，Node 承载转发流量。管理机也要转发时，请单独接入一个 Node。远端节点需要能直接访问管理地址或使用[管理中继](docs/management-relay.md)。
+
+[节点管理通道](docs/secure-channels.md)支持按节点指定独立安全地址。[审计中心](docs/connection-audit.md)可按授权记录入口、IX 和指定落地的连接与端口归属，默认关闭。
 
 ## 常用指南
 

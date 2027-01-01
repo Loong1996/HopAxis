@@ -60,7 +60,7 @@ function compactPreview(plan, ctx, requirements = []) {
     ...new Set(
       [r, ...(r.relay_paths || [])].flatMap(path => [
         ...(path.listener_ids || []).slice(1),
-        ...(path.exits || []).flatMap(b => b.listener_ids?.slice(1) || [b.listener_id]),
+        ...(path.exits || []).flatMap(b => (b.mapping ? [] : b.listener_ids?.slice(1) || [b.listener_id])),
       ]),
     ),
   ]
@@ -80,6 +80,8 @@ function compactPreview(plan, ctx, requirements = []) {
           changed.has(l.node_id) &&
           node(l.node_id).online &&
           (!node(l.node_id).drivers?.includes(l.tunnel ? 'gost-relay' : l.driver) ||
+            (l.native?.branches?.some(b => b.mapping) &&
+              !node(l.node_id).drivers?.includes('native-vendors-v1')) ||
             (l.access_group && !node(l.node_id).drivers?.includes('access-groups-v1')) ||
             ((l.drain_service || l.targets?.keep_sessions || l.targets?.probe_seconds) &&
               !node(l.node_id).drivers?.includes('target-probe-v1')) ||
@@ -147,6 +149,15 @@ function compactPreview(plan, ctx, requirements = []) {
   const transit = new Map()
   for (const r of plan.routes) for (const id of relays(r)) transit.set(id, (transit.get(id) || 0) + 1)
   const used = [...new Set(affected.flatMap(relays))]
+  const supplierPorts = new Map()
+  for (const r of affected)
+    for (const b of r.exits || []) {
+      if (b.mapping)
+        supplierPorts.set(b.mapping, [
+          (byId.get(r.service_id) || r.service_id) + ' · ' + b.node_id,
+          b.endpoint,
+        ])
+    }
   const template =
     !remove &&
     (kind === 'templates'
@@ -226,7 +237,22 @@ function compactPreview(plan, ctx, requirements = []) {
               {accessName(item, draft)}
             </p>
           )}
-          {kind === 'mappings' && pathChain([item.endpoint, item.target])}
+          {kind === 'mappings' && (
+            <>
+              {item.pool && <strong translate="no">@{item.pool}</strong>}
+              {pathChain([item.endpoint, item.target])}
+              {!!ctx.more?.length && (
+                <div>
+                  <strong>批量登记池内端口 · {ctx.more.length + 1}</strong>
+                  {ctx.more.map(m => (
+                    <div key={m.id} translate="no">
+                      {m.endpoint}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
       {ctx.groupSummary}
@@ -306,6 +332,12 @@ function compactPreview(plan, ctx, requirements = []) {
           ['落地策略', item.targets.strategy],
           ['落地目标组', item.targets.addresses.join('、')],
         ])}
+      {supplierPorts.size > 0 && (
+        <div>
+          <h3>商家端口池</h3>
+          {details([...supplierPorts.values()])}
+        </div>
+      )}
       {used.length > 0 && (
         <div>
           <h3>自管中转</h3>
@@ -482,10 +514,23 @@ export function edit(kind, id, duplicate = false, templateID = '', preset = {}) 
       }
       if (fresh) draft[kind].push(result)
       else draft[kind][draft[kind].findIndex(item => item.id === id)] = result
+      const more = []
+      if (fresh && kind === 'mappings' && data.get('vendor_extra')?.trim()) {
+        if (!result.pool) throw new Error('批量登记请先填写商家端口池 ID。')
+        const rows = data
+          .get('vendor_extra')
+          .split(/\r?\n/)
+          .map(x => x.trim())
+          .filter(Boolean)
+        if (rows.length >= 256) throw new Error('每次最多登记 256 个端口。')
+        for (const endpoint of rows)
+          more.push({...result, id: makeID('m'), endpoint, name: result.name + ' · ' + (more.length + 2)})
+        draft.mappings.push(...more)
+      }
       const connect = data.get('nodeConnection')
       if (kind === 'nodes' && !fresh && connect !== 'keep' && JSON.stringify(item) === JSON.stringify(result))
         return connectNode(id, connect)
-      await preview({kind, draft, item: result, label, fresh, connect})
+      await preview({kind, draft, item: result, label, fresh, connect, more})
     },
   })
   updateEditor($('.sheet-form'))

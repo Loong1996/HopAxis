@@ -15,6 +15,8 @@ import threading
 import time
 import urllib.request
 
+from fixture_setup import finish_installation
+
 binary = str(Path(sys.argv[1]).resolve())
 addr = '127.0.0.1'
 class Echo(socketserver.BaseRequestHandler):
@@ -112,6 +114,9 @@ def smoke(tmp):
         try:
             client=run_controller(folder)
             request('login',{'password':password.read_text().strip()})
+            assert (password.stat().st_mode & 0o777) == 0o600
+            current_password=finish_installation(request,password.read_text().strip())
+            print('PASS first-run password rotation and sign-in',flush=True)
             pin=request('state')['fingerprint']
             assert re.fullmatch('[a-f0-9]{64}',pin)
             cat={'nodes':[{'id':name,'address':addr,'bind':addr,'pool':str(p)} for name,p in [('a',a),('b',b),('ix',ix)]]}
@@ -152,7 +157,7 @@ def smoke(tmp):
             restored=tmp/'restored'
             subprocess.run([binary,'restore','--data',restored,'--from',backup],check=True)
             client=run_controller(restored)
-            request('login',{'password':password.read_text().strip()})
+            request('login',{'password':current_password})
             assert request('state')['fingerprint']==pin
             wait(lambda:any(x['role']=='entry' and x['rx']>0 and x['tx']>0 for x in request('state')['usage'] or []),50)
             print('PASS restore, reconnect and traffic',flush=True)

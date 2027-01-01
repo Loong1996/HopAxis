@@ -20,6 +20,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/dashboard"
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nodechannel"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -250,6 +251,12 @@ func (s *Server) Handler() http.Handler {
 				if p.scope == "admin" && p.staff == nil {
 					if r.TLS != nil && s.panelSession(r) != nil {
 						w.Header().Set("X-HopAxis-Setup", "v1")
+						if s.startup.Required {
+							w.Header().Set("X-HopAxis-Setup-Required", "1")
+						}
+						if s.startup.Zone != "" {
+							w.Header().Set("X-HopAxis-Time-Zone", s.startup.Zone)
+						}
 					}
 					if cfg, err := loadSidebar(s.db); err == nil && len(cfg) > 0 {
 						w.Header().Set("X-HopAxis-Plugin-Pages", "enabled")
@@ -274,6 +281,10 @@ func (s *Server) Handler() http.Handler {
 			write(w, nil, problem(403, "续办证书仅可用于本次节点登记"))
 			return
 		}
+		if r.URL.Path == nodechannel.SecurePath && r.TLS != nil {
+			s.upgradeSecure(w, r, handler)
+			return
+		}
 		if r.URL.Path == "/api/v2/node/channel" {
 			s.nodeChannel(w, r, handler)
 			return
@@ -290,10 +301,10 @@ func (s *Server) nodeAPI(r *http.Request, path string) (any, error) {
 		cert, e := s.enroll(req)
 		return map[string]string{"cert": cert}, e
 	}
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+	if nodePeer(r) == nil {
 		return nil, problem(403, "未验证节点证书")
 	}
-	peer := r.TLS.VerifiedChains[0][0]
+	peer := nodePeer(r)
 	if path == "/node/renew" {
 		var req spec.Enrollment
 		if e := decode(r, &req); e != nil {
@@ -308,6 +319,9 @@ func (s *Server) nodeAPI(r *http.Request, path string) (any, error) {
 	}
 	report.Status.ViaWSS = viaNodeChannel(r)
 	reply, err := s.exchange(peer, report)
+	if err == nil {
+		s.noteTransport(r, peer)
+	}
 	if err == nil && reply.Diverged && r.Header.Get(spec.HoldHeader) != "1" {
 		return nil, problem(409, "控制器与节点版本分歧，保留本机配置和未确认用量")
 	}
@@ -321,6 +335,10 @@ func (s *Server) adminAPI(r *http.Request, p principal, path string) (any, error
 	}
 	switch path {
 	case "/state":
+		if s.startup.Required && s.panelSession(r) != nil {
+			// A browser needs the controller identity for setup, not catalog data.
+			return map[string]any{"version": s.options.Version, "controller": controller, "fingerprint": s.Fingerprint(), "catalog": spec.Catalog{}}, nil
+		}
 		return s.stateForHTTP(r, p, controller)
 	case "/plans":
 		var req struct {

@@ -389,6 +389,14 @@ func (cmd selfCommand) change(cur snapshot, rec selfRecord, admin bool, scope se
 	v := &c.Services[index]
 	rule := selfCloneRule(*v)
 	rule.Source = src.ID
+	rule.IX = g.IX != nil
+	rule.Fronts = nil
+	if rule.IX {
+		if len(src.Fronts) == 0 || len(src.Fronts) > g.IX.MaxIPs {
+			return c, id, problem(409, "请先为本份纯 IX 订阅绑定前置 IP")
+		}
+		rule.Fronts = slices.Clone(src.Fronts)
+	}
 	if moving {
 		rule.Created = selfCloneRule(prior).Created
 		// Retire only the former grant's holds. A customer pause survives.
@@ -608,6 +616,8 @@ func (s *Server) selfExecute(tx *sql.Tx, r *http.Request, cmd selfCommand, admin
 		return nil, err
 	}
 	switch cmd.Action {
+	case "ix_fronts":
+		return selfIXFronts(tx, cmd, cur, rec, admin)
 	case "display_date":
 		if !admin || cmd.ID == "" || !commerceKey.MatchString(cmd.Key) || cmd.Preview || !slices.ContainsFunc(cur.Catalog.Services, func(v spec.Service) bool { return v.ID == cmd.ID && rec.owns(cmd.Account, v) }) {
 			return nil, problem(403, "请由管理员选择本账户的规则")

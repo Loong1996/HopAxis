@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""New-installation and returning-admin browser checks. Uses loopback and a temporary data directory."""
+
+import argparse
+import contextlib
+from pathlib import Path
+import secrets
+import socket
+import tempfile
+import time
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_ui import launch, running, spare_port
+
+
+def exercise(binary, engine, out):
+    with contextlib.ExitStack() as stack:
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hopaxis-setup-")))
+        initial, final = secrets.token_urlsafe(23), secrets.token_urlsafe(23)
+        secret = directory / "initial"
+        secret.write_text(initial)
+        secret.chmod(0o600)
+        port = spare_port(socket.AF_INET)
+        tcp = spare_port(socket.AF_INET)
+        while tcp == port:
+            tcp = spare_port(socket.AF_INET)
+        host = f"127.0.0.1:{port}"
+        origin = "https://" + host
+        proc = stack.enter_context(
+            running(
+                binary,
+                [
+                    "controller",
+                    "--listen",
+                    host,
+                    "--data",
+                    directory / "data",
+                    "--password-file",
+                    secret,
+                    "--profile",
+                    "light",
+                ],
+            )
+        )
+        pw = stack.enter_context(sync_playwright())
+        browser = stack.enter_context(launch(pw, engine))
+        page = browser.new_page(
+            ignore_https_errors=True, locale="zh-CN", reduced_motion="reduce", service_workers="block"
+        )
+        page.set_default_timeout(8500)
+        errors = []
+        page.route(
+            "**/*",
+            lambda route: route.continue_()
+            if route.request.url.startswith(origin + "/")
+            else route.abort(),
+        )
+        page.on("pageerror", lambda exc: errors.append(exc.stack or str(exc)))
+        loc = page.locator
+        api = origin + "/api/v2/"
+
+        def ready():
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                assert proc.poll() is None
+                try:
+                    if page.request.get(origin + "/healthz", timeout=1000).ok:
+                        return
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            raise AssertionError("controller not ready")
+
+        def login(password):
+            loc("#password").fill(password)
+            loc("#login [type=submit]").click()
+
+        def step(n):
+            expect(loc(f".ps-guide li:nth-child({n})")).to_have_attribute("aria-current", "step")
+            expect(loc(".console")).to_have_count(0)
+            assert not errors, errors
+            for width, height in [(1280, 840), (360, 780)]:
+                page.set_viewport_size({"width": width, "height": height})
+                page.evaluate(
+                    "() => new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))"
+                )
+                assert page.evaluate("() => document.documentElement.scrollWidth<=innerWidth"), (
+                    n,
+                    width,
+                )
+                if out:
+                    out.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(
+                        path=out / f"{engine}-{n}-{width}.png", full_page=True, animations="disabled"
+                    )
+
+        def next_step():
+            loc(".ps-form [type=submit]").click()
+
+        ready()
+        page.goto(origin + "/admin#plugins", wait_until="networkidle")
+        login(initial)
+        step(1)
+        assert page.request.get(api + "audit").status == 428
+        assert page.request.post(api + "keys", data={"name": "probe", "scope": "read"}).status == 428
+        loc("[name=language]").select_option("en")
+        expect(loc("#setup-title")).to_have_text("Welcome to HopAxis")
+        loc("[name=language]").select_option("zh-CN")
+        loc(".ps-choice").nth(1).click()
+        next_step()
+        step(2)
+        loc(".ps-body [name=new_password]").fill("too-short")
+        loc(".ps-body [name=repeat]").fill("too-short")
+        next_step()
+        expect(loc(".ps-form [role=alert]")).to_be_visible()
+        loc(".ps-body [name=new_password]").fill(final)
+        loc(".ps-body [name=repeat]").fill(final)
+        next_step()
+        step(3)
+        loc("[name=site_name]").fill("HopAxis QA")
+        loc("[name=time_zone]").select_option("Asia/Shanghai")
+        next_step()
+        step(4)
+        assert not loc("[name=tcpEnabled]").is_checked()
+        loc("[name=tcpEnabled]").check()
+        expect(loc("[name=tcpIP]")).to_have_value("0.0.0.0")
+        expect(loc("[name=tcpPort]")).to_have_value(str(port + 1))
+        loc("[name=tcpIP]").fill("127.0.0.1")
+        loc("[name=tcpPort]").fill(str(tcp))
+        loc(".ps-body [name=password]").fill(initial)
+        loc(".ps-body [name=confirm]").check()
+        next_step()
+        step(5)
+        loc(".ps-choice").nth(1).click()
+        next_step()
+        step(6)
+        cfg = page.request.get(api + "setup/status").json()
+        assert cfg["draft"]["step"] == 6 and cfg["draft"]["selection"]["name"] == "HopAxis QA"
+        assert initial not in str(cfg) and final not in str(cfg)
+        page.goto(origin + "/admin#settings", wait_until="networkidle")
+        page.reload(wait_until="networkidle")
+        step(6)
+        expect(loc(".ps-body [name=new_password]")).to_have_value("")
+        loc(".ps-body [name=new_password]").fill(final)
+        loc(".ps-body [name=repeat]").fill(final)
+        loc(".ps-body [name=password]").fill(initial)
+        loc(".ps-body [name=confirm]").check()
+        next_step()
+        expect(loc("#login")).to_be_visible()
+        ready()
+        assert page.request.post(api + "login", data={"password": initial}).status == 401
+        page.reload(wait_until="networkidle")
+        login(final)
+        expect(loc(".console main h1")).to_be_visible()
+        expected = {"observe", "dns", "notifications"}
+        cfg = page.request.get(api + "apps").json()
+        assert {k for k, v in cfg["status"].items() if v == "enabled"} == expected, cfg["status"]
+        assert page.request.get(api + "security/listeners").json()["tcp"]["active"]
+        assert not page.request.get(api + "setup/status").json()["defaults"]["required"]
+        page.goto(origin + "/admin#settings", wait_until="networkidle")
+        loc("main [data-do=panel-setup]").first.click()
+        step(1)
+        expect(loc(".ps-head a")).to_be_visible()
+        loc(".ps-head a").click()
+        expect(loc(".console main h1")).to_be_visible()
+        assert not errors, errors
+        print(
+            f"PASS {engine}: forced setup, no bypass, resume, display, listeners, apps, re-login and rerun"
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=Path("bin/hopaxis"))
+    parser.add_argument("--browser", choices=["chromium", "webkit", "firefox"], default="chromium")
+    parser.add_argument("--out", type=Path)
+    opts = parser.parse_args()
+    exercise(opts.binary.resolve(), opts.browser, opts.out)

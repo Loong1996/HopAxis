@@ -336,8 +336,8 @@ func planEditPreview(tx *sql.Tx, id string, in planEdit, now time.Time) (editPre
 	}
 	next := in.Plan
 	next.Periods = slices.Clone(in.Plan.Periods) // Keep the original request digest stable on replay.
-	if (old.Self == nil) != (next.Self == nil) {
-		return out, problem(422, "已发布套餐不能切换固定或自助类型")
+	if (old.Self == nil) != (next.Self == nil) || old.Self != nil && (old.Self.Grant.IX == nil) != (next.Self.Grant.IX == nil) {
+		return out, problem(422, "已发布套餐不能切换固定、自助或纯 IX 类型")
 	}
 	if old.Stock != next.Stock || (old.cumulative() || next.cumulative()) && old.StockMode != next.StockMode {
 		return out, problem(409, "库存已更新或计数方式不一致，请单独补货")

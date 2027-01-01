@@ -320,6 +320,8 @@ func TestPanelTLSUndoTimeoutAndAuthorization(t *testing.T) {
 
 func TestPanelPublicPortAndFactor(t *testing.T) {
 	h, _ := panelFixture(t)
+	// This case needs a completed installation before creating an API key.
+	h.base.UnattendedSetup = true
 	const public = "https://panel.test.invalid:8443"
 	t.Setenv("HOPAXIS_MANAGEMENT_ORIGINS", public)
 	p := servePanel(t, h)

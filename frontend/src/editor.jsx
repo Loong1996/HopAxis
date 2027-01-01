@@ -180,6 +180,10 @@ function savedTargets() {
   )
 }
 function mappingFields(item) {
+  const expires = item.expires_at && new Date(item.expires_at * 1000)
+  const local = expires
+    ? new Date(+expires - expires.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+    : ''
   return (
     <>
       {' '}
@@ -187,11 +191,61 @@ function mappingFields(item) {
         {idName(item, 'IX 乙')}
         {select('商家支持的协议', 'protocol', Object.entries(protocols), item.protocol)}
       </div>
+      <div className="fields">
+        {input(
+          '商家端口池 ID（可选）',
+          'vendor_pool',
+          item.pool || '',
+          {
+            list: 'vendor-pool-ids',
+            maxLength: 64,
+            pattern: '[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}',
+            placeholder: 'hk-ix',
+          },
+          '留空用作固定映射。相同池 ID 的端口共享调度额度，每条线路独占一个端口。',
+        )}
+        <datalist id="vendor-pool-ids">
+          {[
+            ...new Set(
+              catalog()
+                .mappings.map(m => m.pool)
+                .filter(Boolean),
+            ),
+          ].map(id => (
+            <option key={id} value={id} />
+          ))}
+        </datalist>
+        {input(
+          '池内端口到期时间（本地）',
+          'vendor_expiry',
+          local,
+          {type: 'datetime-local', step: 1},
+          '留空长期有效。到期时前置停止使用该端口。',
+        )}
+      </div>
       {input('商家分配的接入地址', 'endpoint', item.endpoint, {
         placeholder: 'ix.example.org:35001',
         required: true,
         spellCheck: 'false',
       })}
+      {!item.id && (
+        <details className="fold">
+          <summary>批量登记池内端口</summary>
+          <label className="field">
+            <span>更多接入地址</span>
+            <textarea
+              name="vendor_extra"
+              rows="4"
+              maxLength={65535}
+              spellCheck={false}
+              placeholder={'ix.example.org:35002\nix.example.org:35003'}
+            />
+            <small>
+              每行一个地址和端口，共用上述池、协议、有效期、来源限制和下方固定落地。请逐一核对商家配置。
+            </small>
+          </label>
+        </details>
+      )}
       {input('商家绑定的落地地址', 'target', item.target, targetAttrs, addressHints)}
       {savedTargets()}
       <details className="fold" {...attributeProps(item.sources?.length ? 'open' : '')}>
@@ -577,7 +631,13 @@ export function readFields(kind, form, data, draft) {
     case 'destinations':
       return {name, target: text('target'), location: getLocation(data)}
     case 'mappings':
+      if (text('vendor_expiry') && !text('vendor_pool'))
+        throw new Error('设置到期时间前请填写商家端口池 ID。')
       return {
+        pool: text('vendor_pool') || undefined,
+        expires_at: text('vendor_expiry')
+          ? Math.floor(new Date(text('vendor_expiry')).getTime() / 1000)
+          : undefined,
         location: getLocation(data),
         name,
         endpoint: text('endpoint'),
@@ -650,7 +710,7 @@ export function readFields(kind, form, data, draft) {
 }
 
 function supportsTargets(t, c) {
-  const direct = t.driver === 'native' && !t.wireguard
+  const direct = t.driver === 'native' && !t.wireguard && !t.policy
   const gost = t.driver === 'gost' && t.policy?.strategy !== 'reverse'
   return expandedPaths(t, c).every(
     p => !p.mapping && ((direct && !p.hops?.length) || (gost && (t.policy || p.hops?.length))),
@@ -764,7 +824,7 @@ export function updateEditor(form) {
   $('#external-config', form).hidden = driver !== 'external'
   form.elements.external_profile.required = driver === 'external'
   el.textContent = {
-    native: '内置 TCP / UDP 转发，无需额外安装内核。',
+    native: '内置 TCP / UDP 转发。可在「多出口与反向隧道」选择主备 IX 或其他出口策略。',
     external: '仅支持直连。请在节点配置中核对外置服务的固定目标和协议。',
     'fxp-v1':
       '两端需在 Linux Node 授权安装受信 FXP 程序。固定路径最后一跳为出口，也可指定出口组。中转节点不接触分支密钥。',

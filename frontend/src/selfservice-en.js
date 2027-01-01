@@ -2,6 +2,35 @@ import {registerErrors} from './localized-request.js'
 import {english} from './i18n-en.js'
 
 Object.assign(english, {
+  '前置 IP': 'Front IPs',
+  '纯 IX 转发': 'IX only',
+  '绑定前置 IP': 'Bind front IPs',
+  '更换前置 IP': 'Change front IPs',
+  保存白名单: 'Save allowlist',
+  '前置 IP 上限': 'Front IP limit',
+  '换绑间隔（秒）': 'Change interval (seconds)',
+  可再次换绑时间: 'Next allowed change',
+  '同时在线前置 IP 数': 'Concurrent front IPs',
+  前置和落地由用户提供: 'Bring your own front and destination',
+  '用户自备前置和落地。仅开放自管 IX 端口，绑定前置 IP 后才可建规则。':
+    'Customers supply the front and destination. Only a managed IX port is exposed. Bind the front IPs before creating rules.',
+  '填写 IX 实际看到的前置出口 IP。保存会替换这份订阅下全部规则的白名单，并可能中断已有连接。':
+    'Use the source IPs seen by the IX. This replaces the allowlist for every rule in this subscription and may interrupt active connections.',
+  '多个 IP 用逗号分隔，不支持域名和网段。': 'Separate IPs with commas. Domains and subnets are not accepted.',
+  '0 表示不限制换绑频率。': 'Set to 0 for no cooldown.',
+  '请先创建开启入口计量、使用静态来源列表的内置直连模板。':
+    'Create a metered direct Native template with a static source list first.',
+  带宽与额度: 'Bandwidth and quota',
+  '默认 30 分钟。填 0 不自动关闭，未付订单会持续占用库存。':
+    'Default 30 minutes. At 0, unpaid orders reserve stock indefinitely.',
+  '多期延长同一订阅，赠送和自动续费沿用默认周期。':
+    'Additional terms extend the subscription. Gifts and auto-renewals use the default term.',
+  '到期或停用后返还名额，上限 5000。': 'Slots return on expiration or deactivation. Maximum 5,000.',
+  '含续费和赠送，按售出期数累计，不返还。': 'Count every period, including renewals and gifts. No returns.',
+  '每份新订阅只占一席，续费不重复占用，到期不返还。':
+    'One slot per new subscription. Renewals do not count. Expired slots are not returned.',
+  '规则上限填 0 不限条数。连续保留填 0 按实时空闲分配，其他值会为每份订阅在全部入口预留同一段端口。':
+    'Use 0 for unlimited rules. Reserve 0 to allocate as needed, or reserve the same consecutive ports at every entry for each subscription.',
   入口监听: 'Entry listener',
   目标连接: 'Destination connection',
   '仅 IPv4': 'IPv4 only',

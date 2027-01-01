@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive grouped GOST paths from the packaged panel through five loopback Nodes."""
+"""Drive grouped native and GOST paths from the packaged panel through five loopback Nodes."""
 import argparse
 import contextlib
 import json
@@ -187,7 +187,58 @@ def exercise(binary, browser, engine):
             assert group["nodes"] == list(members)
             groups[kind] = group["id"]
 
+        group_revision = request()["revision"]
+        # Native exits use the same group and do not require an extra TLS carrier.
         action("group-kind", "entry_groups")
+        action("group-reuse")
+        field("name").fill("内置 IX")
+        field("driver").select_option("native")
+        field("protocol").select_option("both")
+        field("allow").fill(f"{V4}, {V6}")
+        field("group_default").select_option("path")
+        loc("#sheet summary:has-text('多出口与反向隧道')").click()
+        field("policy_strategy").select_option("failover")
+        field("exit_group").select_option(groups["exit_groups"])
+        field("native_probe").fill("30")
+        field("native_probe").press("Tab")
+        field("native_failures").fill("4")
+        field("native_successes").fill("3")
+        field("native_retry").fill("17")
+        field("native_timeout").fill("1200")
+        field("native_failback").uncheck()
+        tpl, = apply(preview())["catalog"]["templates"]
+        assert tpl["policy"] == {"strategy":"failover", "exits":["x","y"], "retry_seconds":17, "probe_seconds":30, "probe_failures":4, "probe_successes":3,
+                                 "dial_timeout_ms":1200, "no_failback":True}
+        action("page", "routes")
+        action("batch")
+        field("text").fill(json.dumps([dict(name="Native", template_id=tpl["id"], target=endpoint, port=0)]))
+        state = apply(preview())
+        for route in state["plan"]["routes"]:
+            echo(ENTRIES[route["entry"]], route["port"])
+        action("page", "dispatch-quota")
+        action("dispatch-edit", "x")
+        field("enabled").check()
+        field("warn_threshold").fill("80")
+        field("threshold").fill("92")
+        field("stop_threshold").fill("91")
+        submit.click()
+        expect(loc("#sheet-error")).to_contain_text("强制断开阈值")
+        field("stop_threshold").fill("98")
+        submit.click()
+        expect(loc("#sheet")).to_contain_text("98%")
+        with page.expect_response(lambda r: r.url == api+"dispatch-quota" and r.request.method=="POST") as save:
+            submit.click()
+        row = save.value.json()
+        assert (row["warn_threshold"],row["threshold"],row["stop_threshold"]) == (80,92,98)
+        expect(loc("#sheet[open],body.busy")).to_have_count(0)
+        print(f"PASS {engine} Native IX, 2 entries, 2 exits, timeout, failback and three quota thresholds",flush=True)
+        action("activity", "history")
+        with page.expect_response(api+f"history/{group_revision}/preview") as rollback:
+            action("rollback", group_revision)
+        expect(loc("#sheet-title")).to_have_text("回退预览")
+        assert not apply(rollback.value.json())["catalog"].get("templates")
+        action("page","groups")
+        action("group-kind","entry_groups")
         templates = {}
         for name, hops in [("固定多跳", "mx"), ("主备线路", "m")]:
             action("group-reuse")
@@ -317,6 +368,75 @@ def exercise(binary, browser, engine):
             closed(host, number)
         assert not errors, errors
         print(f"PASS {engine} conflict 422, rollback to node-only catalog, all listeners closed", flush=True)
+
+        # Add two raw provider ports in one edit. Each bare TCP server
+        # forwards to the original fixture without any HopAxis registration.
+        class Forward(socketserver.BaseRequestHandler):
+            def handle(self):
+                with socket.create_connection(target.server_address, timeout=3) as peer:
+                    while data := self.request.recv(4096):
+                        peer.sendall(data)
+                        self.request.sendall(peer.recv(len(data), socket.MSG_WAITALL))
+
+        raw = []
+        for _ in range(2):
+            relay = stack.enter_context(socketserver.ThreadingTCPServer((V4, 0), Forward))
+            threading.Thread(target=relay.serve_forever, daemon=True).start()
+            stack.callback(relay.shutdown)
+            raw.append(f"{V4}:{relay.server_address[1]}")
+        action("page", "resources")
+        action("page", "mappings")
+        action("new-mappings")
+        field("name").fill("供应商端口")
+        field("protocol").select_option("tcp")
+        field("vendor_pool").fill("east-ix")
+        field("endpoint").fill(raw[0])
+        field("target").fill(endpoint)
+        loc("#sheet summary:has-text('批量登记池内端口')").click()
+        field("vendor_extra").fill(raw[1])
+        field("confirmed").check()
+        state = apply(preview())
+        assert {m["endpoint"] for m in state["catalog"]["mappings"] if m["pool"] == "east-ix"} == set(raw)
+        action("page", "groups")
+        action("group-kind", "exit_groups")
+        action("group-new")
+        field("name").fill("混合 IX 出口")
+        for member in ("@east-ix", "x"):
+            field("group_node").select_option(member)
+        group, = apply(preview())["catalog"]["exit_groups"]
+        assert group["nodes"] == ["@east-ix", "x"]
+        action("group-kind", "entry_groups")
+        action("group-new")
+        field("name").fill("固定前置")
+        field("group_node").select_option("a")
+        apply(preview())
+        action("group-reuse")
+        field("name").fill("混合出口直连")
+        field("driver").select_option("native")
+        field("protocol").select_option("tcp")
+        field("allow").fill(V4)
+        field("group_default").select_option("path")
+        loc("#sheet summary:has-text('多出口与反向隧道')").click()
+        field("policy_strategy").select_option("failover")
+        field("exit_group").select_option(group["id"])
+        tpl, = apply(preview())["catalog"]["templates"]
+        action("page", "routes")
+        action("batch")
+        field("text").fill(json.dumps([dict(name="Bridge"+str(i), template_id=tpl["id"],
+                                            target=endpoint, port=0) for i in range(2)]))
+        state = apply(preview())
+        routes = state["plan"]["routes"]
+        assert {r["exits"][0]["endpoint"] for r in routes} == set(raw)
+        for r in routes:
+            echo(V4, r["port"])
+        action("page", "dispatch-quota")
+        action("dispatch-edit", "@east-ix")
+        expect(loc("#sheet")).to_contain_text("应用字节估算")
+        expect(field("interface")).to_have_count(0)
+        action("close")
+        assert not errors, errors
+        print(f"PASS {engine} bulk provider ports, mixed group, separate allocations, TCP echo, quota scope", flush=True)
+
 
 
 if __name__ == "__main__":

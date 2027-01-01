@@ -3,9 +3,12 @@ package control
 import (
 	"database/sql"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
@@ -36,7 +39,7 @@ func (s *Server) managementRelayRoutes(mux *http.ServeMux) {
 	s.adminRoute(mux, "GET /management-relays", func(r *http.Request) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return managementInfo(s.db)
+		return s.managementView()
 	})
 	s.adminRoute(mux, "GET /management-relays/{id}/authorization", func(r *http.Request) (any, error) {
 		s.mu.Lock()
@@ -141,16 +144,25 @@ func (s *Server) managementRelayRoutes(mux *http.ServeMux) {
 			object := change.ID
 			if change.Action == "create" {
 				object = change.Route.ID + " " + change.Route.Front + " " + change.Route.Node + " " + change.Route.Mode
+				if change.Route.TCP() {
+					object += " tcp"
+				}
 			}
 			if change.Action == "path" {
 				object = change.Path.Node + " " + change.Path.Primary + " " + change.Path.Backup
+				if change.Path.DirectTCP {
+					object += " direct_tcp"
+				}
+				if change.Path.Failback {
+					object += " failback"
+				}
 			}
 			return audit(tx, "admin", "management_relay_"+change.Action, object)
 		})
 		if err != nil {
 			return nil, err
 		}
-		return managementInfo(s.db)
+		return s.managementView()
 	})
 }
 
@@ -191,6 +203,21 @@ func (s *Server) managementPreview(db persist.DB, req managementChange) (managem
 		if !st.Online || st.Diverged || !slices.Contains(st.Drivers, spec.ManagementRelayFrontFeature) || !slices.Contains(st.Drivers, spec.ManagementRelayFeature) {
 			return p, problem(409, "前置须在线，并在本机启用 --allow-management-relays")
 		}
+		if r.TCP() {
+			if s.nodeTCPPort() == 0 {
+				return p, problem(409, "请先在节点管理通道开启控制器 TCP 监听")
+			}
+			if !relayTCPFront(st.Drivers) {
+				return p, problem(409, "前置不支持 TCP 管理中继，请先升级前置")
+			}
+			ix, err := status(db, r.Node)
+			if err != nil {
+				return p, err
+			}
+			if ix.Enrolled && !slices.Contains(ix.Drivers, spec.ManagementRelayTCPFeature) {
+				return p, problem(409, "请先升级 IX 节点并解除本机固定管理地址")
+			}
+		}
 		key, err := managementNodeKey(db, r.Front)
 		if err != nil {
 			return p, err
@@ -207,6 +234,9 @@ func (s *Server) managementPreview(db persist.DB, req managementChange) (managem
 				frontCount++
 			}
 			if other.ID == r.ID || (r.Mode == "listen" && other.Mode == "listen" && other.Front == r.Front && other.Listen == r.Listen) || (other.Node == r.Node && other.Endpoint == r.Endpoint) {
+				return p, problem(409, "该中继地址或监听已被使用，请选择其他端口")
+			}
+			if other.Mode == "reverse_ssh" && r.Mode == "reverse_ssh" && other.Node == r.Node && other.Listen == r.Listen {
 				return p, problem(409, "该中继地址或监听已被使用，请选择其他端口")
 			}
 			if other.Mode == "reverse_ssh" && r.Mode == "reverse_ssh" && other.Node == r.Node && other.HostFingerprint != r.HostFingerprint {
@@ -231,33 +261,50 @@ func (s *Server) managementPreview(db persist.DB, req managementChange) (managem
 		path := p.Paths[r.Node]
 		path.Node = r.Node
 		if path.Primary == "" {
+			path.DirectTCP = false
 			path.Primary = r.ID
-		} else if path.Backup == "" {
+		} else if primary, _ := p.route(path.Primary); path.Backup == "" && primary.TCP() == r.TCP() {
 			path.Backup = r.ID
 		}
 		p.Paths[r.Node] = path
 	case "path":
 		path := req.Path
-		if !hasNode(path.Node) || path.Primary == "" && path.Backup != "" || path.Primary != "" && path.Backup == path.Primary {
+		if !hasNode(path.Node) || path.Primary == "" && path.Backup != "" || path.Primary != "" && (path.Backup == path.Primary || path.DirectTCP) {
 			return p, problem(422, "请核对目标节点和主备中继")
 		}
+		st, err := status(db, path.Node)
+		if err != nil {
+			return p, err
+		}
 		if path.Primary == "" {
-			st, err := status(db, path.Node)
-			if err != nil {
-				return p, err
-			}
 			if st.Enrolled && !spec.ValidManagementEndpoint(s.options.Advertise) {
 				return p, problem(409, "切回直连前请在控制器配置 --advertise HTTPS 管理地址")
+			}
+			if path.DirectTCP && (!st.Enrolled || s.links.policy[path.Node].Address != "") {
+				return p, problem(409, "直连 TCP 适用于已登记且未指定独立管理地址的节点，请核对节点管理通道")
 			}
 			if _, ok := p.Paths[path.Node]; !ok {
 				return p, problem(409, "该节点没有已分配的管理中继")
 			}
+		}
+		if path.Failback && path.Backup == "" {
+			return p, problem(422, "自动回切需要同时选择主备管理中继")
+		}
+		primary, _ := p.route(path.Primary)
+		if (primary.TCP() || path.DirectTCP) && s.nodeTCPPort() == 0 {
+			return p, problem(409, "请先在节点管理通道开启控制器 TCP 监听")
+		}
+		if (primary.TCP() || path.Failback || path.DirectTCP) && st.Enrolled && !slices.Contains(st.Drivers, spec.ManagementRelayTCPFeature) {
+			return p, problem(409, "请先升级 IX 节点并解除本机固定管理地址")
 		}
 		for _, id := range []string{path.Primary, path.Backup} {
 			if id == "" {
 				continue
 			}
 			r, ok := p.route(id)
+			if ok && r.TCP() != primary.TCP() {
+				return p, problem(422, "主备中继须使用同一种管理协议")
+			}
 			if !ok || r.Node != path.Node {
 				return p, problem(422, "请选择已授权给本节点的管理中继")
 			}
@@ -358,6 +405,7 @@ func (s *Server) saveManagementPolicy(tx *sql.Tx, old, p managementPolicy, chang
 			}
 		}
 		if path, exists := p.Paths[id]; exists {
+			cfg.Failback = path.Failback && path.Backup != ""
 			for _, routeID := range []string{path.Primary, path.Backup} {
 				if r, ok := p.route(routeID); ok {
 					cfg.Paths = append(cfg.Paths, spec.ManagementEndpoint{ID: r.ID, Endpoint: r.Endpoint})
@@ -365,6 +413,16 @@ func (s *Server) saveManagementPolicy(tx *sql.Tx, old, p managementPolicy, chang
 			}
 			if path.Primary == "" {
 				cfg.Direct = s.options.Advertise
+				if path.DirectTCP {
+					// No user-supplied host or port. Returning to a direct
+					// path must never silently change the selected protocol.
+					port := s.nodeTCPPort()
+					u, e := url.Parse(cfg.Direct)
+					if e != nil || !spec.ValidManagementEndpoint(cfg.Direct) || port == 0 {
+						return problem(409, "请先在节点管理通道开启控制器 TCP 监听")
+					}
+					cfg.Direct = "tcp://" + net.JoinHostPort(u.Hostname(), strconv.Itoa(int(port)))
+				}
 			}
 		} else if last.Config.Direct != "" {
 			cfg.Direct = last.Config.Direct

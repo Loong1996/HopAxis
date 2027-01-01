@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -226,5 +228,106 @@ func TestManagementRelayFailoverRetainsPinAndClientIdentity(t *testing.T) {
 	}
 	if forbiddenCalls.Load() != 0 {
 		t.Fatal("failed paths silently fell back to direct")
+	}
+}
+
+func TestManagementRelayFailbackAndProtocolBoundaries(t *testing.T) {
+	db, err := persist.Open(t.TempDir(), "node", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var up atomic.Bool
+	var primaryCalls atomic.Int64
+	main := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryCalls.Add(1)
+		if !up.Load() {
+			w.WriteHeader(503)
+		}
+	}))
+	defer main.Close()
+	spare := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer spare.Close()
+	n := Node{db: db, o: Options{ID: "ix", Controller: spare.URL}, auth: enrollment{Pin: identity.Fingerprint(main.Certificate())}}
+	if err := n.transport(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { n.client.CloseIdleConnections() }()
+	primary := spec.ManagementEndpoint{ID: identity.Random(), Endpoint: main.URL}
+	backup := spec.ManagementEndpoint{ID: identity.Random(), Endpoint: spare.URL}
+	cfg := spec.ManagementRelayConfig{Revision: 1, Paths: []spec.ManagementEndpoint{primary, backup}}
+	reply := spec.Reply{Features: []string{spec.ManagementRelayFeature, spec.ManagementRelayTCPFeature}, ManagementRelay: &cfg}
+	apply := func() { n.managementRelayReply(t.Context(), reply) }
+	apply()
+	if n.managementOrigin() != spare.URL || n.managementRelay.client.Active != backup.ID {
+		t.Fatal("backup not active")
+	}
+	n.managementRelay.primaryProbe = time.Time{}
+	apply()
+	if primaryCalls.Load() != 1 {
+		t.Fatal("probed primary with failback off")
+	}
+	cfg.Failback = true
+	existing := n.client
+	apply()
+	if n.client != existing || primaryCalls.Load() != 2 || n.managementRelay.clientError != "" {
+		t.Fatal("failed probe affected backup")
+	}
+	up.Store(true)
+	apply()
+	if n.client != existing || primaryCalls.Load() != 2 {
+		t.Fatal("failed probe retried without backoff")
+	}
+	n.managementRelay.primaryProbe = time.Time{}
+	n.managementRelay.retry = time.Time{}
+	apply()
+	if n.managementRelay.client.Active != primary.ID || primaryCalls.Load() != 3 {
+		t.Fatal("primary not restored")
+	}
+	cfg.Paths[1].Endpoint = "tcp://127.0.0.1:19182"
+	apply()
+	if n.managementRelay.reportError != "invalid" || n.managementRelay.client.Active != primary.ID {
+		t.Fatal("mixed transports accepted")
+	}
+}
+
+func TestManagementRelayTCPFixedFront(t *testing.T) {
+	n := Node{secureLocked: true, o: Options{AllowManagementRelays: true}}
+	var report spec.Report
+	n.managementRelayReport(&report)
+	if !slices.Contains(report.Status.Drivers, spec.ManagementRelayTCPFrontOnly) || slices.Contains(report.Status.Drivers, spec.ManagementRelayTCPFeature) {
+		t.Fatal("fixed front must not negotiate TCP client changes")
+	}
+	report.Status.Drivers = make([]string, spec.MaxNodeCapabilities-1)
+	n.managementRelayReport(&report)
+	if len(report.Status.Drivers) > spec.MaxNodeCapabilities {
+		t.Fatal("driver list exceeded negotiated bound")
+	}
+}
+
+func TestManagementRelayTCPFailoverRebuildsPinnedClient(t *testing.T) {
+	db, e := persist.Open(t.TempDir(), "node", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	n := Node{db: db, o: Options{ID: "ix", Controller: "https://controller.example:9876"}, auth: enrollment{Pin: strings.Repeat("a", 64)}}
+	first := spec.ManagementEndpoint{ID: identity.Random(), Endpoint: "tcp://127.0.0.1:12345"}
+	second := spec.ManagementEndpoint{ID: identity.Random(), Endpoint: "tcp://127.0.0.1:12346"}
+	n.managementRelay.client = managementRouteState{Paths: []spec.ManagementEndpoint{first, second}, Active: first.ID}
+	if e = n.transport(); e != nil {
+		t.Fatal(e)
+	}
+	old := n.client
+	n.managementResult(errors.New("test outage"))
+	if n.client == old || n.managementSecureAddress() != second.Endpoint || n.managementOrigin() != "https://127.0.0.1:12346" || n.managementProxy() != "direct" {
+		t.Fatal("old transport retained or switched to TLS during TCP failover")
+	}
+	n.managementResult(nil)
+	n.client.CloseIdleConnections()
+	resume := Node{db: db, auth: n.auth, o: n.o}
+	resume.loadManagementRelay()
+	if resume.managementSecureAddress() != second.Endpoint {
+		t.Fatal("confirmed TCP path lost on restart")
 	}
 }

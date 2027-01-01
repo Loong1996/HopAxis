@@ -162,6 +162,14 @@ export function size(value, digits = 2) {
 export function stamp(value) {
   const date = new Date(value)
   if (!value || !Number.isFinite(+date) || date.getFullYear() < 1970) return '—'
+  const zone = typeof document !== 'undefined' && document.documentElement?.dataset?.panelZone
+  if (zone) {
+    try {
+      return date.toLocaleString('zh-CN', {hour12: false, timeZone: zone})
+    } catch {
+      /* The browser may not include this time zone. */
+    }
+  }
   return date.toLocaleString('zh-CN', {hour12: false})
 }
 export function endpoint(address, port) {

@@ -13,6 +13,8 @@ import time
 import urllib.error
 import urllib.request
 
+from fixture_setup import finish_installation
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +56,7 @@ def acceptance(image, work):
     def origin(name="controller", port=9800, **opts):
         return "https://" + compose("port", name, str(port), **opts)
 
-    def connect(base):
+    def connect(base, password):
         client = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(work / "controller-ca.pem"))),
@@ -67,7 +69,7 @@ def acceptance(image, work):
             with client.open(req, timeout=5) as resp:
                 return resp.read() if path == "backup" else json.load(resp)
 
-        wait(lambda: request("login", {"password": (work / "admin-password").read_text().strip()}),
+        wait(lambda: request("login", {"password": password}),
              "validated HTTPS login")
         return request
 
@@ -99,7 +101,10 @@ def acceptance(image, work):
         wait(lambda: "Controller https://" in compose("logs", "controller"), "controller startup")
         for name in ["admin-password", "controller-ca.pem"]:
             compose("cp", "controller:/data/" + name, str(work / name))
-        api = connect(origin())
+        initial = (work / "admin-password").read_text().strip()
+        api = connect(origin(), initial)
+        password = finish_installation(api, initial)
+        print("PASS first-run controller setup and password rotation", flush=True)
         # Release controllers offer GitHub on demand. Merely opening the
         # page must not queue downloads or populate a fresh cache.
         apps = api("apps")
@@ -134,7 +139,7 @@ def acceptance(image, work):
         forwarded()
         seen = api("state")["nodes"][0]["last_seen"]
         compose("restart", "controller", "node")
-        api = connect(origin())
+        api = connect(origin(), password)
         wait(lambda: api("state")["nodes"][0]["last_seen"] > seen, "fresh Node heartbeat")
         assert api("state")["fingerprint"] == cred["fingerprint"]
         forwarded()
@@ -150,7 +155,7 @@ def acceptance(image, work):
         # An explicit host restriction must still win after a restore.
         env["HOPAXIS_MIRROR_ONLY"] = "1"
         compose("up", "-d", "--pull", "never", "controller", restored=True)
-        restored_api = connect(origin(restored=True))
+        restored_api = connect(origin(restored=True), password)
         strict = restored_api("node-packages")
         assert strict["capabilities"]["cache"] and not strict["capabilities"]["official"]
         assert strict["settings"]["mirror_only"] and not strict["settings"]["allow_official"]

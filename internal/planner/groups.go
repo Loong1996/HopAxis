@@ -14,6 +14,12 @@ func resolveGroups(c *spec.Catalog) error {
 	for _, n := range c.Nodes {
 		nodes[n.ID] = true
 	}
+	pools := map[string]bool{}
+	for _, m := range c.Mappings {
+		if m.Pool != "" {
+			pools["@"+m.Pool] = true
+		}
+	}
 	index := func(label string, groups []spec.EntryGroup, maxMembers int) (map[string][]string, error) {
 		if len(groups) > 1000 {
 			return nil, fmt.Errorf("%s最多 1000 个", label)
@@ -28,7 +34,7 @@ func resolveGroups(c *spec.Catalog) error {
 			}
 			seen := map[string]bool{}
 			for _, id := range g.Nodes {
-				if !nodes[id] || seen[id] {
+				if !nodes[id] && !(label == "出口组" && pools[id]) || seen[id] {
 					return nil, fmt.Errorf("%s %s 引用不存在或重复的节点 %s", label, g.Name, id)
 				}
 				seen[id] = true

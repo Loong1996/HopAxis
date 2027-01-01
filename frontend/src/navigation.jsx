@@ -49,6 +49,7 @@ const groupIcons = {
   账户与计费: 'card',
   通知与集成: 'bell',
   系统运维: 'tools',
+  安全与审计: 'lock',
   应用与外观: 'grid',
 }
 for (const {id, label, icon, group} of modules) {

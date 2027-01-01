@@ -57,6 +57,8 @@ type Report struct {
 	Batch            *Batch                 `json:"batch,omitempty"`
 }
 type Reply struct {
+	Audit           *AuditLease            `json:"audit,omitempty"`
+	Secure          *SecureSelection       `json:"secure_link,omitempty"`
 	Settings        *NodeSettingsCommand   `json:"node_settings,omitempty"`
 	SettingsAck     string                 `json:"node_settings_ack,omitempty"`
 	Flows           *FlowRequest           `json:"flows,omitempty"`
@@ -81,6 +83,8 @@ type Reply struct {
 	Diverged      bool           `json:"diverged,omitempty"`
 	Sources       *SourcePolicy  `json:"sources,omitempty"`
 	AccountLimits []AccountLimit `json:"account_limits,omitempty"`
+	NativeTCPDown []string       `json:"native_tcp_down,omitempty"`
+	StopNative    []string       `json:"stop_native,omitempty"`
 	BlockedRelays []string       `json:"blocked_relays,omitempty"`
 
 	Plugin         *PluginReply  `json:"plugin,omitempty"`

@@ -132,7 +132,11 @@ func (n *Node) protectedManagementPorts() map[int]bool {
 	}
 	protect(n.o.Controller)
 	protect(n.proxy)
+	protect(n.managementSecureAddress())
 	protect(n.managementOrigin())
+	if port := n.managementRelay.tcpPort; port != 0 {
+		protected[int(port)] = true
+	}
 	protect(n.managementRelay.client.Direct)
 	for _, v := range n.managementRelay.client.Paths {
 		protect(v.Endpoint)

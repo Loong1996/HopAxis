@@ -86,6 +86,12 @@ func grantRequires24(g selfGrant) bool {
 func canReplay24(a spec.Assignment, caps []string) bool {
 	have := func(feature string) bool { return feature == "" || slices.Contains(caps, feature) }
 	for _, l := range a.Listeners {
+		if l.Native.HasVendor() && !have(spec.VendorExitFeature) {
+			return false
+		}
+		if l.Native != nil && (!have(spec.NativeExitFeature) || !have("dispatch-v1")) {
+			return false
+		}
 		if l.UsesMeterCredit() && (!have(spec.ContinuityFeature) || !have(spec.SharedFeature)) {
 			return false
 		}

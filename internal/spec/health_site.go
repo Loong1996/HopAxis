@@ -50,7 +50,7 @@ func (l Listener) ManagedSite(node, service string, ep HealthEndpoint) bool {
 	if ep.Kind != "https" || ep.Validate() != nil || service == "" || l.ID == "" || l.NodeID != node || l.ServiceID != service ||
 		l.Role != "entry" || l.Protocol != "tcp" && l.Protocol != "both" || l.SelfTargets != nil || l.WireGuard != "" || l.ExternalProfile != "" ||
 		l.Driver == "external" || l.RelayHop || l.Tunnel != nil || l.FXP != nil || strings.HasPrefix(l.Strategy, "reverse") || l.Targets != nil || len(l.RelayPaths) > 0 ||
-		len(l.RelayChain) > 0 || len(l.Alternatives) > 0 || l.Stream != nil || l.DrainService != "" {
+		len(l.RelayChain) > 0 || len(l.Alternatives) > 0 || l.Native != nil || l.Stream != nil || l.DrainService != "" {
 		return false
 	}
 	if !ValidFamily(l.TargetFamily) || l.TargetFamily != "" && (l.TargetFamily == "ipv6") != strings.Contains(ep.Address, ":") {

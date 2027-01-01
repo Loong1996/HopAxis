@@ -213,6 +213,9 @@ func validateSelfOffer(tx *sql.Tx, cur snapshot, p selfMeterProduct) error {
 		!slices.Contains([]string{"upload", "download", "total", "max", "total2"}, p.Direction) {
 		return problem(422, "请核对按量产品名称、库存、保留端口、计量方向、单价和倍率")
 	}
+	if p.Grant.IX != nil {
+		return problem(422, "纯 IX 请通过订阅套餐授权")
+	}
 	if e := p.Grant.validate(cur.Catalog); e != nil {
 		return e
 	}
