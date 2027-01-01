@@ -136,7 +136,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
         if defaults.object(forKey: ThemeIcon.preference) == nil {
             defaults.set(favorites.entries.isEmpty, forKey: ThemeIcon.preference)
         }
-        portal = defaults.bool(forKey: "portalEntry")
+        portal = defaults.object(forKey: "portalEntry") == nil ? favorites.entries.isEmpty : defaults.bool(forKey: "portalEntry")
         role.selectedSegmentIndex = portal ? 1 : 0
         role.accessibilityLabel = "登录入口"
         if lockEnabled { showLock() } else { resume() }
@@ -450,8 +450,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             guard let self, self.generation == ticket else { return }
             guard let rules else { self.failed("无法启用同源限制，已取消加载。"); return }
             let config = WKWebViewConfiguration()
-            // Select the public sign-in shell at the same restricted root,
-            // even when a separate public homepage has been published.
+            // The selected fixed path, not the user agent, chooses the login shell.
             config.applicationNameForUserAgent = "HopAxisMobile/1"
             config.websiteDataStore = .nonPersistent()
             config.userContentController.add(rules)
@@ -468,7 +467,7 @@ final class Panel: UIViewController, WKNavigationDelegate, WKUIDelegate {
             self.fill(panel)
             self.view.bringSubviewToFront(spinner)
             self.spinner = spinner
-            let destination = self.portal ? value.root.appendingPathComponent("portal") : value.root
+            let destination = value.root.appendingPathComponent(self.portal ? "portal" : "admin")
             panel.load(URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
         }
     }

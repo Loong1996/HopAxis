@@ -35,6 +35,7 @@ var themeCatalog = []themePackage{
 	{ID: "iris", Name: "鸢尾", Version: 1, Light: "#5f389e", Dark: "#ceb6ff"},
 	{ID: "copper", Name: "赤铜", Version: 1, Light: "#913c17", Dark: "#ffbc8e"},
 	{ID: "glacier", Name: "冰川", Version: 1, Light: "#0750aa", Dark: "#9ccaff"},
+	{ID: "qinglan", Name: "青岚渡", Version: 1, Light: "#12695e", Dark: "#97e7cf", Layout: "qinglan", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
 	{ID: "xboard", Name: "Xboard", Version: 1, Light: "#3453c9", Dark: "#acbdff", Layout: "xboard", Design: &themeDesign{Template: map[string]string{"login": "split", "console": "wide"}}},
 	{ID: "lucent", Name: "流光 Lucent", Version: 1, Light: "#14635e", Dark: "#82ead1", Layout: "classic", Design: &themeDesign{Wallpaper: "dawn", Effects: "both", Shape: "round"}},
 }
@@ -100,7 +101,7 @@ func themeLuminance(hex string) float64 {
 func (p themePackage) valid() bool {
 	return validThemeName(p.Name, 32) && p.Version > 0 && p.Version <= 999999 &&
 		(p.Brand == "" || validThemeName(p.Brand, 24)) &&
-		slices.Contains([]string{"", "classic", "compact", "top", "xboard"}, p.Layout) &&
+		slices.Contains([]string{"", "classic", "compact", "top", "xboard", "qinglan"}, p.Layout) &&
 		p.Design.valid() && (themePalette{p.Light, p.Dark}).valid()
 }
 func (p themePalette) valid() bool {
@@ -176,7 +177,7 @@ func (c *themeConfig) change(cmd themeCommand) error {
 		if !ok || !old.valid() {
 			return problem(422, "请选择有效的已安装主题")
 		}
-		if !cmd.Design.valid() || !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top", "xboard"}, cmd.Layout) {
+		if !cmd.Design.valid() || !validThemeName(cmd.Brand, 24) || !slices.Contains([]string{"classic", "compact", "top", "xboard", "qinglan"}, cmd.Layout) {
 			return problem(422, "品牌名称或导航布局无效")
 		}
 		c.Active, c.Brand, c.Layout, c.Design = cmd.ID, cmd.Brand, cmd.Layout, cmd.Design

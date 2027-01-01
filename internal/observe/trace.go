@@ -3,10 +3,12 @@ package observe
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,9 @@ import (
 // current assignment and its exact adjacent managed endpoint.
 // The command cannot supply a tool path, flags or a different destination.
 func traceTarget(c spec.ProbeCommand, node string, a spec.Assignment) (netip.Addr, error) {
+	return traceTargetContext(context.Background(), c, node, a, net.DefaultResolver)
+}
+func traceTargetContext(ctx context.Context, c spec.ProbeCommand, node string, a spec.Assignment, resolver pathResolver) (netip.Addr, error) {
 	denied := errors.New("路由诊断未授权或与本机生效配置不符")
 	b := c.Trace
 	if b == nil || b.Operation == "" || b.Operation != a.Operation || b.Generation <= 0 || b.Generation != a.Generation ||
@@ -26,8 +31,9 @@ func traceTarget(c spec.ProbeCommand, node string, a spec.Assignment) (netip.Add
 		(c.Kind != "traceroute" && c.Kind != "mtr") || !TraceAllowed(c.ListenerID, b.Node, c.Endpoint) {
 		return netip.Addr{}, denied
 	}
-	ep, err := netip.ParseAddrPort(c.Endpoint)
-	if err != nil || !ep.Addr().IsGlobalUnicast() || ep.Addr().Is4In6() || ep.Addr().Zone() != "" || ep.Port() == 0 {
+	host, port, err := net.SplitHostPort(c.Endpoint)
+	v, e := strconv.ParseUint(port, 10, 16)
+	if err != nil || e != nil || host == "" || v == 0 || len(b.Addresses) > 1400 {
 		return netip.Addr{}, denied
 	}
 	for _, l := range a.Listeners {
@@ -35,7 +41,14 @@ func traceTarget(c spec.ProbeCommand, node string, a spec.Assignment) (netip.Add
 			continue
 		}
 		if l.TraceEndpoint(b.Listener) == c.Endpoint {
-			return ep.Addr(), nil
+			if b.Addresses == "" {
+				ip, e := netip.ParseAddr(host)
+				if e != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" {
+					return netip.Addr{}, denied
+				}
+				return ip, nil
+			}
+			return verifiedAddress(ctx, resolver, host, "", b.Addresses, false)
 		}
 	}
 	return netip.Addr{}, denied
@@ -98,7 +111,11 @@ func (r *TraceRunner) reserve(now time.Time) bool {
 
 func (r *TraceRunner) Run(ctx context.Context, c spec.ProbeCommand, node string, a spec.Assignment) spec.ProbeResult {
 	out := spec.ProbeResult{ID: c.ID, Status: "failed"}
-	ip, e := traceTarget(c, node, a)
+	if !time.Now().Before(c.Expires) || time.Until(c.Expires) > 30*time.Second {
+		out.Error = "路由诊断任务已过期或时间异常"
+		return out
+	}
+	ip, e := traceTargetContext(ctx, c, node, a, net.DefaultResolver)
 	if e != nil {
 		out.Error = e.Error()
 		return out
@@ -115,8 +132,18 @@ func (r *TraceRunner) Run(ctx context.Context, c spec.ProbeCommand, node string,
 	}
 	child, cancel := context.WithTimeout(ctx, min(ttl, 15*time.Second))
 	defer cancel()
+	builtin := func() spec.ProbeResult {
+		tcpPort := 0
+		for _, l := range a.Listeners {
+			if l.ID == c.ListenerID && l.NodeID == node && l.Protocol != "udp" && (l.Protocol == "tcp" || l.Protocol == "both") && l.TraceEndpoint(c.Trace.Listener) == c.Endpoint {
+				_, port, _ := net.SplitHostPort(c.Endpoint)
+				tcpPort, _ = strconv.Atoi(port)
+			}
+		}
+		return managedTrace(child, c.ID, c.Kind, ip, tcpPort)
+	}
 	if path == "" {
-		return managedTrace(child, c.ID, c.Kind, ip)
+		return builtin()
 	}
 	cmd := exec.CommandContext(child, path, traceArgs(c.Kind, ip)...)
 	cmd.Dir = "/"
@@ -131,7 +158,7 @@ func (r *TraceRunner) Run(ctx context.Context, c spec.ProbeCommand, node string,
 	case buf.overflow:
 		out.Error = "诊断输出超过 8 KiB"
 	case e != nil || strings.TrimSpace(buf.String()) == "":
-		out.Error = "工具运行失败，请核查系统支持和已有权限"
+		return builtin()
 	default:
 		out.Output = strings.Map(func(ch rune) rune {
 			if ch == '\t' || ch == '\n' || (ch >= 32 && ch <= 126) {
@@ -142,6 +169,12 @@ func (r *TraceRunner) Run(ctx context.Context, c spec.ProbeCommand, node string,
 		if strings.TrimSpace(out.Output) == "" {
 			out.Error = "诊断结果无效"
 			return out
+		}
+		if c.Trace.Addresses != "" {
+			prefix := "Verified next hop: " + ip.String() + "\n"
+			if len(prefix)+len(out.Output) <= spec.TraceOutputLimit {
+				out.Output = prefix + out.Output
+			}
 		}
 		out.Status = "done"
 	}

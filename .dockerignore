@@ -6,6 +6,8 @@
 !scripts/
 scripts/*
 !scripts/fetch-drivers.sh
+!scripts/host.go
+!scripts/hopaxis-manage-linux.py
 !scripts/release-pins/
 !licenses/
 **/*.db

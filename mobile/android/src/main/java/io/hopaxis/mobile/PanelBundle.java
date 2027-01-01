@@ -9,8 +9,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** One choice of resource set per top-level navigation. No API or session data in the bundle. */
 final class PanelBundle {
     static final String HEADER = "X-HopAxis-UI-SHA256";
-    // Only selects the sign-in shell when the server publishes a separate
-    // homepage. Older controllers ignore this standard product token.
+    // Client identification only. The /admin path selects the console.
     static final String USER_AGENT = "HopAxisMobile/1";
     static final String BLOCKED = "";
     private final Controller controller;
@@ -23,7 +22,7 @@ final class PanelBundle {
         if (controller.portal) return false; // The APK contains only the admin shell.
         HttpsURLConnection request = null;
         try {
-            request = (HttpsURLConnection) new URL(controller.origin + "/").openConnection();
+            request = (HttpsURLConnection) new URL(controller.origin + controller.path()).openConnection();
             request.setRequestMethod("HEAD");
             request.setRequestProperty("User-Agent", USER_AGENT);
             request.setInstanceFollowRedirects(false);
@@ -53,6 +52,8 @@ final class PanelBundle {
         if (slash < 0) return BLOCKED;
         String path = url.substring(slash);
         if (path.startsWith("/api/v2/")) return null;
+        // This optional artwork is loaded on demand from the same controller.
+        if ("GET".equals(method) && path.equals("/assets/qinglan.png")) return null;
         if ("GET".equals(method) && path.matches("/assets/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\\.(js|css|svg)"))
             return path.substring(1);
         return BLOCKED;

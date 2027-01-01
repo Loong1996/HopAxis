@@ -63,7 +63,7 @@ def exercise(binary, engine, pw):
             click('#sheet [type=submit]')
 
         def login():
-            page.goto(origin + "/#settings")
+            page.goto(origin + "/admin#settings")
             loc("#password").fill(password)
             click("#login [type=submit]")
 

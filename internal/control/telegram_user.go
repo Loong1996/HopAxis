@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,7 +61,7 @@ func tgLoad(db persist.DB, key string, dst any) error {
 func (s *Server) telegramUserRoutes(mux *http.ServeMux) {
 	secret := telegramSecret(tgSecretFile)
 	enabled := secret != "" && !identity.Matches(secret, telegramSecret("HOPAXIS_TELEGRAM_WEBHOOK_SECRET_FILE"))
-	writes := enabled && os.Getenv(tgWrites) == "1"
+	writes := enabled && botGrant("telegram", "USER_ALLOW_WRITES")
 	if enabled {
 		telegramWebhook(mux, tgPath, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
 			mode, e := loadTelegramMode(s.db)
@@ -122,7 +121,7 @@ func (s *Server) tgPortal(w http.ResponseWriter, r *http.Request, enabled, write
 		if link.Generation != "" {
 			out["binding"] = identity.Hash(link.Generation)
 		}
-		out["writes"] = writes && enabled && (p.Version == 0 || mode.Writes)
+		out["writes"] = writes && enabled && p.legacyTelegramWrite()
 		out["account"], out["bound"] = uid, link.Chat != ""
 		if r.Method == "GET" {
 			return nil
@@ -242,7 +241,7 @@ func (s *Server) tgReceive(ctx context.Context, u telegramUpdate, sender int64, 
 	if err != nil || p.Telegram.Paused {
 		return "", err
 	}
-	writes = writes && (p.Version == 0 || p.Telegram.Writes)
+	writes = writes && p.legacyTelegramWrite()
 	text, confirm, err := tgProcess(tx, chat, op, arg, now, writes, strconv.FormatInt(sender, 10))
 	if text != "" && p.Telegram.Personal && (op == "/help" || op == "/start" || op == "/bind") {
 		text += "\n发送 /hx 查看可用操作。"

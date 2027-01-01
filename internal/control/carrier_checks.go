@@ -248,6 +248,17 @@ func (s *Server) queueCarrier(tx *sql.Tx, b *carrierBook, branch carrierBranch, 
 	if legacy, e := expireProbe(tx, now); e != nil || len(legacy.Commands) > 0 {
 		return nil, problem(409, "请等待现有独立通道任务完成")
 	}
+	ability := "diagnosis"
+	if summary.Mode == "speed" {
+		ability = "speed"
+	}
+	ids := make([]string, 0, len(branch.Path.Nodes))
+	for _, n := range branch.Path.Nodes {
+		ids = append(ids, n.ID)
+	}
+	if e := featureCheck(tx, ability, ids...); e != nil {
+		return nil, e
+	}
 	f, e := newCarrierFlight(tx, branch, summary)
 	if e != nil {
 		return nil, e

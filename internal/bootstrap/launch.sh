@@ -18,15 +18,47 @@ case ${HOPAXIS_MIRROR_ONLY:-} in
 esac
 #HA_PARAMS
 die(){ printf '%s\n' "$*" >&2; exit 1; }
-deps(){
-  printf '缺少 %s。请在授权后使用系统软件源补齐依赖，再重新粘贴本命令。\n' "$1" >&2
-  if command -v apt-get >/dev/null; then echo 'apt-get update && apt-get install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
-  elif command -v dnf >/dev/null; then echo 'dnf install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
-  elif command -v yum >/dev/null; then echo 'yum install -y ca-certificates curl coreutils util-linux gawk tar gzip' >&2
-  elif command -v zypper >/dev/null; then echo 'zypper install ca-certificates curl coreutils util-linux gawk tar gzip' >&2
-  else echo '需要受信 CA、curl 或 GNU wget、GNU coreutils、awk、tar 和 gzip。' >&2; fi
-  exit 1
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
 }
+# End shared dependency hints.
 [ "$(uname -s)" = Linux ] || die '仅支持 Linux。'
 [ "$(id -u)" = 0 ] || die '请先用 sudo -i 进入 root 终端，再粘贴本命令。'
 case "$(uname -m)" in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; armv7l|armv7) arch=armv7;; *) die '仅支持 amd64、arm64、armv7。';; esac
@@ -44,12 +76,13 @@ esac
 if [ "$host_strict" = 1 ] && [ "$HOPAXIS_MIRROR_ONLY" = 0 ]; then
   die '本机已禁止回源，请使用已核验的镜像或离线目录。'
 fi
-for t in mktemp awk flock wc od sed sleep sha256sum mkdir rm rmdir grep stat cp mv cut tr df date install tar gzip stty; do command -v "$t" >/dev/null || deps "$t"; done
+for t in mktemp awk flock wc od sed sleep sha256sum mkdir rm rmdir grep stat cp mv cut tr df date install tar gzip stty; do command -v "$t" >/dev/null || missing_tool "$t"; done
 if [ "$deploy" = native ]; then
   [ -d /run/systemd/system ] && command -v systemctl >/dev/null || die '未运行 systemd。请改用 Docker 或选择已安装程序手动启动。'
   systemctl --system show --property=Version --value >/dev/null 2>&1 || die '无法连接系统服务管理器，请核对 systemd 和 root 权限。'
 else
-  command -v docker >/dev/null && [ -S /var/run/docker.sock ] || die '请先安装并启动本机 Docker Engine。'
+  command -v docker >/dev/null || missing_tool docker
+  [ -S /var/run/docker.sock ] || die 'Docker 未启动。systemd 宿主机可执行 systemctl enable --now docker'
 fi
 clock=$(date +%s)
 [ "$clock" -ge 1704067200 ] && [ "$clock" -le 4102444800 ] || die '系统时钟异常，请校时后再验证证书。'
@@ -59,11 +92,11 @@ client=local
 if [ -z "$offline" ]; then
   if command -v curl >/dev/null; then client=curl
   elif command -v wget >/dev/null && wget --version 2>/dev/null | grep -q 'GNU Wget' && command -v timeout >/dev/null; then client=wget
-  else deps 'curl 或 GNU wget'; fi
+  else missing_tool 'curl 或 GNU wget'; fi
   if [ -n "$HOPAXIS_CA_FILE" ]; then
     [ -r "$HOPAXIS_CA_FILE" ] && [ -s "$HOPAXIS_CA_FILE" ] || die '请先通过可信渠道将下载站 CA 放在指定的绝对路径。'
   elif [ -z "$download_root" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/ca-bundle.pem ] && [ ! -s /etc/ssl/cert.pem ]; then
-    deps ca-certificates
+    missing_tool ca-certificates
   fi
 fi
 work=$(mktemp -d /tmp/hopaxis-first.XXXXXXXX)
@@ -150,7 +183,7 @@ fi
 fetch SHA256SUMS "$HOPAXIS_SUMS_SHA256"
 progress verify
 if [ -n "$ha_release_key${HOPAXIS_RELEASE_KEY:-}" ]; then
-  command -v openssl >/dev/null || die '签名验证需要 OpenSSL 3。'
+  command -v openssl >/dev/null || missing_tool openssl
   if [ -n "$ha_release_key" ] && [ -n "${HOPAXIS_RELEASE_KEY:-}" ] && [ "$ha_release_key" != "$HOPAXIS_RELEASE_KEY" ]; then
     die '管理面板和本机要求的发布签名公钥不一致。'
   fi

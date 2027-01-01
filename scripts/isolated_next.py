@@ -173,7 +173,7 @@ class Lab(ExitStack):
         return f"{LOOP}:{server.server_address[1]}"
 
     def visit(self, ident):
-        self.page.goto(self.origin+"/#"+ident)
+        self.page.goto(self.origin+"/admin#"+ident)
         self.page.wait_for_selector("body:not(.busy)")
 
     def button(self, action, key=None):

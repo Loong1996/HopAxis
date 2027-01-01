@@ -3,6 +3,7 @@ import {ui} from './state.js'
 
 const pages=[
  ['apps','内置应用','grid','market-exit'],
+ ['features','功能开关','settings','page'],
  ['market','扩展目录','package','market-home'],
  ['plugins','功能插件','tools','apps-store'],
  ['themes','主题外观','display','page'],

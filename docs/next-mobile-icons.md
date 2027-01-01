@@ -57,11 +57,11 @@ python3 -B mobile/tests/android_icons.py --cache "$PWD/bin/next-release/traffic/
 
 ## 公开首页与原生控制台
 
-两端仍只允许当前 HTTPS 收藏的根路径作为 WebView 主页面。启用公开首页时，普通浏览器在 `/` 打开网站，`/admin` 为控制台。新增固定的 User-Agent 产品词 `HopAxisMobile/1`。iOS 由 WKWebView 配置附加，Android 在 WebView 及内置资源选择用的 HEAD 请求中发送，表示在根路径请求控制台登录页。产品词不含用户、设备或面板身份。它是公开可仿造的页面选择信息，不能代替登录或改变任何 API 权限。仅精确的独立词命中，相似前后缀与错误版本仍走普通首页。
+v2.11.0 起，Android 和 iOS 的 WebView 在当前 HTTPS 收藏内选择固定入口。用户门户使用 `/portal`，管理台使用 `/admin`。根地址 `/` 默认提供用户中心，有已发布的公开首页时继续显示首页。请求中的 `HopAxisMobile/1` 只用于标识客户端，页面选择和权限均与这个词无关。
 
-`internal/control/site.go` 按启用状态和请求词选择页面。启用分流时返回 `Vary: User-Agent`，控制台仍保留 `Vary: Accept-Encoding`、`no-store` 和原有 CSP。站点、控制台及 API 继续独立做会话和范围检查。若有代理，应原样保留 User-Agent，遵守 Vary 和禁止缓存的策略。自定义过滤器删除产品词时，启用首页的移动端可能落到公开页。旧控制器忽略这个词。旧客户端没有产品词，启用自定义首页前请先更新客户端。
+升级后仍打开根地址的旧版移动客户端，请更新客户端或在浏览器打开 `/admin`。代理应原样转发路径，保留 `Vary: Accept-Encoding` 和 `Cache-Control: no-store`。下方旧版构建记录保留了当时的根路径兼容测试，当前复测脚本使用固定入口。
 
-Android 使用同源 HEAD 的 `X-HopAxis-UI-SHA256` 与整套包内资源核对，完全匹配时才用内置控制台。没有返回指纹或版本不一致时使用控制器本身提供的 HTTPS 页面，仍需正常验证证书。API、登录状态与配置不进入前端包。iOS 直接使用同源 HTTPS 控制台，不内置这套静态网页。
+Android 使用同源 `HEAD /admin` 返回的 `X-HopAxis-UI-SHA256` 与整套包内资源核对，完全匹配时才用内置控制台。没有返回指纹或版本不一致时使用控制器本身提供的 HTTPS 页面，仍需正常验证证书。API、登录状态与配置不进入前端包。iOS 直接使用同源 HTTPS 控制台，不内置这套静态网页。
 
 ## 2026-12-30 最终开发构建
 

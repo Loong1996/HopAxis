@@ -55,7 +55,7 @@ def dns_onboarding(lab):
 
 def exercise(lab):
     page, loc = lab.page, lab.loc
-    pages = ("apps", "market", "plugins", "themes")
+    pages = ("apps", "features", "market", "plugins", "themes")
     failures = []
     page.on("response", lambda r: failures.append((r.status, r.url)) if r.status >= 400 else None)
     # Lightweight installations can locate the theme switch from the
@@ -107,15 +107,16 @@ def exercise(lab):
     verify_disclosures(page)
     rail.locator("[data-id=apps]").click()
     expect(loc("#apps-search")).to_be_visible()
-    expect(loc(".hub-tabs button")).to_have_count(4)
+    expect(loc(".hub-tabs button")).to_have_count(5)
 
     def activate(key, marker):
         loc(f'.hub-tabs [data-id="{key}"]').click()
-        expect(page).to_have_url(lab.origin + "/#" + key)
+        expect(page).to_have_url(lab.origin + "/admin#" + key)
         expect(loc(marker).first).to_be_visible()
         expect(loc(".hub-tabs [aria-current=page]")).to_have_attribute("data-id", key)
         expect(rail.locator("[aria-current=page]")).to_have_attribute("data-id", "apps")
 
+    activate("features", "#ability-scope")
     activate("market", ".market-row")
     lab.button("market-theme", "custom-harbor")
     expect(loc("#sheet .theme-meta")).to_contain_text("example")
@@ -179,7 +180,7 @@ def exercise(lab):
       }
     }""")
     page.keyboard.press("Control+k")
-    expect(page).to_have_url(lab.origin + "/#more")
+    expect(page).to_have_url(lab.origin + "/admin#more")
     expect(search).to_be_focused()
     destinations = loc(".feature-groups [data-id]").evaluate_all("rows=>rows.map(e=>e.dataset.id)")
     assert len(set(destinations)) == len(destinations)

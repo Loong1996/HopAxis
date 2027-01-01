@@ -10,7 +10,7 @@
 
 ## 选择更新方式
 
-下方下载命令针对已发布的 v2.10.0。首次迁到含[更新中心](update-center.md)的版本时，先保留原程序和数据备份。控制器单独授权，Linux 正式版 Node 默认允许按需升级。参阅[节点默认授权](node-permissions.md)。启用后日常操作请在面板执行，手工替换引导程序前先核对[受管版本记录](node-update-recovery.md)。
+下方下载命令针对已发布的 v2.10.0。首次迁到含[更新中心](update-center.md)的版本时，先保留原程序和数据备份。新版标准 systemd 管理面板在全新安装时自动启用更新服务。可用 `--no-updates` 或 `HOPAXIS_ALLOW_UPDATES=0` 关闭。已有环境、精简版和 HA 需单独核对。Linux 正式版 Node 默认允许按需升级。参阅[节点默认授权](node-permissions.md)。启用后日常操作请在面板执行，手工替换引导程序前先核对[受管版本记录](node-update-recovery.md)。
 
 ## 安装文件
 
@@ -107,7 +107,7 @@ sudo cat /var/lib/hopaxis/controller/admin-password
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-打开 [https://127.0.0.1:9800](https://127.0.0.1:9800)。默认 HTTPS 使用控制器生成的证书，浏览器可能提示信任问题。通过已核验主机密钥的 SSH 隧道核对服务器身份，或配置受信任证书。不要关闭全局证书校验。管理面板和 Node 共用 HTTPS 入口，接入链路需要将 Node 的客户端证书交给控制器核验。
+打开 [管理台](https://127.0.0.1:9800/admin) 或[用户中心](https://127.0.0.1:9800/)。默认 HTTPS 使用控制器生成的证书，浏览器可能提示信任问题。通过已核验主机密钥的 SSH 隧道核对服务器身份，或配置受信任证书。不要关闭全局证书校验。管理面板和 Node 共用 HTTPS 入口，接入链路需要将 Node 的客户端证书交给控制器核验。
 
 如有自己的证书链和私钥，在首次登记 Node 前执行 `sudo systemctl edit hopaxis-controller`，填入以下配置并重启服务。使用 [systemd 凭据机制](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials) 可让服务进程读取私有副本，原始私钥保持 root 独占。更换公钥前先安排节点身份迁移，绑定原指纹的 Node 会拒绝新公钥。
 
@@ -157,6 +157,8 @@ sudo sh install.sh node --offline .
 需要外置内核时，最后一行改成 `sudo sh install.sh node --offline . --drivers`，安装器从 `drivers/<arch>/` 读取对应的程序及许可。控制器安装使用 `sudo sh install.sh controller --offline .`。
 
 ## 升级、回退和卸载
+
+日常操作可在宿主机直接运行 `sudo hopaxis update` 或 `sudo hopaxis uninstall`。两者均支持 `--check`，同时存在两个角色时请选择 `node` 或 `controller`。查看[受管升级、永久清空和旧版补装命令](manage.md#直接升级或卸载)。下列手工步骤适用于未接入更新服务且没有受管版本记录的部署。
 
 - **升级前** 从面板下载控制器备份，保护好其中的密钥。Node 停止后另行备份其私有数据及配置。停掉 Node 会中断该机转发，应安排维护窗口。控制器与 Node 共用可执行文件，更新前请停止本机已安装的两个角色。
 - **升级** 核对目标版本的安装脚本和清单，运行 `sudo sh install.sh both --upgrade`，按实际角色替换 `both`。需要管理外置内核时加 `--drivers`。确认 `hopaxis version` 再启动原角色。安装器会检查 `/etc/hopaxis/.installed-*` 校验记录，拒绝覆盖手工改动或无记录的文件。建议一直通过 `systemctl edit` 定制服务。

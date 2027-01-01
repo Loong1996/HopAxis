@@ -132,7 +132,7 @@ def exercise(binary, browser, engine, output, legacy):
             request("observe/tests",dict(kind="tcp-chain-rate",service_id="svc",entry="a",revision=2,
                                           load=dict(mbps=8,seconds=2)),409)
         assert not request("observe/tests")
-        page.goto(origin + "/#observe")
+        page.goto(origin + "/admin#observe")
         page.wait_for_load_state("networkidle")
         assert not page_errors,page_errors
         loc = page.locator

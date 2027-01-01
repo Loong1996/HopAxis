@@ -37,7 +37,7 @@ class TwoFronts(relay.Relay):
         if page.locator("#sheet[open]").count():
             page.locator("#sheet [data-do=close]").first.click()
             page.locator("#sheet").wait_for(state="hidden")
-        page.goto(self.panel.origin + "/#management-relays")
+        page.goto(self.panel.origin + "/admin#management-relays")
         page.reload(wait_until="networkidle")
         legs = page.locator("#management-relays article.relay-leg")
         j.expect(legs).to_have_count(2)

@@ -122,7 +122,7 @@ def exercise(browser, engine, shots):
     expect(rows.first).to_contain_text("25%")
     expect(rows.first).to_contain_text("arm64 · Docker")
     expect(rows.nth(1)).to_contain_text("amd64 · Node")
-    expect(rows.nth(1)).to_contain_text("上一来源未命中")
+    expect(rows.nth(1)).to_contain_text("上个来源未完成")
     expect(rows.nth(1)).to_contain_text("5 MiB")
     expect(loc("#maintenance-jobs")).to_contain_text("等待节点上报下载进度")
     rows.first.scroll_into_view_if_needed()

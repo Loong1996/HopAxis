@@ -6,6 +6,7 @@ package nodegrant
 import "os"
 
 const (
+	PowerOff   = "HOPAXIS_ALLOW_POWER_OFF"
 	Support    = "HOPAXIS_ALLOW_SUPPORT"
 	Stream     = "HOPAXIS_ALLOW_STREAM"
 	Kernels    = "HOPAXIS_ALLOW_KERNELS"
@@ -22,10 +23,10 @@ const (
 )
 
 // Unknown permissions must never inherit an opt-out default. Explicit blanks
-// fail closed just like zero. Power-off and FXP plaintext remain opt-in.
+// fail closed just like zero. Host operations still require independent consent.
 func Enabled(key string) bool {
 	switch key {
-	case Support, Stream, Kernels, Updates, Relays, ManagedWG, ForwardxWG, Mimic, Ingress, NFT, IPTables, BBR, BBRPersist:
+	case PowerOff, Support, Stream, Kernels, Updates, Relays, ManagedWG, ForwardxWG, Mimic, Ingress, NFT, IPTables, BBR, BBRPersist:
 		value, defined := os.LookupEnv(key)
 		return !defined || value == "1"
 	}

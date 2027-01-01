@@ -57,7 +57,7 @@ def exercise(binary, engine, browser, width, shots):
                 shots.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=shots/f"{engine}-{width}-{label}.png")
 
-        page.goto(origin+"/#templates", wait_until="networkidle")
+        page.goto(origin+"/admin#templates", wait_until="networkidle")
         loc("[data-do=new-templates]").first.click()
         loc("#sheet [name=name]").fill("测试线路")
         loc("[name=driver]").select_option("native")
@@ -86,7 +86,7 @@ def exercise(binary, engine, browser, width, shots):
         loc("[data-ix-read]").click()
         expect(loc("[data-ix-read]")).to_be_enabled()
         loc("#sheet [data-do=close]").click()
-        page.goto(origin+"/#resources")
+        page.goto(origin+"/admin#resources")
         loc("[data-do=inspect-nodes][data-id=edge]").click()
         loc("[data-ix-details] summary").click()
         expect(loc("[data-ix-body]")).to_contain_text("127.0.0.1")

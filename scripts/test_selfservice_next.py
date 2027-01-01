@@ -340,7 +340,7 @@ def browser_rules(args, ctl, block, admin, origin, password, uid, creds, evidenc
                 assert r["status"] not in ("failed","rolling_back")
                 return r if r["status"]=="succeeded" else None
             panel=fresh()
-            panel.goto(origin+"/#selfservice",wait_until="networkidle")
+            panel.goto(origin+"/admin#selfservice",wait_until="networkidle")
             panel.locator("#password").fill(password)
             panel.locator("#login [type=submit]").click()
             expect(panel.locator("#self-admin [name=self-account]")).to_be_visible()

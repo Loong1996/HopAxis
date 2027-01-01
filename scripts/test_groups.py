@@ -279,7 +279,7 @@ def loopback(browser, binary):
                  for j, i in enumerate("abcdef")]
         p = post("plans", {"revision": 0, "catalog": {"nodes": nodes}})
         assert post("plans/"+p["id"]+"/apply", {})["job"]["status"] == "succeeded"
-        page.goto(origin+"/#groups", wait_until="networkidle")
+        page.goto(origin+"/admin#groups", wait_until="networkidle")
         loc = page.locator
 
         def commit():
@@ -314,7 +314,7 @@ def loopback(browser, binary):
         assert t["entry_group"] == group["id"] and t["carrier"] == "mux-tls"
         assert [p["entry"] for p in t["paths"]] == ["a", "b", "f"]
         assert all(p["hops"] == ["c", "d"] and p["hop_candidates"] == [["e"]] for p in t["paths"])
-        page.goto(origin+"/#templates")
+        page.goto(origin+"/admin#templates")
         loc("[data-do=use-template]").click()
         loc("[name=target]").fill("127.0.0.1:8080")
         loc("#sheet summary:has-text('多落地')").click()

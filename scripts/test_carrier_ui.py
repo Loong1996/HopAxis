@@ -18,7 +18,7 @@ def evaluate(args):
         def state():return admin(path)
         origin=f'https://127.0.0.1:{port}'
         with health.browsers(args,origin,password) as (p,page,picture):
-            p.goto(origin+'/#carrier-tests',wait_until='networkidle')
+            p.goto(origin+'/admin#carrier-tests',wait_until='networkidle')
             cards=p.locator('#carrier-tests [data-carrier]')
             expect(cards).to_have_count(2)
             assert not admin('state')['plan']['listeners']

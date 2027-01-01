@@ -292,7 +292,7 @@ def exercise(args, engine, pw):
             click("close")
             click("page", "node-packages")
 
-        page.goto(origin + "/#node-packages", wait_until="networkidle")
+        page.goto(origin + "/admin#node-packages", wait_until="networkidle")
         loc("#password").fill(password)
         loc('#login [type="submit"]').click()
         expect(loc("#node-packages")).to_contain_text("尚未就绪")

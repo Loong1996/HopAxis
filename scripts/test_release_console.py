@@ -34,9 +34,9 @@ def check(pw, engine, binary, origin, password, pin):
         files=ROOT/"internal/dashboard"
         names=[files/"index.html",*(p for p in (files/"assets").rglob("*") if p.suffix in (".js",".svg",".css"))]
         manifest="".join(digest(p.read_bytes())+"  "+p.relative_to(files).as_posix()+"\n" for p in sorted(names))
-        for res in [req.head(origin+"/"),req.get(origin+"/")]:
+        for res in [req.head(origin+"/admin"),req.get(origin+"/admin")]:
             assert res.headers["x-hopaxis-ui-sha256"]==digest(manifest.encode())
-        page.goto(origin+"/#apps")
+        page.goto(origin+"/admin#apps")
         page.fill("#password",password)
         page.click("#login [type=submit]")
         page.click("[data-do=apps-downloads]")

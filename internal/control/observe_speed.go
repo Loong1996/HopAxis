@@ -29,6 +29,8 @@ type speedEdge struct {
 	To        string `json:"to"`
 	Endpoint  string `json:"endpoint"`
 	ProbePort int    `json:"probe_port"`
+	External  int    `json:"external_port,omitempty"`
+	Verified  bool   `json:"verified,omitempty"`
 }
 
 type speedSummary struct {
@@ -173,7 +175,7 @@ func measurementPeers(tx *sql.Tx, cur snapshot, from, to spec.Node, dst, active 
 }
 
 func speedPort(cur snapshot, n spec.Node, src string, dst spec.Listener, endpoint string, port int) error {
-	if port < 1024 || port > 65535 {
+	if port < 1024 || port > 65535 || port == dst.Port {
 		return problem(409, fmt.Sprintf("节点 %s 未上报可用的测速端口，请检查版本或本机授权", n.ID))
 	}
 	host := n.Address
@@ -181,12 +183,12 @@ func speedPort(cur snapshot, n spec.Node, src string, dst spec.Listener, endpoin
 		host = override
 	}
 	external := dst.Port
-	conflict := problem(409, fmt.Sprintf("节点 %s 的测速端口与业务监听或 NAT 映射冲突，请配置独立同号端口", n.ID))
+	conflict := problem(409, fmt.Sprintf("节点 %s 的测速端口与业务监听或 NAT 映射冲突，请使用空闲的专用端口", n.ID))
 	for _, m := range n.NAT {
 		if m.Port == dst.Port {
 			external = m.External
 		}
-		if m.Port != m.External && (m.Port == port || m.External == port) {
+		if m.Port != m.External && (m.External == port || m.Port == port && (m.External < 1024 || m.External > 65535)) {
 			return conflict
 		}
 	}
@@ -225,6 +227,13 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 	}
 	if begin < 0 || begin >= len(route.ListenerIDs)-1 || end >= len(route.ListenerIDs) || chain && in.Hop != 0 {
 		return problem(400, "请选择有效的自管区段，整链测速请从入口开始")
+	}
+	participants := make([]string, 0, end-begin+1)
+	for i := begin; i <= end; i++ {
+		participants = append(participants, ids[route.ListenerIDs[i]].NodeID)
+	}
+	if err := featureCheck(tx, "speed", participants...); err != nil {
+		return err
 	}
 	speed := &speedSummary{speedInput: options, Live: true, Bytes: volume, Mbps: float64(bps) * 8 / 1e6}
 	if len(route.Exits) > 0 {
@@ -290,6 +299,9 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 			}
 			target = ids[binding.NextListener].NodeID
 			cmd.Endpoint = downstream.Endpoint
+			if slices.Contains(st.Drivers, spec.PathProbeFeature) {
+				cmd.DialIP, cmd.DialFamily = downstream.DialIP, downstream.DialFamily
+			}
 			if i == begin {
 				cmd.Port, cmd.Secret = downstream.Port, downstream.Secret
 			} else {
@@ -306,20 +318,22 @@ func (run *probeRun) configureSpeed(tx *sql.Tx, cur snapshot, route spec.Route, 
 			cmd.Receive = true
 			cmd.Port = st.Resources.ProbePort
 			endpoint := route.Via[i-1]
-			if err = speedPort(cur, n, src.NodeID, l, endpoint, cmd.Port); err != nil {
-				return err
-			}
 			peers, err := measurementPeers(tx, cur, origin, n, l, active, endpoint, strings.HasPrefix(in.Kind, "udp"))
 			if err != nil {
 				return err
 			}
+			path, err := run.paths.plan(tx, cur, origin, n, l, endpoint, st, peers, strings.HasPrefix(in.Kind, "udp"))
+			if err != nil {
+				return err
+			}
+			cmd.Port, cmd.IXLease = path.local, path.lease
 			cmd.Peer = peers[0]
 			if slices.Contains(st.Drivers, spec.RouteProbeFeature) {
 				binding.ExtraPeers = peers[1:]
 			}
 			cmd.Secret = identity.Random() + identity.Random()
-			downstream = spec.ProbeCommand{Port: cmd.Port, Secret: cmd.Secret, Endpoint: endpoint}
-			speed.Path = append(speed.Path, speedEdge{From: src.NodeID, To: n.ID, Endpoint: endpoint, ProbePort: cmd.Port})
+			downstream = spec.ProbeCommand{DialIP: path.ip, DialFamily: path.family, Port: path.external, Secret: cmd.Secret, Endpoint: endpoint}
+			speed.Path = append(speed.Path, speedEdge{From: src.NodeID, To: n.ID, Endpoint: endpoint, ProbePort: cmd.Port, External: path.external, Verified: path.lease != ""})
 		}
 		run.Versions = append(run.Versions, speedAssignment{Generation: a.Generation, Operation: a.Operation, Revision: a.Revision})
 		run.Commands = append(run.Commands, cmd)
@@ -349,7 +363,7 @@ func (run *probeRun) speedDispatch(i int, r spec.Report, reply *spec.Reply) bool
 		(c.Speed == nil || st.Resources.Speed && st.Resources.AppliedGeneration == v.Generation && st.Revision == v.Revision) &&
 		(!c.ExtendedSpeed() || slices.Contains(st.Drivers, spec.LongSpeedFeature)) &&
 		(c.Speed == nil || len(c.Speed.ExtraPeers) == 0 || slices.Contains(st.Drivers, spec.RouteProbeFeature)) &&
-		(!c.Receive || st.Resources.ProbePort == c.Port) && !speedPaused(st, run.Summary.ServiceID) &&
+		(!c.Receive || c.IXLease == "" && st.Resources.ProbePort == c.Port || c.IXLease != "" && st.Resources.ProbePort != 0 && slices.Contains(st.Drivers, spec.AutoPortFeature) && slices.Contains(st.Drivers, spec.PathProbeFeature)) && !speedPaused(st, run.Summary.ServiceID) &&
 		(!strings.HasSuffix(c.Kind, "-chain-rate") || st.Resources.Chain) &&
 		(c.Speed == nil || !slices.Contains(reply.BlockedRelays, c.Speed.NextListener))
 }

@@ -8,6 +8,9 @@ Type=exec
 DynamicUser=yes
 StateDirectory=hopaxis/node
 StateDirectoryMode=0700
+# DynamicUser can mount its private state noexec. Only this unit and this
+# directory need the staged, verified Node programs to be executable.
+ExecPaths=-/var/lib/private/hopaxis/node
 UMask=0077
 Environment=HOPAXIS_REALM=/usr/local/lib/hopaxis/realm
 Environment=HOPAXIS_GOST=/usr/local/lib/hopaxis/gost

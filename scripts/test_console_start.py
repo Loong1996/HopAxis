@@ -22,7 +22,7 @@ STATE = "/api/v2/state"
 LOGIN = "/api/v2/login"
 THEME = "/api/v2/public/theme"
 ENTRY = "/assets/console.js"
-EARLY = {"/", STATE, THEME, LOGIN} | {"/assets/" + name for name in (
+EARLY = {"/admin", STATE, THEME, LOGIN} | {"/assets/" + name for name in (
     "app.js", "ui.js", "state.js", "sheet.js", "feedback.js", "console-limits.js",
     "console-preferences.js", "console-login-en.js", "i18n-labels.js", "theme-library.js",
     "theme-runtime.js", "logo.svg", "style.css", "mobile.css", "modules.css", "i18n.css", "themes.css",
@@ -76,7 +76,7 @@ class Visit:
 
         def start(req):
             path = req.url.removeprefix(case.origin)
-            if path == "/":
+            if path == ("/" if baseline else "/admin"):
                 self.ready = False
             if not baseline and not self.ready and path not in EARLY:
                 self.errors.append(("before successful state", path))
@@ -100,7 +100,7 @@ class Visit:
         expect(self.loc("body.busy")).to_have_count(0, timeout=12000)
 
     def cold(self, baseline):
-        self.page.goto(self.case.origin, wait_until="networkidle")
+        self.page.goto(self.case.origin + ("/" if baseline else "/admin"), wait_until="networkidle")
         expect(self.loc("#password")).to_be_focused()
         expect(self.loc(".portal-login")).to_have_count(int(self.case.name.startswith("full")))
         self.loc("#login img").evaluate("img=>img.decode()")
@@ -180,7 +180,7 @@ class Visit:
 
     def mobile(self):
         page, loc = self.page, self.loc
-        page.goto(self.case.origin + "/#traffic", wait_until="networkidle")
+        page.goto(self.case.origin + "/admin#traffic", wait_until="networkidle")
         loc("#password").fill("temporary")
         loc(".login-theme [data-language]").click()
         dialog = loc("#language-picker")

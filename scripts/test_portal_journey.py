@@ -85,11 +85,14 @@ def sign_in(page, email, password):
 
 def onboarding(page, password):
     loc = page.locator
-    page.goto("/", wait_until="networkidle")
+    page.goto("/admin", wait_until="networkidle")
     link = page.get_by_role("link", name="进入用户中心")
     expect(link).to_have_attribute("href", "/portal")
     link.press("Enter")
     expect(loc("#portal-login h1")).to_have_text("用户登录")
+    page.goto("/", wait_until="networkidle")
+    expect(loc("#portal-login h1")).to_have_text("用户登录")
+    expect(loc('#login, a[href^="/admin"]')).to_have_count(0)
     loc("[data-do=switch]").press("Enter")
     email = loc("#portal-login [name=email]")
     secret = loc("#portal-login [name=password]")
@@ -473,6 +476,9 @@ def exercise(pw, engine, binary, screenshots):
             url = controller(light, binary, home, "light", password)
             guest = new_page(light, browser, url, errors)
             guest.goto("/", wait_until="networkidle")
+            expect(guest.locator("h1")).to_have_text("用户中心暂未开放")
+            expect(guest.locator('#login, #portal-login, a[href^="/admin"]')).to_have_count(0)
+            guest.goto("/admin", wait_until="networkidle")
             expect(guest.locator("#login")).to_be_visible()
             expect(guest.locator('a[href="/portal"]')).to_have_count(0)
             assert guest.request.get("/portal").status == 404

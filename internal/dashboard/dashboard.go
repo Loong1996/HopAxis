@@ -53,7 +53,7 @@ func Handler() http.Handler {
 		header := w.Header()
 		header.Set("Cache-Control", "no-store")
 		header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-		if r.URL.Path == "/portal" {
+		if r.URL.Path == "/" || r.URL.Path == "/portal" {
 			// The isolated challenge has a separate sandboxed response policy.
 			header.Set("Content-Security-Policy", header.Get("Content-Security-Policy")+"; frame-src 'self'")
 		}
@@ -68,9 +68,11 @@ func Handler() http.Handler {
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		switch {
-		case r.URL.Path == "/portal" || r.URL.Path == "/pay" || r.URL.Path == "/status":
+		case r.URL.Path == "/" || r.URL.Path == "/portal":
+			name = "portal.html"
+		case r.URL.Path == "/pay" || r.URL.Path == "/status":
 			name += ".html"
-		case r.URL.Path == "/":
+		case r.URL.Path == "/admin":
 			name = "index.html"
 			header.Set("X-HopAxis-UI-SHA256", UIFingerprint)
 		case !strings.HasPrefix(r.URL.Path, "/assets/") || !fs.ValidPath(name):

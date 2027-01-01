@@ -54,7 +54,7 @@ def exercise(binary, engine, pw):
                         break
                 except OSError:
                     time.sleep(0.05)
-            page.goto(url + "/#themes")
+            page.goto(url + "/admin#themes")
             loc("#password").fill(password)
             loc("#login [type=submit]").click()
             expect(loc("#theme-market article").first).to_be_visible()
@@ -74,7 +74,7 @@ def exercise(binary, engine, pw):
             assert loc(".side-panel").bounding_box()["height"] < 200
             assert not loc('[data-do=theme-uninstall][data-id=tide]').count()
             other = tab()
-            for path in ["/", "/portal", "/pay", "/status"]:
+            for path in ["/admin", "/", "/portal", "/pay", "/status"]:
                 other.goto(url + path)
                 expect(other.locator("html")).to_have_attribute("data-theme-layout", "top")
                 expect(other.locator(".brand, .login h1, [data-brand]").first).to_have_text("海岸")

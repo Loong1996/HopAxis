@@ -62,7 +62,7 @@ def browser_approval(panel, hosts, credentials, account, report):
     page = panel.page
     page.locator("#sheet [data-do=close]").first.click()
     page.locator("#sheet").wait_for(state="hidden")
-    page.goto(panel.origin + "/#ssh-installs")
+    page.goto(panel.origin + "/admin#ssh-installs")
     page.reload(wait_until="networkidle")
     j.require(page.url.endswith("#ssh-installs"), "navigation did not reach the SSH deployment page")
     page.locator('[data-do="ssh-open"]:visible').first.click()

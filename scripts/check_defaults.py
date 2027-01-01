@@ -210,8 +210,8 @@ def defaults():
             "os.WriteFile(path, []byte(s.auth.Root.Cert), 0600)")
     check(cli.count('env("ALLOW_UPDATES", "") == "1"') == 1 and
           'nodegrant.Enabled(nodegrant.Updates)' in cli, "控制器保持显式授权，Linux 正式版节点默认允许按需更新")
-    require(read("internal/node/power_linux.go"), "主机关机", 'os.Getenv("HOPAXIS_ALLOW_POWER_OFF") != "1"')
-    require(read("internal/driver/fxp.go"), "FXP 明文", 'os.Getenv("HOPAXIS_FXP_V3_PLAINTEXT") == "yes"')
+    require(read("internal/node/power_linux.go"), "主机关机", '!nodegrant.Enabled(nodegrant.PowerOff)', 'os.Getenv("HOPAXIS_POWER_OFF_FILE")', 'v.Controller != n.o.Fingerprint', 'v.Node != n.o.ID', 'actual.Permit != p.Permit')
+    require(read("internal/driver/fxp.go"), "FXP 明文", 'fxpPermitted("HOPAXIS_FXP_V3_PLAINTEXT") && fxpKnownBuild()', 'return !configured || v == "yes"', 'len(pin) != 2*sha256.Size')
     require(read("internal/nodegrant/grants.go"), "授权", 'os.LookupEnv(key)', 'return !defined || value == "1"')
     require(read("internal/control/apps.go"), "初始应用", 'if profile != "light" {',
             'cfg = appDefaults("full")')

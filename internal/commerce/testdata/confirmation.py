@@ -74,7 +74,7 @@ def exercise(playwright, engine, binary):
 
         revision = publish_catalog(0, "127.0.0.1:25002")
         page = context.new_page()
-        page.goto(url + "/#commerce", wait_until="networkidle")
+        page.goto(url + "/admin#commerce", wait_until="networkidle")
         submit = page.locator('#sheet [type="submit"]')
         for expected in (409, 200):
             page.click('[data-do="biz-section"][data-id="plans"]')

@@ -151,7 +151,7 @@ def exercise(args, host, panel, tmp, old, new, result):
     result["after_reboot_bytes"] = j.echo(host.vm, args.publish)
     page.locator("#sheet [data-do=close]").first.click()
     page.locator("#sheet").wait_for(state="hidden")
-    page.goto(panel.origin + "/#resources")
+    page.goto(panel.origin + "/admin#resources")
     page.reload(wait_until="networkidle")
     panel.shot("after-reboot")
     print("Fresh post-boot heartbeat and 64 KiB forwarding on the new binary verified", flush=True)

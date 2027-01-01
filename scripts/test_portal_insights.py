@@ -43,7 +43,7 @@ def exercise(engine, browser, binary, shots):
         expect(loc(".pi-card").first).to_contain_text("64 KiB")
         expect(loc("body")).not_to_contain_text(target)
         api(page, "map/sharing", status=401)
-        admin.goto("/#map")
+        admin.goto("/admin#map")
         action(admin, "geo-sharing")
         for key in ("entries", "destinations"):
             admin.locator('#sheet [name="' + key + '"]').check()

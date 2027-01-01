@@ -194,7 +194,7 @@ func (s *Server) ixManual(r *http.Request) (any, error) {
 		}
 	}
 	v := s.ix.links[req.Key]
-	if v == nil {
+	if v == nil || !v.proofOnlyUntil.IsZero() {
 		return nil, problem(404, "未找到可核验路径")
 	}
 	if v.manualAt.After(now) {

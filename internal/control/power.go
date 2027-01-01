@@ -264,6 +264,9 @@ func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error
 		}
 		return powerCancel(tx, []string{c.Node}, "管理员已紧急取消")
 	}
+	if e := featureCheck(tx, "power", c.Node); e != nil {
+		return e
+	}
 	view, grant, e := powerInspection(tx, c.Node, now)
 	if e != nil {
 		return e

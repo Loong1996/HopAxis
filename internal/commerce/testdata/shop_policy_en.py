@@ -42,7 +42,7 @@ with shop() as (admin,user):
     apply(user)
     expect(user.locator("#checkin-history")).to_contain_text("Bonus remaining")
     record(user,"history","#portal-renewals")
-    admin.goto(origin+"/#renewals",wait_until="networkidle")
+    admin.goto(origin+"/admin#renewals",wait_until="networkidle")
     admin.locator(f'[data-do=renewal-settings][data-id="{plan}"]').click()
     expect(admin.locator("#sheet [name=checkin_mode] option:checked")).to_have_text("Weighted tiers")
     record(admin,"award-editor","#sheet .sheet-body")
@@ -51,7 +51,7 @@ with shop() as (admin,user):
     expect(admin.locator("#sheet [name=tier_weight]").last).to_have_value("1")
     action(admin,"close")
     switch(admin,"en")
-    admin.goto(origin+"/#commerce",wait_until="networkidle")
+    admin.goto(origin+"/admin#commerce",wait_until="networkidle")
     # A hash navigation can keep the pre-claim catalog revision alive.
     # Deliberately fetch a fresh catalog before requesting a new impact.
     admin.reload(wait_until="networkidle")

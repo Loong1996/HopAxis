@@ -121,6 +121,9 @@ func (s *Server) streamChange(tx *sql.Tx, c streamWrite) (streamInfo, error) {
 		if len(c.Entries) < 1 || len(c.Entries) > 64 || len(c.Exits) < 1 || len(c.Exits) > 8 {
 			return r, problem(422, "请授权 1–64 个入口和 1–8 个出口")
 		}
+		if err := featureCheck(tx, "stream", append(slices.Clone(c.Entries), c.Exits...)...); err != nil {
+			return r, err
+		}
 		r = streamInfo{ID: "stream-" + identity.Random(), Name: c.Name, Version: v.Version, Protocol: c.Protocol, Entries: c.Entries, Exits: c.Exits, SNI: strings.ToLower(strings.TrimSpace(c.SNI)), Previous: c.ID}
 		m := spec.StreamMaterial{ServerName: r.SNI, PrivateKey: c.Key, Certificate: c.Certificate}
 		cert, e := spec.ValidateStreamPair(m, true, time.Now())

@@ -142,7 +142,7 @@ class Test:
 
     def ledger(self, filename):
         page = self.panel.page
-        page.goto(self.origin + "/#ssh-installs")
+        page.goto(self.origin + "/admin#ssh-installs")
         page.reload(wait_until="networkidle")
         page.locator("#ssh-ledger article").first.wait_for()
         self.panel.shot(filename)

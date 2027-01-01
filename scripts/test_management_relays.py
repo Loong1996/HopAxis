@@ -122,7 +122,7 @@ def run(options, engine, pw):
             accept()
             return wait_for(lambda: next((r for r in api()["routes"] if r["endpoint"]==route and r["ready"]), None))
 
-        page.goto(origin + "/#management-relays", wait_until="networkidle")
+        page.goto(origin + "/admin#management-relays", wait_until="networkidle")
         loc("#password").fill(password)
         loc('#login [type="submit"]').click()
         page.wait_for_selector("#management-relays, .startup [role=alert]")

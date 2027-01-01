@@ -2,7 +2,7 @@
 from shop_browser import shop,action,apply,screenshot,expect,origin
 
 with shop() as (admin,user):
-    admin.goto(origin+"/#payments",wait_until="networkidle")
+    admin.goto(origin+"/admin#payments",wait_until="networkidle")
     expect(admin.locator(".pay-orders article")).to_have_count(100)
     action(admin,"payment-next")
     expect(admin.locator(".pay-orders article")).to_have_count(5)

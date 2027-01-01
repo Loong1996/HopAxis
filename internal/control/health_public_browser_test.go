@@ -110,7 +110,7 @@ with sync_playwright() as p:
             path.mkdir(exist_ok=True,parents=True)
             assert page.evaluate("Array.from(document.querySelectorAll('#sheet,.sheet-body,.public-row')).every(x=>x.scrollWidth<=x.clientWidth+1)")
             page.screenshot(path=path/(name+'.png'))
-    page.goto(origin+'/#health-probes',wait_until='networkidle')
+    page.goto(origin+'/admin#health-probes',wait_until='networkidle')
     click('public-open')
     loc('[name=public_enabled]').check()
     loc('[name=public_confirm]').check()

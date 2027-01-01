@@ -105,7 +105,7 @@ func TestConcurrentEmbeddedCompression(t *testing.T) {
 		t.Fatal("wrong number of cache entries")
 	}
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "/admin", nil)
 	r.Header.Add("Accept-Encoding", "gzip")
 	Handler().ServeHTTP(w, r)
 	if w.Header().Get("X-HopAxis-UI-SHA256") != UIFingerprint {

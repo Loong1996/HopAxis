@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     opts = {} if engine != "chromium" or Path(driver.executable_path).exists() else {"channel": "chrome"}
     browser = driver.launch(headless=True, **opts)
     try:
-        a = page_for(browser, "__Host-hopaxis", admin, "/#payments", 1240)
+        a = page_for(browser, "__Host-hopaxis", admin, "/admin#payments", 1240)
         a.locator("[data-do=payment-merchant]").first.click()
         sheet = a.locator("#sheet")
         sheet.locator("[name=kind]").select_option("usdt_solana")

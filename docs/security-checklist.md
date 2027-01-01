@@ -55,7 +55,7 @@ python3 -B scripts/check_defaults.py
 
 ## 浏览器验收
 
-- [ ] 对管理页 `/`、门户 `/portal`、收银页 `/pay` 和状态页 `/status`，确认嵌入资源均走同源。CSP 的脚本、样式、图片和连接只允许 `'self'`，其余默认拒绝，禁止嵌入、改写基址及表单提交。
+- [ ] 对管理页 `/admin`、门户 `/` 和 `/portal`、收银页 `/pay` 和状态页 `/status`，确认嵌入资源均走同源。CSP 的脚本、样式、图片和连接只允许 `'self'`，其余默认拒绝，禁止嵌入、改写基址及表单提交。
 - [ ] 核对最终访问入口保留 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 及禁用相机、麦克风和地理位置的 `Permissions-Policy`。反向代理、实际浏览器与移动端效果需在授权环境中单独验收。
 
 仓库检查无法确认现场的代理配置、网络可达性、真实文件权限、运行时覆盖项或第三方收件结果。验收记录保留版本、部署方式、检查结果和待处理项即可。

@@ -14,6 +14,47 @@ usage(){
       '支持 Linux systemd 与本机 Docker Compose，须先安装带更新中心的 hopaxis。'
 }
 fail(){ printf '%s\n' "$*" >&2; exit 1; }
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
 case "${1:-}" in ''|-h|--help) usage; exit 0;; esac
 [ "$#" -ge 2 ] || fail '需指定部署方式和服务角色。'
 mode=$1 role=$2
@@ -32,6 +73,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || fail '请在 Linux 主机使用 sudo。'
 command -v systemctl >/dev/null || fail '此脚本需要 systemd。'
+for tool in awk sha256sum stat mktemp; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
 bin=/usr/local/bin/hopaxis
 # Parent directories may not be writable by the managed container.
 trusted(){
@@ -275,6 +317,7 @@ case "$file" in *[!a-zA-Z0-9./_-]*|*//*|*/../*|*/./*) fail '配置路径须规�
 trusted "$file"
 folder=$(dirname "$file")
 if [ -e "$folder/.env" ] || [ -L "$folder/.env" ]; then trusted "$folder/.env"; fi
+command -v docker >/dev/null || missing_tool docker
 [ -S /var/run/docker.sock ] || fail '只支持本机标准 Docker 套接字。'
 unset CDPATH DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_TLS DOCKER_CERT_PATH DOCKER_API_VERSION \
       COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_DISABLE_ENV_FILE COMPOSE_ENV_FILES \
@@ -282,7 +325,10 @@ unset CDPATH DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_TLS DOCKER_CE
 export DOCKER_HOST=unix:///var/run/docker.sock
 cd "$folder"
 dc(){ docker compose -p "$project" -f "$file" "$@"; }
-cid=$(dc ps -q "$role")
+cid=$(dc ps -q "$role") || {
+    docker compose version >/dev/null 2>&1 || missing_tool compose
+    fail '无法核对 Compose 服务，请检查本机 Docker 和项目配置。'
+}
 printf '%s\n' "$cid" | grep -Eq '^[0-9a-f]{64}$' && [ "${#cid}" -eq 64 ] || fail '仅允许单个正在运行的 Compose 服务。'
 base=/var/lib/hopaxis-updates/$project/$role
 unit=hopaxis-update-$project-$role.service

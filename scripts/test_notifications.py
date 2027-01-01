@@ -48,7 +48,7 @@ def exercise(engine, playwright, binary):
                     break
             except OSError:
                 time.sleep(.05)
-        page.goto(origin + "/#notifications")
+        page.goto(origin + "/admin#notifications")
         loc = page.locator
         loc("#password").fill(password)
         loc("#login [type=submit]").click()

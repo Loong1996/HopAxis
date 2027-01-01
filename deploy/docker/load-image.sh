@@ -20,6 +20,49 @@ case "$#" in
     *) fail 'Usage: sh load-image.sh [--offline DIRECTORY]' ;;
 esac
 
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
+for tool in mktemp awk grep tr wc; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
+command -v sha256sum >/dev/null || command -v shasum >/dev/null || missing_tool sha256sum
 # Shared download policy. Keep these standalone release scripts in sync.
 version=${HOPAXIS_VERSION:-v2.10.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
@@ -68,15 +111,6 @@ hash() (
     fi
     printf '%s\n' "${line%% *}"
 )
-missing_tool() {
-    if command -v apt-get >/dev/null; then hint='apt-get install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v dnf >/dev/null; then hint='dnf install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v yum >/dev/null; then hint='yum install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v zypper >/dev/null; then hint='zypper install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v apk >/dev/null; then hint='apk add ca-certificates curl coreutils util-linux tar gzip gawk'
-    else hint='ca-certificates, curl / GNU wget, coreutils, util-linux, tar, gzip, awk'; fi
-    fail "缺少 $1，请在核准的软件源补齐依赖后重试。$hint"
-}
 check_downloader() {
     if command -v curl >/dev/null 2>&1; then client=curl
     elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then client=wget
@@ -196,6 +230,7 @@ download() (
 )
 # End shared download policy.
 
+command -v docker >/dev/null || missing_tool docker
 case "$(docker info --format '{{.Architecture}}')" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;

@@ -70,7 +70,7 @@ with sync_playwright() as p:
         submit(page)
         expect(page.locator('#sheet')).to_be_hidden()
     try:
-        m=session(admin,'/#commerce')
+        m=session(admin,'/admin#commerce')
         loc=m.locator
         act(m,'biz-section','plans')
         act(m,'biz-store')
@@ -103,7 +103,7 @@ with sync_playwright() as p:
         submit(m)
         expect(loc('#sheet')).to_contain_text('2.55')
         saved(m)
-        m.goto(origin+'/#selfservice',wait_until='networkidle')
+        m.goto(origin+'/admin#selfservice',wait_until='networkidle')
         loc('.self-offer [data-do=self-offer]').click()
         loc('[name=unit_price]').fill('0.001')
         loc('.plan-description-editor summary').click()

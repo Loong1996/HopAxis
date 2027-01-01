@@ -127,11 +127,18 @@ func read(file string) string { data, _ := os.ReadFile("/proc/" + file); return 
 // test. The automatic range never replaces a configured business listener.
 const DefaultProbePort = 19001
 
+// An explicit listener setting is a local ceiling, never overridden by a panel.
+func AutomaticProbePort() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("HOPAXIS_OBSERVE_PORT"))) {
+	case "", "1", "auto", "true", "on":
+		return true
+	}
+	return false
+}
 func ProbePort() int { return ProbePortFor("", nil) }
 func ProbePortFor(node string, listeners []spec.Listener) int {
 	raw := strings.TrimSpace(os.Getenv("HOPAXIS_OBSERVE_PORT"))
-	switch strings.ToLower(raw) {
-	case "", "1", "auto", "true", "on":
+	if AutomaticProbePort() {
 		var used [16]bool
 		for _, l := range listeners {
 			i := l.Port - DefaultProbePort

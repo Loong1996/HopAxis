@@ -24,8 +24,11 @@ type forwardMeasurement struct {
 // A combined measurement terminates at the last managed listener. There is
 // no supplied host or port. Every junction is proved by the committed chain
 // and verified again at dispatch by its source and destination Node.
-func forwardSpeedPlan(tx *sql.Tx, cur snapshot, state forwardState, m forwardMeasurement, now time.Time) (probeRun, error) {
+func forwardSpeedPlan(tx *sql.Tx, cur snapshot, state forwardState, m forwardMeasurement, now time.Time, paths ...pathProofs) (probeRun, error) {
 	var run probeRun
+	if len(paths) > 0 {
+		run.paths = paths[0]
+	}
 	g := state.Group
 	if g.Paused || m.Entry == "" || m.Protocol != "tcp" && m.Protocol != "udp" || g.Protocol != "both" && m.Protocol != g.Protocol || state.Signature != groupBinding(cur.Catalog, g) {
 		return run, problem(409, "请选择已启用且配置一致的转发组和协议")
@@ -111,7 +114,7 @@ func (s *Server) forwardSpeed(r *http.Request) (any, error) {
 		if !ok {
 			return problem(404, "转发组已移除")
 		}
-		run, e := forwardSpeedPlan(tx, cur, state, requested, now)
+		run, e := forwardSpeedPlan(tx, cur, state, requested, now, s.ix.links)
 		if e != nil {
 			return e
 		}

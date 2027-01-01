@@ -26,7 +26,7 @@ async function mount(){
  const head=data.published?.[0]
  box.innerHTML=html`<section class="surface block">
   <div class="between"><h2>公开首页</h2>${head?.site.enabled?status('已启用','ok'):status('未启用','muted')}</div>
-  ${head?html`<div class="between"><strong translate="no">${head.site.title}</strong><small>v${head.number} · ${stamp(head.at*1000)}</small></div>`:notice('发布前，访客打开根地址时看到管理登录页。')}
+  ${head?html`<div class="between"><strong translate="no">${head.site.title}</strong><small>v${head.number} · ${stamp(head.at*1000)}</small></div>`:notice('发布前，根地址默认显示用户中心。')}
   <div class="inline">
    ${head?.site.enabled&&html`<a href="/" class="btn small" target="_blank" rel="noopener noreferrer" data-i18n>打开首页</a>`}
    ${button('site-view','预览草稿','eye','small')}
@@ -58,7 +58,7 @@ function edit(){
  if(!data)return
  const draft=data.draft
  open({title:'编辑首页与导航',wide:true,body:html`<div id="site-draft">
-  ${check('启用公开首页','enabled',draft.enabled,'关闭后根地址恢复为管理登录入口。')}
+  ${check('启用公开首页','enabled',draft.enabled,'关闭后根地址恢复为用户中心。')}
   ${select('页面模板','layout',Object.entries(layout),draft.layout)}
   ${input('首页标题','title',draft.title,html`required maxlength="72"`)}
   ${input('首页简介','text',draft.text,html`maxlength="320"`)}

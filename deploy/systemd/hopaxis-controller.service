@@ -7,6 +7,8 @@ Type=exec
 DynamicUser=yes
 StateDirectory=hopaxis/controller
 StateDirectoryMode=0700
+# Allow verified controller updates under a noexec DynamicUser state tree.
+ExecPaths=-/var/lib/private/hopaxis/controller
 UMask=0077
 EnvironmentFile=-/etc/hopaxis/controller.env
 ExecStart=/usr/local/bin/hopaxis controller --data /var/lib/hopaxis/controller

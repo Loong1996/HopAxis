@@ -333,6 +333,9 @@ func (p programs) checkSpace(current string) error {
 }
 
 func (p programs) download(ctx context.Context, local, v, proxy string, s state) (string, error) {
+	if noExecMount(p.dir) {
+		return "", executionDenied
+	}
 	if err := p.checkSpace(s.Current); err != nil {
 		return "", err
 	}
@@ -540,7 +543,16 @@ func ready(dir, current string, checkVersion bool) error {
 	if err = p.verify(s.Current, s.CurrentDigest); err != nil {
 		return err
 	}
-	return p.finish(s, "")
+	if err = p.finish(s, ""); err != nil {
+		return err
+	}
+	if checkVersion && s.Candidate != baseProgram {
+		PruneDownload(dir, current, nativeArch(), false, s.CandidateDigest)
+	}
+	if s.Current != baseProgram {
+		PruneDownload(dir, s.Current, nativeArch(), false, s.CurrentDigest)
+	}
+	return nil
 }
 
 func Managed() bool { return os.Getenv("HOPAXIS_MANAGED_CHILD") == "1" }

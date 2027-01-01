@@ -233,7 +233,7 @@ def browser_case(opts, target, source, plain, sealed, secret):
                 if loc("#sheet-error:visible").count():
                     raise AssertionError(loc("#sheet-error").text_content())
 
-            page.goto(target.origin+"/#merge-panel")
+            page.goto(target.origin+"/admin#merge-panel")
             loc("#merge-target dd").first.wait_for()
             if opts.english:
                 expect(loc("main h1")).to_have_text("Merge data")

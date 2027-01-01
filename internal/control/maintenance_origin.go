@@ -182,6 +182,15 @@ func guardOriginRollback(db persist.DB, id, target string) error {
 	return problem(409, "节点 "+id+" 有专属管理入口，请先回到启动配置并确认回执")
 }
 func guardControllerTarget(db persist.DB, target string) error {
+	if updatecenter.Newer("v2.11.0", target) {
+		p, e := readFeatures(db)
+		if e != nil {
+			return e
+		}
+		if len(p.Disabled) > 0 || len(p.Nodes) > 0 {
+			return problem(409, "旧版控制器无法保留节点功能限制，请先在应用中心核对并撤销这些限制")
+		}
+	}
 	if e := guardRollback(db, target); e != nil {
 		return e
 	}

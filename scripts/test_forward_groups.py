@@ -63,7 +63,7 @@ def lab(binary, engine, mobile, shots):
             if shots:
                 shots.mkdir(parents=True,exist_ok=True)
                 p.screenshot(path=str(shots/f'{width}-{label}.png'))
-        p.goto(origin,wait_until='networkidle')
+        p.goto(origin + "/admin",wait_until='networkidle')
         q('#password').fill(secret)
         press('#login button[type=submit]')
         expect(q('.welcome')).to_be_visible()
@@ -81,7 +81,7 @@ def lab(binary, engine, mobile, shots):
             token.chmod(0o600)
             children[k]=stack.enter_context(running(binary,['node','--data',root/k,'--id',k,'--controller',origin,'--fingerprint',fingerprint,'--token-file',token],HOPAXIS_OBSERVE_PORT=str(tests[j])))
         wait('enrollment',lambda:all(n['online'] for n in api('state')['nodes']))
-        p.goto(origin+'/#forward-groups')
+        p.goto(origin+'/admin#forward-groups')
         p.reload(wait_until='networkidle')
         expect(q('#forward-groups')).to_contain_text('先选择')
         btn('fg-create')
@@ -133,7 +133,7 @@ def lab(binary, engine, mobile, shots):
             return True
         wait('four authenticated participants',rate,40)
         print('PASS joint four-node speed check',flush=True)
-        p.goto(origin+'/#forward-groups')
+        p.goto(origin+'/admin#forward-groups')
         p.reload(wait_until='networkidle')
         expect(q('[data-do=fg-switch]')).to_be_visible()
         btn('fg-switch')

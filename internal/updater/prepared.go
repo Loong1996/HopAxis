@@ -42,6 +42,9 @@ func Prepare(ctx context.Context, dir, local string, task spec.Maintenance, prox
 		d.event("hopaxis-linux-"+nativeArch(), "previous", "ready", "", 0, 0)
 		return nil, nil
 	}
+	if _, err = Preflight(dir); err != nil {
+		return nil, err
+	}
 	base, err := os.MkdirTemp(dir, ".download-")
 	if err != nil {
 		return nil, errors.New("预取目录不可写")

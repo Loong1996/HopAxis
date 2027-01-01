@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
+
+var errTraceProof = problem(409, "下一跳尚未通过相邻节点核验，请先核验域名与端口")
 
 const traceGrantKey = "observe/trace-grant-v1"
 
@@ -34,7 +38,7 @@ func isTrace(kind string) bool { return kind == "traceroute" || kind == "mtr" }
 
 // Derive the pair only from the committed route. Via may contain a final
 // vendor endpoint, so its length alone conveys no permission.
-func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
+func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput, paths ...pathProofs) (tracePair, error) {
 	var pair tracePair
 	deny := problem(422, "路由诊断仅允许固定线路上相邻的两台已登记自管节点")
 	i := slices.IndexFunc(cur.Plan.Routes, func(r spec.Route) bool { return r.ServiceID == in.ServiceID && r.Entry == in.Entry })
@@ -60,6 +64,9 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 		(len(route.Exits) > 0 && (h != 0 || len(src.RelayChain) == 0 || !dst.RelayHop)) {
 		return pair, deny
 	}
+	if e := featureCheck(tx, "trace", src.NodeID, dst.NodeID); e != nil {
+		return pair, e
+	}
 	target := src.TraceEndpoint(dst.ID)
 	if target == "" {
 		return pair, deny
@@ -68,7 +75,8 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 	if !ok {
 		return pair, deny
 	}
-	if _, ok = getNode(cur.Catalog, src.NodeID); !ok {
+	origin, ok := getNode(cur.Catalog, src.NodeID)
+	if !ok {
 		return pair, deny
 	}
 	host := n.Address
@@ -82,12 +90,19 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 			break
 		}
 	}
-	ep, err := netip.ParseAddrPort(target)
-	ip := ep.Addr()
-	if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" || ep.Port() == 0 ||
-		target != route.Via[h] || ip.String() != host || int(ep.Port()) != port {
-		return pair, problem(422, "下一跳必须与已登记节点的固定 IP 和端口一致，不能使用域名")
+	if host == "" || port < 1 || port > 65535 || target != route.Via[h] || target != net.JoinHostPort(host, strconv.Itoa(port)) {
+		return pair, problem(422, "下一跳不符合已部署的相邻节点地址或端口")
 	}
+	ip, parseErr := netip.ParseAddr(host)
+	literal := parseErr == nil
+	if literal && (!ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "") {
+		return pair, deny
+	}
+	var proof pathProofs
+	if len(paths) > 0 {
+		proof = paths[0]
+	}
+	modern := false
 	pair = tracePair{Input: in, Revision: cur.Revision, Source: src.NodeID, Listener: src.ID, Endpoint: target,
 		Binding: spec.TraceBinding{Node: dst.NodeID, Listener: dst.ID}}
 	for _, l := range []spec.Listener{src, dst} {
@@ -117,6 +132,7 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 			return pair, problem(409, "请等待两台节点应用并上报当前配置")
 		}
 		if l.ID == src.ID {
+			modern = slices.Contains(st.Drivers, spec.PathProbeFeature)
 			tools := st.Resources.LinuxTools
 			if tools == nil || !tools.TraceEnabled || !tools.Builtin && ((in.Kind == "traceroute" && !tools.Traceroute) || (in.Kind == "mtr" && !tools.MTR)) {
 				return pair, problem(409, "发起节点未启用路由诊断或缺少对应系统工具")
@@ -124,8 +140,15 @@ func resolveTrace(tx *sql.Tx, cur snapshot, in probeInput) (tracePair, error) {
 			pair.Binding.Generation = a.Generation
 			pair.Binding.Operation = a.Operation
 		} else {
-			if !slices.Contains(st.Resources.Addresses, ip.String()) {
-				return pair, problem(409, "下一跳 IP 不在对端节点上报的网卡地址中")
+			if !literal || !slices.Contains(st.Resources.Addresses, ip.String()) {
+				if !modern {
+					return pair, problem(409, "请升级发起节点以支持域名与映射入口诊断")
+				}
+				addresses := traceAddresses(proof, tx, origin, n, host, st, dst.Bind)
+				if addresses == "" || literal && !slices.Contains(strings.Split(addresses, ","), ip.String()) {
+					return pair, errTraceProof
+				}
+				pair.Binding.Addresses = addresses
 			}
 			pair.PeerOperation = a.Operation
 		}
@@ -160,7 +183,7 @@ func (s *Server) observeAuthorize(r *http.Request) (any, error) {
 		if d.Job.ID != "" || cur.Revision != req.Revision {
 			return problem(409, "线路配置有变，请刷新后重新授权")
 		}
-		pair, e := resolveTrace(tx, cur, req.probeInput)
+		pair, e := resolveTrace(tx, cur, req.probeInput, s.ix.links)
 		if e != nil {
 			return e
 		}
@@ -175,7 +198,7 @@ func (s *Server) observeAuthorize(r *http.Request) (any, error) {
 	return map[string]any{"grant": token, "expires": until}, nil
 }
 
-func startTrace(tx *sql.Tx, cur snapshot, in probeInput, token string, now time.Time) (probeRun, error) {
+func startTrace(tx *sql.Tx, cur snapshot, in probeInput, token string, now time.Time, paths ...pathProofs) (probeRun, error) {
 	var g traceGrant
 	var run probeRun
 	e := persist.Load(tx, traceGrantKey, &g)
@@ -186,7 +209,7 @@ func startTrace(tx *sql.Tx, cur snapshot, in probeInput, token string, now time.
 	if token == "" || !now.Before(g.Until) || g.Pair.Input != in || g.Pair.Revision != cur.Revision || !identity.Matches(g.Digest, identity.Hash(token)) {
 		return run, deny
 	}
-	p, e := resolveTrace(tx, cur, in)
+	p, e := resolveTrace(tx, cur, in, paths...)
 	if e != nil {
 		return run, e
 	}
@@ -203,12 +226,12 @@ func startTrace(tx *sql.Tx, cur snapshot, in probeInput, token string, now time.
 	return run, nil
 }
 
-func checkTraceDispatch(tx *sql.Tx, s probeSummary, c spec.ProbeCommand, r spec.Report) error {
+func checkTraceDispatch(tx *sql.Tx, s probeSummary, c spec.ProbeCommand, r spec.Report, paths ...pathProofs) error {
 	cur, e := current(tx)
 	if e != nil {
 		return e
 	}
-	p, e := resolveTrace(tx, cur, s.probeInput)
+	p, e := resolveTrace(tx, cur, s.probeInput, paths...)
 	if e != nil {
 		return e
 	}

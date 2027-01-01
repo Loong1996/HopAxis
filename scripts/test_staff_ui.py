@@ -104,7 +104,7 @@ def exercise(page, origin, admin, password, errors):
             assert set(links.evaluate_all("els=>els.map(e=>e.dataset.id)")) == allowed
             menu_item(page, key, ".feature-groups").click()
             expect(loc("main h1")).to_be_visible()
-            expect(page).to_have_url(origin + "/#" + key)
+            expect(page).to_have_url(origin + "/admin#" + key)
             if key == "ports":
                 expect(loc("#pool-result")).to_contain_text("21003")
             elif key == "observe":
@@ -134,11 +134,11 @@ def exercise(page, origin, admin, password, errors):
             if key in allowed:
                 continue
             page.evaluate("key => location.hash = key", key)
-            expect(page).to_have_url(origin + "/#" + key)
+            expect(page).to_have_url(origin + "/admin#" + key)
             expect(loc("#feature-search")).to_be_visible()
             check_scope(allowed)
 
-    page.goto(origin + "/#staff", wait_until="networkidle")
+    page.goto(origin + "/admin#staff", wait_until="networkidle")
     login("admin", password)
     restricted = loc(".nav-scroll [data-id]").evaluate_all("els=>els.map(e=>e.dataset.id)") + ["settings"]
     seed(page, origin)
@@ -188,7 +188,7 @@ def exercise(page, origin, admin, password, errors):
                 page = previous.context.new_page()
                 previous.close()
                 loc = page.locator
-                page.goto(origin + "/#settings", wait_until="networkidle")
+                page.goto(origin + "/admin#settings", wait_until="networkidle")
                 expect(loc("#login")).to_be_visible()
         login(account, secret)
         if not index:

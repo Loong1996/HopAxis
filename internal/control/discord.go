@@ -39,7 +39,7 @@ func (s *Server) discordRoutes(mux *http.ServeMux) {
 	key, err := hex.DecodeString(os.Getenv("HOPAXIS_DISCORD_PUBLIC_KEY"))
 	if discordID(bot.app) && err == nil && len(key) == ed25519.PublicKeySize && string(key) != string(make([]byte, ed25519.PublicKeySize)) {
 		bot.key = key
-		bot.drafts = discordID(bot.admin) && os.Getenv("HOPAXIS_DISCORD_ADMIN_ALLOW_DRAFTS") == "1"
+		bot.drafts = discordID(bot.admin) && botGrant("discord", "ADMIN_ALLOW_DRAFTS")
 		mux.HandleFunc("POST /api/v2/bots/discord", bot.interaction)
 	}
 	// Keep revocation available even if the operator has disabled the endpoint.
@@ -166,7 +166,7 @@ func (b discordBot) interaction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Data.Name {
 	case "draft":
-		if !b.drafts || in.User.ID != b.admin || !b.server.appEnabled("assistant") {
+		if !b.drafts || !p.Discord.draftsAllowed("discord") || in.User.ID != b.admin || !b.server.appEnabled("assistant") {
 			discordReply(w, "不支持此命令。")
 			return
 		}
@@ -243,6 +243,12 @@ func (b discordBot) handle(ctx context.Context, in discordInteraction) (string, 
 	// Only a locally designated ID may request admin operations. Do not
 	// trust Discord roles, app_permissions or an account name for privilege.
 	if in.User.ID == b.admin && (in.Data.Name == "status" || in.Data.Name == "draft" && b.drafts) {
+		if in.Data.Name == "draft" {
+			policy, err := loadBotPolicy(tx)
+			if err != nil || !policy.Discord.draftsAllowed("discord") {
+				return "不支持此命令。", err
+			}
+		}
 		// Commit the replay receipt and release the writer before previewing.
 		if err = tx.Commit(); err != nil {
 			return "", err

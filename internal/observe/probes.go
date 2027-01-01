@@ -77,7 +77,7 @@ func match(c spec.ProbeCommand, node string, listeners []spec.Listener) (spec.Li
 		if c.Speed != nil && !l.ProbePeers(c.Speed.ExtraPeers) {
 			break
 		}
-		if c.Port != ProbePortFor(node, listeners) || c.Port < 1024 || c.Port > 65535 || !l.SpeedSource(c.Peer) ||
+		if c.IXLease != "" && !c.VerifiedPort || !c.VerifiedPort && c.Port != ProbePortFor(node, listeners) || c.Port < 1024 || c.Port > 65535 || !l.SpeedSource(c.Peer) ||
 			slices.ContainsFunc(listeners, func(x spec.Listener) bool { return x.NodeID == node && x.Port == c.Port }) {
 			break
 		}

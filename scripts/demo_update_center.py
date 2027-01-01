@@ -30,8 +30,8 @@ def stable_url(trial):
 
 
 def login(page, trial, url):
-    page.goto(url + "/#updates", wait_until="domcontentloaded")
-    if page.url != url + "/#updates":
+    page.goto(url + "/admin#updates", wait_until="domcontentloaded")
+    if page.url != url + "/admin#updates":
         raise RuntimeError("演练地址发生变化，已取消登录。")
     page.locator("#password").fill(trial.pwd)
     page.locator("#login [type=submit]").click()

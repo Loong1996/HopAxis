@@ -103,7 +103,7 @@ def verify(binary, engine, pw):
         fixture = api("state")
         fixture["catalog"]["services"] = managed
         page.route(url+"/api/v2/state", lambda route: route.fulfill(json=fixture), times=1)
-        page.goto(url)
+        page.goto(url + "/admin")
         page.wait_for_load_state("networkidle")
         check_batch_limits(page, fixture)
         loc = page.locator

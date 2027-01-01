@@ -178,7 +178,7 @@ def install_front(test, tmp, release, download):
 
 def copy_offline(panel, endpoint):
     page = panel.page
-    page.goto(panel.origin + "/#resources", wait_until="networkidle")
+    page.goto(panel.origin + "/admin#resources", wait_until="networkidle")
     page.reload(wait_until="networkidle")
     page.locator(f'[data-do="enroll"][data-id="{IX}"]:visible').first.click()
     page.locator("[name=source]").select_option("offline")

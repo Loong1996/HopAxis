@@ -106,7 +106,7 @@ async function mount(){
    pollTimer=setTimeout(update,2500)
  }
 }
-function authFields(kind,g){
+export function authFields(kind,g){
  return html`<fieldset class="ssh-auth" data-auth="${kind}">
    <legend>${tr(kind==='jump'?'跳板凭据':'目标机凭据')} · ${raw(hostLabel(g))}</legend>
    <code data-i18n-skip>${g.fingerprint}</code>
@@ -120,7 +120,7 @@ function authFields(kind,g){
    </div>
  </fieldset>`
 }
-async function credential(root){
+export async function credential(root){
  if(!root)return undefined
  if($('[name=sshAuth]',root).value==='password'){
   const password=$('[name=sshPassword]',root).value

@@ -7,6 +7,12 @@ from isolated_next import run
 
 def journey(lab):
     tab, loc = lab.page, lab.loc
+    # Existing admin cookies and old bookmarks must not turn the root into
+    # a console. The independent admin session should remain usable.
+    tab.goto(lab.origin + "/#routes", wait_until="networkidle")
+    expect(loc("#portal-login")).to_be_visible()
+    expect(loc('#login, #shell, a[href^="/admin"]')).to_have_count(0)
+    lab.call("state")
     lab.visit("website")
     expect(loc("#site-editor h2").first).to_be_visible()
     visitor = lab.new_page(sandboxed_frame=True)
@@ -42,8 +48,13 @@ def journey(lab):
     lab.submit()
     expect(loc("#sheet")).not_to_be_visible()
     expect(loc(".nav-group .hx-custom-link")).to_have_text("管理员手册")
+    visitor.route(lab.api+"public/home", lambda route: route.fulfill(status=503, json={}), times=1)
     visitor.goto(lab.origin)
+    expect(visitor.locator(".hx-home-failure")).to_be_visible()
+    expect(visitor.locator('#login, a[href^="/admin"]')).to_have_count(0)
+    visitor.locator(".hx-home-failure button").click()
     expect(visitor.locator(".hx-site-heading h1")).to_have_text("连接你的服务")
+    expect(visitor.locator("#login,a[href='/admin']")).to_have_count(0)
     canvas = visitor.locator("canvas")
     visitor.wait_for_function("()=> document.querySelector('canvas')?.width>300")
     prior = canvas.evaluate("el=>el.toDataURL()")
@@ -125,7 +136,8 @@ document.title=isolated?'separated':'leak'
     lab.call("public/home",code=404,page=visitor)
     visit(visitor,"public","public",404)
     visitor.goto(lab.origin)
-    expect(visitor.locator("form#login")).to_be_visible()
+    expect(visitor.locator("#portal-login")).to_be_visible()
+    expect(visitor.locator("form#login,a[href='/admin']")).to_have_count(0)
     for path in ["/portal","/status","/admin"]:
         assert visitor.request.get(lab.origin+path).status==200
     visit(user,"customer","customer",303)

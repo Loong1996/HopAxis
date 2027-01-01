@@ -108,6 +108,17 @@ func tcpHandshakeWith(ctx context.Context, c spec.ProbeCommand, l spec.Listener,
 		if private != nil {
 			remote, e = private.PrivateTCP(ctx)
 		} else {
+			if c.DialIP != "" || c.DialFamily != "" {
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, err
+				}
+				ip, err := verifiedAddress(ctx, net.DefaultResolver, host, c.DialFamily, c.DialIP, true)
+				if err != nil {
+					return nil, err
+				}
+				addr = net.JoinHostPort(ip.String(), port)
+			}
 			remote, e = (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", addr)
 		}
 		if e != nil {
@@ -281,13 +292,9 @@ func udpHandshake(ctx context.Context, c spec.ProbeCommand, l spec.Listener, met
 		if e != nil || host == "" {
 			return nil, errors.New("测速下一跳地址无效")
 		}
-		ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if e != nil || len(ips) == 0 {
-			return nil, errors.New("无法解析已配置的测速下一跳")
-		}
-		peer := ips[0].Unmap()
-		if peer.Zone() != "" || (!peer.IsGlobalUnicast() && !peer.IsLoopback()) {
-			return nil, errors.New("测速下一跳必须为单播地址")
+		peer, e := verifiedAddress(ctx, net.DefaultResolver, host, c.DialFamily, c.DialIP, true)
+		if e != nil {
+			return nil, e
 		}
 		remote = net.UDPAddrFromAddrPort(netip.AddrPortFrom(peer, uint16(c.Port)))
 		bind = "0.0.0.0:0"

@@ -10,6 +10,47 @@ hopaxis_install_node() (
     export PATH LC_ALL
     unset CDPATH BASH_ENV ENV HOPAXIS_PANEL_CA HOPAXIS_PANEL_ORIGIN
     fail() { printf '%s\n' "$*" >&2; exit 1; }
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
     usage() {
         printf '%s\n' \
           'sh install-node.sh native|docker [--controller https://面板:9800] [--id 节点ID] [--fingerprint 公钥指纹]' \
@@ -46,6 +87,7 @@ hopaxis_install_node() (
     [ "$mode" = native ] || [ "$drivers" = 0 ] || fail 'Docker 镜像已内置驱动。'
     [ "${HOPAXIS_MIRROR_ONLY:-0}" = 0 ] && [ -z "${HOPAXIS_MIRRORS:-}${HOPAXIS_SUMS_FILE:-}" ] ||
         fail '本机指定了镜像、离线清单或禁用回源。请用面板生成对应的镜像或离线接入命令。'
+    for tool in curl sha256sum mktemp awk grep uname id cat rm rmdir; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
     version=${HOPAXIS_VERSION:-v2.10.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     case "$version" in *[!v0-9.]*) fail '发布版本无效。' ;; esac
@@ -59,7 +101,6 @@ hopaxis_install_node() (
     case $(uname -m) in x86_64|amd64|aarch64|arm64|armv7l|armv7) ;; *) fail '仅支持 amd64、arm64、armv7。' ;; esac
     [ -t 2 ] && ( : </dev/tty ) 2>/dev/null || fail '请在交互式 SSH 终端运行，不要把令牌通过管道传入。'
     exec </dev/tty
-    for tool in curl sha256sum mktemp awk; do command -v "$tool" >/dev/null || fail "缺少 $tool"; done
     if [ -z "$controller" ]; then printf '节点可达的面板地址（如 https://panel.example.com:9800） ' >&2; IFS= read -r controller; fi
     if [ -z "$id" ]; then printf '面板中的节点 ID ' >&2; IFS= read -r id; fi
     if [ -z "$fingerprint" ]; then printf '接入向导中的控制器公钥指纹（完整 64 位） ' >&2; IFS= read -r fingerprint; fi

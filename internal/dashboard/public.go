@@ -31,6 +31,12 @@ func servePublic(w http.ResponseWriter, r *http.Request, file string, frame bool
 	}
 }
 
+// PortalUnavailable keeps the public landing page available on light
+// controllers without enabling commerce or advertising an admin sign-in.
+func PortalUnavailable(w http.ResponseWriter, r *http.Request) {
+	servePublic(w, r, "closed.html", false)
+}
+
 func Homepage(w http.ResponseWriter, r *http.Request) {
 	servePublic(w, r, "home.html", true)
 }

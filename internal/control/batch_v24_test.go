@@ -265,7 +265,7 @@ func TestBatchTrialReceiptsAndConfirmation(t *testing.T) {
 
 func TestBatchDirectoryBrowser(t *testing.T) {
 	runSelfBrowser(t, selfBrowserStart+`
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-edit]').click()
     loc('#sheet [name=limit]').fill('3')
     loc('[name=first]').fill('20001')
@@ -300,7 +300,7 @@ func TestBatchDirectoryBrowser(t *testing.T) {
     loc('[data-do=tab][data-id=selfservice]').click()
     loc('[data-do=self-tasks]').click()
     expect(loc('#self-queue')).to_contain_text('已处理 2 / 2 · 失败 0',timeout=14000)
-    page.goto(origin+'/#routes',wait_until='networkidle')
+    page.goto(origin+'/admin#routes',wait_until='networkidle')
     loc('[data-do=route-view][data-id=directory]').click()
     expect(loc('#server-directory tbody tr')).to_have_count(2)
     loc('#server-directory [name=kind]').select_option('self')

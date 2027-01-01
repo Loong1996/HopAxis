@@ -35,7 +35,7 @@ def submit(page, *, close=True):
 
 def publish(page, origin, password, block, capture):
     loc = page.locator
-    page.goto(origin + "/#themes", wait_until="networkidle")
+    page.goto(origin + "/admin#themes", wait_until="networkidle")
     loc("#password").fill(password)
     loc("#login [type=submit]").click()
     loc("[data-do=theme-install][data-id=xboard]").click()
@@ -44,7 +44,7 @@ def publish(page, origin, password, block, capture):
     submit(page)
     expect(loc("html")).to_have_attribute("data-theme-layout", "xboard")
 
-    page.goto(origin + "/#commerce", wait_until="networkidle")
+    page.goto(origin + "/admin#commerce", wait_until="networkidle")
     loc("[data-do=biz-section][data-id=plans]").click()
     loc("[data-do=biz-offer]").click()
     loc("#sheet [name=name]").fill(PLAN)

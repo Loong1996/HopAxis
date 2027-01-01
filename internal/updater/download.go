@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -285,6 +284,11 @@ func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper
 			d.event(asset, label, "ready", previous, 0, 0)
 			return nil
 		}
+		var local localFailure
+		if errors.As(err, &local) {
+			d.event(asset, label, "failed", previous, 0, 0)
+			return local
+		}
 		if label != "cache" || previous == "" {
 			previous = label
 		}
@@ -298,39 +302,56 @@ func fetchOnline(ctx context.Context, dir, v, asset string, tr http.RoundTripper
 func (s source) stage(ctx context.Context, dir, v, asset, want string) error {
 	body, err := s(ctx, asset)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("下载程序超时")
+		}
 		return errors.New("下载程序失败")
 	}
 	defer body.Close()
 	tmp, err := os.CreateTemp(dir, ".release-*")
 	if err != nil {
-		return errors.New("暂存目录不可写")
+		return localIO(err)
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(body, 128<<20))
+	var synced error
 	if err == nil {
-		err = tmp.Sync()
+		synced = tmp.Sync()
 	}
 	closed := tmp.Close()
-	if err != nil || closed != nil || n == 0 || n >= 128<<20 || hex.EncodeToString(h.Sum(nil)) != want {
+	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) && pe.Op == "write" {
+			return localIO(err)
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("下载程序超时")
+		}
+		return errors.New("读取更新包失败，请检查下载连接")
+	}
+	if e := errors.Join(synced, closed); e != nil {
+		return localIO(e)
+	}
+	if n == 0 || n >= 128<<20 || hex.EncodeToString(h.Sum(nil)) != want {
 		return errors.New("更新包 SHA-256 校验失败")
 	}
 	// Docker release archives are opaque data here. The host validates the
 	// manifest and image labels independently before replacing its service.
 	if strings.HasPrefix(asset, "hopaxis-docker-") {
-		return os.Rename(tmp.Name(), artifactPath(dir, v, asset))
+		if err := os.Rename(tmp.Name(), artifactPath(dir, v, asset)); err != nil {
+			return localIO(err)
+		}
+		return nil
 	}
 	if err := os.Chmod(tmp.Name(), 0700); err != nil {
-		return errors.New("无法设置可执行权限")
+		return localFailure("无法设置候选程序执行权限")
 	}
-	cmd := exec.CommandContext(ctx, tmp.Name(), "version")
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	output, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(output)) != v {
-		return errors.New("程序版本与目标不匹配")
+	if err := verifyProgram(ctx, tmp.Name(), v); err != nil {
+		return err
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, "hopaxis-"+v)); err != nil {
-		return errors.New("程序暂存失败")
+		return localIO(err)
 	}
 	return nil
 }

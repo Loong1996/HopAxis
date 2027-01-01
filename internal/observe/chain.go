@@ -10,7 +10,7 @@ import (
 // Every edge has a distinct one-use grant. Relays authenticate with their
 // downstream before allowing the upstream measurement clock to start.
 func next(c spec.ProbeCommand) spec.ProbeCommand {
-	return spec.ProbeCommand{Kind: c.Kind, Endpoint: c.Endpoint, Port: c.NextPort, Secret: c.NextSecret}
+	return spec.ProbeCommand{DialIP: c.DialIP, DialFamily: c.DialFamily, Kind: c.Kind, Endpoint: c.Endpoint, Port: c.NextPort, Secret: c.NextSecret}
 }
 
 func relayTCP(ctx context.Context, c spec.ProbeCommand, l spec.Listener, ready func(), meter *speedMeter) (*spec.Throughput, *spec.Throughput, error) {

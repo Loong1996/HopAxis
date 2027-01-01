@@ -6,7 +6,10 @@ for line in data.split(separator: "\n") where !line.hasPrefix("#") {
     precondition((Controller(test[0])?.origin ?? "-") == test[1], String(line))
 }
 let c = Controller("https://panel.lan")!
-precondition(c.allows(URL(string: "https://panel.lan:443/#routes")))
+precondition(c.allows(URL(string: "https://panel.lan:443/admin#routes")))
+for path in ["", "/", "/#routes", "/admin/", "/admin?token=x", "/%61dmin", "/admin/test"] {
+    precondition(!c.allows(URL(string: c.origin + path)), path)
+}
 for target in ["http://panel.lan/", "https://panel.lan.example/", "https://panel.lan:9810/",
                "https://panel.lan@evil/", "file:///etc/hosts", "content://panel.lan/",
                "blob:https://panel.lan/test", "data:text/html,123", "https://panel.lan/api/v2/state"] {
@@ -22,7 +25,7 @@ for site in [c, Controller("https://panel.lan:9810")!] {
 }
 precondition(c.allows(URL(string: c.origin + "/portal#subs"), portal: true))
 precondition(!c.allows(URL(string: c.origin + "/portal")))
-for path in ["/", "/portal/", "/portal?token=x", "/portal/pay", "/%70ortal", "/api/v2/state"] {
+for path in ["/", "/admin", "/portal/", "/portal?token=x", "/portal/pay", "/%70ortal", "/api/v2/state"] {
     precondition(!c.allows(URL(string: c.origin + path), portal: true))
 }
 precondition(!c.allows(URL(string:"https://panel.lan:9810/portal"), portal: true))

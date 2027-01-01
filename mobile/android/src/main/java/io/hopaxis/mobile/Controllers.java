@@ -5,12 +5,13 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
-/** Private preferences contain only validated origins and optional display names. */
+/** Private preferences contain validated origins, display names and the selected role. */
 final class Controllers {
     private static final String PREFIX = "favorite:";
     private final Map<String, String> names = new TreeMap<>();
     private Controller current;
     private int generation;
+    private boolean preferPortal;
 
     Controllers(Map<String, ?> saved) {
         for (Map.Entry<String, ?> entry : saved.entrySet()) {
@@ -22,8 +23,10 @@ final class Controllers {
         // Migrate the original single-controller preference on first launch.
         Object last = saved.get("origin");
         if (last instanceof String) current = Controller.parse((String) last);
+        // Older favorites without an entry were administrator connections.
+        preferPortal = "portal".equals(saved.get("entry")) || (current == null && names.isEmpty());
         if (current != null) {
-            current = current.entry("portal".equals(saved.get("entry")));
+            current = current.entry(preferPortal);
             names.putIfAbsent(current.origin, "");
         }
     }
@@ -40,6 +43,7 @@ final class Controllers {
 
     void forget(Controller c) {
         names.remove(c.origin);
+        if (names.isEmpty()) preferPortal = true;
         if (current != null && c.origin.equals(current.origin)) disconnect();
     }
 
@@ -47,6 +51,7 @@ final class Controllers {
         invalidate();
         if (!names.containsKey(c.origin)) throw new IllegalArgumentException("Unknown controller");
         current = c;
+        preferPortal = c.portal;
     }
 
     // A switch, failure or destroyed Activity invalidates outstanding WebView callbacks.
@@ -66,14 +71,13 @@ final class Controllers {
     }
 
     Controller current() { return current; }
+    boolean preferPortal() { return preferPortal; }
     Map<String, String> favorites() { return Collections.unmodifiableMap(names); }
 
     Map<String, String> preferences() {
         Map<String, String> result = new TreeMap<>();
-        if (current != null) {
-            result.put("origin", current.origin);
-            if (current.portal) result.put("entry", "portal");
-        }
+        if (current != null) result.put("origin", current.origin);
+        if (preferPortal && !names.isEmpty()) result.put("entry", "portal");
         for (Map.Entry<String, String> entry : names.entrySet())
             result.put(PREFIX + entry.getKey(), entry.getValue());
         return result;

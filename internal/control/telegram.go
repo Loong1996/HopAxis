@@ -41,13 +41,14 @@ func (s *Server) telegramRoutes(mux *http.ServeMux) {
 	if secret == "" {
 		return
 	}
-	drafts := os.Getenv("HOPAXIS_TELEGRAM_ADMIN_ALLOW_DRAFTS") == "1" && !identity.Matches(secret, telegramSecret(tgSecretFile))
+	drafts := botGrant("telegram", "ADMIN_ALLOW_DRAFTS") && !identity.Matches(secret, telegramSecret(tgSecretFile))
 	telegramWebhook(mux, telegramEndpoint, secret, func(ctx context.Context, u telegramUpdate, sender int64) (string, error) {
 		if sender != admin {
 			return "", nil
 		}
 		if question, draft := strings.CutPrefix(u.Message.Text, "/draft "); draft {
-			if !drafts || !s.appEnabled("assistant") {
+			p, e := loadBotPolicy(s.db)
+			if e != nil || !drafts || !p.Telegram.draftsAllowed("telegram") || !s.appEnabled("assistant") {
 				return "", nil
 			}
 			admitted, err := s.telegramClaimUpdate(ctx, u.ID, u.Message.ID, time.Now().UTC())

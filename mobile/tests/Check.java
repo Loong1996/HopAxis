@@ -12,7 +12,9 @@ public class Check {
             if (!(parsed == null ? "-" : parsed.origin).equals(test[1])) throw new AssertionError(line);
         }
         Controller c = Controller.parse("https://panel.lan");
-        assert c.allows("https://panel.lan:443/#routes", true);
+        assert c.allows("https://panel.lan:443/admin#routes", true);
+        for (String bad : new String[]{"", "/", "/#routes", "/admin/", "/admin?token=x", "/%61dmin", "/admin/test"})
+            assert !c.allows(c.origin + bad, true) : bad;
         assert c.allows("https://panel.lan/api/v2/state", false);
         assert !c.allows("https://panel.lan/api/v2/state", true);
         for (String target : new String[]{"http://panel.lan/", "https://panel.lan.example/",
@@ -22,7 +24,7 @@ public class Check {
             assert !c.allows(target, true) : target;
         }
         Controller alternate = Controller.parse("https://PANEL.lan:9810/");
-        assert alternate.allows("https://panel.lan:9810/#routes", true);
+        assert alternate.allows("https://panel.lan:9810/admin#routes", true);
         assert !alternate.allows(c.origin + "/api/v2/state", false);
         assert !alternate.allows("https://panel.lan:9810/?token=secret", true);
         assert !alternate.allows("https://panel.lan:9810/\\evil", false);
@@ -30,7 +32,7 @@ public class Check {
         Controller portal = alternate.entry(true);
         assert portal.allows(portal.origin + "/portal#subs", true);
         assert !alternate.allows(portal.origin + "/portal", true);
-        for (String bad : new String[]{"/", "/portal/", "/portal?token=x", "/portal/pay", "/%70ortal", "/api/v2/state"})
+        for (String bad : new String[]{"/", "/admin", "/portal/", "/portal?token=x", "/portal/pay", "/%70ortal", "/api/v2/state"})
             assert !portal.allows(portal.origin + bad, true);
         assert !portal.allows(c.origin + "/portal", true);
         String session = "0123456789abcdef0123456789abcdef";

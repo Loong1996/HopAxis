@@ -260,7 +260,7 @@ def browser(panel, pin, work, binary, args, modes):
         cookie, value = panel.headers["Cookie"].split("=", 1)
         page.context.add_cookies([dict(name=cookie, value=value, url=origin + "/", secure=True,
                                        httpOnly=True, sameSite="Strict")])
-        page.goto(origin + "/#plugins", wait_until="domcontentloaded")
+        page.goto(origin + "/admin#plugins", wait_until="domcontentloaded")
         loc = page.locator
         expect(loc("html")).to_have_attribute("data-theme-layout", "xboard")
         button = loc("[data-do=bbr-quick]")

@@ -183,6 +183,9 @@ func (h *Host) finish(outcome, msg string) error {
 	if err := h.persist(); err != nil {
 		return err
 	}
+	if d, ok := h.platform.(*composePlatform); ok {
+		d.pruneDownload(req.Target, outcome == "succeeded" && req.Target == h.record.Active.Version)
+	}
 	_, err := h.publish(Idle, "")
 	return err
 }

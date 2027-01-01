@@ -156,7 +156,7 @@ export async function drawImages(root,images){
 export function editAppearance({data,p,publish,images,save}){
   const active=data.active===p.id
   const brand=(active&&data.brand)||p.brand||data.brand||'HopAxis'
-  const layout=(active&&data.layout)||p.layout||(data.layout==='xboard'?'classic':data.layout)
+  const layout=(active&&data.layout)||p.layout||(['xboard','qinglan'].includes(data.layout)?'classic':data.layout)
   const base=(active&&data.design)||p.design||{}
   open({title:publish?'品牌与布局':'主题预览',wide:true,body:html`<div class="theme-editor">
     <div id="theme-demo">

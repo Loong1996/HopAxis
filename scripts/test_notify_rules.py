@@ -64,7 +64,7 @@ def exercise(engine, pw, binary, width):
                     break
             except OSError:
                 time.sleep(.05)
-        page.goto(origin + "/#notifications", wait_until="networkidle")
+        page.goto(origin + "/admin#notifications", wait_until="networkidle")
         loc = page.locator
         loc("#password").fill(password)
         loc("#login [type=submit]").click()

@@ -95,7 +95,7 @@ def exercise(args, engine, pw):
             loc("#sheet [type=submit]").click()
             ready(check)
 
-        page.goto(origin + "/#themes", wait_until="networkidle")
+        page.goto(origin + "/admin#themes", wait_until="networkidle")
         loc("#password").fill(password)
         loc("#login [type=submit]").click()
         expect(loc("#theme-market article").first).to_be_visible()
@@ -155,7 +155,7 @@ def exercise(args, engine, pw):
 
         for mode in ("light", "dark"):
             tab = new_tab(mode, 360 if mode == "dark" else 1360)
-            for path, dest in (("/", "login"), ("/portal", "portal"), ("/pay", "pay"), ("/status", "status")):
+            for path, dest in (("/admin", "login"), ("/", "portal"), ("/portal", "portal"), ("/pay", "pay"), ("/status", "status")):
                 tab.goto(origin + path, wait_until="domcontentloaded" if path == "/status" else "networkidle")
                 expect(tab.locator("html")).to_have_attribute("data-theme-shape", "square")
                 assert tab.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == design["pages"][dest][mode]
@@ -173,7 +173,7 @@ def exercise(args, engine, pw):
         tab.route("**/api/v2/state", lambda r: r.fulfill(json=STATE))
         portal = {**PORTAL, "subscriptions": [{"plan": "p", "expires": int(time.time()) + 10000, "endpoints": ["local.test:12345"]}]}
         tab.route("**/api/v2/portal/state", lambda r: r.fulfill(json=portal))
-        tab.goto(origin + "/#routes", wait_until="networkidle")
+        tab.goto(origin + "/admin#routes", wait_until="networkidle")
         expect(tab.locator(".service-heading .status")).to_be_visible()
         expect(tab.locator(".service .notice").first).to_be_visible()
         assert tab.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == "#84ffe0"
@@ -186,7 +186,7 @@ def exercise(args, engine, pw):
         expect(tab.locator(".service-summary")).to_be_visible()
         fits(tab)
         snapshot(tab, "phone-route")
-        tab.goto(origin + "/#resources", wait_until="networkidle")
+        tab.goto(origin + "/admin#resources", wait_until="networkidle")
         assert tab.locator(".theme-node-fields > div").evaluate_all("rows=>rows.map(v=>v.dataset.themeField)") == design["node_fields"]
         expect(tab.locator(".item-title .status")).to_be_visible()
         fits(tab)

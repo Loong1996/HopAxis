@@ -62,7 +62,7 @@ def exercise(args, engine, pw):
             except OSError:
                 time.sleep(.05)
         owner = tab()
-        owner.goto(origin + "/#themes", wait_until="networkidle")
+        owner.goto(origin + "/admin#themes", wait_until="networkidle")
         loc = owner.locator
         loc("#password").fill(password)
         loc("#login [type=submit]").click()
@@ -160,7 +160,7 @@ def exercise(args, engine, pw):
             expect(page.locator("#language-picker")).to_be_hidden()
 
         api(owner, "commerce/accounts", credentials)
-        owner.goto(origin + "/#settings", wait_until="networkidle")
+        owner.goto(origin + "/admin#settings", wait_until="networkidle")
         preferences(owner, True)
         client = tab()
         api(client, "portal/login", credentials)
@@ -185,7 +185,7 @@ def exercise(args, engine, pw):
             page.route("**/api/v2/state", lambda r: r.fulfill(status=401, json={}))
             for mode in ["light", "dark"]:
                 page.emulate_media(color_scheme=mode)
-                for path, screen in [("/", "login"), ("/portal", "user-login")]:
+                for path, screen in [("/admin", "login"), ("/portal", "user-login")]:
                     page.goto(origin + path, wait_until="networkidle")
                     expect(page.locator("html")).to_have_attribute("data-theme-layout", "xboard")
                     capture(page, f"{device}-{mode}-{screen}")
@@ -209,9 +209,18 @@ def exercise(args, engine, pw):
                     for j, name in enumerate(["华东入口", "新加坡中继", "香港节点", "日本节点"])]}))
             for mode in ["light", "dark"]:
                 page.emulate_media(color_scheme=mode)
-                for path, screen in [("/#routes", "console"), ("/#resources", "nodes"), ("/portal", "portal"),
+                for path, screen in [("/admin#routes", "console"), ("/admin#resources", "nodes"), ("/portal", "portal"),
                                      ("/pay", "pay"), ("/status", "status")]:
-                    page.goto(origin + path, wait_until="networkidle")
+                    # A hash change does not start a new load. Wait for the visible node's
+                    # first deferred sample before unloading this document for the portal.
+                    if screen == "nodes":
+                        with page.expect_event("requestfinished", predicate=lambda req:
+                                               req.url == origin + "/api/v2/management-traffic/live") as live:
+                            page.goto(origin + path)
+                        assert live.value.post_data_json == {"nodes": ["n"]}
+                        assert live.value.response().ok
+                    else:
+                        page.goto(origin + path, wait_until="networkidle")
                     expect(page.locator("html")).to_have_attribute("data-theme-layout", "xboard")
                     expect(page.locator("html")).to_have_attribute("data-dark", str(mode == "dark").lower())
                     if path != "/status":
@@ -263,7 +272,7 @@ def exercise(args, engine, pw):
                 fits(page, device+"-en")
             page.close()
 
-        owner.goto(origin + "/#themes", wait_until="networkidle")
+        owner.goto(origin + "/admin#themes", wait_until="networkidle")
         owner.evaluate("async()=> (await import('/assets/i18n.js')).setLanguage('en')")
         expect(loc("[data-do=theme-link]")).to_have_text("Import from link")
         loc("[data-do=theme-publish][data-id=xboard]").click()

@@ -171,7 +171,7 @@ def exercise(binary, browser, engine):
             for key in ("revision", "catalog", "plan", "jobs"):
                 assert current[key] == before[key], key
 
-        page.goto(origin+"/#groups")
+        page.goto(origin+"/admin#groups")
         groups = {}
         for kind, title, members in [("entry_groups", "双栈入口", "ab"), ("exit_groups", "主备出口", "xy")]:
             action("group-kind", kind)

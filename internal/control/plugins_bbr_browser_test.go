@@ -106,7 +106,7 @@ with sync_playwright() as p:
                 page.wait_for_timeout(80)
             expect(loc('#plugin-center .record').first).to_contain_text(text)
             fit()
-        page.goto(origin+'/#plugins',wait_until='networkidle')
+        page.goto(origin+'/admin#plugins',wait_until='networkidle')
         click('[data-id="bbr/install"]')
         submit()
         click('[data-id="bbr/bbr.plan"]')

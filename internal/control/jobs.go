@@ -216,6 +216,10 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 	if err := guardManagementListeners(tx, after, before); err != nil {
 		return nil, err
 	}
+	features, err := readFeatures(tx)
+	if err != nil {
+		return nil, err
+	}
 	fxpExits := fxpV3PeerChecks(before, after)
 	order := slices.Clone(after.Order)
 	for _, p := range []spec.Plan{after, before} {
@@ -249,6 +253,9 @@ func required(tx *sql.Tx, before, after spec.Plan) ([]string, error) {
 		unchanged := reflect.DeepEqual(previous, next)
 		if unchanged && !slices.ContainsFunc(next, func(l spec.Listener) bool { return fxpExits[l.ID] }) {
 			continue
+		}
+		if err := features.listeners(id, previous, next); err != nil {
+			return nil, err
 		}
 		n, e := status(tx, id)
 		if e != nil {

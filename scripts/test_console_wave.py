@@ -60,8 +60,7 @@ def feedback(page):
 
 def applications(page):
     loc = page.locator
-    apps = loc('.sidebar [data-id="apps"]')
-    apps.click()
+    menu_item(page, "apps").click()
     expect(loc(".app-mode h2")).to_have_text("轻量模式")
     data = api(page, "apps")
     assert not data["status"], data["status"]
@@ -70,7 +69,8 @@ def applications(page):
     assert set(api(page, "state")["disabled_pages"]) == disabled
     sidebar = set(loc(".sidebar [data-id]").evaluate_all("els => els.map(e => e.dataset.id)"))
     assert {"routes", "resources", "traffic", "activity", "apps"} <= sidebar
-    assert not sidebar.intersection({"plugins", "market", "themes"})
+    assert not sidebar.intersection({"plugins", "market", "themes", "features"})
+    expect(loc('.hub-tabs [data-id=features]')).to_be_visible()
     expect(loc('.hub-tabs [data-id=plugins]')).to_be_visible()
     assert sidebar.isdisjoint(disabled), sidebar & disabled
     api(page, "commerce/state", 404)
@@ -122,7 +122,7 @@ def applications(page):
     expect(loc("main")).to_contain_text("收款配置")
     # Keep the first tab open while another tab disables the active page.
     with contextlib.closing(page.context.new_page()) as manager:
-        manager.goto("/#apps", wait_until="networkidle")
+        manager.goto("/admin#apps", wait_until="networkidle")
         manager.locator('[data-do="apps-disable"][data-id="payments"]').click()
         submit(manager, "停用「在线支付」")
     loc('.side-panel [data-do="refresh"]').click()
@@ -130,7 +130,7 @@ def applications(page):
     expect(loc('.module-link[data-id="payments"]')).to_have_count(0)
     api(page, "payments", 404)
     api(page, "commerce/state")
-    apps.click()
+    menu_item(page, "apps").click()
     change("remove", "payments", "卸载「在线支付」")
     expect(payment).to_contain_text("未安装")
     change("disable", "commerce", "停用「用户与套餐」")
@@ -265,7 +265,7 @@ def run(binary, engine, playwright):
                 time.sleep(.05)
         else:
             raise AssertionError("controller not listening")
-        page.goto(origin, wait_until="networkidle")
+        page.goto(origin + "/admin", wait_until="networkidle")
         page.fill("#password", password)
         page.click('#login [type="submit"]')
         expect(page.locator(".welcome")).to_be_visible()

@@ -150,7 +150,7 @@ def exercise(args,pw,engine):
             return wait(done,"apply listeners")
         def go(page):
             p.goto("about:blank")
-            p.goto(origin+"/#"+page)
+            p.goto(origin+"/admin#"+page)
             expect(loc("#shell")).to_be_visible()
         def picture(name):
             expect(loc("textarea.secret")).to_have_count(0)
@@ -165,7 +165,7 @@ def exercise(args,pw,engine):
             print(engine,label,payload,flush=True)
 
         try:
-            p.goto(origin+"/#stream-profiles")
+            p.goto(origin+"/admin#stream-profiles")
             loc("#password").fill("testing-credential-2026")
             loc("#login [type=submit]").click()
             expect(loc("#stream-list")).to_be_visible()

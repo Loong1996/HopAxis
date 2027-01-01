@@ -30,6 +30,9 @@ type ixRuntime struct {
 	manualAt time.Time
 }
 type ixState struct {
+	// A fixed egress does not participate in background discovery. An explicit
+	// check may keep a short-lived proof here, never an automatic ACL record.
+	proofOnlyUntil          time.Time
 	edge                    planner.IXLink
 	want, saved             ixRecord
 	issue                   string
@@ -120,7 +123,10 @@ func (s *Server) ixIndex() error {
 			contacts[id] = x.contacts[id]
 		}
 	}
-	for id := range x.busy {
+	for id, flight := range x.busy {
+		if flight.measurement != nil && id == flight.link.edge.From {
+			flight.measurement <- false
+		}
 		s.wakeNode(id)
 	}
 	x.byNode, x.contacts = byNode, contacts
@@ -161,7 +167,13 @@ func (s *Server) ixSchedule(now time.Time) ixDNSWork {
 	}
 	var due []*ixState
 	domains := map[string]bool{}
-	for _, v := range x.links {
+	for key, v := range x.links {
+		if !v.proofOnlyUntil.IsZero() {
+			if !now.Before(v.proofOnlyUntil) {
+				delete(x.links, key)
+			}
+			continue
+		}
 		v.want.expire(now, v.edge.Protocol)
 		if !ixNumber(v.edge.Domain) && !now.Before(v.dnsAt) && (len(domains) < 8 || domains[v.edge.Domain]) {
 			domains[v.edge.Domain] = true
@@ -304,6 +316,9 @@ func (s *Server) ixResolve(ctx context.Context, work ixDNSWork) {
 		return
 	}
 	for _, v := range x.links {
+		if !v.proofOnlyUntil.IsZero() {
+			continue
+		}
 		i, ok := slices.BinarySearch(work.domains, v.edge.Domain)
 		if !ok {
 			continue

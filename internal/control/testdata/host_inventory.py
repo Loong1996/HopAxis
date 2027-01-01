@@ -29,7 +29,7 @@ def screenshot(page, name):
 def run(page):
     page.set_default_timeout(7500)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(origin + "/#resources", wait_until="networkidle")
+    page.goto(origin + "/admin#resources", wait_until="networkidle")
     loc = page.locator
     sheet = loc("#sheet")
     save = sheet.locator("[type=submit]")
@@ -140,7 +140,7 @@ def run(page):
     with page.expect_response(lambda r: r.url.endswith("/hosts/overview") and r.status == 200, timeout=22000):
         loc("#host-overview [name=period]").select_option("15")
     expect(loc("#host-overview [name=period]")).to_have_value("15")
-    page.goto(origin + "/#observe")
+    page.goto(origin + "/admin#observe")
     expect(loc(".observe-panel").first).to_contain_text("最近 72 小时")
     expect(loc("#observe-chart svg title")).to_have_count(4)
     assert live and all(set(entry["nodes"]) == {"a"} for entry in live), live

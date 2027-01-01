@@ -104,7 +104,7 @@ with shop() as (a,u):
     open_tab(u, "rewards")
     expect(u.locator("#commission-panel")).to_contain_text("Available commission")
     inspect(u,"rewards")
-    a.goto(origin+"/#payments",wait_until="networkidle")
+    a.goto(origin+"/admin#payments",wait_until="networkidle")
     action(a,"payment-edit")
     a.locator("#sheet .pay-tariff summary").click()
     expect(a.locator("#sheet")).to_contain_text("Collection currency")

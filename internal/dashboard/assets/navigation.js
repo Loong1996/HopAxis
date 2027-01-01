@@ -1,3 +1,4 @@
+import {qinglan,brush,appearance} from './qinglan.js'
 import {inAppHub} from './app-hub.js'
 import {menuFold,expandMenu} from './menu-fold.js'
 import {pageLinks} from './site-links.js'
@@ -71,7 +72,7 @@ const keywords = {
   statusboard:'公开 匿名 在线率 可用性 uptime', maintenance:'代理 版本升级 版本回退 分波升级 分波回滚 滚动维护 批量接入 移除预检 proxy upgrade waves',
   access:'来源 规则组 允许 拒绝 黑名单 白名单 域名 IPv4 IPv6 地域 运营商 ASN ACL', groups:'可复用 入口组 出口组 成员 多入口 多出口', 'member-rollout':'扩容 增量 重试',
   apps:'轻量 完整 菜单 组件 应用 市场 扩展 安装 app modules', 'account-limits':'用户 共享 总量 额度 动态限速',
-  market:'应用市场 签名目录 业务模块 独立模块 导入 market catalog', themes:'主题市场 Xboard 品牌 布局 theme appearance',
+  market:'应用市场 签名目录 业务模块 独立模块 导入 market catalog', themes:'主题市场 Xboard 青岚渡 青岚 Qinglan 品牌 布局 theme appearance',
   assistant:'MCP 模型 AI', plugins:'插件商店 插件市场 随附应用 BBR plugin', settings:'备份 恢复 日志 审计 API 密钥 主题 语言 品牌 backup',
   staff:'管理员 权限 验证器 账号 role',selfservice:'授权 自助 端口 用户 规则',metered:'流量 账单 阶梯 按量 扣费 离线预留 额度 复核 解冻 metered reserve',renewals:'自动续费 一次性流量包 叠加',
   accounting:'运营 经营 收支 余额 排名 流量排行 报表 账务 充值 扣费 退款 overview',
@@ -172,16 +173,18 @@ export function navigation(themeTool,failed) {
   const badges = { routes:catalog.services.length, resources:nodes.length, activity:errors }
   const brand = html`<div class="brand"><img src="/assets/logo.svg" alt="" width="38" height="38">HopAxis</div>`
   const tools = html`<div class="tools">${tool('refresh','刷新状态','refresh')}${themeTool}${tool('logout','退出登录','logout')}</div>`
+  const landscape=qinglan()
   const current=currentPage()
   const selected=inAppHub(current)?'apps':current
   function item([action,id,label,glyph]) {
     return html`<button type="button" data-do="${action}" data-id="${id}" aria-current="${selected===id?'page':'false'}">
-      ${icon(glyph)}<span>${label}</span>
+      ${landscape&&id==='settings'?brush('tools'):landscape&&id==='apps'?brush('grid'):icon(glyph)}<span data-i18n>${label}</span>
       ${badges[id]>0 && html`<small class="${id==='activity'?'warn':''}">${badges[id]}</small>`}
       ${id==='jobs' && activeJob() && html`<span class="live-job" aria-label="有作业执行中"></span>`}
     </button>`
   }
   const groups=visibleSections(true)
+  const related=landscape&&groups.find(([,items])=>items.some(([,id])=>id===selected))?.[1]
   const short=groups.reduce((n,[,items])=>n+items.length,0)<=10
   // A deep link or search can change groups without clicking a fold.
   // Reconcile the accordion once per navigation, never on ordinary polling.
@@ -197,7 +200,7 @@ export function navigation(themeTool,failed) {
       ${groups.map(([heading,items])=>{
         const glyph=groupIcons[heading],has=id=>items.some(([,key])=>key===id)
         const badge=has('activity')&&errors?errors:has('jobs')&&activeJob()?html`<i class="live-job" aria-label="有作业执行中"></i>`:''
-        return html`<div class="nav-group">${menuFold('rail-'+glyph,heading,glyph,items.map(item),{current:has(current)?current:'',expanded:short,badge,reset})}</div>`
+        return html`<div class="nav-group">${menuFold('rail-'+glyph,heading,glyph,items.map(item),{current:has(current)?current:'',expanded:short,badge,reset,mark:landscape&&brush(glyph)})}</div>`
       })}
       ${canOpen('plugins')&&!ui.state.hidden_pages?.includes('plugins')&&html`<hopaxis-plugin-links></hopaxis-plugin-links>`}
       ${pageLinks(ui.state.site_pages,'desktop')}
@@ -214,7 +217,14 @@ export function navigation(themeTool,failed) {
       <div class="base-tools">${ui.state.update_available && canOpen('updates') ? html`<button class="update-pill" data-do="page" data-id="updates" type="button" title="${ui.state.update_available}">有新版本</button>`:html`<small>${version}</small>`}${tools}</div>
     </div>
   </aside>
-  <header class="compact-header">${brand}${tools}</header>
+  <header class="compact-header">${brand}
+    ${landscape?html`${canOpen('themes')&&html`<button type="button" class="ql-mobile-theme" data-do="page" data-id="themes"><span data-i18n>青岚渡</span>${icon('next')}</button>`}
+      <details class="ql-quick"><summary aria-label="更多">${brush('menu')}</summary>
+        <div>${tools}<button type="button" data-i18n data-do="page" data-id="more">全部功能</button></div>
+      </details>`:tools}
+  </header>
+  ${landscape&&appearance(canOpen)}
+  ${related&&html`<nav class="ql-related" aria-label="控制台">${related.map(item)}</nav>`}
   <nav class="tab-bar" aria-label="控制台">
     ${tabs.filter(([id])=>canOpen(id)).map(([id,label,glyph])=>html`<button type="button" data-do="page" data-id="${id}" aria-current="${(ui.page===id||id==='more'&&(moduleById.has(ui.page)||ui.page==='settings'))?'page':'false'}">${icon(glyph)}${label}
       ${id==='activity' && (activeJob()||errors>0) && html`<i class="live-job" aria-label="有进行中的作业或节点异常"></i>`}

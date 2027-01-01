@@ -25,6 +25,7 @@ final class SessionTest: UIResponder, UIWindowSceneDelegate {
 
     private func connect(_ name: String, _ origin: String, saved: Bool = false) async -> WKWebView {
         let controls = descendants(panel.view)
+        controls.compactMap { $0 as? UISegmentedControl }.first!.selectedSegmentIndex = 0
         if !saved {
             let fields = controls.compactMap { $0 as? UITextField }
             fields.first { $0.accessibilityLabel == "收藏名称" }!.text = name

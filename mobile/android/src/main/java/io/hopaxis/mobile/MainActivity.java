@@ -280,7 +280,8 @@ public class MainActivity extends Activity {
         customer.setText("用户门户");
         roles.addView(admin);
         roles.addView(customer);
-        roles.check(failed != null && failed.portal ? customer.getId() : admin.getId());
+        boolean choosePortal = failed != null ? failed.portal : controllers.preferPortal();
+        roles.check(choosePortal ? customer.getId() : admin.getId());
         form.addView(roles);
         form.addView(label("添加控制器", 21));
         form.addView(label("请输入可信的 HTTPS 根地址。登录将在控制器的面板中完成。", 15));

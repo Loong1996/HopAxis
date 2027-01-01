@@ -93,7 +93,7 @@ def live_data(vm):
 def exercise(panel, vm, result):
     page = panel.page
     loc = page.locator
-    page.goto(panel.origin+"/#routes")
+    page.goto(panel.origin+"/admin#routes")
     page.reload(wait_until="networkidle")
     endpoint = panel.origin+"/api/v2"
     post = loc("#sheet [type=submit]")

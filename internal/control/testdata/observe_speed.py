@@ -20,7 +20,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(6000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(origin + "/#" + view, wait_until="domcontentloaded")
+    page.goto(origin + "/admin#" + view, wait_until="domcontentloaded")
 
     def click(action):
         expect(page.locator("body.busy")).to_have_count(0)

@@ -2,7 +2,7 @@
 from shop_browser import shop, apply, action, screenshot, expect, plan
 
 with shop() as (admin, user):
-    admin.goto(admin.url.split('/#')[0]+"/#renewals", wait_until="networkidle")
+    admin.goto(admin.url.split('/admin#')[0]+"/admin#renewals", wait_until="networkidle")
     admin.locator(f'[data-do=renewal-settings][data-id="{plan}"]').click()
     form = admin.locator('#sheet form')
     form.locator('[name=checkin_mode]').select_option('weighted')

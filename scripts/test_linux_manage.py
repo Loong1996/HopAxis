@@ -41,6 +41,7 @@ class Install(unittest.TestCase):
         self.cli = h.local_install
         raw = self.cli.read_text().replace("/etc/init.d", '"$ROOT"/etc/init.d').replace(
             "/etc/runlevels", '"$ROOT"/etc/runlevels').replace("/etc/rc?", '"$ROOT"/etc/rc?')
+        raw = raw.replace("safe_cli_dir /etc &&", 'safe_cli_dir "$ROOT/etc" &&')
         self.cli.write_text(raw)
         h.stub("python3", 'exec "' + sys.executable + '" "$@"')
         for name in ("apt-get", "dnf", "apk", "rc-update", "rc-service", "update-rc.d"):
@@ -75,6 +76,69 @@ esac""")
 
     def tearDown(self):
         self.assertFalse((self.root / "forbidden").exists())
+
+    def test_commands_only(self):
+        self.host.stub("stat", 'case "$2" in %u) echo 0;; %a) echo 700;; %u:%a) echo 0:700;; *) exit 9;; esac')
+        (self.root / "usr/local").mkdir(parents=True, exist_ok=True)
+        (self.root / "etc").mkdir(exist_ok=True)
+        self.execute("--commands-only")
+        command = self.root / "usr/local/bin/hopaxis"
+        self.assertEqual(command.read_bytes(), self.files[china.BINARY])
+        self.assertEqual((self.root / "etc/hopaxis/.installed-hopaxis").read_text().strip(), china.digest(command.read_bytes()))
+        self.assertFalse((self.root / "etc/systemd/system").exists())
+        self.execute("--commands-only")
+        command.write_text("previous launcher")
+        self.execute("--commands-only")
+        self.assertEqual(command.read_text(), "previous launcher")
+        cli = command.with_name("hopaxis-cli")
+        self.assertEqual(cli.read_bytes(), self.files[china.BINARY])
+        cli.write_text("custom")
+        self.execute("--commands-only", ok=False)
+        self.assertEqual(cli.read_text(), "custom")
+        self.execute("node", "--commands-only", ok=False)
+
+    def test_controller_default_update_grant(self):
+        (self.root / "run/systemd/system").rmdir()
+        self.host.stub("systemctl", 'case "$*" in --version) echo "systemd 253";; *) exit 8;; esac')
+        drop = self.root / "etc/systemd/system/hopaxis-controller.service.d/90-hopaxis-updates.conf"
+        self.execute("controller", "--init", "systemd")
+        self.assertEqual(drop.read_text(), "[Service]\nEnvironment=HOPAXIS_ALLOW_UPDATES=1\nKillMode=mixed\n")
+        drop.unlink()
+        drop.parent.rmdir()
+        self.execute("controller", "--init", "systemd")
+        self.assertFalse(drop.exists(), "a subsequent repair must not restore an operator opt-out")
+
+    def test_controller_explicit_update_opt_out(self):
+        (self.root / "run/systemd/system").rmdir()
+        self.execute("controller", "--init", "systemd", "--no-updates")
+        self.assertFalse((self.root / "etc/systemd/system/hopaxis-controller.service.d").exists())
+
+    def test_standalone_dependencies(self):
+        def block(path, name):
+            return path.read_text().split("# Shared " + name + ".", 1)[1].split("# End shared " + name + ".", 1)[0]
+        install = ROOT / "install.sh"
+        for path in (ROOT / "internal/bootstrap/launch.sh", ROOT / "deploy/docker/load-image.sh",
+                     *(SCRIPTS / name for name in ("install-node.sh", "install-panel-docker.sh",
+                      "join-node.sh", "setup-bbr.sh", "setup-updates.sh", "hopaxis-manage.sh", "fetch-drivers.sh"))):
+            self.assertEqual(block(path, "dependency hints"), block(install, "dependency hints"))
+        for path in (SCRIPTS / "join-node.sh", SCRIPTS / "install-panel-docker.sh"):
+            self.assertEqual(block(path, "host CLI"), block(install, "host CLI"))
+        hints = "# " + block(install, "dependency hints")
+        for package, cmd in [("apt-get", "apt-get update && apt-get install -y"), ("yum", "yum install -y"),
+                             ("dnf", "dnf install -y"), ("apk", "apk add"), ("pacman", "pacman -S --needed"),
+                             ("zypper", "zypper --non-interactive install")]:
+            tools = self.root / ("tools-" + package)
+            tools.mkdir()
+            target = tools / package
+            target.write_text('#!/bin/sh\necho bad >"$ROOT/forbidden"\n')
+            target.chmod(0o755)
+            for tool in ("curl", "docker", "python3"):
+                result = subprocess.run(["/bin/sh", "-c", hints + '\nmissing_tool "$1"', "sh", tool],
+                                        capture_output=True, text=True, env=dict(ROOT=str(self.root),PATH=str(tools)))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("缺少 " + tool, result.stderr)
+                self.assertIn(cmd, result.stderr)
+                self.assertIn("docker" if tool == "docker" else tool[:4], result.stderr.splitlines()[1])
 
     def test_time_opt_in_and_preservation(self):
         self.execute()
@@ -234,6 +298,9 @@ esac""")
                           'export PATH="$ROOT/commands:/usr/bin:/bin"')
         raw = raw.replace("env -i PATH=", 'env -i ROOT="$ROOT" PATH=')
         raw = raw.replace("/run/hopaxis-clock.lock", str(self.root / "run/hopaxis-clock.lock"))
+        raw = raw.replace("out=/usr/local/bin", "out=" + str(self.root / "usr/local/bin"))
+        raw = raw.replace("records=/etc/hopaxis", "records=" + str(self.root / "etc/hopaxis"))
+        raw = raw.replace("safe_cli_dir /etc &&", 'safe_cli_dir "$ROOT/etc" &&')
         raw = raw.replace("/run/systemd/system", str(self.root / "run/systemd/system"))
         raw = raw.replace("/proc/sys/kernel/random/uuid", str(self.root / "uuid"))
         raw = raw.replace("/tmp/hopaxis-panel.", str(self.root / "tmp/hopaxis-panel."))
@@ -268,6 +335,7 @@ case "$3" in
   *) exit 97 ;;
 esac''')
         (self.root / "panel-tag").write_text(version)
+        (self.root / "test-panel-cli").write_bytes(self.files[china.BINARY])
         h.stub("sleep", "exit 97")
         hash_code = "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
         h.stub("sha256sum", f'exec "{sys.executable}" -I -B -c "{hash_code}"')
@@ -300,6 +368,7 @@ case "$*" in
         fi ;;
     'volume inspect '*) echo "local local default $marker" ;;
     "start $id") touch "$ROOT/started" ;;
+    'cp '*':/usr/local/bin/hopaxis '*) cp "$ROOT/test-panel-cli" "$3" ;;
     'cp '*) echo synthetic >"$3" ;;
     *) echo "$*" >>"$ROOT/forbidden"; exit 97 ;;
 esac''')
@@ -321,6 +390,9 @@ esac''')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for path in ("created", "started", "time", "usr/local/bin/hopaxis-manage", "panel/.ready"):
                 self.assertEqual((self.root / path).exists(), not extra)
+        self.assertIn("https://127.0.0.1:9800/admin", result.stdout)
+        if not online:  # dev carries the new host commands, v2.6.1 did not
+            self.assertEqual((self.root / "usr/local/bin/hopaxis").read_bytes(), self.files[china.BINARY])
         config = (self.root / "panel/compose.yaml").read_text()
         self.assertIn('127.0.0.1:9800:9800', config)
         self.assertIn('["controller", "--listen", ":9800"]', config)
@@ -371,7 +443,7 @@ class NativeJoin(unittest.TestCase):
                 (h.root / "etc/init.d").mkdir()
                 for name in ("install.sh", "join-node.sh", "hopaxis-manage.sh"):
                     path = h.release / name
-                    raw = path.read_text().replace("/etc/init.d", str(h.root / "etc/init.d"))
+                    raw = path.read_text()  # test_join_node already relocates /etc/init.d.
                     path.write_text(raw.replace("/sbin/openrc-run", str(h.tools / "openrc-run")))
                 # Exercise the real shell installer and join flow. A fake Python
                 # launcher records init operations instead of touching accounts.
@@ -419,6 +491,8 @@ class Lifecycle(unittest.TestCase):
         h.PROGRAM = h.LIB / "hopaxis"
         h.DOCKER_SOCKET = self.root / "socket"
         h.UPDATE_DIR = self.root / "updates"
+        h.BBR_STATE = self.root / "bbr"
+        h.BBR_BOOT = self.root / "99-hopaxis-bbr.conf"
         h.safe_dir = self.safe
         h.run = mock.Mock(side_effect=AssertionError("unmocked command"))
         self.calls = []
@@ -465,6 +539,133 @@ class Lifecycle(unittest.TestCase):
         (self.data / (role + ".db")).write_bytes(b"test")
         (h.CONFIG / (role + ".env")).write_text("HOPAXIS_PROFILE=light")
         h.run = self.system
+
+    def test_local_command_guarded_purge(self):
+        h = self.h
+        self.native("node")
+        drop = h.SYSTEM / "hopaxis-node.service.d"
+        drop.mkdir()
+        self.state = "active"
+        conf = drop / "90-hopaxis-node-exec.conf"
+        self.drop = str(conf)
+        conf.write_text("[Service]\nExecPaths=/extra\n")
+        with self.assertRaises(SystemExit):
+            h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertTrue(self.service.is_file())
+        conf.write_text("[Service]\nExecPaths=/var/lib/private/hopaxis/node\n")
+        journal = self.data / "update.json"
+        journal.write_text('{"Candidate":"v2.10.0"}')
+        with self.assertRaises(SystemExit):
+            h.lifecycle("node", str(self.root), "purge", "yes")
+        journal.write_text('{"Current":"v2.10.0","Candidate":""}')
+        h.lifecycle("node", str(self.root), "purge", "check")
+        self.assertTrue(self.service.is_file())
+        self.assertFalse(any("stop" in call for call in self.calls))
+        def stop(*args, **kw):
+            if "stop" in args:
+                self.assertEqual(args[-1],"hopaxis-node.service")
+                self.state = "inactive"
+                return ""
+            return self.system(*args, **kw)
+        h.run = stop
+        h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertFalse(self.service.exists())
+        self.assertFalse(self.data.exists())
+        self.assertFalse(drop.exists())
+        self.assertFalse(h.PROGRAM.exists())
+
+    def test_local_command_shared_role(self):
+        h = self.h
+        self.native("controller")
+        other = h.SYSTEM / "hopaxis-node.service"
+        self.install(other, "another")
+        with self.assertRaises(SystemExit):
+            h.lifecycle("", str(self.root), "check")
+        with self.assertRaises(SystemExit):
+            h.lifecycle("", str(self.root), "purge", "yes")
+        h.confirm = lambda phrase: self.assertEqual(phrase, "DELETE controller BACKUP-VERIFIED")
+        h.run = lambda *args, **kw: "" if "stop" in args else self.system(*args, **kw)
+        with contextlib.redirect_stderr(io.StringIO()):
+            h.lifecycle("controller", str(self.root), "purge")
+        self.assertTrue(other.is_file())
+        self.assertTrue(h.PROGRAM.is_file())
+
+    def test_local_command_network_state(self):
+        import sqlite3
+        h = self.h
+        h.BBR_STATE.mkdir(mode=0o700)
+        db = h.BBR_STATE / "host.db"
+        (h.BBR_STATE / "host.db.lock").touch()
+        with contextlib.closing(sqlite3.connect(db)) as conn:
+            conn.execute("CREATE TABLE kv(k TEXT PRIMARY KEY,v BLOB NOT NULL)")
+            conn.execute("INSERT INTO kv VALUES('host.binding.v1',?)",
+                         (json.dumps({"Pin":SHA, "Node":"edge", "Instance":"bbr-host-v1-native-"+"a"*32}),))
+            conn.commit()
+        with contextlib.redirect_stderr(io.StringIO()):
+            h.cleanup_host_data(("docker","edge",SHA))
+            self.assertTrue(db.exists())
+            h.cleanup_host_data(("native","another",SHA))
+            self.assertTrue(db.exists())
+            h.BBR_BOOT.touch()
+            h.cleanup_host_data(("native","edge",SHA))
+            self.assertTrue(db.exists())
+            h.BBR_BOOT.unlink()
+            with contextlib.closing(sqlite3.connect(db)) as conn:
+                conn.execute("INSERT INTO kv VALUES('plugin.bbr.journal',?)",
+                             (json.dumps({"Original":{"algorithm":"cubic"}}),))
+                conn.commit()
+            h.cleanup_host_data(("native","edge",SHA))
+            self.assertTrue(db.exists())
+            with contextlib.closing(sqlite3.connect(db)) as conn:
+                conn.execute("DELETE FROM kv WHERE k='plugin.bbr.journal'")
+                conn.commit()
+            h.cleanup_host_data(("native","edge",SHA))
+            self.assertFalse(h.BBR_STATE.exists())
+
+    def test_local_command_image_guards(self):
+        self.docker_setup("controller")
+        self.site.images = {IMAGE: "v2.10.0"}
+        tags = ["ghcr.io/loong1996/hopaxis:2.10.0"]
+        for bound, used, extra in ((True,False,False), (False,True,False),
+                                   (False,False,True), (False,False,False)):
+            calls = []
+            def command(*args):
+                calls.append(args)
+                if args[:2] == ("volume","ls"):
+                    return "other" if bound else ""
+                if args[:2] == ("container","ls"):
+                    return CID if used else ""
+                if args[:2] == ("image","inspect"):
+                    return json.dumps(dict(Id=IMAGE,RepoTags=tags + (["custom:v1"] if extra else [])))
+                self.assertEqual(args, ("image","rm","--no-prune",IMAGE))
+                return ""
+            self.site.docker = command
+            self.site.cleanup_images()
+            self.assertEqual(("image","rm","--no-prune",IMAGE) in calls, not (bound or used or extra))
+
+    def test_local_command_docker_running(self):
+        self.docker_setup("controller")
+        self.state = "running"
+        self.h.lifecycle("controller", str(self.folder), "purge", "check")
+        self.assertEqual(self.state,"running")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.h.lifecycle("controller", str(self.folder), "purge", "yes")
+        self.assertEqual(self.deleted, ["hopaxis-panel-data","hopaxis-panel-packages"])
+        self.assertFalse(self.folder.exists())
+
+    def check_node_command(self, compose):
+        self.docker_setup("node",compose)
+        self.state = "running"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.h.lifecycle("node", str(self.root), "purge", "yes")
+        self.assertEqual(self.deleted, ["hopaxis-node-data"])
+        self.assertFalse(self.h.JOURNAL.exists())
+
+    def test_local_command_standalone(self):
+        self.check_node_command(False)
+
+    def test_local_command_compose(self):
+        self.check_node_command(True)
 
     def test_native_purge_stop_link_mount_confirmation(self):
         h = self.h

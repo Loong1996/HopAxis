@@ -187,12 +187,24 @@ func (v wgConfig) validate(db persist.DB, cur snapshot, d wgDefinition) error {
 	if !spec.WireGuardName(d.Name) || d.MTU < 1280 || d.MTU > 1420 || len(d.Members) < 2 || len(d.Members) > 64 || len(d.Edges) < 1 || len(d.Edges) > 256 {
 		return problem(422, "专网需要有效名称、2–64 名成员、1–256 条授权和 1280–1420 MTU")
 	}
+	features, e := readFeatures(db)
+	if e != nil {
+		return e
+	}
 	used := map[netip.Addr]bool{}
 	nodes := map[string]wgMember{}
 	for _, p := range d.Members {
 		n, ok := getNode(cur.Catalog, p.Node)
 		if !ok || nodes[p.Node].Node != "" || !spec.WireGuardIP(p.Local) || used[p.Local] || p.Local.BitLen() != d.Members[0].Local.BitLen() {
 			return problem(422, "请使用不同成员和同地址族、不重复的私网地址")
+		}
+		if err := features.allow(p.Node, "wireguard"); err != nil {
+			return err
+		}
+		if d.Transport == "forwardxwg" || d.Transport == "mimic" {
+			if err := features.allow(p.Node, d.Transport); err != nil {
+				return err
+			}
 		}
 		st, e := status(db, p.Node)
 		if e != nil {

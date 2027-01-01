@@ -236,7 +236,7 @@ class Panel:
         if case == "add":
             page.emulate_media(color_scheme="dark")
             page.set_viewport_size({"width": 390, "height": 844})
-        page.goto(self.origin + "/#" + section, wait_until="networkidle")
+        page.goto(self.origin + "/admin#" + section, wait_until="networkidle")
         page.locator("#password").fill(password)
         page.locator("#login [type=submit]").click()
         page.locator("#shell .console main").wait_for()
@@ -367,7 +367,7 @@ class Panel:
                     "batch discovery changed the caller's node name")
             self.page.locator('#sheet [data-do=close]').first.click()
             self.page.locator('#sheet').wait_for(state="hidden")
-            self.page.goto(self.origin + "/#resources", wait_until="networkidle")
+            self.page.goto(self.origin + "/admin#resources", wait_until="networkidle")
         self.shot("online")
         return record["node_key"], {key: node[key] for key in
                                     ("id", "enrolled", "online", "last_seen", "version", "drivers")}

@@ -23,12 +23,19 @@ import (
 
 var errFXPDisabled = errors.New("FXP requires an authorized Linux executable, matching SHA-256 and trusted peers")
 
+// The trusted path and digest must still be explicitly provisioned. An
+// installed legacy denial must not turn into a grant on upgrade.
+func fxpPermitted(key string) bool {
+	v, configured := os.LookupEnv(key)
+	return !configured || v == "yes"
+}
+
 // Authorization is entirely local. Recheck before each launch, including
 // crash recovery, and exec through the same file descriptor we verified.
 func openFXP(path string) (*os.File, error) {
 	pin := os.Getenv("HOPAXIS_FXP_SHA256")
 	if runtime.GOOS != "linux" || !filepath.IsAbs(path) || path != os.Getenv("HOPAXIS_FXP") ||
-		len(pin) != 2*sha256.Size || os.Getenv("HOPAXIS_FXP_TRUSTED_PEERS") != "yes" {
+		len(pin) != 2*sha256.Size || !fxpPermitted("HOPAXIS_FXP_TRUSTED_PEERS") {
 		return nil, errFXPDisabled
 	}
 	if filepath.Clean(path) != path {
@@ -71,7 +78,7 @@ func fxpVersionLabel() string {
 func fxpStreamAvailable() bool { return fxpKnownBuild() }
 
 func fxpV3PlaintextAvailable() bool {
-	return os.Getenv("HOPAXIS_FXP_V3_PLAINTEXT") == "yes" && fxpKnownBuild()
+	return fxpPermitted("HOPAXIS_FXP_V3_PLAINTEXT") && fxpKnownBuild()
 }
 
 // Check authorization when accepting the assignment and again on each

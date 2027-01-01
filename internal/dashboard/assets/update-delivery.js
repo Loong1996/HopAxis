@@ -16,7 +16,7 @@ export function packageProgress(job){
    <span data-i18n>${labels[p.source]||'等待回执'}</span>
    <small data-i18n-skip>Linux / ${p.arch} · ${p.image?'Docker':'Node'}</small>
    ${active&&html`<span data-i18n>${phases[p.phase]}</span>`}
-   ${p.fallback && p.fallback!=='cache' && html`<small>${t('上一来源未命中')} · ${t(labels[p.fallback])}</small>`}
+   ${p.fallback && p.fallback!=='cache' && html`<small>${t('上个来源未完成')} · ${t(labels[p.fallback])}</small>`}
    ${progress && html`<progress aria-label="${t('下载进度')}" max="${p.total}" value="${p.bytes||0}"></progress>
      <small>${Math.floor(100*(p.bytes||0)/p.total)}% · ${size(p.bytes||0)} / ${size(p.total)}</small>`}
    ${active&&!progress&&p.bytes>0&&html`<small>${size(p.bytes)}</small>`}

@@ -7,8 +7,8 @@ Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS
 ## 连接与切换
 
 1. 在手机可访问的网络内填写可信控制器的 HTTPS 根地址，如 `https://panel.example.com:9800`。支持 ASCII 域名、标准十进制 IPv4、可选端口 1 到 65535 和末尾单个斜线。路径前缀、IPv6 字面地址、用户名密码、查询参数和片段均不接受。手机上的 `127.0.0.1` 指手机自身。
-2. 先选「用户门户」或「管理员」，再连接新地址或点已有收藏。同一收藏可以选任一入口。点「切换」可返回选择，冷启动重连上次打开的地址和入口。核对顶部主机名，点主机名可看完整地址。证书链及名称必须通过设备系统验证。初始私有证书通常不符合要求，可在受控网络内为面板部署系统信任的证书，保留同源根路径、响应头和 Cookie。请勿为调试关闭 TLS 校验或直接向公网开放管理端口。
-3. 用户门户打开 `/portal`，使用个人账户。管理员打开 `/`，使用原有管理员或员工登录。首次默认管理员，便于沿用旧收藏。入口决定打开的页面，权限仍由控制器核验。原生层不读取密码、API 密钥或会话令牌。控制台、资源、登录与 `/api/v2/` 共用一个 HTTPS 源，仍使用控制器的 Secure、HttpOnly Cookie。
+2. 先选「用户门户」或「管理员」，再连接新地址或点已有收藏。同一收藏可以选任一入口。点「切换」可返回选择，冷启动重连上次打开的地址和入口。核对顶部主机名，点主机名可看完整地址。证书链及名称必须通过设备系统验证。初始私有证书通常不符合要求，可在受控网络内为面板部署系统信任的证书，保留同源入口路径、响应头和 Cookie。请勿为调试关闭 TLS 校验或直接向公网开放管理端口。
+3. 用户门户打开 `/portal`，使用个人账户。管理员打开 `/admin`，使用原有管理员或员工登录。全新安装默认选择用户门户。升级保留原有收藏和入口偏好。旧客户端如果仍在根地址打开管理台，请更新客户端，或用浏览器访问 `/admin`。若控制器尚不支持 `/admin`，请先升级控制器。入口决定打开的页面，权限仍由控制器核验。原生层不读取密码、API 密钥或会话令牌。控制台、资源、登录与 `/api/v2/` 共用一个 HTTPS 源，仍使用控制器的 Secure、HttpOnly Cookie。
 4. 「刷新」重新加载面板。「切换」退出当前视图并保留已收藏的控制器，可选择其他地址或移除收藏。为使服务器端会话立即失效，切换前先在面板退出登录。切换或冷启动时需重新登录。iOS 每次连接使用独立的临时网站数据存储。Android 在打开面板前清除 WebView Cookie，避免同一主机不同端口之间沿用登录状态。
 5. 「提醒」可设置一次 15 或 60 分钟后的本地线路复查，也可取消。iOS 也可自选提醒间隔。后一次替代前一次。首次设置时按系统要求申请通知权限，拒绝后依然可以管理面板。通知仅显示固定复查文案。Android 使用非精确闹钟，可能受省电策略延迟，重启后需重设。应用不在后台轮询，不注册推送服务。如需实时故障通知，请配置控制器的「通知与日报」。
 
@@ -40,7 +40,7 @@ Android 9 及以上（API 28，目标 35）使用系统 WebView。iOS 和 iPadOS
 
 参考 [Capacitor 配置说明](https://capacitorjs.com/docs/config) 的原生工程组织，使用系统组件直接实现，无需 Node、Capacitor 运行时或插件。面板由控制器提供，任何能控制所填地址内容的一方都能看到用户在页面中提交的数据，请只填写自行核实的地址。
 
-- 主文档限所选 HTTPS 入口 `/` 或 `/portal` 及各自的页内导航，禁止弹窗打开其他页面。iOS 通过 [WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate) 与 [内容规则](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 限制导航和资源，使用系统 ATS 默认策略。iOS 18.4 起使用系统委托拒绝文件选择。15.4–18.3 仅以脚本拦截常见文件选择操作，要求强制禁止文件选择时请使用 18.4 或以上版本。
+- 主文档限所选 HTTPS 入口 `/admin` 或 `/portal` 及各自的页内导航，禁止弹窗打开其他页面。iOS 通过 [WKNavigationDelegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate) 与 [内容规则](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 限制导航和资源，使用系统 ATS 默认策略。iOS 18.4 起使用系统委托拒绝文件选择。15.4–18.3 仅以脚本拦截常见文件选择操作，要求强制禁止文件选择时请使用 18.4 或以上版本。
 - Android 禁用明文、混合内容、文件与 content 访问、第三方 Cookie、WebView 调试和服务工作线程的网络加载。证书错误直接取消。未注册[原生 JS 桥](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges)。[WebViewClient](https://developer.android.com/reference/android/webkit/WebViewClient) 不能观察所有子资源重定向，必须保留原面板的同源 CSP，切勿代理到跨域资源。文件下载、备份导出请用受信任的桌面浏览器完成。
 
 ## 在仓库根目录构建

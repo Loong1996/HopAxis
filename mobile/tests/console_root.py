@@ -62,26 +62,35 @@ def check(lab, work, digest, published, legacy):
     conn = http.client.HTTPSConnection(host.hostname, host.port, timeout=15,
                                        context=ssl.create_default_context(cadata=lab.ca))
     try:
+        legacy_path = "/admin"
         for method in ["HEAD", "GET"]:
             for ua in ["Browser/1", "HopAxisMobile/11", MARKER, WEBVIEW]:
-                conn.request(method, "/", headers={"User-Agent": ua})
-                response = conn.getresponse()
-                raw = response.read()
-                pin = response.getheader("X-HopAxis-UI-SHA256")
-                assert response.status == 200 and not response.getheader("Set-Cookie")
-                assert "no-store" in response.getheader("Cache-Control")
-                assert (not raw) == (method == "HEAD") and PRIVATE.encode() not in raw
-                if published:
-                    assert "User-Agent" in response.getheader("Vary", "")
-                if published and ua not in [MARKER, WEBVIEW]:
-                    assert not pin
-                elif legacy:
-                    assert pin and pin != digest
-                else:
-                    assert pin == digest
-                    assert "Accept-Encoding" in response.getheader("Vary", "")
-                    if raw:
-                        assert raw == (ROOT / "internal/dashboard/index.html").read_bytes()
+                for path in ["/", "/admin"]:
+                    conn.request(method, path, headers={"User-Agent": ua})
+                    response = conn.getresponse()
+                    raw = response.read()
+                    pin = response.getheader("X-HopAxis-UI-SHA256")
+                    assert not response.getheader("Set-Cookie") and PRIVATE.encode() not in raw
+                    if legacy and path == "/admin" and response.status == 404:
+                        # Pre-v2.3 fixtures predate /admin. Never pin a console to /.
+                        assert not pin
+                        legacy_path = "/"
+                        continue
+                    assert response.status == 200
+                    assert "no-store" in response.getheader("Cache-Control")
+                    assert (not raw) == (method == "HEAD")
+                    if legacy:
+                        assert pin and pin != digest
+                    elif path == "/admin":
+                        assert pin == digest
+                        assert "Accept-Encoding" in response.getheader("Vary", "")
+                        if raw:
+                            assert raw == (ROOT / "internal/dashboard/index.html").read_bytes()
+                    else:
+                        assert not pin and "User-Agent" not in response.getheader("Vary", "")
+                        if raw:
+                            assert b"/assets/app.js" not in raw and b'href="/admin' not in raw
+                            assert (b"/assets/home.js" if published else b"/assets/portal.js") in raw
         for path in (["state", "audit"] if legacy else ["state", "audit", "site"]):
             conn.request("GET", "/api/v2/" + path, headers={"User-Agent": MARKER})
             response = conn.getresponse()
@@ -96,10 +105,11 @@ def check(lab, work, digest, published, legacy):
         conn.close()
     subprocess.run(["java", "-cp", work, "io.hopaxis.mobile.ConsoleRoot", lab.origin,
                     "online" if legacy else "local"], check=True, input=lab.ca.encode(), timeout=18)
-    print("PASS root GET/HEAD and guest denial", "legacy" if legacy else "site=" + str(published), flush=True)
+    print("PASS public and admin GET/HEAD and guest denial", "legacy" if legacy else "site=" + str(published), flush=True)
+    return legacy_path
 
 
-def browser_check(lab, pw, published):
+def browser_check(lab, pw, published, admin="/admin", legacy=False):
     pin = base64.b64encode(bytes.fromhex(lab.pin)).decode()
     browser = pw.chromium.launch(
         headless=True, chromium_sandbox=True,
@@ -108,21 +118,25 @@ def browser_check(lab, pw, published):
               "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
               "--ignore-certificate-errors-spki-list=" + pin])
     try:
-        def visit(agent):
-            page = browser.new_page(user_agent=agent, locale="zh-CN", service_workers="block",
+        def visit(agent, path):
+            context = browser.new_context(user_agent=agent, locale="zh-CN", service_workers="block",
                                     reduced_motion="reduce", viewport={"width": 390, "height": 844})
-            page.set_default_timeout(18000)
-            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(lab.origin + "/")
+            context.set_default_timeout(18000)
+            context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(lab.origin + "/")
                        else route.abort())
-            page.goto(lab.origin + "/", wait_until="networkidle")
+            page = context.new_page()
+            page.goto(lab.origin + path, wait_until="networkidle")
             return page
-        if published:
-            ordinary = visit("Browser/1")
-            assert ordinary.locator(".hx-site-heading h1").inner_text() == "Local published homepage"
-            assert not ordinary.locator("#password").count()
-            ordinary.goto(lab.origin + "/admin")
-            ordinary.locator("#password").wait_for()
-        page = visit(WEBVIEW)
+        if not legacy:
+            for agent in ["Browser/1", WEBVIEW]:
+                public = visit(agent, "/#routes")
+                if published:
+                    assert public.locator(".hx-site-heading h1").inner_text() == "Local published homepage"
+                else:
+                    public.locator("#portal-login").wait_for()
+                assert not public.locator('#login, a[href^="/admin"]').count()
+                public.context.close()
+        page = visit(WEBVIEW, admin)
         page.locator("#password").wait_for()
         state = "()=>fetch('/api/v2/state').then(r=>r.status)"
         assert page.evaluate(state) == 401
@@ -130,11 +144,18 @@ def browser_check(lab, pw, published):
         page.locator("#login [type=submit]").click()
         page.locator("#shell .console main").wait_for()
         assert page.evaluate(state) == 200
-        assert urllib.parse.urlsplit(page.url).path == "/"
+        assert urllib.parse.urlsplit(page.url).path == admin
+        if not legacy:
+            guest = page.context.new_page()
+            guest.goto(lab.origin + "/#resources", wait_until="networkidle")
+            guest.locator(".hx-site-heading h1" if published else "#portal-login").wait_for()
+            assert not guest.locator("#login, #shell").count()
+            assert page.evaluate(state) == 200
+            guest.close()
         assert page.evaluate("""()=>fetch('/api/v2/logout',{method:'POST',headers:{
                'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)""") == 200
         assert page.evaluate(state) == 401
-        print("PASS browser console login and revocation at the restricted origin root", flush=True)
+        print("PASS browser console login, role separation and revocation", flush=True)
     finally:
         browser.close()
 
@@ -149,14 +170,15 @@ def main():
         digest = compile_probe(work, args.apk)
         with Cluster(args.bin) as lab:
             check(lab, work, digest, False, False)
+            browser_check(lab, pw, False)
             publish(lab, True)
             check(lab, work, digest, True, False)
             browser_check(lab, pw, True)
             publish(lab, False)
             check(lab, work, digest, False, False)
         with Cluster(args.bin, controller="old") as legacy:
-            check(legacy, work, digest, False, True)
-            browser_check(legacy, pw, False)
+            legacy_admin = check(legacy, work, digest, False, True)
+            browser_check(legacy, pw, False, legacy_admin, legacy=True)
 
 
 if __name__ == "__main__":

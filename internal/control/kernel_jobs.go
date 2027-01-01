@@ -64,8 +64,17 @@ func (s *Server) buildKernels(tx *sql.Tx, req kernelRequest, now time.Time) (ker
 	}
 	views := map[string]kernelNodeView{}
 	seen := map[string]bool{}
+	features, e := readFeatures(tx)
+	if e != nil {
+		return p, e
+	}
 	memo := kernelSources{}
 	for _, t := range req.Targets {
+		if op := spec.KernelPermission(req.Action); op != "refresh" {
+			if err := features.allow(t.Node, "kernel-"+op); err != nil {
+				return p, err
+			}
+		}
 		id, key := t.Node, t.Node+"/"+t.Driver
 		if seen[key] || id == "" || len(id) > 64 || !slices.Contains(spec.KernelNames(), t.Driver) {
 			return p, problem(422, "内核目标无效或重复")

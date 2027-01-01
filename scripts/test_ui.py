@@ -18,7 +18,7 @@ from playwright.sync_api import expect, sync_playwright
 
 def menu_item(page, key, scope=".sidebar"):
     """Reveal an authorized navigation item with the same controls as a user."""
-    if scope == ".sidebar" and key in {"themes", "plugins", "market"}:
+    if scope == ".sidebar" and key in {"themes", "plugins", "market", "features"}:
         page.locator('.sidebar [data-id=more]').click()
         scope = ".feature-groups"
     if scope == "#portal-nav":
@@ -136,10 +136,14 @@ def exercise(args, engine, playwright):
             submit()
 
         def goto(name):
-            if name=="settings" and page.viewport_size["width"]<=1000:
-                action("page","more")
+            if loc(".sidebar").is_visible():
+                menu_item(page, name).click()
+            elif name == "settings":
+                action("page", "more")
                 ready()
-            action("page", name)
+                menu_item(page, name, ".feature-groups").click()
+            else:
+                action("page", name)
             ready()
 
         def fit():
@@ -212,7 +216,7 @@ def exercise(args, engine, playwright):
             except OSError:
                 time.sleep(.05)
 
-        page.goto(url)
+        page.goto(url + "/admin")
         page.wait_for_load_state("networkidle")
         shot("login")
         page.fill("#password", password)
@@ -297,7 +301,7 @@ def exercise(args, engine, playwright):
         expect(loc(".service-head h2")).to_have_text('<img src=x onerror="throw 1">')
         assert not loc(".service-head img").count()
         goto("activity")
-        action("activity", "history")
+        goto("history")
         loc('[data-do="rollback"]').first.click()
         ready()
         expect(loc("#sheet-title")).to_have_text("回退预览")
@@ -305,7 +309,7 @@ def exercise(args, engine, playwright):
         goto("routes")
         expect(loc(".service-head h2")).to_have_text("香港 01")
         goto("resources")
-        action("select-resource", "mappings")
+        goto("mappings")
         action("new-mappings")
         field("name").fill("商家 IX 乙")
         field("endpoint").fill("ix.example.org:35001")
@@ -314,7 +318,7 @@ def exercise(args, engine, playwright):
         confirm()
         expect(loc(".inventory")).to_contain_text("商家 IX 乙")
         expect(loc(".job-result")).to_contain_text("商家 IX 乙")
-        action("select-resource", "templates")
+        goto("templates")
         expect(loc(".job-result")).to_have_count(0)
         action("use-template")
         expect(field("template_id").locator("option:checked")).to_have_text("华南双入口")
@@ -325,7 +329,7 @@ def exercise(args, engine, playwright):
         action("show-line")
         expect(loc(".service-head")).to_contain_text("香港 01")
         goto("activity")
-        action("activity","jobs")
+        goto("jobs")
         shot("jobs")
         goto("settings")
         action("view-audit")

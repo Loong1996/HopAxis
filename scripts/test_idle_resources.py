@@ -306,7 +306,7 @@ class Console(Capture):
     def __init__(self, browser, case):
         super().__init__(browser, case)
         page = self.page
-        page.goto(case.origin, wait_until="networkidle")
+        page.goto(case.origin + ("/" if args.baseline else "/admin"), wait_until="networkidle")
         page.locator("#password").fill(case.password)
         self.home = len(self.requests)
         page.locator('#login [type="submit"]').click()

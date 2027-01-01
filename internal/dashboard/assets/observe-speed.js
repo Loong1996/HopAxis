@@ -1,5 +1,6 @@
 import {html,button,notice,size,details,status} from './ui.js'
 import {ui,name,node} from './state.js'
+import {t} from './i18n.js'
 
 const label=id=>name('nodes',id)
 const seriesName={upload:'上传',download:'下载'}
@@ -38,7 +39,7 @@ export function speedPlan(route,kind,hop){
   const first=chain?0:hop
   const participants=chain?hops:hops.slice(hop,hop+2)
   const edges=participants.slice(1).map((id,i)=>({
-    from:participants[i],to:id,endpoint:via[first+i],port:node(id).resources?.probe_port
+    from:participants[i],to:id,endpoint:via[first+i],port:node(id).resources?.probe_port,auto:node(id).drivers?.includes("observe-auto-port-v1")
   }))
   const missing=edges.filter(e=>!e.port).map(e=>label(e.to))
   const offline=participants.filter(id=>{
@@ -94,15 +95,22 @@ export function speedControls(p,choose){
 export function speedBudget(p){
   return p.error?notice(p.error,'warn'):html`<div class="observe-budget">
     <strong>${p.budget}</strong>
-    <small>${p.edges.map(e=>label(e.from)+' → '+label(e.to)+' · 测速端口 '+e.port).join('　')}</small>
+    <small>${p.edges.map(e=>label(e.from)+' → '+label(e.to)+' · '+(e.auto?t('自动选择，优先已核验端口'):'测速端口 '+e.port)).join('　')}</small>
   </div>`
 }
+function edgeText(e){
+  const local=e.port||e.probe_port, external=e.external||e.external_port||local
+  const host=e.endpoint.replace(/:\d+$/,'')
+  return host+':'+external+' → '+local+' · '+(e.verified?t('已核验的相邻端口'):'测速端口 '+local)
+}
+
 export function speedConfirm(p){
   return html`${details([
     ['线路版本',p.request.revision],['测速路径',p.participants.map(label).join(' → ')],
-    ...p.edges.map(e=>[label(e.to),e.endpoint+' · 测速端口 '+e.port]),
+    ...p.edges.map(e=>[label(e.from)+' → '+label(e.to),edgeText(e)]),
     ['负载预算',p.budget]
   ])}
+  ${p.preview&&html`<small data-i18n>显示外部端口与本机端口。测试只使用空闲端口，执行时会复核。未验证的端口需要已有映射及防火墙放行。</small>`}
   ${notice('我已获得所有参与节点的测速授权。先上传再下载，合计用量按各段有效载荷计算，另有协议开销。测试不受业务限速控制，可能影响其他连接并计入主机用量。','warn')}`
 }
 
@@ -155,6 +163,8 @@ export function speedReport(row){
       ${speed&&html`<small>${speed.relay_path?'备用路径 '+speed.relay_path:'主路径'}${speed.exit?' · 出口 '+label(speed.exit):''} · ${speed.mbps} Mbit/s · 每方向 ${size(speed.bytes_per_direction)}</small>`}</div>
       ${!row.finished&&speed&&!ui.state.staff&&button('observe-stop','停止测速','pause','small red',row.id)}
       ${row.finished&&!ui.state.staff&&button('observe-export','导出 JSON','backup','small plain',row.id)}</div>
+    ${speed?.path?.length>0&&!ui.state.staff&&html`<div class="measured-hops">${speed.path.map(e=>html`<small><b>${label(e.from)} → ${label(e.to)}</b>　${edgeText(e)}</small>`)}</div>`}
+    ${failed&&!speed?.cancelled&&speed?.path?.length>0&&!ui.state.staff&&html`<small>若中转仅映射部分端口，请在接收节点的端口池中指定空闲核验端口，并在上游节点重新核验中转来源。</small>`}
     ${(hasData||speed?.live)&&html`<div class="observe-duplex">${direction('upload',up)}${direction('download',down)}</div>`}
     ${speed?.live?speedCurve(up,down):html`<small>旧版测试仅提供汇总结果，未采集实时曲线。</small>`}
     ${failed&&hasData&&html`<small class="warn">仅保留中止前收到的读数。请检查各节点错误后重试。</small>`}

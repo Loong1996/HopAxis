@@ -35,7 +35,7 @@ func TestAssistantV24Browser(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", selfBrowserStart+`
     page.set_viewport_size(dict(width=390,height=844))
-    page.goto(origin+'/#assistant',wait_until='networkidle')
+    page.goto(origin+'/admin#assistant',wait_until='networkidle')
     def click(name):
         loc('[data-do="'+name+'"]').first.click()
     def proceed():

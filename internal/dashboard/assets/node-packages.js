@@ -41,6 +41,28 @@ function platforms(item){
   </div>`
 }
 
+function upgradeFiles(item){
+  // Only local, independently verified files count. The manifest alone is insufficient.
+  if(item.kind==='remote')return []
+  return arches.flatMap(a=>[['hopaxis-linux-'+a,'Node'],['hopaxis-docker-linux-'+a+'.tar.gz','Docker']].flatMap(([file,type])=>
+    /^[a-f0-9]{64}$/i.test(item.files?.[file]||'')?[type+' / '+a]:[]))
+}
+
+function upgradeInventory(data){
+  const entries=data.releases.map((item,i)=>({item,i,files:upgradeFiles(item)})).filter(row=>row.files.length)
+  if(!entries.length)return ''
+  return html`<section class="surface block pkg-stack" data-upgrade-cache>
+    <h2 data-i18n>节点升级缓存</h2>
+    <small data-i18n>已接入的节点按需获取对应程序或镜像。下方新机安装还需安装脚本和配套文件。</small>
+    ${entries.map(({item,i,files})=>html`<article class="pkg-entry between">
+      <div><strong>${item.version}</strong> · ${text(labels[item.kind])}
+        <div class="actions">${files.map(f=>status(f,'ok'))}</div>
+      </div>
+      ${button('pkg-details','文件详情','eye','small',String(i))}
+    </article>`)}
+   </section>`
+}
+
 function release(item,i){
   const ready=item.native.length+item.docker.length>0
   const versions=item.driver_versions
@@ -48,7 +70,7 @@ function release(item,i){
     <div class="between"><div class="actions"><h3>${item.version}</h3>
       ${status(labels[item.kind],ready?'ok':'warn')}${versions && html`<small>Realm ${versions.realm} / GOST ${versions.gost}</small>`}</div>
       <div class="actions"><small>${size(item.bytes)}</small>${button('pkg-details','文件详情','eye','small',String(i))}</div></div>
-    ${ready?platforms(item):problem('缺少有效安装文件，请查看文件详情后补齐。')}
+    ${ready?platforms(item):upgradeFiles(item).length?html`<small data-i18n>已缓存升级文件。需要接入新机时，再补齐安装文件。</small>`:problem('缺少有效安装文件，请查看文件详情后补齐。')}
   </article>`
 }
 
@@ -167,8 +189,9 @@ function render(data){
     ${data.warnings.map(problem)}
     ${choiceCard(data,ready,active(data.job))}
     <div id="pkg-job-slot">${jobView(data.job)}</div>
+    ${upgradeInventory(data)}
     <section class="surface block pkg-stack">
-      <div class="between"><h2 data-i18n>可用安装包</h2>${button('pkg-action',actions.verify,'refresh','small','verify')}</div>
+      <div class="between"><h2 data-i18n>新机可用安装包</h2>${button('pkg-action',actions.verify,'refresh','small','verify')}</div>
       ${matched.length?matched.map(r=>release(r,data.releases.indexOf(r))):html`<p data-i18n>${direct?'尚未缓存。节点可直接从 GitHub 下载。':'未找到匹配此版本和摘要的安装包。'}</p>`}
       ${others.length>0&&html`<details class="fold"><summary>其他版本或摘要</summary>${others.map(r=>release(r,data.releases.indexOf(r)))}</details>`}
     </section>

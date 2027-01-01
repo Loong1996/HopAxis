@@ -15,7 +15,7 @@ with sync_playwright() as pw:
                             secure=True, httpOnly=True, sameSite="Strict")])
     console = admin.new_page()
     console.set_default_timeout(6500)
-    console.goto(origin + "/#health-probes", wait_until="domcontentloaded")
+    console.goto(origin + "/admin#health-probes", wait_until="domcontentloaded")
     console.locator("[data-do=station-grants]").click()
     alias = console.locator("[name=station_domain_0]")
     expect(alias).to_have_value("probe.customer.test")

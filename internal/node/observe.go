@@ -44,6 +44,9 @@ func (n *Node) observeReport(r *spec.Report) {
 	o := &n.observer
 	sample := *o.sample.ReadSince(n.o.Driver.DataDir, n.resourcePeriod(time.Now()))
 	sample.ProbePort = observe.ProbePortFor(n.o.ID, n.applied.Listeners)
+	if observe.AutomaticProbePort() && sample.ProbePort > 0 && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
+		r.Status.Drivers = append(r.Status.Drivers, spec.AutoPortFeature)
+	}
 	sample.Speed = slices.Contains(n.features, spec.SpeedFeature)
 	if sample.Speed && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
 		r.Status.Drivers = append(r.Status.Drivers, spec.LongSpeedFeature)
@@ -138,6 +141,11 @@ func (n *Node) observeReply(ctx context.Context, reply spec.Reply) {
 		o.renewal = time.AfterFunc(8*time.Second, cancel)
 	}
 	applied := n.applied
+	if task.IXLease != "" {
+		local := *task
+		local.VerifiedPort = n.useIXPort(*task)
+		task = &local
+	}
 	allowSpeed := slices.Contains(n.features, spec.SpeedFeature)
 	blocked := task.Speed != nil && slices.Contains(n.blockedRelays, task.Speed.NextListener)
 	modern := n.negotiated(spec.RouteProbeFeature) && slices.Contains(reply.Features, spec.RouteProbeFeature)

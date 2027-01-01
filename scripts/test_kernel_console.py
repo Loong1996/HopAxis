@@ -58,7 +58,7 @@ def run(args):
         panel = journey.Panel(page, origin, manager, pin, args.sha256, args.work)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto(origin + "/#kernels", wait_until="networkidle")
+        page.goto(origin + "/admin#kernels", wait_until="networkidle")
         page.fill("#password", password)
         page.click("#login [type=submit]")
         loc = page.locator

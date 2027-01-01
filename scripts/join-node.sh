@@ -153,6 +153,52 @@ verify_features() {
         image_bridge=1
     fi
 }
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
+for tool in awk cat cp cut date df flock grep install ln mkdir mktemp mv od rm sed sh sleep stat tr wc; do
+    command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"
+done
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing_tool sha256sum
+
 # Business addresses have no brackets or ports. Management IPv6 hosts use
 # brackets. Reject malformed literals and shell / config delimiters locally.
 valid_host() {
@@ -319,15 +365,6 @@ hash() (
     fi
     printf '%s\n' "${line%% *}"
 )
-missing_tool() {
-    if command -v apt-get >/dev/null; then hint='apt-get install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v dnf >/dev/null; then hint='dnf install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v yum >/dev/null; then hint='yum install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v zypper >/dev/null; then hint='zypper install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v apk >/dev/null; then hint='apk add ca-certificates curl coreutils util-linux tar gzip gawk'
-    else hint='ca-certificates, curl / GNU wget, coreutils, util-linux, tar, gzip, awk'; fi
-    fail "缺少 $1，请在核准的软件源补齐依赖后重试。$hint"
-}
 check_downloader() {
     if command -v curl >/dev/null 2>&1; then client=curl
     elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then client=wget
@@ -513,6 +550,7 @@ select_init() {
             else
                 command -v update-rc.d >/dev/null && ! command -v rc-service >/dev/null || fail '需要 SysV 的 update-rc.d，不能混用 OpenRC。'
             fi
+            command -v python3 >/dev/null || missing_tool python3
             python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '需要 Python 3.9 或更新版本。' ;;
     esac
 }
@@ -531,10 +569,6 @@ unit_file=/etc/systemd/system/$unit
 program=/usr/local/bin/hopaxis
 data=/var/lib/hopaxis/node
 restore_tty= pending_dir= trace= phase= resume=0 failure=failed
-for tool in awk cat cp cut date df flock grep install ln mkdir mktemp mv od rm sed sh sleep stat tr wc; do
-    command -v "$tool" >/dev/null 2>&1 || missing_tool "$tool"
-done
-command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || missing_tool sha256sum
 if [ -n "$kernel_actions" ] || [ "$allow_relays" = 1 ]; then
     if [ -z "${HOPAXIS_SUMS_SHA256:-}" ]; then HOPAXIS_SUMS_SHA256=$(hash "$HOPAXIS_SUMS_FILE"); fi
     hex "$HOPAXIS_SUMS_SHA256" || fail '清单授权摘要无效。'
@@ -547,7 +581,7 @@ if [ "$drivers" = 1 ]; then
 fi
 if [ -z "$offline" ] && [ "$mode" != retry ]; then check_downloader; fi
 if [ "$mode" = docker ]; then
-    command -v docker >/dev/null 2>&1 || fail '需要本机 Docker，或改用 Linux 原生安装。'
+    command -v docker >/dev/null 2>&1 || missing_tool docker
     [ -S /var/run/docker.sock ] || fail '请确认本机 Docker 已启动，使用标准本机套接字。'
 else
     select_init
@@ -726,6 +760,52 @@ claim_install() {
     case "$join_lease" in lease.*) ;; *) fail '本机认领回执无效。' ;; esac
     printf '%s\n' '已验证控制器并绑定本机，45 分钟内可继续安装。'
 }
+# Shared host CLI. Never overwrite a native launcher or an unrelated program.
+install_host_command() (
+    src=$1 expected=$2
+    command_digest() {
+        if command -v sha256sum >/dev/null 2>&1; then result=$(sha256sum <"$1") || return 1
+        else result=$(shasum -a 256 <"$1") || return 1; fi
+        printf '%s\n' "${result%% *}"
+    }
+    safe_cli_dir() {
+        [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] &&
+            [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
+    }
+    out=/usr/local/bin
+    records=/etc/hopaxis
+    [ -n "$expected" ] && [ -f "$src" ] && [ ! -L "$src" ] && [ "$(command_digest "$src")" = "$expected" ] || exit 1
+    safe_cli_dir /etc && safe_cli_dir /usr && safe_cli_dir /usr/local || exit 1
+    if [ ! -e "$out" ] && [ ! -L "$out" ]; then mkdir -m 0755 "$out" || exit 1; fi
+    if [ ! -e "$records" ] && [ ! -L "$records" ]; then mkdir -m 0700 "$records" || exit 1; fi
+    safe_cli_dir "$out" && safe_cli_dir "$records" && [ "$(stat -c %a "$records")" = 700 ] || exit 1
+    for name in hopaxis hopaxis-cli; do
+        dst=$out/$name
+        record=$records/.installed-$name
+        if [ -e "$dst" ] || [ -L "$dst" ] || [ -e "$record" ] || [ -L "$record" ]; then
+            [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$record" ] && [ ! -L "$record" ] &&
+                [ -x "$dst" ] && [ "$(cat "$record")" = "$expected" ] &&
+                [ "$(command_digest "$dst")" = "$expected" ] || continue
+        else
+            tmpbin=$(mktemp "$out/.hopaxis-command.XXXXXXXX") || exit 1
+            tmpsum=
+            trap 'rm -f "$tmpbin"; if [ -n "$tmpsum" ]; then rm -f "$tmpsum"; fi' EXIT
+            tmpsum=$(mktemp "$records/.command.XXXXXXXX") || exit 1
+            install -m 0755 "$src" "$tmpbin" && [ "$(command_digest "$tmpbin")" = "$expected" ] || exit 1
+            printf '%s\n' "$expected" >"$tmpsum" || exit 1
+            ln "$tmpsum" "$record" || exit 1
+            if ! ln "$tmpbin" "$dst"; then
+                if [ "$record" -ef "$tmpsum" ]; then rm -f "$record"; fi
+                exit 1
+            fi
+        fi
+        printf '本机维护命令  %s update  ·  %s uninstall --help\n' "$name" "$name"
+        exit 0
+    done
+    exit 1
+)
+# End shared host CLI.
+
 install_release() {
     printf '%s\n' '1/3　校验发行清单与安装器'
     stage download
@@ -1516,8 +1596,14 @@ migrate_pending() {
     checked "hopaxis-linux-$arch" 134217728
     candidate=$work/hopaxis-linux-$arch
     chmod 0700 "$candidate"
-    [ "$("$candidate" version)" = "$version" ] && [ "$(checksum hopaxis-node.service)" = "$(hash "$unit_file")" ] ||
-        fail '新版本或服务定义不符合原机恢复条件。'
+    [ "$("$candidate" version)" = "$version" ] || fail '新版本不符合原机恢复条件。'
+    # The private state directory gained one executable exception. A pending
+    # v2.6.3 install retains its original unit and approval record.
+    if [ "$(checksum hopaxis-node.service)" != "$(hash "$unit_file")" ]; then
+        checked hopaxis-node.service 1048576
+        sed '/^# DynamicUser can mount its private state noexec\./d; /^# directory need the staged, verified Node/d; /^ExecPaths=-\/var\/lib\/private\/hopaxis\/node$/d' "$work/hopaxis-node.service" >"$work/legacy-node.service"
+        cmp -s "$unit_file" "$work/legacy-node.service" || fail '服务定义不符合原机恢复条件。'
+    fi
     key_before=$(pending_key) || fail '无法证明原机未登记且无业务，未停止服务。'
     hex "$key_before" || fail '本机公钥无效。'
     [ -z "$expected_key" ] || [ "$expected_key" = "$key_before" ] || fail '原机公钥与面板已绑定的身份不符。'
@@ -1559,7 +1645,7 @@ read_binding() {
 : >"$work/empty"
 if [ "$mode" = native ] || [ "$mode" = docker ]; then
     if [ -e "$config" ] || [ -L "$config" ]; then private_dir "$config"; fi
-    if [ "$compose" = 1 ]; then compose_cli "$work" version >/dev/null || fail '需要系统安装的 Docker Compose 插件。'; fi
+    if [ "$compose" = 1 ]; then compose_cli "$work" version >/dev/null || missing_tool compose; fi
     printf '%s\n' "$mode" "$compose" "$version" "$arch" "$id" "$controller" "$fingerprint" "$announce" "$name" "$drivers" "$proxy" >"$work/request"
     # Omit absent grants entirely to retain byte-for-byte compatibility with
     # existing journals. SSH preflight uses the exact same canonical order.
@@ -1626,6 +1712,12 @@ if [ "$resume" = 0 ]; then
             printf '%s\n' '未检测到支持的服务管理器，请在宿主机配置 hopaxis bbr-host 后再使用 BBR。' >&2
         fi
     fi
+    if [ "$mode" = docker ] && [ -f "$work/hopaxis-linux-$arch" ]; then
+        case "$version" in dev|v2.1[1-9].*|v2.[2-9][0-9].*|v2.[0-9][0-9][0-9]*.*)
+            install_host_command "$work/hopaxis-linux-$arch" "$(checksum "hopaxis-linux-$arch")" ||
+                printf '%s\n' '未覆盖宿主机程序，可在核对目录后用 install.sh --commands-only 补装命令。' >&2 ;;
+        esac
+    fi
     if [ "$mode" = native ] || [ "$mode" = docker ]; then begin_install; fi
 elif [ "$mode" = docker ]; then
     regular "$journal/image"
@@ -1659,6 +1751,21 @@ wait_for_heartbeat
 if [ "$mode" = native ] || [ "$mode" = docker ]; then : >"$journal/online"; fi
 if [ -n "$one_paste" ] && [ -n "${loader:-}" ] && [ "$loader" = "$work/hopaxis-claim-linux-$arch" ]; then
     "$loader" finish "$scope" || :
+fi
+# Inspect the running mount namespace. The host can show different flags.
+# Never undo a successful registration when an update permission is missing.
+if [ "$mode" != docker ] && [ "$init" = systemd ]; then
+    node_pid=$(systemctl --system show "$unit" -p MainPID --value 2>/dev/null || :)
+    case "$node_pid" in ''|0|*[!0-9]*) ;; *)
+        if [ -r "/proc/$node_pid/mountinfo" ] && awk '
+            $5=="/var/lib/private/hopaxis/node" || $5=="/var/lib/hopaxis/node" {
+                found=1; blocked=($6 ~ /(^|,)noexec(,|$)/)
+            }
+            END {exit !(found && blocked)}
+        ' "/proc/$node_pid/mountinfo"; then
+            printf '%s\n' '节点数据目录禁止执行程序（noexec），不影响已接入身份。请到节点维护 → 升级预检修复。' >&2
+        fi ;;
+    esac
 fi
 stage online
 printf '节点 %s 已上线，%s 认证心跳与所需驱动已确认。\n' "$id" "$version"

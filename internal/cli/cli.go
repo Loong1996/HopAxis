@@ -34,6 +34,10 @@ func Run(ctx context.Context, version string, args []string) error {
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet("hopaxis "+cmd, flag.ContinueOnError)
 	switch cmd {
+	case "update":
+		return localUpdate(ctx, fs, args)
+	case "uninstall":
+		return localUninstall(fs, args)
 	case "update-host":
 		return dockerUpdateHost(ctx, fs, args)
 	case "mirror":
@@ -44,6 +48,8 @@ func Run(ctx context.Context, version string, args []string) error {
 	case "help", "--help", "-h":
 		fmt.Println(`HopAxis · 多入口与多跳转发管理
   hopaxis mirror       校验、签名并分发国内镜像
+  hopaxis update       更新本机 controller 或 node，自动识别单一角色，--check 仅检查
+  hopaxis uninstall    卸载本机 controller、node 或 all，--purge 同时清除受管数据
   hopaxis update-host  仅在宿主机监管一个明确授权的 Compose 服务
   hopaxis controller   启动 HTTPS 管理面板和控制器
   hopaxis ha-status    查看本机控制器主备状态

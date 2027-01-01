@@ -178,7 +178,7 @@ def exercise(vm, panel, tmp, published, result):
     result["realm_tcp_bytes"] = j.echo(vm, published)
     page.locator("#sheet [data-do=close]").first.click()
     page.locator("#sheet").wait_for(state="hidden")
-    page.goto(panel.origin + "/#kernels")
+    page.goto(panel.origin + "/admin#kernels")
     page.reload(wait_until="networkidle")
     panel.shot("managed-realm")
     # Confirm that boot loads the same local permissions and managed driver.

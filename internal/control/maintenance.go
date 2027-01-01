@@ -123,6 +123,11 @@ func planMaintenance(tx *sql.Tx, req maintRequest, actor string, wave map[string
 	if err != nil {
 		return err
 	}
+	if req.Action == "upgrade" || req.Action == "rollback" || req.Action == "downgrade" {
+		if e := featureCheck(tx, "updates", req.Nodes...); e != nil {
+			return e
+		}
+	}
 	var blocks maintenanceChecks
 	for _, id := range req.Nodes {
 		if busy[id] {
@@ -249,7 +254,7 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 		}
 		// Delayed receipts may be acknowledged for cleanup, but never
 		// modify another operation or turn an expired task into success.
-		if pending.ID != ack.ID {
+		if pending.ID != ack.ID || pending.Action == repairAction {
 			return nil
 		}
 		state, detail := "succeeded", ack.Version
@@ -281,6 +286,11 @@ func maintenanceExchange(tx *sql.Tx, id string, r spec.Report, reply *spec.Reply
 	}
 	if e != nil {
 		return e
+	}
+	// This reservation belongs to an approved controller-side SSH repair.
+	// No command or credentials are ever sent via the Node heartbeat.
+	if t.Action == repairAction {
+		return nil
 	}
 	// A policy can be activated between selection and a later Node exchange.
 	if t.Action == "cleanup" {

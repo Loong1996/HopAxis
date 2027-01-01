@@ -114,7 +114,7 @@ def run(args):
         deny("permitted DNS answer")
         with browsers(args,origin,password) as (panel,_,picture):
             panel.evaluate("localStorage.setItem('hopaxis-language','en')")
-            panel.goto(origin+"/#management-relays",wait_until="networkidle")
+            panel.goto(origin+"/admin#management-relays",wait_until="networkidle")
             panel.reload(wait_until="networkidle")
             click(panel,"relay-create")
             modal = panel.locator("#sheet")

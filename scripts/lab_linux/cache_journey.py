@@ -151,7 +151,7 @@ def prefetch(panel, mode, second=False, primary="", probe=False):
               "test requires writable cache only")
     if not second and (not primary or probe):
         j.require(not data["releases"] and not data["cache"], "cache not initially empty")
-        page.goto(panel.origin + "/#node-packages")
+        page.goto(panel.origin + "/admin#node-packages")
         page.reload(wait_until="networkidle")
         loc('[data-do="pkg-settings"]').click()
         loc("#sheet [name=version]").fill("dev")
@@ -216,7 +216,7 @@ def prefetch(panel, mode, second=False, primary="", probe=False):
 def copy(panel, mode, primary="", public_ca=""):
     page = panel.page
     panel.apply()
-    page.goto(panel.origin + "/#resources")
+    page.goto(panel.origin + "/admin#resources")
     page.reload(wait_until="networkidle")
     page.locator(f'[data-do="enroll"][data-id="{j.ID}"]:visible').first.click()
     j.expect(page.locator("[name=manager]")).to_have_value(panel.manager)

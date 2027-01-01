@@ -102,7 +102,7 @@ with sync_playwright() as p:
 `
 
 const selfBrowserScript = selfBrowserStart + `
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-edit]').click()
     loc('[name=first]').fill('20001')
     loc('[name=last]').fill('20003')
@@ -139,7 +139,7 @@ const selfBrowserScript = selfBrowserStart + `
 `
 
 const selfSelectionScript = selfBrowserStart + `
-    page.goto(origin+'/#commerce',wait_until='networkidle')
+    page.goto(origin+'/admin#commerce',wait_until='networkidle')
     loc('[data-do=biz-section][data-id=plans]').click()
     loc('[data-do=biz-offer]').click()
     loc('#sheet [name=name]').fill('随机选号套餐')
@@ -197,7 +197,7 @@ const selfSelectionScript = selfBrowserStart + `
     submit()
     expect(loc('.self-rule')).to_contain_text('10.1.0.2:'+changed,timeout=9000)
     # Give the same template a second, independently checked source.
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-edit]').click()
     loc('#sheet [name=destination_mode]').select_option('custom')
     for k,v in [('first','20001'),('last','20003'),('target_ports','443'),('addresses','45.244.171.3')]:
@@ -222,7 +222,7 @@ const selfSelectionScript = selfBrowserStart + `
     expect(loc('[data-self-proposed]')).to_have_text(changed)
     submit()
     expect(loc('.self-rule')).to_contain_text('临时入口',timeout=9000)
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-revoke]').click()
     submit()
     expect(loc('.self-rule')).to_contain_text('授权已撤回',timeout=9000)

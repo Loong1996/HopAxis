@@ -3,10 +3,12 @@ package spec
 import "time"
 
 const (
-	IXFeature    = "ix-source-v1"
-	MaxIXPeers   = 12 // retained separately for TCP and UDP
-	MaxIXSources = 64 + 2*MaxIXPeers
-	IXSamples    = 3
+	PathProbeFeature = "observe-path-v2"
+	AutoPortFeature  = "observe-auto-port-v1"
+	IXFeature        = "ix-source-v1"
+	MaxIXPeers       = 12 // retained separately for TCP and UDP
+	MaxIXSources     = 64 + 2*MaxIXPeers
+	IXSamples        = 3
 )
 
 // IXCommand is a short-lived, single-purpose task on the authenticated
@@ -23,8 +25,9 @@ type IXCommand struct {
 }
 
 type IXReport struct {
-	ID      string   `json:"id"`
-	Phase   string   `json:"phase"`
-	Proofs  []string `json:"proofs,omitempty"`
-	Sources []string `json:"sources,omitempty"`
+	Destinations []string `json:"destinations,omitempty"`
+	ID           string   `json:"id"`
+	Phase        string   `json:"phase"`
+	Proofs       []string `json:"proofs,omitempty"`
+	Sources      []string `json:"sources,omitempty"`
 }

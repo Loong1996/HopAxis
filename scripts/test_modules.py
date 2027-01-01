@@ -339,7 +339,7 @@ def run(binary, engine, playwright, english_only=False):
                 time.sleep(.05)
         else:
             raise AssertionError("controller not listening")
-        page.goto(origin)
+        page.goto(origin + "/admin")
         page.wait_for_load_state("networkidle")
         before_login = False
         for width, height in ((1280, 820), (390, 844), (320, 680)):

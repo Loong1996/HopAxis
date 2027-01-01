@@ -48,6 +48,7 @@ export function historicalRollback(version,eligible) {
 // historical target never has a direct path around compatibility review.
 function versionDialog(title,action,version,list,latest='') {
   const history=action==='downgrade',rollback=action==='rollback'
+  const checks=new Map(list.map(n=>[n.id,n.drivers?.find(v=>v.startsWith('upgrade-check-'))?.slice(14)]))
   const expected=new Map(list.map(n=>[n.id,{current:n.version||'',previous:n.update?.previous||''}]))
   const upgrade=action==='upgrade'
   const choose=!history&&list.some(n=>n.version)
@@ -98,7 +99,8 @@ function versionDialog(title,action,version,list,latest='') {
       const row=b.closest('label')
       row.hidden=waves&&!current
       const from=serial(current)
-      const reason=!upgrade?'':from===null?'节点未上报正式版本':target===null||from<target?'':from===target?'已是此版本':'节点版本更高'
+      const check=checks.get(b.value)
+      const reason=!upgrade?'':check&&check!=='ok'?'请先到节点维护处理升级预检':from===null?'节点未上报正式版本':target===null||from<target?'':from===target?'已是此版本':'节点版本更高'
       b.disabled=row.hidden||!!reason
       if(b.disabled)b.checked=false
       if(upgrade)row.querySelector('.version-reason').textContent=reason?' · '+t(reason):''

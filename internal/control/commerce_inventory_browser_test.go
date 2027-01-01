@@ -85,7 +85,7 @@ with sync_playwright() as p:
             page.locator('#sheet [type=submit]').click()
         expect(page.locator('#sheet')).to_be_hidden()
     try:
-        manager=session(admin,'/#metered')
+        manager=session(admin,'/admin#metered')
         loc=manager.locator
         act(manager,'metered-inventory')
         loc('#sheet [name=stock]').fill('1')
@@ -104,7 +104,7 @@ with sync_playwright() as p:
         act(manager,'metered-delete')
         expect(loc('#sheet')).to_contain_text('确认删除')
         submit(manager,False)
-        manager.goto(origin+'/#metered',wait_until='networkidle')
+        manager.goto(origin+'/admin#metered',wait_until='networkidle')
         manager.reload(wait_until='networkidle')
         expect(loc('#metered-inventory')).to_contain_text('剩余名额 2')
         act(manager,'metered-grant')
@@ -115,7 +115,7 @@ with sync_playwright() as p:
         customer.locator('#portal-group-card').click()
         customer.locator('[data-do=tab][data-id=metered]').click()
         expect(customer.locator('#metered-portal')).to_contain_text('本账户持有规则 1 / 1')
-        manager.goto(origin+'/#commerce',wait_until='networkidle')
+        manager.goto(origin+'/admin#commerce',wait_until='networkidle')
         manager.reload(wait_until='networkidle')
         loc('[data-do=biz-section][data-id=plans]').click()
         act(manager,'biz-offer')

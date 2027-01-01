@@ -105,7 +105,7 @@ enum ThemeIcon: String, CaseIterable {
     // palette hint from the active, same-origin, top-level document.
     static let preference = "followPanelIcon"
     static let observation = """
-    if (location.origin !== origin || !['/', '/portal'].includes(location.pathname) || document.hidden) return null;
+    if (location.origin !== origin || !['/admin', '/portal'].includes(location.pathname) || document.hidden) return null;
     const root = document.documentElement;
     const dark = root.dataset.dark;
     if (dark !== 'true' && dark !== 'false') return null;

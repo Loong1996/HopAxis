@@ -25,7 +25,7 @@ public final class ConsoleRoot {
         PanelBundle bundle = new PanelBundle(controller);
         boolean local = args[1].equals("local");
         if (bundle.probe() != local) throw new AssertionError("incorrect native resource choice");
-        String main = bundle.route(controller.origin + "/", "GET", true);
+        String main = bundle.route(controller.origin + "/admin", "GET", true);
         if (local ? !"index.html".equals(main) : main != null) throw new AssertionError("incorrect console route");
         if (bundle.route(controller.origin + "/api/v2/state", "GET", false) != null) {
             throw new AssertionError("the API must stay on the network");

@@ -14,6 +14,8 @@
 
 **节点默认授权**　原生、独立 Docker 和 Compose 节点可直接接受面板发起的按需操作。接入不会自动修改 BBR 和防火墙。旧节点升级前请检查[默认权限与关闭方式](docs/node-permissions.md)，已有开关显式设为 `0` 时继续关闭。
 
+**访问入口**　根地址 `/` 默认打开[用户中心](docs/portal.md)，`/portal` 保留。已发布的公开首页仍在根地址显示。管理员请从 `/admin` 登录，首次设置可直接打开 `/setup`。升级后将旧的 `/#routes` 收藏改为 `/admin#routes`。节点接入地址保持 HTTPS 根地址。
+
 **购买后自行建线**　在「用户与套餐」新建[自助转发权益套餐](docs/selfservice.md)，一次设置入口模板、可用目标和端口、规则上限与随机选号。公开上架后，用户购买即获权限，可在 `/portal` 填写落地 IP 和端口、换号并确认，无须管理员逐户授权。固定线路套餐继续交付指定线路。
 
 **新机接入**　新机能访问 GitHub 时，直接用[节点一键接入命令](#一键接入-linux-节点)。访问不便时可用[面板缓存或离线包](docs/node-packages.md)，也可通过[SSH 自动部署](docs/ssh-install.md)。无公网 IX 可用[管理中继](docs/management-relay.md)，线路预览可[只补装缺失的转发内核](docs/kernels.md)。[查看实测和限制](docs/node-installation-validation.md)。
@@ -71,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 
 - 普通在线新装默认检查正式版，符合条件的 Linux root + systemd 主机自动接入更新服务，升级或回滚须确认。节点默认可从 GitHub 接入，安装包缓存可用 `--no-node-cache` 关闭。管理机参与转发时单独接入 Node。
 - 使用更新后的控制器时，在「系统设置 → 节点接入地址」可统一指定新节点使用的 HTTPS 地址。默认优先采用控制器对外地址，再尝试当前面板地址。不能直连的 IX 可使用[管理中继](docs/management-relay.md)。已有节点和原先明确指定的端口不会随此设置改变。
-- 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，核对证书后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
+- 远程试用可从管理电脑执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，核对证书后访问 [管理台](https://127.0.0.1:9800/admin) 或[用户中心](https://127.0.0.1:9800/)。远端 Node 需要可达的管理地址，请在首次安装前确认 `--bind` 与 `--advertise`。
 - 一键部署的面板可[保留数据卸载或重建](docs/install-panel.md#卸载和重装)。需要重置数据时，先确认备份可以恢复。
 - 管道会执行下载的脚本。可先审阅源码或核验发布页的脚本与清单，再执行。已有部署使用[更新中心](docs/update-center.md)。[国内镜像、离线包和远程安装](docs/install-panel.md)另有完整示例。
 
@@ -115,7 +117,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 )
 ```
 
-核对并信任本次测试的 CA 后，访问 [https://127.0.0.1:19810](https://127.0.0.1:19810)。也可以在本机运行 `make build` 后执行 `bin/hopaxis controller --data ./data/dev-controller --listen 127.0.0.1:19810`。测试数据与凭据须妥善保管。开通线路还要接入独立的 Node。
+核对并信任本次测试的 CA 后，访问 [管理台](https://127.0.0.1:19810/admin) 或[用户中心](https://127.0.0.1:19810/)。也可以在本机运行 `make build` 后执行 `bin/hopaxis controller --data ./data/dev-controller --listen 127.0.0.1:19810`。测试数据与凭据须妥善保管。开通线路还要接入独立的 Node。
 
 ## 用 Docker 启动正式版面板
 
@@ -133,7 +135,7 @@ docker compose cp controller:/data/admin-password ./admin-password
 docker compose cp controller:/data/controller-ca.pem ./controller-ca.pem
 ```
 
-从管理电脑用 SSH 转发 `127.0.0.1:9800`，访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
+从管理电脑用 SSH 转发 `127.0.0.1:9800`，访问 [管理台](https://127.0.0.1:9800/admin) 或[用户中心](https://127.0.0.1:9800/)。核实私有 CA 或使用自己的受信任证书，安全保管初始密码。若有远程 Node，先配置它们能访问的控制器地址和访问范围。网络受限时可用 Release 提供的离线 Docker 包。
 
 1. 打开「节点管理」（手机上选择「资源 → 节点」），保存节点和业务地址。可分别设置 IPv4 和 IPv6 主地址，再从接入向导签发一次性登记令牌。对照日志核验控制器公钥指纹。按 [Docker 接入步骤](docs/docker.md) 启动独立 Node，确认在线与驱动能力。管理机也可按同样步骤接入。
 2. 在「转发线路」新建直连，或先在「线路模板」建立多入口模板。填写允许访问的来源 IP 或 CIDR。各 IX 端口池独立分配，已确认的商家映射只读复用。固定 IX 失联时不会自动换线。

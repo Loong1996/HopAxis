@@ -89,6 +89,9 @@ final class ControllerCheck: UIResponder, UIWindowSceneDelegate {
               let site = Controller(origin) else { finish(1, "Missing isolated controller") }
         if Favorites().current == nil {
             let form = descendants(panel.view)
+            let roles = form.compactMap { $0 as? UISegmentedControl }.first!
+            if Favorites().entries.isEmpty { precondition(roles.selectedSegmentIndex == 1) }
+            roles.selectedSegmentIndex = 0
             form.compactMap { $0 as? UITextField }.first {
                 $0.accessibilityLabel == "控制器 HTTPS 地址"
             }?.text = origin
@@ -112,7 +115,7 @@ final class ControllerCheck: UIResponder, UIWindowSceneDelegate {
                 finish(0, "PASS untrusted: no page and native error (\(kind))")
             }
             guard let web = panel.view.subviews.compactMap({ $0 as? WKWebView }).first,
-                  let url = web.url, site.allows(url), url.absoluteString.hasPrefix(origin + "/"),
+                  let url = web.url, site.allows(url), url.absoluteString.hasPrefix(origin + "/admin"),
                   !web.isLoading else { continue }
             guard !web.configuration.websiteDataStore.isPersistent else { finish(1, "Persistent session") }
             let script = """

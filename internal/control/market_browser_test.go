@@ -48,7 +48,7 @@ with sync_playwright() as p:
         loc('#sheet button[type=submit]').click()
         expect(loc('#sheet')).to_be_hidden()
     try:
-        page.goto(origin+'/#apps',wait_until='networkidle')
+        page.goto(origin+'/admin#apps',wait_until='networkidle')
         act('home')
         loc('.market-sources summary').click()
         with page.expect_download() as download:

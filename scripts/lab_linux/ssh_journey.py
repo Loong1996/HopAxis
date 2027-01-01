@@ -32,7 +32,7 @@ def credentials(hosts):
 
 def login(panel, password):
     page = panel.page
-    page.goto(panel.origin + "/#resources", wait_until="networkidle")
+    page.goto(panel.origin + "/admin#resources", wait_until="networkidle")
     page.locator("#password").fill(password)
     page.locator("#login [type=submit]").click()
     page.locator("#shell .console main").wait_for()
@@ -81,7 +81,7 @@ def redaction(hosts, tmp, records):
 
 def browser(panel, rows, mode):
     page = panel.page
-    page.goto(panel.origin + "/#ssh-installs")
+    page.goto(panel.origin + "/admin#ssh-installs")
     page.reload(wait_until="networkidle")
     page.locator('[data-do="ssh-open"]:visible').first.click()
     j.expect(page.locator("[name=sshManager]")).to_have_value(panel.manager)

@@ -1,9 +1,9 @@
-import {html,status,details} from './ui.js'
+import {html,status,details,button} from './ui.js'
 import {nodeGrants} from './install-command.js'
 
 // Order matches localPermissions in internal/node/grants.go. Unknown or old
 // reports must never be presented as a denial or a grant.
-const columns=[
+export const columns=[
  ['support-pack-v1','需要节点诊断组件'],
  ['updates-v1','需要正式版或就绪的更新服务'],
  ['nginx-stream-v1','需要 Nginx Stream 组件'],
@@ -16,8 +16,8 @@ const columns=[
  ['bbr-write-v1','检查宿主机服务与内核支持'],
  ['bbr-write-v1','检查宿主机服务与内核支持']
 ]
-const extra=['安装外置内核','升级和回退外置内核','移除外置内核','管理中继前置']
-export const showDriver=d=>!/^(?:bbr-|host-net-|node-auth-|mimic-needs-|forwardxwg-needs-)/.test(d)
+export const extra=['安装外置内核','升级和回退外置内核','移除外置内核','管理中继前置']
+export const showDriver=d=>!/^(?:bbr-|host-net-|node-auth-|upgrade-check-|upgrade-container|mimic-needs-|forwardxwg-needs-)/.test(d)
 export function updateLabel(info){
  if(info.drivers?.includes('docker-updates-v1'))return 'Compose 镜像更新'
  if(info.drivers?.includes('updates-v1'))return '节点程序更新'
@@ -39,6 +39,7 @@ export function permissions(info){
    <summary data-i18n>节点功能授权</summary>
    <p data-i18n>按最近一次心跳展示。授权后仍需在面板发起操作，执行时会再次检查依赖和本机限制。</p>
    ${details(rows)}
-   <small data-i18n>关机和 FXP 明文需另行授权。</small>
+   <small data-i18n>此处为本机授权。管理面板可进一步限制新操作。</small>
+   ${info.id&&button('node-features','功能开关','settings','small',info.id)}
  </details>`
 }

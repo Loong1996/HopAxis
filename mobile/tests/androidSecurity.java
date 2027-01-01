@@ -21,7 +21,7 @@ public class androidSecurity {
         public Certificate[] getLocalCertificates() { throw new AssertionError(); }
         public Certificate[] getServerCertificates() { throw new AssertionError(); }
         @Override public int getResponseCode() throws IOException {
-            assert url.toString().equals("https://panel.lan:9810/");
+            assert url.toString().equals("https://panel.lan:9810/admin");
             assert "HEAD".equals(getRequestMethod());
             assert "HopAxisMobile/1".equals(getRequestProperty("User-Agent"));
             assert !getUseCaches() && !getInstanceFollowRedirects();
@@ -46,7 +46,8 @@ public class androidSecurity {
         Controller c = Controller.parse("https://panel.lan:9810");
         PanelBundle b = new PanelBundle(c);
         String root = c.origin + "/";
-        assert b.route(root, "GET", true) == null;
+        assert b.route(root + "admin", "GET", true) == null;
+        assert PanelBundle.BLOCKED.equals(b.route(root, "GET", true));
         status = 302;
         assert !b.probe() && closed;
         status = 200;
@@ -54,17 +55,20 @@ public class androidSecurity {
         assert !b.probe();
         version = PanelVersion.SHA256;
         assert b.probe();
-        assert "index.html".equals(b.route(root + "#routes", "GET", true));
+        assert "index.html".equals(b.route(root + "admin#routes", "GET", true));
         assert "assets/app.js".equals(b.route(root + "assets/app.js", "GET", false));
         assert "assets/apps.js".equals(b.route(root + "assets/apps.js", "GET", false));
         assert b.route(root + "api/v2/state", "GET", false) == null;
         assert b.route(root + "api/v2/login", "POST", false) == null;
+        assert b.route(root + "assets/qinglan.png", "GET", false) == null;
+        assert PanelBundle.BLOCKED.equals(b.route(root + "assets/qinglan.png", "POST", false));
+        assert PanelBundle.BLOCKED.equals(b.route(root + "assets/other.png", "GET", false));
         for (String bad : new String[]{"https://panel.lan/assets/app.js", "http://panel.lan:9810/",
                 root + "assets/../index.html", root + "assets/%2e%2e/app.js", root + "assets/app.js?v=1",
                 root + "assets/app.js#x", root + "assets/file.json", root + "api/v1/state"}) {
             assert PanelBundle.BLOCKED.equals(b.route(bad, "GET", false));
         }
-        assert PanelBundle.BLOCKED.equals(b.route(root, "POST", true));
+        assert PanelBundle.BLOCKED.equals(b.route(root + "admin", "POST", true));
         assert PanelBundle.BLOCKED.equals(b.route(root + "assets/app.js", "POST", false));
         assert "no-store".equals(PanelBundle.headers().get("Cache-Control"));
         assert PanelBundle.headers().get("Content-Security-Policy").contains("connect-src 'self'");
@@ -76,7 +80,7 @@ public class androidSecurity {
         assert !b.probe();
         assert b.route(root + "assets/app.js", "GET", false) == null;
         assert PanelBundle.BLOCKED.equals(b.route("https://other.lan/", "GET", true));
-        assert new PanelBundle(c).route(root, "GET", true) == null;
+        assert new PanelBundle(c).route(root + "admin", "GET", true) == null;
 
         PanelBundle portal = new PanelBundle(c.entry(true));
         closed = false;

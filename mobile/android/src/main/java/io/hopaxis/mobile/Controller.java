@@ -20,7 +20,7 @@ final class Controller {
     }
 
     Controller entry(boolean customer) { return new Controller(origin, customer); }
-    String path() { return portal ? "/portal" : "/"; }
+    String path() { return portal ? "/portal" : "/admin"; }
 
     static Controller parse(String text) {
         Matcher m = ROOT.matcher(text);
@@ -48,6 +48,6 @@ final class Controller {
         Controller other = parse(url.substring(0, slash));
         if (other == null || !origin.equals(other.origin)) return false;
         String rest = url.substring(slash);
-        return !mainFrame || !portal && rest.isEmpty() || rest.equals(path()) || rest.startsWith(path() + "#");
+        return !mainFrame || rest.equals(path()) || rest.startsWith(path() + "#");
     }
 }

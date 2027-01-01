@@ -113,7 +113,7 @@ def run(args):
                     page=context.new_page()
                     page.on('pageerror',lambda e:errors.append(str(e)[:80]))
                     page.set_default_timeout(20000)
-                    page.goto(origin+"/#commerce",wait_until="networkidle")
+                    page.goto(origin+"/admin#commerce",wait_until="networkidle")
                     page.locator('[data-do=biz-section][data-id=plans]').click()
                     return page
                 page=open_page()

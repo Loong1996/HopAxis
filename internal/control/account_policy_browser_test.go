@@ -13,7 +13,7 @@ import (
 
 func TestAccountPolicyBrowser(t *testing.T) {
 	runSelfBrowser(t, selfBrowserStart+`
-    page.goto(origin+'/#account-limits',wait_until='networkidle')
+    page.goto(origin+'/admin#account-limits',wait_until='networkidle')
     loc('[data-do=account-limit-edit]').click()
     loc('#sheet [name=enabled]').check()
     loc('#sheet [name=max_rules]').fill('3')
@@ -34,7 +34,7 @@ func TestAccountPolicyBrowser(t *testing.T) {
     loc('#sheet [type=submit]').click()
     expect(loc('#sheet')).to_contain_text('手动重置')
     page.reload(wait_until='networkidle')
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-edit]').click()
     loc('[name=first]').fill('20001')
     loc('[name=last]').fill('20003')
@@ -58,7 +58,7 @@ func TestAccountPolicyBrowser(t *testing.T) {
     loc('[data-do=self-reset-display]').click()
     submit()
     expect(loc('#selfservice-portal')).to_contain_text('展示重置于')
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('[data-do=self-admin-rule-date]').click()
     loc('[name=display_date]').fill('2021-05-03T00:00:00Z')
     submit()
@@ -76,7 +76,7 @@ func TestAccountProductBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", selfBrowserStart+`
-    page.goto(origin+'/#commerce',wait_until='networkidle')
+    page.goto(origin+'/admin#commerce',wait_until='networkidle')
     loc('[data-do=biz-section][data-id=plans]').click()
     loc('[data-do=biz-offer]').click()
     loc('#sheet [name=name]').fill('限速订阅')
@@ -96,7 +96,7 @@ func TestAccountProductBrowser(t *testing.T) {
     expect(loc('#sheet')).to_contain_text('至少 45 秒')
     submit()
     expect(loc('#commerce')).to_contain_text('限速订阅')
-    page.goto(origin+'/#selfservice',wait_until='networkidle')
+    page.goto(origin+'/admin#selfservice',wait_until='networkidle')
     loc('.self-offer [data-do=self-offer]').click()
     loc('[name=unit_direction]').select_option('total2')
     loc('[name=rate_mode]').select_option('entry')
@@ -105,7 +105,7 @@ func TestAccountProductBrowser(t *testing.T) {
     loc('[name=product_limit_mbps]').fill('42')
     submit()
     expect(loc('.self-offer')).to_contain_text('限至 42 Mbit/s')
-    page.goto(origin+'/#metered',wait_until='networkidle')
+    page.goto(origin+'/admin#metered',wait_until='networkidle')
     loc('[data-do=metered-inventory]').first.click()
     loc('[name=double_total]').check()
     loc('[name=rate_mode]').select_option('entry')

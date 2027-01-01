@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
+	"github.com/Loong1996/HopAxis/v2/internal/nodegrant"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
 )
 
@@ -42,7 +43,7 @@ func (l linuxPower) inspect(now time.Time) spec.PowerReport {
 	r := spec.PowerReport{State: "permission"}
 	n := l.node
 	path := os.Getenv("HOPAXIS_POWER_OFF_FILE")
-	if os.Getenv("HOPAXIS_ALLOW_POWER_OFF") != "1" || os.Geteuid() != 0 || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if !nodegrant.Enabled(nodegrant.PowerOff) || os.Geteuid() != 0 || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return r
 	}
 	info, e := os.Lstat(path)
@@ -108,7 +109,7 @@ func (l linuxPower) powerOff(ctx context.Context, p spec.PowerChallenge) error {
 	return cmd.Run()
 }
 func localPower(n *Node) powerAdapter {
-	if os.Getenv("HOPAXIS_ALLOW_POWER_OFF") != "1" {
+	if !nodegrant.Enabled(nodegrant.PowerOff) || os.Getenv("HOPAXIS_POWER_OFF_FILE") == "" {
 		return nil
 	}
 	return linuxPower{n}

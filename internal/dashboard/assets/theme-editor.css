@@ -105,3 +105,18 @@
 }
 [data-wallpaper=orbit] {--theme-art:url('/assets/xboard-network.svg')}
 [data-wallpaper=dawn] {--theme-art:url('/assets/theme-dawn.svg')}
+
+/* The full, locally packaged painting is fetched on explicit preview only. */
+:is(#theme-market [data-layout=qinglan],#theme-demo[data-layout=qinglan]) .theme-sample {
+  --paper:#f7f1df;--veil:#f7f1df30;background:linear-gradient(120deg,var(--paper) 25%,var(--sample-color) 175%);
+  border-radius:7px
+}
+:is(#theme-market [data-layout=qinglan],#theme-demo[data-layout=qinglan]) .theme-sample[data-mode=dark] {
+  --paper:#102924;--veil:#1029249e
+}
+#theme-demo[data-layout=qinglan] .theme-sample {
+  background:linear-gradient(90deg,var(--paper),var(--veil)),url('/assets/qinglan.png') right center/cover
+}
+:is(#theme-market [data-layout=qinglan],#theme-demo[data-layout=qinglan]) .theme-sample i {height:auto;opacity:.76;background:var(--sample-color);border-radius:2px 9px 2px 2px}
+#theme-demo[data-layout=qinglan][data-template=split] .theme-sample {grid-template-columns:33% 1fr}
+#theme-demo[data-layout=qinglan][data-template=split] .theme-sample i {opacity:.8}

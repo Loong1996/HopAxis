@@ -11,7 +11,7 @@ LC_ALL=C
 export LC_ALL
 roles=
 offline=
-upgrade=0
+upgrade=0 commands_only=0 auto_update=${HOPAXIS_ALLOW_UPDATES-1}
 drivers=0 manage=0 manage_only=0 lite=0 init=auto sync_time=0
 tools= packages=0 fxp= fxp_sha= fxp_trust=0 fxp_release=0 allow_fxwg=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -31,6 +31,8 @@ while [ "$#" -gt 0 ]; do
         --time-sync) sync_time=1 ;;
         --manage) manage=1 ;;
         --manage-only) manage=1 manage_only=1 ;;
+        --commands-only) commands_only=1 ;;
+        --no-updates) auto_update=0 ;;
         --tools-only) tools_only=1 ;;
         --packages) packages=1 ;;
         --fxp) [ "$#" -ge 3 ] || fail '--fxp 需要本地程序路径和可信 SHA-256。'; fxp=$2 fxp_sha=$3; shift 2 ;;
@@ -41,6 +43,7 @@ while [ "$#" -gt 0 ]; do
         --offline) [ "$#" -gt 1 ] && [ -d "$2" ] || fail 'Expected a trusted release directory.'; offline=$(CDPATH= cd -P -- "$2" && pwd -P); shift ;;
         --help|-h)
             printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--lite] [--upgrade] [--offline DIRECTORY]' \
+               '仅补装宿主机升级与卸载命令 --commands-only。标准 systemd 面板新装可加 --no-updates 保持关闭更新服务。' \
                '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
                '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp,forwardxwg' \
                '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
@@ -54,6 +57,53 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || fail 'Run this installer as root on Linux.'
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
+for tool in awk grep mktemp cat cp tr wc od stat install ln mv rm; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
+command -v sha256sum >/dev/null || command -v shasum >/dev/null || missing_tool sha256sum
+if [ "$commands_only" = 1 ]; then
+    [ -z "$roles$tools$fxp" ] && [ "$drivers$manage$tools_only$lite$packages$sync_time$upgrade" = 0000000 ] ||
+        fail '--commands-only 不能同时安装服务、修改配置或升级引导程序。'
+fi
 # Shared download policy. Keep these standalone release scripts in sync.
 version=${HOPAXIS_VERSION:-v2.10.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
@@ -102,15 +152,6 @@ hash() (
     fi
     printf '%s\n' "${line%% *}"
 )
-missing_tool() {
-    if command -v apt-get >/dev/null; then hint='apt-get install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v dnf >/dev/null; then hint='dnf install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v yum >/dev/null; then hint='yum install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v zypper >/dev/null; then hint='zypper install ca-certificates curl coreutils util-linux tar gzip gawk'
-    elif command -v apk >/dev/null; then hint='apk add ca-certificates curl coreutils util-linux tar gzip gawk'
-    else hint='ca-certificates, curl / GNU wget, coreutils, util-linux, tar, gzip, awk'; fi
-    fail "缺少 $1，请在核准的软件源补齐依赖后重试。$hint"
-}
 check_downloader() {
     if command -v curl >/dev/null 2>&1; then client=curl
     elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then client=wget
@@ -259,6 +300,7 @@ select_init() {
             else
                 command -v update-rc.d >/dev/null && ! command -v rc-service >/dev/null || fail '需要 SysV 的 update-rc.d，不能混用 OpenRC。'
             fi
+            command -v python3 >/dev/null || missing_tool python3
             python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '需要 Python 3.9 或更新版本。' ;;
     esac
 }
@@ -433,13 +475,65 @@ check_elf() {
                (b[17]!=2 && b[17]!=3) || b[18]!=0 || b[19]!=machine || b[20]!=0) exit 1
         }' || fail "无效的 Linux $arch 程序 ${1##*/}，请重新核对发布包架构。"
 }
+# Shared host CLI. Never overwrite a native launcher or an unrelated program.
+install_host_command() (
+    src=$1 expected=$2
+    command_digest() {
+        if command -v sha256sum >/dev/null 2>&1; then result=$(sha256sum <"$1") || return 1
+        else result=$(shasum -a 256 <"$1") || return 1; fi
+        printf '%s\n' "${result%% *}"
+    }
+    safe_cli_dir() {
+        [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] &&
+            [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
+    }
+    out=/usr/local/bin
+    records=/etc/hopaxis
+    [ -n "$expected" ] && [ -f "$src" ] && [ ! -L "$src" ] && [ "$(command_digest "$src")" = "$expected" ] || exit 1
+    safe_cli_dir /etc && safe_cli_dir /usr && safe_cli_dir /usr/local || exit 1
+    if [ ! -e "$out" ] && [ ! -L "$out" ]; then mkdir -m 0755 "$out" || exit 1; fi
+    if [ ! -e "$records" ] && [ ! -L "$records" ]; then mkdir -m 0700 "$records" || exit 1; fi
+    safe_cli_dir "$out" && safe_cli_dir "$records" && [ "$(stat -c %a "$records")" = 700 ] || exit 1
+    for name in hopaxis hopaxis-cli; do
+        dst=$out/$name
+        record=$records/.installed-$name
+        if [ -e "$dst" ] || [ -L "$dst" ] || [ -e "$record" ] || [ -L "$record" ]; then
+            [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$record" ] && [ ! -L "$record" ] &&
+                [ -x "$dst" ] && [ "$(cat "$record")" = "$expected" ] &&
+                [ "$(command_digest "$dst")" = "$expected" ] || continue
+        else
+            tmpbin=$(mktemp "$out/.hopaxis-command.XXXXXXXX") || exit 1
+            tmpsum=
+            trap 'rm -f "$tmpbin"; if [ -n "$tmpsum" ]; then rm -f "$tmpsum"; fi' EXIT
+            tmpsum=$(mktemp "$records/.command.XXXXXXXX") || exit 1
+            install -m 0755 "$src" "$tmpbin" && [ "$(command_digest "$tmpbin")" = "$expected" ] || exit 1
+            printf '%s\n' "$expected" >"$tmpsum" || exit 1
+            ln "$tmpsum" "$record" || exit 1
+            if ! ln "$tmpbin" "$dst"; then
+                if [ "$record" -ef "$tmpsum" ]; then rm -f "$record"; fi
+                exit 1
+            fi
+        fi
+        printf '本机维护命令  %s update  ·  %s uninstall --help\n' "$name" "$name"
+        exit 0
+    done
+    exit 1
+)
+# End shared host CLI.
+
 verify_release
 if [ "$manage_only$tools_only" = 00 ]; then
     checked "$binary" 134217728
     check_elf "$work/$binary"
+    if [ "$commands_only" = 1 ]; then
+        install_host_command "$work/$binary" "$(checksum "$binary")" ||
+            fail '宿主机目录或已有两个命令需人工核对，未覆盖已有程序。'
+        exit 0
+    fi
     mv "$work/$binary" "$work/hopaxis"
 fi
 if [ "$manage" = 1 ]; then
+    command -v python3 >/dev/null || missing_tool python3
     python3 -I -B -c 'import sys; sys.exit(sys.version_info < (3,9))' || fail '管理助手需要 Python 3.9 或更新版本。'
     for file in hopaxis-manage.sh hopaxis-manage-linux.py join-node.sh install.sh install-panel-docker.sh; do
         checked "$file" 4194304
@@ -735,6 +829,7 @@ if [ "$init" = systemd ]; then
 fi
 if [ "$packages" = 1 ]; then install_packages; fi
 if selected nginx; then
+    command -v nginx >/dev/null || missing_tool nginx
     flags=$(nginx -V 2>&1) || fail '缺少 nginx，请预装或授权 --packages。'
     case " $flags " in
         *' --with-stream '*) ;;
@@ -749,6 +844,7 @@ if selected nginx; then
     printf 'Nginx Stream 可用 %s\n' "$(command -v nginx)"
 fi
 if selected socat; then
+    command -v socat >/dev/null || missing_tool socat
     flags=$(socat -V 2>&1) || fail '缺少 socat，请预装或授权 --packages。'
     printf '%s\n' "$flags" | grep -Fq 'define WITH_TCP 1' || fail 'socat 缺少 TCP 支持。'
     printf 'socat 可用 %s\n' "$(command -v socat)"
@@ -757,8 +853,34 @@ fi
 if [ "$init" = openrc ] || [ "$init" = sysv ]; then
     for role in $roles; do python3 -I -B "$work/hopaxis-manage-linux.py" prepare "$role" "$init"; done
 fi
+# Only a fresh standard controller can receive the default grant. An
+# existing env, an HA configuration, an opt-out or any override wins.
+grant_controller=0
+controller_unit=/etc/systemd/system/hopaxis-controller.service
+case " $roles " in
+    *" controller "*)
+        if [ "$init" = systemd ] && [ "$lite" = 0 ] && [ "$auto_update" = 1 ] &&
+           [ -z "${HOPAXIS_HA_ID:-}${HOPAXIS_UPDATE_BRIDGE:-}" ] &&
+           [ ! -e "$controller_unit" ] && [ ! -e "$controller_unit.d" ] &&
+           [ ! -e "$config/.installed-hopaxis-controller.service" ] &&
+           [ ! -e "$config/controller.env" ] && [ ! -L "$config/controller.env" ] &&
+           [ ! -e /var/lib/hopaxis/controller ] && [ ! -L /var/lib/hopaxis/controller ] &&
+           [ ! -e /var/lib/private/hopaxis/controller ]; then
+            grant_controller=1
+        fi ;;
+esac
 stage=install
 components
+if [ "$grant_controller" = 1 ]; then
+    mkdir -m 0755 "$controller_unit.d"
+    staged=$(mktemp "$controller_unit.d/.updates.XXXXXXXX")
+    printf '%s\n' '[Service]' 'Environment=HOPAXIS_ALLOW_UPDATES=1' 'KillMode=mixed' >"$staged"
+    chmod 0644 "$staged"
+    ln "$staged" "$controller_unit.d/90-hopaxis-updates.conf"
+    rm -f "$staged"
+    staged=
+    printf '%s\n' '已启用面板更新服务，仅在管理员确认后升级或回滚。'
+fi
 if [ "$manage" = 1 ]; then printf '%s\n' '已安装全局命令 hopaxis-manage menu。'; fi
 if [ -d /run/systemd/system ] && { [ -n "$roles" ] || transport_tools; }; then systemctl daemon-reload; fi
 if [ "$manage_only$tools_only" != 00 ]; then printf '%s\n' '所选维护已完成，不自动重启服务。'; exit 0; fi

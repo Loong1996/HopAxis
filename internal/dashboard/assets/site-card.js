@@ -12,7 +12,6 @@ export function siteCard(home,preview=false){
   <header>
    <div class="brand"><img src="/assets/logo.svg" alt="" width="40" height="40">HopAxis</div>
    <div class="hx-head-tools">
-    ${home.portal&&entry('/admin','管理登录','hx-admin')}
     ${!preview&&html`<button type="button" class="tool" data-language aria-label="语言与外观">${icon('globe')}</button>`}
    </div>
   </header>
@@ -21,7 +20,7 @@ export function siteCard(home,preview=false){
     <h1 translate="no" dir="auto">${home.title}</h1>
     ${home.text&&html`<p translate="no" dir="auto">${home.text}</p>`}
     <div class="hx-site-actions">
-     ${home.portal?entry('/portal','进入用户中心','btn primary'):entry('/admin','管理登录','btn primary')}
+     ${home.portal&&entry('/portal','进入用户中心','btn primary')}
      ${home.status&&entry('/status','服务状态','btn hx-site-status')}
     </div>
     ${pageLinks(home.links,'home',preview)}

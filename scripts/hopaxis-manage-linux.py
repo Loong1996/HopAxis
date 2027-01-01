@@ -400,27 +400,36 @@ def journal_files(mode):
     return files
 
 
-def native(role, action):
+def native(role, action, *, automatic=False, preview=False, expected=None):
     name = "hopaxis-" + role
     unit = name + ".service"
     alt = INIT / name
-    systemd = not exists(alt)
+    systemd = not exists(alt) and not (automatic and exists(CONFIG / (".installed-" + name)))
     service = SYSTEM / unit if systemd else alt
     ctl = ["systemctl", "--system", "--no-pager", "--no-ask-password"]
     drop = SYSTEM / (unit + ".d")
     bbr = SYSTEM / "hopaxis-bbr.service"
 
-    def check():
-        record = managed(service)
+    removed = automatic and action == "purge" and not exists(service)
+
+    def check(allow_running=False):
+        if removed:
+            record = CONFIG / (".installed-" + service.name)
+            require(not exists(service) and re.fullmatch(HEX, read(record)), "先前卸载记录不符。")
+        else:
+            record = managed(service)
         extras = []
         if systemd:
             def prop(key):
                 return run(*ctl, "show", "--property=" + key, "--value", unit)
-            require(prop("FragmentPath") == str(service) and prop("ActiveState") in ("inactive", "failed"),
+            states = {"inactive", "failed"}
+            if allow_running and not removed:
+                states.add("active")
+            require(prop("FragmentPath") == ("" if removed else str(service)) and prop("ActiveState") in states,
                     "请先停止服务并核对来源。")
             if role == "node" and exists(bbr):
                 extras += [bbr, managed(bbr)]
-                for key, valid in (("FragmentPath", {str(bbr)}), ("DropInPaths", {""}), ("ActiveState", {"inactive", "failed"})):
+                for key, valid in (("FragmentPath", {str(bbr)}), ("DropInPaths", {""}), ("ActiveState", states)):
                     require(run(*ctl, "show", "--property=" + key, "--value", bbr.name) in valid,
                             "请停止并核对 BBR 辅助服务和覆盖目录。")
             if exists(drop):
@@ -429,22 +438,33 @@ def native(role, action):
                     if role == "node" and path.name == "30-onboarding.conf":
                         require(read(path) == "[Service]\nLoadCredential=manager-proxy:/etc/hopaxis/node-proxy\n"
                                 "Environment=HOPAXIS_PROXY_FILE=%d/manager-proxy", "代理覆盖设置已修改。")
+                    elif role == "node" and path.name == "90-hopaxis-node-exec.conf":
+                        require(regular(path).read_bytes() == b"[Service]\nExecPaths=/var/lib/private/hopaxis/node\n",
+                                "节点可执行目录覆盖设置已修改。")
+                    elif path.name == "90-hopaxis-updates.conf":
+                        require(regular(path).read_bytes() == b"[Service]\nEnvironment=HOPAXIS_ALLOW_UPDATES=1\nKillMode=mixed\n",
+                                "更新授权覆盖设置已修改。")
                     elif role == "node" and path.name in ("60-fxp.conf", "61-forwardxwg.conf"):
                         extras.append(managed(path))
                     else:
                         raise SystemExit("存在手工覆盖项，拒绝清理。")
                     extras.append(path)
-            require(prop("DropInPaths").split() == [str(p) for p in extras if p.parent == drop],
+            require(prop("DropInPaths").split() == ([] if removed else [str(p) for p in extras if p.parent == drop]),
                     "存在外部覆盖项，拒绝清理。")
         else:
-            require(not exists(SYSTEM / unit) and not pid_status(RUN / (name + ".pid"), account(role), role),
+            running = pid_status(RUN / (name + ".pid"), account(role), role)
+            require(not exists(SYSTEM / unit) and (not running or (allow_running and not removed)),
                     "请先停止原生服务。")
+        untouched = automatic and not exists(STATE / role) and not exists(PRIVATE / role)
+        data = None if untouched or (not automatic and action == "uninstall") else role_data(role, systemd)
+        if data:
+            for rel, pending in (("update.json", "Candidate"), ("controller-updates/private/journal.json", "Pending")):
+                item = data / rel
+                if exists(item):
+                    require(automatic and item.parent.resolve(strict=True) == item.parent and
+                            not json.loads(read(item)).get(pending), "受管更新仍在使用该目录，请先完成或撤销更新。")
         if action == "uninstall":
-            return service, record, None, [bbr] if bbr in extras else [], None
-        data = role_data(role, systemd)
-        require(not exists(data / "update.json") and
-                not exists(data / "controller-updates/private/journal.json"),
-                "受管更新仍在使用该目录，请按更新恢复流程先解除绑定。")
+            return service, record, None, [bbr] if bbr in extras else [], read(record)
         if action == "passwd":
             require(role == "controller" and not exists(data / "controller.db.external")
                     and not exists(data / "controller.db.switch"),
@@ -467,12 +487,19 @@ def native(role, action):
                 if not systemd and exists(path):
                     extras.append(regular(path))
         # A freshly created deployment at the same path must be reconfirmed.
-        snapshot = [(p.stat().st_dev, p.stat().st_ino) for p in [service, record, data, *extras]]
+        snapshot = [(p.stat().st_dev, p.stat().st_ino) for p in [record, data, *extras] if p]
+        if not removed:
+            snapshot.append((service.stat().st_dev, service.stat().st_ino))
+        if removed and role == "node" and exists(CONFIG / ".installed-hopaxis-bbr.service"):
+            extras.append(regular(CONFIG / ".installed-hopaxis-bbr.service"))
         return service, record, data, extras, snapshot
 
-    plan = check()
+    plan = check(automatic)
+    if expected is not None:
+        require(plan == expected, "审核后原生部署已改变。")
     _, record, data, extras, _ = plan
-    print("维护前先备份并验证可恢复性。保留共享程序、驱动、系统账号、外部数据库和第三方证书。", flush=True)
+    if not automatic:
+        print("维护前先备份并验证可恢复性。保留共享程序、驱动、系统账号、外部数据库和第三方证书。", flush=True)
     if action == "passwd":
         print("仅离线更新管理员密码，保留两步验证与恢复码，旧密码文件失效。", flush=True)
         confirm(f"passwd {data}")
@@ -488,16 +515,38 @@ def native(role, action):
     print("将移除", service, record, flush=True)
     if action == "purge":
         print("永久删除整个角色目录及下列本机文件", data, *extras, sep="\n", flush=True)
-        confirm(f"DELETE {role} {data} BACKUP-VERIFIED")
+        if not automatic:
+            confirm(f"DELETE {role} {data} BACKUP-VERIFIED")
     else:
         print("保留所有数据和配置。", flush=True)
-        confirm(f"uninstall {name}")
-    require(check() == plan, "部署已改变。")
+        if not automatic:
+            confirm(f"uninstall {name}")
+    if preview:
+        return plan
+    require(check(automatic) == plan, "部署已改变。")
+    if automatic and not removed:
+        if systemd:
+            run(*ctl, "stop", unit)
+            if bbr in extras:
+                run(*ctl, "stop", bbr.name)
+        else:
+            init_service(role, "stop")
+        stopped = check()
+        if systemd:
+            require(stopped == plan, "停机期间原生部署已改变。")
+        else:
+            # Stopping an init service removes only its verified PID file.
+            require(stopped[:3] == plan[:3] and stopped[3] == [p for p in extras if exists(p)], "服务文件已改变。")
+            plan, extras = stopped, stopped[3]
     # Take the same exclusive lock as persist.Open before disabling the service.
     # A manual foreground process may still be using a stopped unit's database.
     with lock(data / (role + ".db.lock")) if data else nullcontext():
-        if systemd:
+        if removed:
+            pass
+        elif systemd:
             run(*ctl, "disable", unit)
+            if automatic and bbr in extras:
+                run(*ctl, "disable", bbr.name)
         elif "# HopAxis openrc\n" in read(alt):
             if exists(Path("/etc/runlevels/default") / name):
                 run("rc-update", "del", name, "default")
@@ -507,7 +556,8 @@ def native(role, action):
         if action == "purge":
             # Never recurse through config, a symlink or an arbitrary supplied path.
             require(shutil.rmtree.avoids_symlink_attacks, "系统不支持安全目录清理。")
-            shutil.rmtree(data)
+            if data:
+                shutil.rmtree(data)
             if data == PRIVATE / role and (STATE / role).is_symlink():
                 (STATE / role).unlink()
             for path in extras:
@@ -517,7 +567,8 @@ def native(role, action):
                     folder.rmdir()
         if action == "uninstall" and bbr in extras:
             bbr.unlink()
-        service.unlink()
+        if not removed:
+            service.unlink()
         if action == "purge":
             record.unlink()
         if systemd:
@@ -639,6 +690,7 @@ class DockerInstall:
         require(re.fullmatch("sha256:" + HEX, self.image) and re.fullmatch(r"dev|v2\.\d+\.\d+", self.version),
                 "安装镜像或版本无效。")
         self.tag = "hopaxis:dev" if self.version == "dev" else "ghcr.io/loong1996/hopaxis:" + self.version[1:]
+        self.images = {self.image: self.version}
         if exists(self.removed):
             require(read(self.removed) == self.marker, "卸载记录异常。")
             if self.removed not in self.files:
@@ -745,6 +797,10 @@ class DockerInstall:
                 and record.get("DataMount") == "volume:" + self.volumes["/data"]
                 and not record.get("Pending"), "更新项目、数据卷或当前任务不允许维护。")
         active = record["Active"]
+        for entry in (active, record.get("Previous") or {}):
+            version, sha = entry.get("Version"), entry.get("Digest")
+            if version and sha and re.fullmatch(r"v2\.\d+\.\d+", version) and re.fullmatch("sha256:" + HEX, sha):
+                self.images[sha] = version
         overlay = private / "image.override.json"
         if exists(overlay):
             self.version, self.image = active["Version"], active["Digest"]
@@ -856,6 +912,27 @@ class DockerInstall:
             require(state in ("created", "exited"), "请先停止目标容器。")
         return cid, state, volumes
 
+    def cleanup_images(self):
+        # Never prune by name. An image may also be in use by another
+        # retained installation even if its container was removed.
+        for image, version in self.images.items():
+            if version == "dev":
+                continue
+            try:
+                if self.docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
+                    print("仍有受管数据卷，保留镜像", image)
+                    return
+                detail = self.inspect("image", image)
+                tags = {"ghcr.io/loong1996/hopaxis:" + version[1:], "hopaxis-local-update:" + image[7:]}
+                used = self.docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image)
+                if detail.get("Id") != image or used or not detail.get("RepoTags") or not set(detail["RepoTags"]) <= tags:
+                    print("还有其他使用者、标签或身份不符，保留镜像", image)
+                    continue
+                self.docker("image", "rm", "--no-prune", image)
+                print("已删除本机未引用的受管镜像", image)
+            except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
+                print("镜像已不存在、受保护或无法核实，未进行强制清理。", image, file=sys.stderr)
+
     def remove_empty_network(self):
         # Do not use compose down or prune. A new installation of this project
         # must not inherit an old project network.
@@ -907,16 +984,19 @@ class DockerInstall:
                 "BBR 宿主机绑定已改变，请先人工核对。")
         run("sh", str(script), operation)
 
-    def operate(self, action, panel=False):
+    def operate(self, action, panel=False, *, automatic=False, preview=False, expected=None):
         # The dedicated panel command confirms one plan, including any stop,
         # and re-reads the installation binding before making a change.
         require(not panel or self.role == "controller", "一键维护只支持面板。")
+        panel = panel or automatic
         stopped = not panel and action not in ("identify", "resume-updates")
         plan = self.check(stopped=stopped)
         cid, state, volumes = plan
+        if expected is not None:
+            require(expected == (self.__dict__, plan), "审核后容器部署已改变。")
         if panel:
             require(state in ("running", "exited", "created", "removed"), "容器状态正在变化，请稍后再试。")
-            print("面板", self.version, "宿主更新服务" if self.update_root else "独立容器", flush=True)
+            print("面板" if self.role=="controller" else "节点", self.version, "宿主更新服务" if self.update_root else "容器", flush=True)
         if action == "resume-updates":
             require(self.update_root and cid and state == "running","请先核对受管节点容器。")
             self.updater("start")
@@ -927,17 +1007,22 @@ class DockerInstall:
             return
         print("目标", self.project, self.role, self.folder, cid, state)
         print("已核对实际挂载", *self.volumes.values(), *self.binds.values())
-        print("建议先停写并验证备份可恢复。保留镜像、共享工具和外部主库。", flush=True)
+        if automatic and action == "purge":
+            print("核对备份。完成后尝试清理未被引用且没有其他标签的正式镜像", *self.images, flush=True)
+        else:
+            print("建议先停写并验证备份可恢复。保留镜像、共享工具和外部主库。", flush=True)
         if action == "status":
             return
         if panel and state == "running":
-            print("确认后将停止此面板，已接入的节点继续独立运行。", flush=True)
+            print("确认后将停止此面板，已接入的节点继续独立运行。" if self.role=="controller" else
+                  "确认后将停止此节点，现有转发会中断。", flush=True)
         secret = None
         if action == "purge":
             if self.role == "controller" and self.update_root:
                 print("同时移除本项目的更新服务和版本记录，保留共享程序和自定义更新源。", flush=True)
             print("永久删除上述专属卷、面板空项目网络及以下安装文件", *self.files, sep="\n", flush=True)
-            confirm("DELETE " + self.project + " " + " ".join(self.volumes.values()) + " BACKUP-VERIFIED")
+            if not automatic:
+                confirm("DELETE " + self.project + " " + " ".join(self.volumes.values()) + " BACKUP-VERIFIED")
         elif action == "passwd":
             require(self.role == "controller" and cid, "仅支持已停机的控制器。")
             print("更新管理员密码，保留两步验证和恢复码。", flush=True)
@@ -947,7 +1032,10 @@ class DockerInstall:
             require(cid or action == "reinstall", "已保留数据卸载。")
             print("保留所有配置和数据卷，移除服务容器。" if action == "uninstall" else
                   "使用已核验的原有本地镜像和数据卷重建服务。", flush=True)
-            confirm(action + " " + self.project + " " + self.role)
+            if not automatic:
+                confirm(action + " " + self.project + " " + self.role)
+        if preview:
+            return self.__dict__, plan
         other = DockerInstall(self.role, self.folder, self.project, self.env["HOME"])
         require(self.__dict__ == other.__dict__ and other.check(stopped=stopped) == plan, "安装绑定或目标已变更。")
         if action == "passwd":
@@ -1005,6 +1093,8 @@ class DockerInstall:
             for path in ([self.folder] if self.role == "controller" else [self.secrets, JOURNAL]):
                 if not list(path.iterdir()):
                     path.rmdir()
+            if automatic:
+                self.cleanup_images()
             print("面板专属卷和安装文件已删除。共享镜像、外部数据库和节点均保留。" if self.role == "controller"
                   else "数据卷及安装文件已删除。Node 身份还需在控制器撤销。")
         else:
@@ -1015,10 +1105,10 @@ DOCKER_SOCKET = Path("/var/run/docker.sock")
 UPDATE_DIR = Path("/var/lib/hopaxis-updates")
 
 
-def cleanup_shared():
+def cleanup_shared(automatic=False):
     """Remove only individually recorded shared assets after all roles have gone."""
     safe_dir(CONFIG, True)
-    paths = [PROGRAM, PROGRAM.with_name("hopaxis-manage")]
+    paths = [PROGRAM, PROGRAM.with_name("hopaxis-cli"), PROGRAM.with_name("hopaxis-manage")]
     paths += [LIB / "runtime" / name for name in ("ha-musl", "ha-nginx", "ha-forwardxwg", "libcrypto.so.3",
         "libpcre2-8.so.0", "libssl.so.3", "libz.so.1", "NOTICE-runtime", "runtime.sha256")]
     paths += [LIB / name for name in ("realm", "gost", "LICENSE.realm", "LICENSE.gost", "fxp",
@@ -1039,6 +1129,9 @@ def cleanup_shared():
                 require(not volumes, "仍有安装器管理的数据卷，请先核实。")
         for proc in PROC.glob("[0-9]*/exe"):
             try:
+                if automatic and proc.parent.name == str(os.getppid()) and proc.resolve(strict=True) in {PROGRAM, PROGRAM.with_name("hopaxis-cli")}:
+                    if (proc.parent / "cmdline").read_bytes().split(b"\0")[1:2] == [b"uninstall"]:
+                        continue
                 if proc.resolve(strict=True) in paths:
                     raise SystemExit("仍有程序或驱动正在运行。")
             except FileNotFoundError:
@@ -1056,20 +1149,160 @@ def cleanup_shared():
     print("请先验证备份并确认无其他使用者。将删除以下共享程序及其校验记录，保留系统包、账号和未登记文件。", flush=True)
     for path, record, _ in items:
         print(path, record, flush=True)
-    confirm("DELETE hopaxis shared-programs BACKUP-VERIFIED")
+    if not automatic:
+        confirm("DELETE hopaxis shared-programs BACKUP-VERIFIED")
     require(plan() == items, "待删除文件已改变。")
     for path, record, _ in items:
         path.unlink()
         record.unlink()
-    for folder in (LIB, CONFIG):
+    for folder in (LIB / "runtime", LIB, CONFIG):
         if folder.is_dir() and not folder.is_symlink() and not list(folder.iterdir()):
             folder.rmdir()
     print("已移除登记的共享程序。")
 
 
+BBR_STATE = Path("/var/lib/hopaxis-bbr")
+BBR_BOOT = Path("/etc/sysctl.d/99-hopaxis-bbr.conf")
+
+
+def cleanup_host_data(binding):
+    """Delete only an idle, exactly bound helper, never a recovery journal."""
+    if not binding or not exists(BBR_STATE):
+        return
+    if exists(BBR_BOOT) or any(exists(path) for path in (
+            SYSTEM / "hopaxis-bbr.service", SYSTEM / "hopaxis-bbr-docker.service",
+            INIT / "hopaxis-bbr-docker", CONFIG / "bbr-docker.env", RUN / "hopaxis-bbr.pid")):
+        print("保留宿主网络服务的开机配置和恢复记录。")
+        return
+    try:
+        import sqlite3
+        from contextlib import closing
+        safe_dir(BBR_STATE, True)
+        no_mounts(BBR_STATE)
+        db = regular(BBR_STATE / "host.db")
+        marker = regular(BBR_STATE / "host.db.lock")
+        with lock(marker):
+            # A clean SQLite close checkpoints WAL. Leave any interrupted
+            # transaction, firewall state, unknown records or custom files.
+            require(set(BBR_STATE.iterdir()) == {db, marker}, "还有网络服务文件。")
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+                conn.execute("PRAGMA trusted_schema=OFF")
+                rows = {k: json.loads(v) for k, v in conn.execute("SELECT k,v FROM kv LIMIT 4")}
+            require(rows.keys() <= {"host.binding.v1", "host.network.v1", "plugin.bbr.journal"},
+                    "还有其他网络状态。")
+            actual = rows["host.binding.v1"]
+            kind, node, fp = binding
+            require(actual["Node"] == node and actual["Pin"] == fp.lower() and re.fullmatch(HEX, fp.lower()) and
+                    re.fullmatch("bbr-host-v1-" + kind + "-[0-9a-f]{32}", actual["Instance"]),
+                    "宿主辅助服务绑定不符。")
+            saved = rows.get("plugin.bbr.journal", {})
+            require(not any(saved.get(k) for k in ("Config", "NextConfig", "Original", "Pending")),
+                    "仍有调优恢复记录。")
+            net = rows.get("host.network.v1", {})
+            require(not (net.get("Pending") or {}).get("Key"), "仍有网络任务。")
+            require(set(BBR_STATE.iterdir()) == {db, marker}, "目录已改变。")
+            db.unlink()
+            marker.unlink()
+            BBR_STATE.rmdir()
+        print("已移除本节点闲置的宿主网络服务数据。")
+    except ImportError:
+        print("缺少 SQLite 读取支持，保留宿主网络服务数据。", file=sys.stderr)
+    except (sqlite3.Error, OSError, KeyError, ValueError, TypeError, AttributeError, SystemExit):
+        print("宿主网络服务有其他绑定、恢复记录或无法核验，已保留。", BBR_STATE, file=sys.stderr)
+
+
+def lifecycle(role, folder, *options):
+    require(role in ("", "node", "controller", "all") and
+            set(options) <= {"yes", "check", "purge", "native", "docker"} and
+            not {"native", "docker"} <= set(options), "角色或部署方式无效。")
+    action = "purge" if "purge" in options else "uninstall"
+    require(not (action == "purge" and "yes" in options and not role), "非交互清空必须指定角色。")
+    root = Path(folder)
+    require(root.is_absolute() and ".." not in root.parts and root != Path("/"), "安装目录无效。")
+    with lock(RUN / "hopaxis-join.lock"), tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
+        work = []
+        for which in ("node", "controller"):
+            if role not in ("", "all", which):
+                continue
+            name = "hopaxis-" + which
+            if "docker" not in options and any(exists(p) for p in (
+                    SYSTEM / (name + ".service"), INIT / name,
+                    CONFIG / (".installed-" + name), CONFIG / (".installed-" + name + ".service"))):
+                safe_dir(CONFIG, True)
+                work.append((which, None))
+            if "native" not in options:
+                if which == "controller" and exists(root / ".install"):
+                    work.append((which, root))
+                elif which == "node" and exists(JOURNAL / "request"):
+                    safe_dir(CONFIG, True)
+                    safe_dir(JOURNAL, True)
+                    req = read(JOURNAL / "request").splitlines()
+                    if req[0] == "docker":
+                        work.append((which, CONFIG / "compose-node" if req[1] == "1" else CONFIG))
+        require(work, "未发现匹配的一键安装记录。请核对角色、Docker 面板 --dir 和宿主机。")
+        require(role or len(work) == 1, "检测到多个安装，请指定 node、controller 或 all。")
+        require(len({w for w, _ in work}) == len(work), "同一角色存在多套记录，请指定 --docker 或 --native。")
+
+        def visit(item, review, expected=None):
+            which, base = item
+            if base is None:
+                with lock(RUN / ("hopaxis-" + which + ".lock")):
+                    return native(which, action, automatic=True, preview=review, expected=expected)
+            safe_dir(base, True)
+            project = "hopaxis-panel" if which == "controller" else "hopaxis-node"
+            fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return DockerInstall(which, base, project, tmp).operate(action, automatic=True, preview=review,
+                                                                       expected=expected)
+            finally:
+                os.close(fd)
+
+        # Preflight every selected role before stopping anything. Confirm
+        # once, then compare the complete plan again at each point of use.
+        plans = [visit(item, True) for item in work]
+        binding = None
+        if action == "purge" and any(which=="node" for which,_ in work) and exists(JOURNAL / "request"):
+            req = read(JOURNAL / "request").splitlines()
+            if len(req) >= 11 and req[0] in ("native", "docker"):
+                binding = req[0], req[4], req[6]
+        if action == "purge":
+            print("最后一个角色移除后，会清理校验通过且未使用的安装器登记程序。"
+                  "保留第三方镜像、外部数据库、系统软件包及宿主机调优和恢复记录。", flush=True)
+        if "check" in options:
+            print("仅预检，未停机或卸载。")
+            return
+        if "yes" not in options:
+            scope = role or work[0][0]
+            confirm(f"DELETE {scope} BACKUP-VERIFIED" if action == "purge" else f"uninstall {scope}")
+        for item, plan in zip(work, plans):
+            visit(item, False, plan)
+        if action == "purge" and exists(CONFIG):
+            cleanup_host_data(binding)
+            helper_lock = CONFIG / ".bbr-host.lock"
+            if binding and binding[0] == "docker" and exists(helper_lock) and not exists(CONFIG / "bbr-docker.env"):
+                try:
+                    if regular(helper_lock).stat().st_size == 0:
+                        with lock(helper_lock):
+                            helper_lock.unlink()
+                except (OSError, SystemExit):
+                    print("保留占用中或无法核验的宿主机维护锁。", file=sys.stderr)
+            if exists(root / ".install"):
+                print("仍有面板安装记录，保留共享程序。")
+                return
+            try:
+                cleanup_shared(automatic=True)
+            except SystemExit as reason:
+                print("共享程序未删除。", reason, file=sys.stderr)
+
+
+
 def main(args):
     os.umask(0o077)
     require(os.geteuid() == 0 and sys.platform == "linux", "需要 Linux root 权限。")
+    if args[:1] == ["lifecycle"]:
+        lifecycle(*args[1:])
+        return
     if args == ["cleanup"]:
         with lock(RUN / "hopaxis-join.lock"):
             cleanup_shared()

@@ -53,7 +53,7 @@ def session(browser, admin=False, mobile=False, locale="zh-CN"):
     page = ctx.new_page()
     page.set_default_timeout(9000)
     page.on("pageerror", lambda err: errors.append(str(err)))
-    page.goto(origin + ("/#commerce" if admin else "/portal"), wait_until="networkidle")
+    page.goto(origin + ("/admin#commerce" if admin else "/portal"), wait_until="networkidle")
     return page
 
 
@@ -104,6 +104,7 @@ with sync_playwright() as pw:
         one.reload(wait_until="networkidle")
         expect(one.locator(".portal-identity")).to_contain_text(email)
         action(admin, "access-leave")
+        expect(admin).to_have_url(origin + "/admin#commerce")
         expect(admin.locator("#commerce")).to_be_visible()
         print("C05 real portal with support banner, customer not signed out", flush=True)
         two = session(browser)

@@ -28,7 +28,8 @@ type DockerConfig struct {
 	CheckSetup                                         bool
 }
 type composePlatform struct {
-	panelFingerprint string
+	panelFingerprint              string
+	archiveVersion, archiveDigest string
 	DockerConfig
 	arch         string
 	docker       string
@@ -445,7 +446,25 @@ func (d *composePlatform) stage(ctx context.Context, v string) (artifact, error)
 	if image.Version != v || !slices.Contains(ids, image.Digest) {
 		return artifact{}, errors.New("载入的镜像与发布制品不符")
 	}
+	if d.Role == Node && d.Packages == "" {
+		// Docker image IDs are not archive digests. Remember the exact tarball
+		// consumed by this operation until the new container proves readiness.
+		f, e := os.Open(filename)
+		if e == nil {
+			h := sha256.New()
+			if _, e = io.Copy(h, f); e == nil {
+				d.archiveVersion, d.archiveDigest = v, fmt.Sprintf("%x", h.Sum(nil))
+			}
+			f.Close()
+		}
+	}
 	return image, nil
+}
+func (d *composePlatform) pruneDownload(target string, success bool) {
+	if success && d.Role == Node && d.archiveVersion == target && d.Packages == "" {
+		updater.PruneDownload(d.StateDir, target, d.arch, true, d.archiveDigest)
+	}
+	d.archiveVersion, d.archiveDigest = "", ""
 }
 
 // A local alias of an immutable image ID avoids pulling a mutable latest tag.

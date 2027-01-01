@@ -20,15 +20,16 @@ const botPolicyKey = "bots/controls-v1"
 // Local files set the outer boundary. Panel switches only narrow those
 // capabilities. Zero values retain the old read-only queries and bindings.
 type botChannel struct {
-	Paused     bool `json:"paused"`
-	Personal   bool `json:"personal"`
-	Writes     bool `json:"writes"`
-	Login      bool `json:"login"`
-	Operations bool `json:"operations"`
-	Updates    bool `json:"updates"`
-	Alerts     bool `json:"alerts"`
-	Guide      bool `json:"guide"`
-	Recall     int  `json:"recall"`
+	Drafts     *bool `json:"drafts,omitempty"`
+	Paused     bool  `json:"paused"`
+	Personal   bool  `json:"personal"`
+	Writes     bool  `json:"writes"`
+	Login      bool  `json:"login"`
+	Operations bool  `json:"operations"`
+	Updates    bool  `json:"updates"`
+	Alerts     bool  `json:"alerts"`
+	Guide      bool  `json:"guide"`
+	Recall     int   `json:"recall"`
 }
 type botPolicy struct {
 	Changed    int64      `json:"changed,omitempty"`
@@ -67,9 +68,39 @@ func (p botPolicy) channel(channel string) botChannel {
 func botVar(channel, suffix string) string {
 	return "HOPAXIS_" + strings.ToUpper(channel) + "_" + suffix
 }
+
+// Available capability does not activate any business behavior. Legacy
+// Telegram writes and draft endpoints retain their explicit opt-in until
+// an administrator saves the corresponding panel setting.
+func botGrant(channel, suffix string) bool {
+	if channel != "telegram" && channel != "discord" {
+		return false
+	}
+	switch suffix {
+	case "ADMIN_ALLOW_ACTIONS", "USER_ALLOW_WRITES", "ADMIN_ALLOW_DRAFTS":
+		v, ok := os.LookupEnv(botVar(channel, suffix))
+		return !ok || v == "1"
+	}
+	return false
+}
+func (v botChannel) draftsAllowed(channel string) bool {
+	if v.Paused || !botGrant(channel, "ADMIN_ALLOW_DRAFTS") {
+		return false
+	}
+	if v.Drafts != nil {
+		return *v.Drafts
+	}
+	return os.Getenv(botVar(channel, "ADMIN_ALLOW_DRAFTS")) == "1"
+}
+func (p botPolicy) legacyTelegramWrite() bool {
+	if p.Version == 0 {
+		return os.Getenv(tgWrites) == "1"
+	}
+	return p.Telegram.Personal && p.Telegram.Writes
+}
 func botAdminID(channel string) string {
 	id := os.Getenv(botVar(channel, "ADMIN_ID"))
-	if !discordID(id) || os.Getenv(botVar(channel, "ADMIN_ALLOW_ACTIONS")) != "1" {
+	if !discordID(id) || !botGrant(channel, "ADMIN_ALLOW_ACTIONS") {
 		return ""
 	}
 	return id
@@ -100,7 +131,7 @@ func (s *Server) botLimits(channel string) botCapabilities {
 	}
 	v.Outbound = botToken(channel) != ""
 	v.Admin = v.Inbound && botAdminID(channel) != ""
-	v.Writes = v.Inbound && os.Getenv(botVar(channel, "USER_ALLOW_WRITES")) == "1"
+	v.Writes = v.Inbound && botGrant(channel, "USER_ALLOW_WRITES")
 	v.Login = v.Inbound && v.Outbound && s.botPortal() != ""
 	return v
 }
@@ -123,7 +154,13 @@ func (s *Server) botSettings() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"inbound": mode, "policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
+	for k, c := range map[string]*botChannel{"telegram": &p.Telegram, "discord": &p.Discord} {
+		if c.Drafts == nil {
+			legacy := os.Getenv(botVar(k, "ADMIN_ALLOW_DRAFTS")) == "1"
+			c.Drafts = &legacy
+		}
+	}
+	return map[string]any{"legacy_writes": p.Version == 0 && p.legacyTelegramWrite(), "inbound": mode, "policy": p, "scopes": guideScopes, "telegram": s.botLimits("telegram"), "discord": s.botLimits("discord"),
 		"bots": s.appEnabled("bots"), "assistant": s.appEnabled("assistant"), "mfa": mfa.Mode == "enabled", "approvals": updates}, nil
 }
 
@@ -182,6 +219,9 @@ func (s *Server) saveBotSettings(r *http.Request) (any, error) {
 			continue
 		}
 		caps := s.botLimits(channel)
+		if v.Drafts != nil && *v.Drafts && (!botGrant(channel, "ADMIN_ALLOW_DRAFTS") || !discordID(os.Getenv(botVar(channel, "ADMIN_ID")))) {
+			return nil, problem(422, channel+" 需要已指定管理员身份且本机允许草稿")
+		}
 		if v.Personal && !caps.Inbound || v.Writes && (!v.Personal || !caps.Writes) || v.Login && (!v.Personal || !caps.Login) || v.Operations && !caps.Admin || v.Updates && !v.Operations || v.Alerts && (!v.Operations || !caps.Outbound) || v.Guide && (!v.Operations && !v.Writes) || v.Recall != 0 && (v.Recall < 30 || v.Recall > 1200 || !caps.Outbound || !v.Guide) {
 			return nil, problem(422, channel+" 本机授权或通道设置不满足开启条件，请先核对依赖")
 		}

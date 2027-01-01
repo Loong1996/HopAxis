@@ -37,7 +37,7 @@ struct Controller: Equatable {
     func allows(_ url: URL?, portal: Bool = false) -> Bool {
         guard let url, url.user == nil, url.password == nil, url.query == nil,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              (portal ? ["/portal"] : ["", "/"]).contains(parts.percentEncodedPath),
+              parts.percentEncodedPath == (portal ? "/portal" : "/admin"),
               let host = parts.percentEncodedHost, parts.scheme?.lowercased() == "https" else { return false }
         let port = parts.port.map { ":\($0)" } ?? ""
         return Controller("https://\(host)\(port)")?.origin == origin

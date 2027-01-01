@@ -28,7 +28,7 @@
 bash HopAxis-panel-linux-amd64.run install --language zh-CN --profile full
 ```
 
-如要准备 Node 安装缓存，首次部署追加 `--node-cache`。默认只发布本机 9810 端口。远程试用可用 SSH 本地转发。管理员在 `/` 登录，客户从 `/portal` 进入。若需接入远端 Node，首次安装时按[地址与镜像说明](install-panel.md)提供可达的管理地址和 HTTPS 公告地址。管理机参与转发时也需另接一个 Node。不要用试用包覆盖原有数据或替换正式镜像标签。
+如要准备 Node 安装缓存，首次部署追加 `--node-cache`。默认只发布本机 9810 端口。远程试用可用 SSH 本地转发。该旧版集成包从 `/` 进入管理台。v2.11.0 起管理员在 `/admin` 登录，客户从 `/` 或 `/portal` 进入。若需接入远端 Node，首次安装时按[地址与镜像说明](install-panel.md)提供可达的管理地址和 HTTPS 公告地址。管理机参与转发时也需另接一个 Node。不要用试用包覆盖原有数据或替换正式镜像标签。
 
 **Apple 芯片 Mac**　完整解压本次试用目录后运行 `Mac-preview.command`，它会校验程序并以前台方式启动独立的完整模式控制器。地址为 `https://127.0.0.1:19830`，客户路径 `/portal`。在单独终端按启动提示读取管理员首次密码。请先核对控制器证书指纹。程序不安装服务、不自动信任证书。按 Control+C 停止。下次启动复用 `~/Library/Application Support/HopAxis-local-e055d5e`，与已有面板和用户数据隔离。
 

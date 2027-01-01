@@ -53,7 +53,7 @@ def exercise(pw, engine):
         assert not errors, errors
 
     try:
-        page.goto(origin+'/#access', wait_until='networkidle')
+        page.goto(origin+'/admin#access', wait_until='networkidle')
         expect(loc('.ac-start')).to_be_visible()
         shot('start')
         act('new')
@@ -119,7 +119,7 @@ def exercise(pw, engine):
         expect(loc('#sheet')).to_be_hidden()
         assert len(state()['catalog']['access_groups'])==2
         # The customer target filter is separate from the client source policy.
-        page.goto(origin+'/#selfservice', wait_until='networkidle')
+        page.goto(origin+'/admin#selfservice', wait_until='networkidle')
         click('[data-do=self-admin-edit]')
         loc('[name=destination_mode]').select_option('custom')
         loc('[name=address_mode]').select_option('group')
@@ -137,7 +137,7 @@ def exercise(pw, engine):
         click('[data-do=self-admin-edit]')
         expect(loc('[name=target_access_group]')).to_have_value(new['access_groups'][1]['id'])
         click('#sheet [data-do=close]')
-        page.goto(origin+'/#access', wait_until='networkidle')
+        page.goto(origin+'/admin#access', wait_until='networkidle')
         page.evaluate("localStorage.setItem('hopaxis-language','en')")
         page.reload(wait_until='networkidle')
         expect(loc('main h1')).to_have_text('Access control')

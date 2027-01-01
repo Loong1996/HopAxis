@@ -138,7 +138,7 @@ def exercise(browser, url, password, shots, name):
         errors.append("unexpected non-local request")
         return route.abort()
     page.route("**/*", allowed)
-    page.goto(url + "/#apps")
+    page.goto(url + "/admin#apps")
     page.fill("#password", password)
     page.click("#login [type=submit]")
     loc = page.locator

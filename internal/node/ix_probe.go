@@ -18,6 +18,7 @@ import (
 // A single bounded lease, never persisted. Stop and release its socket before
 // applying a real assignment, even if the probe is still waiting for its peer.
 type ixProbe struct {
+	lease   ixPortLease
 	id      string
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -39,6 +40,9 @@ func (n *Node) ixReport(r *spec.Report) {
 		return
 	}
 	r.Status.Drivers = append(r.Status.Drivers, spec.IXFeature)
+	if len(r.Status.Drivers) < spec.MaxNodeCapabilities {
+		r.Status.Drivers = append(r.Status.Drivers, spec.PathProbeFeature)
+	}
 	if !n.negotiated(spec.IXFeature) {
 		return
 	}
@@ -46,9 +50,17 @@ func (n *Node) ixReport(r *spec.Report) {
 	for {
 		select {
 		case v := <-x.updates:
+			if v.Phase == "done" && x.lease.port > 0 && v.ID == x.id {
+				n.keepIXPort(v.ID, x.lease, v.Sources)
+			}
 			x.last = &v
 		default:
 			r.IX = x.last
+			if r.IX != nil && !n.negotiated(spec.PathProbeFeature) {
+				v := *r.IX
+				v.Destinations = nil
+				r.IX = &v
+			}
 			return
 		}
 	}
@@ -70,6 +82,9 @@ func (n *Node) ixReply(ctx context.Context, reply spec.Reply) {
 	x.close()
 	child, cancel := context.WithDeadline(ctx, c.Expires)
 	x.id, x.cancel = c.ID, cancel
+	if c.Receive {
+		x.lease = ixPortLease{bind: c.Host, network: c.Network, port: c.Port, until: time.Now().Add(10 * time.Minute)}
+	}
 	x.done = make(chan struct{})
 	x.wake = make(chan struct{}, 1)
 	x.updates = make(chan spec.IXReport, 2)
@@ -286,6 +301,7 @@ func sendIX(ctx context.Context, c spec.IXCommand) spec.IXReport {
 			return spec.IXReport{}
 		}
 		result.Proofs = append(result.Proofs, string(buf[:64]))
+		result.Destinations = append(result.Destinations, dst.Addr().String())
 	}
 	return result
 }

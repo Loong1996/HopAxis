@@ -14,6 +14,12 @@ func TestDashboard(t *testing.T) {
 		mime        string
 	}{
 		{"GET", "/", 200, "text/html"},
+		{"GET", "/admin", 200, "text/html"},
+		{"HEAD", "/admin", 200, "text/html"},
+		{"GET", "/portal", 200, "text/html"},
+		{"GET", "/index.html", 404, ""},
+		{"GET", "/admin.html", 404, ""},
+		{"POST", "/admin", 405, ""},
 		{"HEAD", "/", 200, "text/html"},
 		{"GET", "/assets/app.js", 200, "javascript"},
 		{"GET", "/assets/style.css", 200, "text/css"},

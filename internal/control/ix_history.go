@@ -19,6 +19,7 @@ type ixSeen struct {
 	At int64  `json:"at"`
 }
 type ixLane struct {
+	proof          ixProof
 	Next           time.Time
 	Failures       int
 	Issue          string

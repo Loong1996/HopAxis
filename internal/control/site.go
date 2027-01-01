@@ -79,7 +79,7 @@ func (r *siteRuntime) set(v siteHistory) {
 	current := v.Published[0]
 	home, e := current.Site.project("", "")
 	if e != nil {
-		// A backup with an invalid legacy site must leave the original console reachable.
+		// Invalid legacy homepages fall back to the normal portal policy.
 		r.active.Store(nil)
 		return
 	}
@@ -185,21 +185,17 @@ func (s *Server) siteMenu(role string) []spec.SiteLink {
 	return active.Site.menu(role)
 }
 func (s *Server) withHome(w http.ResponseWriter, r *http.Request, fallback http.Handler) {
-	v := s.site.active.Load()
-	if r.URL.Path == "/" && v != nil && v.Site.Enabled && (r.Method == "GET" || r.Method == "HEAD") {
-		// The native clients intentionally restrict top-level navigation
-		// to the origin root. This product token only chooses the public
-		// login shell. It grants no session or API privileges.
-		w.Header().Add("Vary", "User-Agent")
-		if !slices.Contains(strings.Fields(r.UserAgent()), "HopAxisMobile/1") {
+	// A deliberately published homepage takes precedence. The public root
+	// never selects the console based on a cookie, query or user agent.
+	if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if v := s.site.active.Load(); v != nil && v.Site.Enabled {
 			dashboard.Homepage(w, r)
 			return
 		}
-	}
-	if r.URL.Path == "/admin" {
-		r = r.Clone(r.Context())
-		r.URL.Path = "/"
-		r.URL.RawPath = ""
+		if !s.appEnabled("commerce") {
+			dashboard.PortalUnavailable(w, r)
+			return
+		}
 	}
 	fallback.ServeHTTP(w, r)
 }

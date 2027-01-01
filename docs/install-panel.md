@@ -6,6 +6,8 @@
 
 ## 使用正式镜像
 
+如果缺少下载命令本身，Debian 或 Ubuntu 可先在 root 终端执行 `apt-get update && apt-get install -y ca-certificates curl bash`。标准 root 安装还提供 [hopaxis update 和 hopaxis uninstall](manage.md#直接升级或卸载)。安装完成后，用户门户位于根地址，管理员从 `/admin` 登录。
+
 在 Linux 新机上执行以下命令，或复制本页下方的离线命令。
 
 ```bash
@@ -23,7 +25,7 @@ ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-pan
 - 安装前加 `--check` 核对 Docker 及输入参数。缺少 Docker 时，先按[官方安装说明](https://docs.docker.com/engine/install/)配置系统软件源。允许脚本在已配好软件源的 apt 或 dnf 主机上安装缺少的软件包并启用服务时，再显式加 `--install-docker`。镜像或离线安装不会安装这些依赖。
 - 语言支持 `zh-CN` 和 `en-US`，仅影响安装终端。标准版新库默认启用全部 13 个内置应用。仅需转发可加 `--profile light`。旧库可在「应用中心 → 内置应用」点「启用全部」。新装默认创建独立的节点安装包缓存卷。使用支持 GitHub 接入的新版控制器时，普通在线新装可让节点直接下载，或由管理员手动缓存。离线、指定镜像或禁回源安装保留限制。旧项目沿用原配置。可用 `--no-node-cache` 关闭，旧参数 `--node-cache` 继续可用。无需挂载宿主 Docker 套接字。
 - root 默认目录为 `/opt/hopaxis`，其他用户为 `$HOME/hopaxis`。可用 `--dir` 指定私有绝对路径，目录及父路径不能是符号链接，也不能由其他用户写入。项目名为 `hopaxis-panel`，数据卷为 `hopaxis-panel-data`。
-- HTTPS 验证通过后打印访问地址、CA 文件和查看初始密码的命令。首次凭据位于安装目录的 `admin-password`，权限为 0600。从可信通道取得后改密，清理不再需要的副本。`controller-ca.pem` 是公开 CA，先核对再信任。远程管理时执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，然后访问 [https://127.0.0.1:9800](https://127.0.0.1:9800)。
+- HTTPS 验证通过后打印访问地址、CA 文件和查看初始密码的命令。首次凭据位于安装目录的 `admin-password`，权限为 0600。从可信通道取得后改密，清理不再需要的副本。`controller-ca.pem` 是公开 CA，先核对再信任。远程管理时执行 `ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server`，然后访问 [管理台](https://127.0.0.1:9800/admin) 或[用户中心](https://127.0.0.1:9800/)。
 - 需要远端 Node 接入时，首次安装显式提供 `--bind 10.0.0.5 --port 9800 --advertise https://panel.example.org:9800`，换成实际管理网地址和 Node 可达的 HTTPS 地址。在上游限制访问，脚本不修改防火墙。内置证书不是公网 CA 证书。
 - 状态查看使用 `bash install-panel-docker.sh status`。重复安装使用原参数，核验容器、镜像、权限、数据卷和证书，不重置初始密码，也不唤醒维护中已停的控制器。遇到端口冲突，先解决冲突后用原命令重试。已变更的部署使用原 Compose 项目或[更新中心](update-center.md)维护。不要删除数据卷。
 

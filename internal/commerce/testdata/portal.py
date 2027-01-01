@@ -36,7 +36,7 @@ def exercise(browser_type, playwright, binary):
                 with socket.create_connection((host,int(url.rsplit(":",1)[1])),timeout=.2):break
             except OSError:
                 time.sleep(.05)
-        page.goto(url + "/#commerce")
+        page.goto(url + "/admin#commerce")
         page.fill("#password",password)
         page.click("#login [type=submit]")
         expect(page.locator("#commerce")).to_be_visible()
@@ -115,7 +115,7 @@ def exercise(browser_type, playwright, binary):
             user.click(f'[data-do="biz-history"][data-id="{kind}"]')
             expect(user.locator("#commerce-archive")).to_contain_text("8.00")
             user.click('#sheet [data-do="close"]')
-        page.goto(url+"/#accounting")
+        page.goto(url+"/admin#accounting")
         expect(page.locator("#biz-report")).to_contain_text("¥8.00")
         page.click('[data-do="biz-period"][data-id="30"]')
         page.click(".biz-series summary")

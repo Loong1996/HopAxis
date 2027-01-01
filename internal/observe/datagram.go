@@ -34,7 +34,7 @@ func datagramListener(c spec.ProbeCommand, node string, a spec.Assignment) (spec
 			break
 		}
 		if c.Receive {
-			return l, c.Endpoint == "" && b.NextListener == "" && b.Family == "" && c.Port == ProbePortFor(node, a.Listeners) &&
+			return l, c.Endpoint == "" && b.NextListener == "" && b.Family == "" && (c.VerifiedPort || c.IXLease == "" && c.Port == ProbePortFor(node, a.Listeners)) &&
 				l.SpeedSource(c.Peer) && l.ProbePeers(b.ExtraPeers) && !slices.ContainsFunc(a.Listeners, func(v spec.Listener) bool { return v.NodeID == node && v.Port == c.Port })
 		}
 		return l, c.Peer == "" && len(b.ExtraPeers) == 0 && (b.Family == "ipv4" || b.Family == "ipv6") && l.SpeedEndpoint(b.NextListener, c.Endpoint)
@@ -178,6 +178,16 @@ func datagramEndpoint(ctx context.Context, c spec.ProbeCommand, l spec.Listener)
 	v, e := strconv.ParseUint(port, 10, 16)
 	if e != nil || v == 0 {
 		return netip.AddrPort{}, errors.New("无效端口")
+	}
+	if c.DialIP != "" {
+		if c.Datagram.External {
+			return netip.AddrPort{}, errors.New("外部落地不接受相邻地址")
+		}
+		ip, err := verifiedAddress(ctx, net.DefaultResolver, host, family, c.DialIP, true)
+		if err != nil {
+			return netip.AddrPort{}, err
+		}
+		return netip.AddrPortFrom(ip, uint16(v)), nil
 	}
 	network := "ip"
 	if family == "ipv4" {

@@ -1,10 +1,9 @@
-// Allowed display slots are deliberately separate from business data. No
-// selectors, URLs, object paths or markup come from a theme.
+// Allowlisted appearance slots only.
 import {$,$$,html,icon} from './ui.js'
 import {readable,safeName} from './theme-library.js'
 
 export const destinations={console:'控制台',login:'控制台登录',portal:'客户门户',pay:'收银台',status:'公开状态页'}
-export const layouts={classic:'侧边导航',compact:'紧凑布局',top:'顶部导航',xboard:'Xboard 布局'}
+export const layouts={classic:'侧边导航',compact:'紧凑布局',top:'顶部导航',xboard:'Xboard 布局',qinglan:'青岚渡'}
 export const templates={
   console:{normal:'标准宽度',wide:'宽屏'},
   login:{center:'居中登录',split:'分栏登录'},
@@ -53,6 +52,7 @@ function decorate(next){
   const xb=next?.layout==='xboard'
   sheet('xboard',xb)
   sheet('theme-surface',!!(xb||d.wallpaper||d.effects||d.styles||d.template))
+  sheet('qinglan',next?.layout==='qinglan')
   for(const [page] of Object.entries(templates)){
     const value=d.template?.[page]||(xb&&page==='login'?'split':'')
     if(value)root.setAttribute('data-theme-'+page,value)
@@ -124,15 +124,12 @@ export function orderPortal(box){
   const order=publication?.design.portal_sections||defaultBinding('portal_sections')
   const slots=$$(':scope > [data-theme-slot]',box)
   const sorted=order.flatMap(k=>slots.filter(el=>el.dataset.themeSlot===k))
-  // Never replace the search form or reset the customer's pagination.
   if (sorted.some((el,i)=>el!==slots[i])) box.append(...sorted)
 }
 
-// Keep all real portal tabs, their unread counts and keyboard focus targets.
-// The disclosure is visible only at the narrow breakpoint in xboard.css.
 function portalMenu(){
   const nav=$('#portal-nav'),existing=$('#theme-menu')
-  if (!nav||publication?.layout!=='xboard') {
+  if (!nav||!['xboard','qinglan'].includes(publication?.layout)) {
     existing?.remove()
     document.removeEventListener('click',portalToggle,true)
     document.removeEventListener('keydown',portalEscape)
@@ -166,6 +163,7 @@ function portalToggle(event){
     const open=menu.getAttribute('aria-expanded')!=='true'
     menu.setAttribute('aria-expanded',String(open))
     if(open){
+      menu.focus({preventScroll:true})
       const nav=$('#portal-nav')
       const top=nav.getBoundingClientRect().top
       if(top<menu.getBoundingClientRect().bottom-1||top>innerHeight-90)nav.scrollIntoView({block:'start'})
@@ -177,13 +175,13 @@ function portalToggle(event){
 function applyPage(){
   if($('#portal'))portalMenu()
   const root=document.documentElement
-  const page=({'/portal':'portal','/pay':'pay','/status':'status','/monitor':'status'})[location.pathname]||($('#login')?'login':'console')
+  const page=$('#portal')?'portal':({'/pay':'pay','/status':'status','/monitor':'status'})[location.pathname]||($('#login')?'login':'console')
   const pair=publication?.design.pages?.[page]||publication
   if (pair) {
     root.style.setProperty('--custom-light',pair.light)
     root.style.setProperty('--custom-dark',pair.dark)
   }
-  const logo=publication?.logo?imagePath('logo',publication.logo):'/assets/logo.svg'
+  const logo=publication?.logo?imagePath('logo',publication.logo):publication?.layout==='qinglan'?'/assets/qinglan.svg':'/assets/logo.svg'
   for (const el of $$('.brand img,.login > img,.sb-public > header > img')){
     if (el.getAttribute('src')!==logo) el.src=logo
   }
@@ -231,6 +229,7 @@ export function applySiteTheme(next,admin){
   }
   applyPage()
   orderPortal($('#portal-home'))
-  if (admin?.state && ['resources','routes'].includes(admin.page) && !admin.editing &&
-      JSON.stringify(old?.design)!==JSON.stringify(next?.design)) admin.redraw?.()
+  if (admin?.state&&!admin.editing&&(old?.layout!==next?.layout&&
+      [old?.layout,next?.layout].includes('qinglan')||['resources','routes'].includes(admin.page)&&
+      JSON.stringify(old?.design)!==JSON.stringify(next?.design))) admin.redraw?.()
 }

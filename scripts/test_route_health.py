@@ -165,7 +165,7 @@ def run(args):
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
             page.set_default_timeout(10000)
             assert page.request.post(base+"login", data={"password": password}).ok
-            page.goto(origin+"/#routes", wait_until="networkidle")
+            page.goto(origin+"/admin#routes", wait_until="networkidle")
             loc = page.locator
             if not loc('[data-do=route-health]:visible').count():
                 loc('[data-do=select-service][data-id=web]').first.click()

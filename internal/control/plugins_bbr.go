@@ -234,6 +234,15 @@ func (s *Server) prepareBBR(req bbrRequest, session string) (bbrPreview, error) 
 		if plugins.ExtendedBBR(p.Target) && !probe {
 			return problem(409, "请先升级内置 BBR 插件和节点，再重新检查")
 		}
+		if req.Action == spec.PluginApply {
+			f, e := readFeatures(tx)
+			if e != nil {
+				return e
+			}
+			if e = f.bbr(req.Node, p.Target.Persist); e != nil {
+				return e
+			}
+		}
 		if err := plugins.CheckBBRTarget(p.Current, p.Target, p.BBR, req.Action == spec.PluginRestore); err != nil {
 			return problem(409, err.Error())
 		}
@@ -277,6 +286,15 @@ func confirmBBR(tx *sql.Tx, req pluginAction, binding string) (*spec.BBRApproval
 	p.KernelRequest = req.Quick != "" && !slices.Contains(check.Receipt.Available, "bbr")
 	if check.Host != binding || p.Expires <= time.Now().Unix() || !identity.Matches(check.Proof, p.proof(req.session)) {
 		return nil, invalid
+	}
+	if req.Action == spec.PluginApply {
+		f, e := readFeatures(tx)
+		if e != nil {
+			return nil, e
+		}
+		if e = f.bbr(req.Node, p.Target.Persist); e != nil {
+			return nil, e
+		}
 	}
 	approval := &spec.BBRApproval{KernelRequest: p.KernelRequest, Expected: p.Current, Confirmed: true, Digest: req.SHA256}
 	if p.Target.Persist {

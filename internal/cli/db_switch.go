@@ -59,6 +59,7 @@ func runDatabaseController(ctx context.Context, o control.Options, ctl *control.
 		defer watchController(ctx, ctl, listener.Addr())()
 	}
 	log.Printf("HopAxis %s Controller https://%s  公钥指纹 %s", o.Version, listener.Addr(), ctl.Fingerprint())
+	log.Printf("管理员登录 https://%s/admin", listener.Addr())
 	var tick <-chan time.Time
 	if h != nil {
 		h.record("active")

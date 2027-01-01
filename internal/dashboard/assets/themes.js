@@ -48,7 +48,7 @@ function render(el,data){
     const id=card.dataset.themeId
     const p=installed[id]||catalog.find(p=>p.id===id)
     const design=id===active?data.design||p.design:p.design
-    paint(card,design?.pages?.console||p,id===active?brand:p.brand||brand||'HopAxis',id===active?layout:p.layout||(layout==='xboard'?'classic':layout))
+    paint(card,design?.pages?.console||p,id===active?brand:p.brand||brand||'HopAxis',id===active?layout:p.layout||(['xboard','qinglan'].includes(layout)?'classic':layout))
     card.dataset.wallpaper=design?.wallpaper||'login'
   }
 }

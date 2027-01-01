@@ -8,6 +8,47 @@ export LC_ALL=C
 language=zh-CN
 show() { if [[ $language == en-US ]]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 fail() { show "$1" "${2:-$1}" >&2; exit 1; }
+# Shared dependency hints. Standalone scripts cannot source another file.
+missing_tool() {
+    printf '缺少 %s。请核对系统软件源，在宿主机以 root 执行以下命令后重试。\n' "$1" >&2
+    packages='ca-certificates curl coreutils util-linux gawk tar gzip grep sed'
+    case "$1" in
+        python3|openssl|socat|chrony) packages=$1 ;;
+        nginx) packages='nginx nginx-mod-stream' ;;
+        docker|compose) packages='docker docker-compose' ;;
+    esac
+    if command -v apt-get >/dev/null; then
+        cmd='apt-get update && apt-get install -y'
+        case "$1" in
+            docker|compose)
+                packages='docker.io docker-compose-v2'
+                if command -v apt-cache >/dev/null && apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+                    packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+                elif command -v apt-cache >/dev/null && apt-cache show docker-compose 2>/dev/null | grep -Eq '^Version: ([0-9]+:)?[2-9]\.'; then
+                    packages='docker.io docker-compose'
+                fi
+                if command -v docker >/dev/null; then packages=${packages##* }; fi ;;
+            nginx) packages='nginx libnginx-mod-stream' ;;
+        esac
+    elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+        if command -v dnf >/dev/null; then cmd='dnf install -y'; else cmd='yum install -y'; fi
+        case "$1" in docker|compose) packages='docker-ce docker-ce-cli containerd.io docker-compose-plugin';; esac
+    elif command -v apk >/dev/null; then
+        cmd='apk add'
+        case "$1" in docker|compose) packages='docker docker-cli-compose';; esac
+    elif command -v pacman >/dev/null; then
+        cmd='pacman -S --needed'
+        case "$1" in python3) packages=python;; esac
+    elif command -v zypper >/dev/null; then cmd='zypper --non-interactive install'
+    else printf '请用系统软件源安装 %s\n' "$packages" >&2; exit 1; fi
+    printf '%s %s\n' "$cmd" "$packages" >&2
+    case "$1" in docker|compose)
+        echo '需 Docker Engine 和 Compose v2+。软件源未提供时请先配置 Docker 官方软件源，或改用原生安装。' >&2
+        if [ -d /run/systemd/system ]; then echo 'systemctl --system enable --now docker' >&2; fi ;;
+    esac
+    exit 1
+}
+# End shared dependency hints.
 help_panel() {
     cat <<'HELP'
 HopAxis Controller · Linux + Docker Engine + Compose
@@ -179,7 +220,10 @@ enable_time_sync() (
 # End shared opt-in time sync.
 docker_tools() {
     if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then return; fi
-    ((allow_docker)) || fail '需要 Docker Engine 和 Compose v2+。安装后重试，或在已配置软件源的 Linux 上显式追加 --install-docker。' 'Docker Engine and Compose v2+ required. Install them or add --install-docker to use configured OS repositories.'
+    if (( !allow_docker )); then
+        show '需要 Docker Engine 和 Compose v2+，也可以追加 --install-docker 使用已配置的软件源。' 'Docker Engine and Compose v2+ required. You can add --install-docker for configured OS repositories.' >&2
+        missing_tool docker
+    fi
     [[ $EUID == 0 && $action == install && -z $offline && ${#mirrors[@]} == 0 && $check == 0 ]] ||
         fail '自动安装 Docker 仅支持 root 在线新装，离线及镜像模式须预装依赖。' 'Install Docker separately in offline, mirror or non-root mode.'
     local -a pkgs=()
@@ -299,7 +343,8 @@ panel_digest() {
 }
 panel_action() {
     local task=$1 helper=hopaxis-manage-linux.py digest original
-    ((EUID==0)) && command -v python3 >/dev/null || fail '请在面板宿主机使用 root，需 Python 3。' 'Linux root and Python 3 required.'
+    ((EUID==0)) || fail '请在面板宿主机使用 root。' 'Linux root required.'
+    command -v python3 >/dev/null || missing_tool python3
     [[ -f $dir/.install && ! -L $dir/.install ]] || fail '没有此面板的安装记录，未执行。' 'Installation record missing.'
     if [[ -e $dir/hopaxis-panel.py || -L $dir/hopaxis-panel.py ]]; then
         original=$(awk 'NF==10 {print $7}' "$dir/.install")
@@ -343,6 +388,52 @@ prepare_panel_tools() {
         updates=0  # Older enrollment tools require a shared host installation.
     fi
 }
+# Shared host CLI. Never overwrite a native launcher or an unrelated program.
+install_host_command() (
+    src=$1 expected=$2
+    command_digest() {
+        if command -v sha256sum >/dev/null 2>&1; then result=$(sha256sum <"$1") || return 1
+        else result=$(shasum -a 256 <"$1") || return 1; fi
+        printf '%s\n' "${result%% *}"
+    }
+    safe_cli_dir() {
+        [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] &&
+            [ "$((0$(stat -c %a "$1") & 022))" = 0 ]
+    }
+    out=/usr/local/bin
+    records=/etc/hopaxis
+    [ -n "$expected" ] && [ -f "$src" ] && [ ! -L "$src" ] && [ "$(command_digest "$src")" = "$expected" ] || exit 1
+    safe_cli_dir /etc && safe_cli_dir /usr && safe_cli_dir /usr/local || exit 1
+    if [ ! -e "$out" ] && [ ! -L "$out" ]; then mkdir -m 0755 "$out" || exit 1; fi
+    if [ ! -e "$records" ] && [ ! -L "$records" ]; then mkdir -m 0700 "$records" || exit 1; fi
+    safe_cli_dir "$out" && safe_cli_dir "$records" && [ "$(stat -c %a "$records")" = 700 ] || exit 1
+    for name in hopaxis hopaxis-cli; do
+        dst=$out/$name
+        record=$records/.installed-$name
+        if [ -e "$dst" ] || [ -L "$dst" ] || [ -e "$record" ] || [ -L "$record" ]; then
+            [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$record" ] && [ ! -L "$record" ] &&
+                [ -x "$dst" ] && [ "$(cat "$record")" = "$expected" ] &&
+                [ "$(command_digest "$dst")" = "$expected" ] || continue
+        else
+            tmpbin=$(mktemp "$out/.hopaxis-command.XXXXXXXX") || exit 1
+            tmpsum=
+            trap 'rm -f "$tmpbin"; if [ -n "$tmpsum" ]; then rm -f "$tmpsum"; fi' EXIT
+            tmpsum=$(mktemp "$records/.command.XXXXXXXX") || exit 1
+            install -m 0755 "$src" "$tmpbin" && [ "$(command_digest "$tmpbin")" = "$expected" ] || exit 1
+            printf '%s\n' "$expected" >"$tmpsum" || exit 1
+            ln "$tmpsum" "$record" || exit 1
+            if ! ln "$tmpbin" "$dst"; then
+                if [ "$record" -ef "$tmpsum" ]; then rm -f "$record"; fi
+                exit 1
+            fi
+        fi
+        printf '本机维护命令  %s update  ·  %s uninstall --help\n' "$name" "$name"
+        exit 0
+    done
+    exit 1
+)
+# End shared host CLI.
+
 enroll_panel_updates() {
     # Copy only the verified release binary. Do not overwrite the shared CLI
     # or expose the host Docker socket to the application container.
@@ -440,7 +531,7 @@ panel_main() {
     fi
     [[ $(uname -s) == Linux ]] || fail '请在目标 Linux 主机上运行。' 'Run on the target Linux host.'
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    for tool in curl stat flock sha256sum tar awk install; do command -v "$tool" >/dev/null || fail "缺少 $tool" "Missing $tool"; done
+    for tool in curl stat flock sha256sum tar awk install grep gzip mktemp; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
     check_dir "$dir"
     if [[ -z $pin && $version == v2.3.0 ]]; then pin=de52ef54317b0ba1785a9cb72ac30bc181ba21f7364f5dee622f471389dc4b5e; fi
     if [[ -z $pin && $version == v2.4.0 ]]; then pin=ae58c70f8ce81c101383dd3ea32e756d1319ed51782945c35027d98ddeaf33cb; fi
@@ -613,12 +704,24 @@ panel_main() {
         else
             show '未接入宿主更新服务。可在更新中心查看本机启用条件。' 'Host update service not enrolled. See Update Center for prerequisites.'
         fi
+        if ((EUID == 0)) && [[ $socket == /var/run/docker.sock ]]; then
+            case "$version" in dev|v2.1[1-9].*|v2.[2-9][0-9].*|v2.[0-9][0-9][0-9]*.*)
+                if supervisor_pin=$(panel_digest "hopaxis-linux-$arch") &&
+                   { [[ -f $stage/supervisor ]] || engine cp "$cid:/usr/local/bin/hopaxis" "$stage/supervisor"; } &&
+                   file_ok "$stage/supervisor" 536870912 "$supervisor_pin" &&
+                   install_host_command "$stage/supervisor" "$supervisor_pin"; then :
+                else
+                    show '未改动宿主机命令。可使用 install.sh --commands-only 补装。' 'Use install.sh --commands-only to install host commands.' >&2
+                fi ;;
+            esac
+        fi
         if [[ -f $dir/hopaxis-panel.py ]]; then
             show "保留数据卸载  python3 -I $dir/hopaxis-panel.py uninstall" "Remove panel and keep data  python3 -I $dir/hopaxis-panel.py uninstall"
         fi
     fi
     show "HopAxis $version 控制器已就绪，HTTPS 检查通过。" "HopAxis $version controller ready. HTTPS check passed."
     printf 'HTTPS   %s\n' "${advertise:-https://$bind:$port}"
+    show "管理后台  ${advertise:-https://$bind:$port}/admin" "Admin  ${advertise:-https://$bind:$port}/admin"
     show "面板 CA 公共证书  $dir/controller-ca.pem" "Panel CA certificate  $dir/controller-ca.pem"
     show "初始密码仅保存在受限文件，请登录后改密。查看命令" "Initial password is private. Change it after login. To view"
     if [[ -s $dir/admin-password ]]; then printf '  cat %q\n' "$dir/admin-password"; fi

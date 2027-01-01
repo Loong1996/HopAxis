@@ -62,7 +62,7 @@ with sync_playwright() as p:
             click('#sheet [type=submit]')
         def close():
             click('#sheet [data-do=close]')
-        page.goto(origin+'/#apps',wait_until='networkidle')
+        page.goto(origin+'/admin#apps',wait_until='networkidle')
         act('market-home')
         act('market-registry')
         expect(loc('#sheet [name=choice]')).to_have_count(2)
@@ -104,7 +104,7 @@ with sync_playwright() as p:
         expect(loc('#sheet [name=operation]')).to_have_value('host.traffic')
         close()
         page.set_viewport_size({'width':360,'height':860})
-        page.goto(origin+'/#more')
+        page.goto(origin+'/admin#more')
         click('.feature-groups [data-do=plugin-sidebar-open]')
         expect(loc('#sheet')).to_contain_text("值班交接")
         assert loc('#sheet .sheet-body').evaluate("el=>el.scrollWidth<=el.clientWidth+1")

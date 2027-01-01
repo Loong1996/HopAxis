@@ -107,6 +107,9 @@ func (s *Server) recoveryChange(tx *sql.Tx, c addressAction, adapters map[string
 			p.Reason = "后续操作和自动同步已停止，仍需核实已受理的申请"
 		}
 	case "configure":
+		if e := featureCheck(tx, "address", id); e != nil {
+			return empty, e
+		}
 		if p != nil && p.pending() {
 			return empty, problem(409, "已有未核清的换址申请，禁止再次激活")
 		}

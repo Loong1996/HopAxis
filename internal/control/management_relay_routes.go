@@ -178,6 +178,9 @@ func (s *Server) managementPreview(db persist.DB, req managementChange) (managem
 		if !hasNode(r.Node) || !hasNode(r.Front) {
 			return p, problem(422, "请先在节点目录中保存前置和 IX")
 		}
+		if err := featureCheck(db, "relay", r.Front); err != nil {
+			return p, err
+		}
 		if err := guardSelfRelayCreation(db, cur, r); err != nil {
 			return p, err
 		}

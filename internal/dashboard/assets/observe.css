@@ -102,3 +102,5 @@
  .rh-test,.rh-overview {padding:10px}
  .rh-locus {flex-basis:100%;order:1}
 }
+.measured-hops{display:grid;gap:.35rem;min-width:0;overflow-wrap:anywhere}
+.measured-hops b{color:var(--ink)}

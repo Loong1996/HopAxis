@@ -305,7 +305,7 @@ class Trial:
                 page.on("pageerror",lambda e:errors.append(str(e)))
                 page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(self.url+"/") else r.abort())
                 loc=page.locator
-                page.goto(self.url+"/#updates")
+                page.goto(self.url+"/admin#updates")
                 loc("#password").fill(password)
                 loc("#login [type=submit]").click()
                 expect(loc("#updates")).to_contain_text("更新服务在线")

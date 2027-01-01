@@ -148,7 +148,7 @@ export function leaveSupport(){
  sessionStorage.removeItem('hopaxis.support.tab')
  clearTimeout(countdown)
  ui.supportTab=''
- location.replace('/#commerce')
+ location.replace('/admin#commerce')
 }
 export function supportBanner(data){
  if(!data.support)return ''

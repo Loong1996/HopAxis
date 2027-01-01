@@ -136,7 +136,7 @@ def exercise(binary, browser):
         def field(key):
             return loc(f'#sheet [name="{key}"]:visible')
 
-        page.goto(origin, wait_until="networkidle")
+        page.goto(origin + "/admin", wait_until="networkidle")
         page.fill("#password", secret)
         click('#login [type="submit"]')
         expect(loc(".welcome")).to_be_visible()

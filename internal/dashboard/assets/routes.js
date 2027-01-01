@@ -1,4 +1,5 @@
 import {t} from './i18n.js'
+import {qinglan,brush,summary,overview} from './qinglan.js'
 import {allowSwitch,stationAccess,showMapAccess} from './inbound-access.js'
 import {accessName} from './access-fields.js'
 import { themeParts } from './theme-runtime.js'
@@ -59,7 +60,7 @@ function station({ address, role, label, kind, id, refs, reverse, standby }) {
   const glyph = role === 'entry' ? 'node' : role === 'target' ? 'target' : 'mapping'
   const action = kind ? 'inspect-' + kind : 'show-address'
   return html`<button type="button" class="station ${role}" data-do="${action}" data-id="${kind ? id : address}" title="${label}  ${reverse ? '出口主动回连' : address}">
-    ${symbol(glyph)}
+    ${qinglan()?html`<span class="symbol">${brush(role)}</span>`:symbol(glyph)}
     <span class="station-text"><strong>${label}</strong>${subtitle}</span>
     ${role==='transit'&&(standby||refs>1)&&html`<span class="shared">${t(standby?'备用中转':'共享')}</span>`}
   </button>`
@@ -274,7 +275,8 @@ function welcome(hasNodes) {
         <path d="M42 31C146 31 129 85 220 85H398M42 139C146 139 129 85 220 85"/>
         <path d="m164 69 7 8-10 2m3 22 7-8-10-2m146-13 9 7-9 7"/>
       </svg>
-      ${symbol('node')}${symbol('node')}${symbol('routes','center')}${symbol('target','violet')}
+      ${qinglan()?['entry','entry','transit','target'].map((key,i)=>html`<span class="symbol ${i===2?'center':''}">${brush(key)}</span>`):
+        html`${symbol('node')}${symbol('node')}${symbol('routes','center')}${symbol('target','violet')}`}
     </div>
     <h2>${hasNodes ? '开通第一条线路' : '接入第一个节点'}</h2>
     <p>${hasNodes ? '选择入口与固定中转，填入落地地址。应用前可核对端口分配。' :
@@ -329,15 +331,21 @@ function listView(sorted) {
 function routeResults(all) {
   if(ui.routeView==='directory'&&!ui.state.staff)return serverDirectory(all,listView)
   const {rows, groups} = matchServices(all)
+  const prior=ui.routePager
   const {visible,selected,start} = servicePage(rows,!!groups)
+  if (qinglan()) {
+    ui.routePager.qinglan=true
+    ui.routePager.fromOverview=ui.routeView==='overview'||ui.mobileDetail&&prior?.fromOverview
+  }
   if (!rows.length) return html`<div class="empty no-matches">${symbol('search')}<h2>没有匹配的线路</h2>
     <p>尝试其他名称、端口、节点或目标地址。</p>${button('clear-search','清除筛选','refresh')}</div>`
   const controls = pageControls(start,rows.length,all.length)
+  if (ui.routeView==='overview') return overview(visible,selected,controls,canOpen('traffic'),portCell)
   if (!groups) return html`${controls}${listView(visible)}`
   return html`${controls}<div class="workspace ${ui.mobileDetail ? 'show-detail' : ''}">
     <aside class="service-index" aria-label="按模板分组的线路">${serviceIndex(groupRows(visible),selected.item)}</aside>
     <div class="inspector">
-      ${button('back-to-list','全部线路','back','plain mobile-only')}
+      ${ui.routePager.fromOverview?button('route-view','全部线路','back','plain mobile-only','overview'):button('back-to-list','全部线路','back','plain mobile-only')}
       ${serviceDetails(selected)}
     </div>
   </div>`
@@ -352,6 +360,9 @@ export function filterServices() {
 bindPages(filterServices)
 export function routesPage() {
   const { services, nodes } = catalog()
+  const landscape=qinglan()
+  if(landscape&&!ui.routePager?.qinglan&&!ui.current&&ui.routeView==='map')ui.routeView='overview'
+  if(!landscape&&ui.routeView==='overview')ui.routeView='map'
   if (!services.length) {
     ui.routePager=null
     if (!activeJob()) {ui.current='';ui.mobileDetail=false}
@@ -360,20 +371,24 @@ export function routesPage() {
   const all = indexServices()
   const attention = all.filter(r=>r.category==='attention').length
   const subtitle = '共 '+services.length+' 条线路'+ (attention?'，'+attention+' 条需关注':'')
+  const home=landscape&&ui.routeView==='overview'
+  const extra=landscape?[['overview','线路概览','grid']]:[]
   return html`
-    ${title('转发线路',subtitle,html`<div class="page-actions">
+    ${title('转发线路',home?null:subtitle,html`<div class="page-actions">
       <div class="tabs view-switch" role="group" aria-label="显示方式">
-        ${[['map','拓扑','diagram'],['list','列表','rows'],...ui.state.staff?[]:[['directory','分类目录','layers']]].map(([id,caption,glyph])=>html`<button type="button" data-do="route-view" data-id="${id}" aria-pressed="${ui.routeView===id}">${icon(glyph)}<span>${caption}</span></button>`)}
+        ${[...extra,['map','拓扑','diagram'],['list','列表','rows'],...ui.state.staff?[]:[['directory','分类目录','layers']]].map(([id,caption,glyph])=>html`<button type="button" data-do="route-view" data-id="${id}" aria-pressed="${ui.routeView===id}">${icon(glyph)}<span>${caption}</span></button>`)}
       </div>
       ${button('batch','批量管理','layers')}
-      ${button('new-services','新建线路','add','primary')}
+      ${!home&&button('new-services','新建线路','add','primary')}
     </div>`)}
-    <section class="surface route-area">
+    ${home&&summary(all,canOpen('traffic'))}
+    <section class="surface route-area ${home?'ql-overview':''}">
       <div class="route-toolbar">
         <label class="search">
           ${icon('search')}<input type="search" id="search" autocomplete="off" aria-label="查找线路" placeholder="搜索线路、节点、端口或落地" value="${ui.search}">
         </label>
         ${tabs('route-filter',filters,ui.routeFilter,'线路状态')}
+        ${home&&button('new-services','新建线路','add','primary')}
       </div>
       <div id="route-results">${routeResults(all)}</div>
     </section>`

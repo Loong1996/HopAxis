@@ -6,7 +6,7 @@ import (
 )
 
 func TestNodeGrantDefaultsAndOverrides(t *testing.T) {
-	for _, key := range []string{Support, Stream, Kernels, Updates, Relays, ManagedWG, ForwardxWG, Mimic, Ingress, NFT, IPTables, BBR, BBRPersist} {
+	for _, key := range []string{PowerOff, Support, Stream, Kernels, Updates, Relays, ManagedWG, ForwardxWG, Mimic, Ingress, NFT, IPTables, BBR, BBRPersist} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "0")
 			if e := os.Unsetenv(key); e != nil {
@@ -23,7 +23,7 @@ func TestNodeGrantDefaultsAndOverrides(t *testing.T) {
 			}
 		})
 	}
-	for _, key := range []string{"HOPAXIS_ALLOW_POWER_OFF", "HOPAXIS_FXP_V3_PLAINTEXT", "HOPAXIS_ALLOW_OFFICIAL_PACKAGES", "HOPAXIS_UNKNOWN"} {
+	for _, key := range []string{"HOPAXIS_FXP_V3_PLAINTEXT", "HOPAXIS_ALLOW_OFFICIAL_PACKAGES", "HOPAXIS_UNKNOWN"} {
 		t.Setenv(key, "1")
 		if Enabled(key) {
 			t.Fatal("unrelated grant", key)

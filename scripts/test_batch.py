@@ -142,7 +142,7 @@ def run(args, engine, playwright):
             time.sleep(.1)
         else: raise AssertionError("Node offline")
 
-        page.goto(url)
+        page.goto(url + "/admin")
         page.wait_for_load_state("networkidle")
         act("batch")
         field("addTemplate").select_option("first")

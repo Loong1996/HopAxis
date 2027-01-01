@@ -61,7 +61,7 @@ def tls(root):
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path != "/":
+        if self.path != "/admin":
             self.send_error(404)
             return
         if "HopAxisMobile/1" not in self.headers.get("User-Agent", "").split():

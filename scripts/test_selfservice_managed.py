@@ -61,7 +61,7 @@ def run(args):
             page.locator("[data-do=tab][data-id=selfservice]").click()
 
         def operator(panel):
-            panel.goto(origin+"/#selfservice", wait_until="networkidle")
+            panel.goto(origin+"/admin#selfservice", wait_until="networkidle")
             select = panel.locator("#self-admin [name=self-account]")
             if select.input_value() != alice:
                 select.select_option(alice)

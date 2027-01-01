@@ -68,7 +68,7 @@ def exercise(pw, engine, binary):
         post(admin, "commerce/accounts", account)
         post(admin, "commerce/action", {"action": "settings", "settings": {"tickets": True}})
         post(user, "portal/login", account)
-        admin.goto("/#commerce", wait_until="networkidle")
+        admin.goto("/admin#commerce", wait_until="networkidle")
         click(admin, "biz-section", "tickets")
         click(admin, "ticket-policy")
         submit(admin)

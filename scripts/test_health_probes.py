@@ -111,7 +111,7 @@ def browsers(args,origin,secret):
                 assert not overflow,(name,overflow)
                 tab.screenshot(path=capture/(name+'.png'))
             panel=page()
-            panel.goto(origin+'/#health-probes',wait_until='networkidle')
+            panel.goto(origin+'/admin#health-probes',wait_until='networkidle')
             panel.locator('#password').fill(secret)
             panel.locator('#login [type=submit]').click()
             expect(panel.locator('#health-probes [name=probe_node]')).to_be_visible()

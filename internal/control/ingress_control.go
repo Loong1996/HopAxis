@@ -159,6 +159,9 @@ func (s *Server) ingressPlan(tx *sql.Tx, b ingressBatch, base int64, store bool)
 		var p *spec.IngressPolicy
 		switch req.Operation {
 		case "set":
+			if err := featureCheck(tx, "ingress", req.Node); err != nil {
+				return nil, 0, err
+			}
 			if req.Policy == nil {
 				return nil, 0, problem(422, "缺少入站策略")
 			}

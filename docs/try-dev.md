@@ -14,7 +14,7 @@
 bash install-panel-docker.sh install --language zh-CN --profile full --version dev --offline "$PWD" --sha256 "$TRUSTED_SUMS_SHA256"
 ```
 
-仅执行其中一种安装方式。默认入口为目标机的 `https://127.0.0.1:9800`，使用 SSH 本地转发访问，首次密码存入安装目录的私有文件。仅转发场景可改 `--profile light`。详情见离线归档中的 `docs/install-panel.md`。
+仅执行其中一种安装方式。默认管理入口为目标机的 `https://127.0.0.1:9800/admin`，使用 SSH 本地转发访问，首次密码存入安装目录的私有文件。仅转发场景可改 `--profile light`。详情见离线归档中的 `docs/install-panel.md`。
 
 ## 从这批文件接入新机
 
@@ -22,7 +22,7 @@ bash install-panel-docker.sh install --language zh-CN --profile full --version d
 
 ## 首次启动
 
-开发版全新控制器只启用核心功能。打开「应用中心」选择需要的应用。开启「用户与套餐」后可从同一站点的 `/portal` 访问用户前台。开发版可以查看更新中心，正式版本切换需要受管的 Linux 正式发行程序。要亲手试用升级和回滚，请在源码目录运行 `python3 -B scripts/demo_update_center.py --mode docker` 或选用 `--mode native`，准备条件见归档中的 `docs/update-center.md`。演练独立于常驻实例。只做转发可以保持轻量模式。使用国内服务器时，可在得到可信文件后完全离线部署。安装开发包必须显式选择 dev。完整部署与恢复步骤见归档内的 `docs/deployment-cn.md`。
+开发版全新控制器只启用核心功能。打开「应用中心」选择需要的应用。开启「用户与套餐」后可从根地址 `/` 或 `/portal` 访问用户前台。开发版可以查看更新中心，正式版本切换需要受管的 Linux 正式发行程序。要亲手试用升级和回滚，请在源码目录运行 `python3 -B scripts/demo_update_center.py --mode docker` 或选用 `--mode native`，准备条件见归档中的 `docs/update-center.md`。演练独立于常驻实例。只做转发可以保持轻量模式。使用国内服务器时，可在得到可信文件后完全离线部署。安装开发包必须显式选择 dev。完整部署与恢复步骤见归档内的 `docs/deployment-cn.md`。
 
 在已验证的完整开发包目录中，可在专用 Linux 机器上执行以下任一命令。安装原生服务只准备文件，尚需配置地址、信任和登记令牌。
 
@@ -63,7 +63,7 @@ docker compose -p hopaxis-dev cp controller:/data/controller-ca.pem ./dev-contro
 chmod 600 ./dev-admin-password
 ```
 
-用可信渠道核对证书和日志指纹。管理电脑通过 SSH 转发本机 TCP 19810 后访问 `https://127.0.0.1:19810`。测试完成可用 `docker compose -p hopaxis-dev stop controller` 停止控制器，保留卷。不要在生产环境关闭证书校验。
+用可信渠道核对证书和日志指纹。管理电脑通过 SSH 转发本机 TCP 19810 后访问 `https://127.0.0.1:19810/admin`。测试完成可用 `docker compose -p hopaxis-dev stop controller` 停止控制器，保留卷。不要在生产环境关闭证书校验。
 
 ## 原生运行
 

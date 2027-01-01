@@ -11,6 +11,7 @@ import java.util.TimeZone;
 public class AndroidFlow {
     public static void main(String[] args) {
         Map<String, Object> prefs = new HashMap<>();
+        assert new Controllers(prefs).preferPortal();
         prefs.put("origin", "HTTPS://PANEL.LAN:443/");
         prefs.put("favorite:http://other.lan", "HTTP");
         prefs.put("favorite:https://panel.lan/?token=x", "Invalid");
@@ -64,8 +65,14 @@ public class AndroidFlow {
         } catch (IllegalArgumentException expected) {}
         list.select(a.entry(true));
         assert new Controllers(list.preferences()).current().portal;
+        list.disconnect();
+        assert list.preferPortal() && new Controllers(list.preferences()).preferPortal();
         list.select(a);
         assert !new Controllers(list.preferences()).current().portal;
+        list.disconnect();
+        assert !list.preferPortal() && !new Controllers(list.preferences()).preferPortal();
+        list.forget(a);
+        assert list.preferPortal() && list.preferences().isEmpty();
         assert Controllers.validName("🗺 控制器 01");
         assert !Controllers.validName("abc\u202etest");
         assert !Controllers.validName("123456789012345678901234567890123");

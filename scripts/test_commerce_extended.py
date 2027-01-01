@@ -136,7 +136,7 @@ def prepare(admin, password):
     submit(admin)
     submit(admin, "确认发布")
     expect(admin.locator("#commerce")).to_contain_text("定额套餐")
-    admin.goto("/#renewals")
+    admin.goto("/admin#renewals")
     action(admin, "renewal-settings")
     expect(field(admin, "auto")).not_to_be_checked()
     field(admin, "auto").check()
@@ -158,7 +158,7 @@ def open_purchase(page):
 
 def open_admin_order(admin, owner, plan, kind):
     page = admin.context.new_page()
-    page.goto("/#commerce", wait_until="networkidle")
+    page.goto("/admin#commerce", wait_until="networkidle")
     if kind == "stop":
         action(page, "biz-section", "orders")
         action(page, "biz-stop", owner + "/" + plan)
@@ -313,7 +313,7 @@ def reconcile(admin, done):
 
 
 def metered(admin, user, other, owner, target):
-    admin.goto("/#metered")
+    admin.goto("/admin#metered")
     action(admin, "metered-grant")
     field(admin, "account").select_option(owner)
     field(admin, "service").select_option("line")
@@ -435,7 +435,7 @@ def exercise(playwright, engine, args):
 
         wait_for("控制器未启动", ready)
         admin = new_page(1440)
-        admin.goto("/#commerce")
+        admin.goto("/admin#commerce")
         admin.fill("#password", password)
         admin.click("#login [type=submit]")
         expect(admin.locator("#commerce")).to_be_visible()

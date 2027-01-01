@@ -47,6 +47,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	ixPorts          map[string]ixPortLease
 	download         nodeDownload
 	channel          channelSettings
 	viaWSS           atomic.Bool

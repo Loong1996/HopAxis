@@ -69,7 +69,7 @@ def exercise(page, origin, password):
         submit()
 
     page.route("**/*", local_only)
-    page.goto(origin + "/#plugins")
+    page.goto(origin + "/admin#plugins")
     loc("#password").fill(password)
     loc('#login [type="submit"]').click()
     expect(loc("#plugin-list")).to_contain_text("BBR")

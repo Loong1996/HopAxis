@@ -70,7 +70,9 @@ case "$*" in
  *ActiveState*) cat "$ROOT/state";;
  *DropInPaths*)
    if [ "$fault" = drop ]; then echo foreign
-   elif [ -f "$unit.d/30-onboarding.conf" ]; then echo "$unit.d/30-onboarding.conf"; fi ;;
+   else
+       for path in "$unit.d"/*.conf; do if [ -f "$path" ]; then echo "$path"; fi; done
+   fi ;;
  *FragmentPath*)
    if [ "$fault" = custom-unit ]; then echo "$ROOT/vendor/service"
    elif [ -f "$unit" ]; then echo "$unit"; fi ;;
@@ -237,7 +239,7 @@ class TestJoinNode(unittest.TestCase):
         for name in ("tools", "release", "etc/systemd/system", "usr/local/bin", "tmp",
                      "var/lib", "var/run", "run/systemd/system", "proc/self"):
             (root / name).mkdir(parents=True)
-        for name in "cut grep dirname awk cat chmod cp ln mktemp mkdir rm rmdir sha256sum sh stty tr mv env date sed wc tar gzip timeout".split():
+        for name in "cut grep dirname awk cat chmod cmp cp ln mktemp mkdir rm rmdir sha256sum sh stty tr mv env date sed wc tar gzip timeout".split():
             (self.tools / name).symlink_to(shutil.which(name))
         (root / "var/run/docker.sock").touch()  # regular file in place of the socket type test
         for name, src in {

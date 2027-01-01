@@ -1,4 +1,5 @@
 import {paint} from './live-dom.js'
+import {t} from './i18n.js'
 import {showRouteHealth} from './route-health.js'
 import {udpResult} from './diagnostic-view.js'
 import {openCalendar} from './health-probes-calendar.js'
@@ -116,7 +117,7 @@ function inputs(){
       ${(trace()||speed()&&!chain())&&hops.length>1&&choose('自管节点区段','hop',hops.slice(1).map((n,i)=>[String(i),name('nodes',hops[i])+' → '+name('nodes',n)]),String(hop))}
     </div>
     ${plan&&!wg&&!reverse&&speedControls(plan,choose)}
-    ${trace()&&!wg&&!reverse&&hops.length>1&&(!policy||(fixed&&hop===0))&&html`<div class="observe-leg"><small>默认允许已登记相邻节点的固定 IP。仅需缩小授权范围时才配置下列值，每分钟最多一次。</small>
+    ${trace()&&!wg&&!reverse&&hops.length>1&&(!policy||(fixed&&hop===0))&&html`<div class="observe-leg"><small>支持相邻节点 IP 和域名。映射入口先核验中转来源。ICMP 不可用时，TCP 线路可用当前下一跳端口追踪。下方配置仅用于缩小本机授权。</small>
       <code class="observe-grant">HOPAXIS_OBSERVE_TRACE=${ids[hop]}@${hops[hop+1]}@${route().via[hop]}</code></div>`}
     <div class="between">
       ${wg?notice('WireGuard 监听禁止通过主机网络探测。','warn'):reverse?notice('反向隧道不支持正向检测。','warn'):trace()?(traceIssue?notice(traceIssue,'warn'):html`<p>最多 12 跳，运行上限 15 秒。结果仅管理员可见。</p>`):plan?(hops.length<2?notice(plan.error,'warn'):html`<p>仅测试所选自管区段，先上传后下载。不经过业务内核、商家内部或最终落地，不切换业务路径。</p>`):
@@ -289,6 +290,31 @@ export function mountObserve(){
   history(turn).catch(e=>report(e,'#observe-chart',turn))
   readResults(turn)
 }
+function verifyButton(from,to,segment){
+ if(ui.state.staff||![from,to].every(id=>node(id).drivers?.includes('observe-path-v2')))return ''
+ if(speed()&&!node(to).drivers.includes('observe-auto-port-v1'))return ''
+ return html`<div class="between record"><span data-i18n-skip>${name('nodes',from)} → ${name('nodes',to)}</span>
+  ${button('observe-verify','核验域名与端口','link','small',String(segment))}</div>`
+}
+
+function verifySegment(index){
+ const r=route(),segment=Number(index)
+ if(!r||!Number.isInteger(segment)||segment<0||ui.state.staff)return
+ const plan=speed()?speedPlan(r,kind,hop):null
+ if(plan?.error)throw new Error(plan.error)
+ const members=plan?.participants||r.listener_ids.slice(hop,hop+2).map(id=>ui.state.plan.listeners.find(l=>l.id===id)?.node_id)
+ if(!members[segment+1])return
+ const payload={kind,service_id:r.service_id,entry:r.entry,hop:chain()?0:hop,segment,revision:ui.state.revision,...plan?.request,confirm:true}
+ ask('核验域名与端口',html`<h3 data-i18n-skip>${members.slice(segment,segment+2).map(id=>name('nodes',id)).join(' → ')}</h3>
+  ${notice('仅在已部署的两个相邻节点间，用空闲的中转端口做一次握手。核验最长需 24 秒，不改白名单，不开启防火墙。')}
+  <p data-i18n>核验通过后返回确认页。仍需单独授权测速或路由诊断。</p>`,
+  '开始核验',async()=>{
+   const res=await request('/observe/path/verify',payload)
+   close()
+   notify('已核验相邻端口 '+res.external_port+' → '+res.probe_port)
+   if(ui.page==='observe'&&route()===r&&kind===payload.kind&&ui.state.revision===payload.revision)await start()
+  },false)
+}
 async function start(){
   const r=route()
   if(!r)throw new Error('请选择线路')
@@ -304,7 +330,8 @@ async function start(){
   if(trace()){
     const revision=ui.state.revision
     const pair=r.listener_ids.slice(hop,hop+2).map(id=>ui.state.plan.listeners.find(l=>l.id===id)?.node_id)
-    return ask('确认一次性路由诊断',notice(`我已获授权管理 ${pair.join(' → ')}。允许在版本 ${revision} 上向下一跳 ${r.via[hop]} 所在的主机运行一次 ${kinds[kind]}。报告可能包含内部 IP。`,'warn'),'授权并执行',async()=>{
+    const extra=verifyButton(pair[0],pair[1],0)
+    return ask('确认一次性路由诊断',html`${notice(`我已获授权管理 ${pair.join(' → ')}。允许在版本 ${revision} 上向下一跳 ${r.via[hop]} 所在的主机运行一次 ${kinds[kind]}。允许使用 ICMP 或在当前 TCP 端口做限跳握手。报告可能包含内部 IP。`,'warn')}${extra}`,'授权并执行',async()=>{
       const {grant}=await request('/observe/authorize',{...submission,revision})
       await run({...submission,grant})
     },false)
@@ -312,9 +339,17 @@ async function start(){
   if(!speed())return run()
   const plan=speedPlan(r,kind,hop)
   if(plan.error)throw new Error(plan.error)
-  ask('确认临时带宽测试',speedConfirm(plan),'开始测速',()=>run({...submission,...plan.request}),false)
+  if(!ui.state.staff&&plan.participants.some(id=>node(id).drivers?.includes('observe-path-v2'))){
+    const result=await request('/observe/path',{...submission,...plan.request})
+    if(result.revision!==ui.state.revision||route()!==r||submission.kind!==kind)throw new Error(t('线路配置有变，请刷新后重新授权'))
+    plan.edges=result.path.map(e=>({...e,port:e.probe_port,external:e.external_port||e.probe_port}))
+    plan.preview=true
+  }
+  const checks=plan.preview&&plan.edges.map((e,i)=>!e.verified&&verifyButton(e.from,e.to,i))
+  ask('确认临时带宽测试',html`${speedConfirm(plan)}${checks}`,'开始测速',()=>run({...submission,...plan.request}),false)
 }
 export const observeActions={
+  'observe-verify':verifySegment,
   'observe-calendar':()=>openCalendar({node:selected}),
   'observe-path-calendar':()=>openCalendar({route:route(),kind:kind==='ping'?'ping':'tcp'}),
   'observe-mode':id=>{mode=id;redraw()},

@@ -15,6 +15,7 @@ import (
 // Only a committed adjacent hop can be selected. The transport is completely
 // independent of a user destination, HTTP forwarder or management relay.
 type ixFlight struct {
+	measurement      chan bool
 	link             *ixState
 	epoch            uint64
 	fromKey, toKey   string
@@ -80,13 +81,28 @@ func (s *Server) finishIX(f *ixFlight, success bool, now time.Time) {
 	delete(x.busy, e.To)
 	s.wakeNode(e.To)
 	s.wakeNode(e.From)
+	if f.measurement != nil {
+		// An operator's connectivity check cannot expand or refresh ingress ACLs.
+		current := x.links[e.Key]
+		ok := success && current != nil && len(f.sender.Destinations) == spec.IXSamples
+		if ok {
+			current.lanes[laneIndex(f.receive.Network)].proof = f.proof(now)
+		}
+		f.measurement <- ok
+		return
+	}
 	if success {
 		link.want.observe(f.receive.Network, f.fromKey, f.toKey, f.receiver.Sources, now)
+		link.lanes[laneIndex(f.receive.Network)].proof = f.proof(now)
 		link.scheduleLane(laneIndex(f.receive.Network), "", now)
 	} else {
 		link.scheduleLane(laneIndex(f.receive.Network), "unreachable", now)
 	}
 	x.signal(false)
+}
+
+func (f *ixFlight) proof(now time.Time) ixProof {
+	return ixProof{at: now, from: f.fromKey, to: f.toKey, id: f.receive.ID, port: f.receive.Port, external: f.send.Port, addresses: slices.Clone(f.sender.Destinations), peers: slices.Clone(f.receiver.Sources)}
 }
 
 func validIXResult(v *spec.IXReport, e planner.IXLink, receive bool) bool {
@@ -101,6 +117,18 @@ func validIXResult(v *spec.IXReport, e planner.IXLink, receive bool) bool {
 			return false
 		}
 	}
+	if len(v.Destinations) > 0 {
+		if receive || len(v.Destinations) != spec.IXSamples {
+			return false
+		}
+		single, err := netip.ParseAddr(e.Host)
+		for _, raw := range v.Destinations {
+			a, parseErr := netip.ParseAddr(raw)
+			if parseErr != nil || !validIXAddress(a, e) || a.String() != raw || err == nil && a != single {
+				return false
+			}
+		}
+	}
 	for _, raw := range v.Sources {
 		a, err := netip.ParseAddr(raw)
 		if err != nil || !validIXAddress(a, e) || a.String() != raw {
@@ -112,6 +140,9 @@ func validIXResult(v *spec.IXReport, e planner.IXLink, receive bool) bool {
 
 func (s *Server) ixExchange(r spec.Report, reply *spec.Reply, peer string, now time.Time) {
 	s.ixContactStatus(r.Status, now)
+	if slices.Contains(r.Status.Drivers, spec.PathProbeFeature) {
+		reply.Features = append(reply.Features, spec.PathProbeFeature)
+	}
 	capable := slices.Contains(r.Status.Drivers, spec.IXFeature)
 	if capable {
 		reply.Features = append(reply.Features, spec.IXFeature)

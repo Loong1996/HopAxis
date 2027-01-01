@@ -109,7 +109,7 @@ printf '%s\n' sentinel >/root/kit/keep
                 page = browser.new_page(ignore_https_errors=True, locale="zh-CN")
                 origin = f"https://127.0.0.1:{args.publish}"
                 page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
-                page.goto(origin, wait_until="networkidle")
+                page.goto(origin + "/admin", wait_until="networkidle")
                 page.locator("#password").fill(password)
                 page.locator('#login [type="submit"]').click()
                 expect(page.locator("#login")).not_to_be_visible()

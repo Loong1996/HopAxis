@@ -56,6 +56,7 @@ ALL_PAGES = {
     "handoff": ("控制器交接", "生成交接命令"),
     "apps": ("应用中心", "完整模式"),
     "themes": ("应用中心", "使用浏览器偏好"),
+    "features": ("应用中心", "作用范围"),
     "market": ("应用中心", "模块与主题"),
     "access": ("访问控制", "新建规则组"),
     "forward-groups": ("转发链与主备组", "新建转发组"),
@@ -159,7 +160,7 @@ class Console:
         assert self.api("plans/" + draft["id"] + "/apply", {})["job"]["status"] == "succeeded"
 
     def load(self, key):
-        self.page.goto(f"{self.origin}/#{key}", wait_until="networkidle", timeout=20000)
+        self.page.goto(f"{self.origin}/admin#{key}", wait_until="networkidle", timeout=20000)
         expect(self.loc("main h1")).to_be_visible()
 
     def shot(self, name):
@@ -206,11 +207,11 @@ class Console:
         item = menu_item(self.page, key, ".feature-groups" if self.mobile else ".sidebar")
         item.evaluate("el => el.scrollIntoView({block:'center', inline:'nearest'})")
         item.click()
-        expect(self.page).to_have_url(self.origin + "/#" + key)
+        expect(self.page).to_have_url(self.origin + "/admin#" + key)
         expect(self.loc("body.busy")).to_have_count(0)
         expect(self.loc("main")).to_be_focused()
         current = ".tab-bar" if self.mobile else ".sidebar"
-        active = "apps" if key in {"market", "plugins", "themes"} else key
+        active = "apps" if key in {"market", "plugins", "themes", "features"} else key
         if self.mobile:
             if key in ("templates", "destinations", "mappings"):
                 active = "resources"
@@ -223,7 +224,7 @@ class Console:
     def menu(self, expected):
         for selector in (".module-link", ".sidebar [data-id]"):
             ids = self.loc(selector).evaluate_all("els => els.map(e => e.dataset.id)")
-            want = (expected - {"plugins", "themes", "market"}) | {"more"} if selector.startswith(".sidebar") else expected
+            want = (expected - {"plugins", "themes", "market", "features"}) | {"more"} if selector.startswith(".sidebar") else expected
             assert sorted(ids) == sorted(want), (selector, ids, sorted(want))
         if self.mobile:
             expect(self.loc(".tab-bar button:visible")).to_have_text(["线路", "资源", "流量", "诊断", "更多"])

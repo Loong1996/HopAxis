@@ -75,7 +75,7 @@ with sync_playwright() as p:
         page.on('pageerror',lambda e: errors.append(str(e)))
         page.on('response',lambda r: print(r.status,r.url) if r.status>=400 else None)
         loc=page.locator
-        page.goto(origin+'/#target-policy',wait_until='networkidle')
+        page.goto(origin+'/admin#target-policy',wait_until='networkidle')
         expect(loc('#target-policy')).to_contain_text('保存名单不会自动')
         def edit(value,action):
             loc('[data-do=target-edit]').click()

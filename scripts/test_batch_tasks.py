@@ -127,7 +127,7 @@ def exercise(args, engine, playwright):
             time.sleep(.1)
         else:
             raise AssertionError("local Node did not enroll")
-        page.goto(url)
+        page.goto(url + "/admin")
         page.wait_for_load_state("networkidle")
 
         if args.trial:

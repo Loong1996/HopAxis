@@ -10,7 +10,7 @@ import {open,close,notify,copyField} from './sheet.js'
 import {showInstall} from './install-wizard.js'
 
 const kinds={proxy:'管理代理',upgrade:'版本升级',rollback:'版本回退'}
-const actions={...kinds,cleanup:'在线清理',downgrade:'指定版本回退'}
+const actions={...kinds,'repair-exec':'升级权限修复',cleanup:'在线清理',downgrade:'指定版本回退'}
 const states={pending:['等待节点','warn'],succeeded:['已确认','ok'],failed:['执行失败','bad'],expired:['任务已过期','muted'],revoked:['身份已撤销','muted']}
 function manageable(n){
  return n.online&&!n.diverged&&!n.update?.busy&&n.drivers?.includes('maint-v1')
@@ -24,6 +24,7 @@ function view(){
  return html`${title('节点维护',nodes.length?'升级或回退时可选择一次提交或分波执行。':'',nodes.length>0&&create)}
  <section class="surface block module-group maintenance-work">
  ${nodes.length?html`<div class="between"><h2 data-i18n>批量操作</h2><div class="actions">
+   ${!ui.state.staff&&button('page','功能开关','settings','small','features')}
    ${ready>0&&button('maintain',kinds.upgrade,'up','small primary','upgrade')}
    ${ready>0&&button('ssh-upgrade','SSH 一键升级','tools','small')}
    ${versionNodes(true).length>0&&button('maintain',kinds.rollback,'history','small','rollback')}
@@ -34,6 +35,7 @@ function view(){
   const info=node(n.id)
   return html`<div class="between record"><div class="inline"><strong data-i18n-skip>${n.name||n.id}</strong>${nodeStatus(info)}</div>
    <div class="inline"><small><span data-i18n-skip>${info.version}</span>${!info.version&&html`<span data-i18n>尚未上报</span>`} · <span data-i18n>${updateLabel(info)}</span></small>
+   ${info.enrolled&&!ui.state.staff&&info.online&&info.drivers?.includes('maint-v1')&&button('check-upgrade','升级预检','tools','small',n.id)}
    ${info.enrolled&&html`${button('host-origin','管理入口','link','small',n.id)}${button('host-removal','移除预检','tools','small',n.id)}`}
    ${button('enroll',info.enrolled?'换机恢复':'安装与接入','link','small',n.id)}</div></div>`
  })}
@@ -58,7 +60,7 @@ async function mount(){
   if(!active())return
   paint(box,list.length?list.map(j=>html`<div class="record"><div class="between">
    <strong><span data-i18n-skip>${name('nodes',j.node)}</span> · <span data-i18n>${actions[j.action]}</span> ${j.version}</strong>${status(...states[j.status])}</div>
-   ${packageProgress(j)}<small data-i18n-skip>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`)
+   ${packageProgress(j)}${j.status==='failed'&&j.action==='upgrade'&&/noexec|版本与目标不匹配|执行权限/.test(j.result)&&html`<p data-i18n>候选程序可能无法在本机运行。请先检查升级目录，避免重复下载。</p>${button('check-upgrade','升级预检','tools','small',j.node)}`}<small data-i18n-skip>${stamp(j.created)}　${j.result}</small></div>`):html`<p data-i18n>暂无维护记录</p>`)
   if(list.some(j=>j.status==='pending'&&['upgrade','downgrade'].includes(j.action)))schedule()
  }
  function schedule(){
@@ -106,5 +108,5 @@ async function discovery() {
  return showInstall({id:'',fingerprint:ui.state.fingerprint,phase:'new'},true,state)
 }
 async function revoke(review){await request('/discovery',{count:0,review:review||undefined});close();notify('批量接入密钥已撤销')}
-export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'ssh-upgrade':sshUpgrade,'ix-upgrade':id=>maintain('upgrade',id),'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
+export default {id:'maintenance',label:'节点维护',group:'节点运维',icon:'tools',view,mount,actions:{'check-upgrade':async id=>(await import('./upgrade-check.js')).preflight(id),'ssh-upgrade':sshUpgrade,'ix-upgrade':id=>maintain('upgrade',id),'host-origin':origin,'host-removal':removal,'wave-status':waveStatus,maintain:action=>maintain(action),'discovery-open':discovery,'discovery-clear':revoke}}
 

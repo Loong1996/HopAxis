@@ -43,6 +43,7 @@ type LinuxTools struct {
 
 // TraceBinding binds a one-shot route diagnostic to an applied assignment.
 type TraceBinding struct {
+	Addresses  string `json:"addresses,omitempty"`
 	Generation int64  `json:"generation"`
 	Operation  string `json:"operation"`
 	Node       string `json:"node"`
@@ -98,6 +99,12 @@ func (l Listener) TraceEndpoint(nextID string) string {
 // ProbeCommand is only delivered over the authenticated management channel.
 // It carries a listener reference so the Node can verify its own active route.
 type ProbeCommand struct {
+	// Only a receiver holding this recent IX lease can use its temporary port.
+	IXLease      string `json:"ix_lease,omitempty"`
+	VerifiedPort bool   `json:"-"`
+	// Hint is intersected with DNS results on the sending node.
+	DialIP     string           `json:"dial_ip,omitempty"`
+	DialFamily string           `json:"dial_family,omitempty"`
 	Datagram   *DatagramBinding `json:"datagram,omitempty"`
 	Speed      *SpeedBinding    `json:"speed,omitempty"`
 	Trace      *TraceBinding    `json:"trace,omitempty"`

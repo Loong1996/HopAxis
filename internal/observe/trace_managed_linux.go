@@ -17,14 +17,25 @@ import (
 // Linux ping sockets also work in a minimal image without any system
 // executables. The caller has already checked the one-time assignment,
 // exact neighbor, fixed destination and node cooldown. No raw sockets.
-func managedTrace(ctx context.Context, id, kind string, ip netip.Addr) spec.ProbeResult {
+func managedTrace(ctx context.Context, id, kind string, ip netip.Addr, tcp ...int) spec.ProbeResult {
 	r := spec.ProbeResult{ID: id, Status: "failed"}
 	count := 1
 	if kind == "mtr" {
 		count = 3
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "HopAxis ICMP - %s  %s\n", kind, ip)
+	method := "ICMP"
+	probe := managedEcho
+	// Debian may disable unprivileged ping sockets. A fixed, assigned TCP
+	// endpoint permits an ordinary connect with a hop limit instead. No raw
+	// sockets, external commands, arbitrary targets, payload or system changes.
+	if len(tcp) == 1 && tcp[0] > 0 && tcp[0] <= 65535 && !pingAvailable(ip) {
+		method = "TCP"
+		probe = func(cx context.Context, a netip.Addr, hop int, limit time.Duration) (netip.Addr, bool, error) {
+			return tcpHop(cx, a, tcp[0], hop, limit)
+		}
+	}
+	fmt.Fprintf(&b, "HopAxis %s - %s  %s\n", method, kind, ip)
 	b.WriteString("Hop  Address                                    Sent  Reply   Loss    Avg(ms)\n")
 	for hop := 1; hop <= 12; hop++ {
 		seen := 0
@@ -37,9 +48,12 @@ func managedTrace(ctx context.Context, id, kind string, ip netip.Addr) spec.Prob
 				return r
 			}
 			now := time.Now()
-			router, end, err := managedEcho(ctx, ip, hop, time.Second/time.Duration(count))
+			router, end, err := probe(ctx, ip, hop, time.Second/time.Duration(count))
 			if err != nil {
 				r.Error = "内置 ICMP 诊断不可用，请检查节点网络及本机 ping 套接字权限"
+				if method == "TCP" {
+					r.Error = "相邻 TCP 路由诊断未完成，请检查已部署的下一跳及网络"
+				}
 				return r
 			}
 			if router.IsValid() {
@@ -157,4 +171,81 @@ func expiredHop(oob []byte, ipv6 bool) netip.Addr {
 		}
 	}
 	return netip.Addr{}
+}
+
+func pingAvailable(ip netip.Addr) bool {
+	family, proto := unix.AF_INET, unix.IPPROTO_ICMP
+	if ip.Is6() {
+		family, proto = unix.AF_INET6, unix.IPPROTO_ICMPV6
+	}
+	fd, err := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, proto)
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	return true
+}
+
+func tcpHop(ctx context.Context, ip netip.Addr, port, hop int, limit time.Duration) (netip.Addr, bool, error) {
+	var none netip.Addr
+	if ctx.Err() != nil || hop < 1 || hop > 12 || port < 1 || port > 65535 || !ip.IsValid() {
+		return none, false, unix.EINVAL
+	}
+	family, level, ttl, recverr := unix.AF_INET, unix.IPPROTO_IP, unix.IP_TTL, unix.IP_RECVERR
+	var peer unix.Sockaddr
+	if ip.Is6() {
+		family, level, ttl, recverr = unix.AF_INET6, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, unix.IPV6_RECVERR
+		peer = &unix.SockaddrInet6{Addr: ip.As16(), Port: port}
+	} else {
+		peer = &unix.SockaddrInet4{Addr: ip.As4(), Port: port}
+	}
+	fd, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return none, false, err
+	}
+	defer unix.Close(fd)
+	if err = unix.SetsockoptInt(fd, level, ttl, hop); err != nil {
+		return none, false, err
+	}
+	if err = unix.SetsockoptInt(fd, level, recverr, 1); err != nil {
+		return none, false, err
+	}
+	if err = unix.Connect(fd, peer); err == nil {
+		return ip, true, nil
+	}
+	if err != unix.EINPROGRESS {
+		return none, false, err
+	}
+	end := time.Now().Add(limit)
+	for ctx.Err() == nil && time.Now().Before(end) {
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT | unix.POLLERR}}
+		n, e := unix.Poll(fds, min(40, max(1, int(time.Until(end).Milliseconds()))))
+		if e == unix.EINTR {
+			continue
+		}
+		if e != nil {
+			return none, false, e
+		}
+		if n == 0 {
+			continue
+		}
+		if fds[0].Revents&unix.POLLERR != 0 {
+			var data [96]byte
+			var oob [256]byte
+			_, m, _, _, e := unix.Recvmsg(fd, data[:], oob[:], unix.MSG_ERRQUEUE)
+			if e == nil {
+				if v := expiredHop(oob[:m], ip.Is6()); v.IsValid() {
+					return v, false, nil
+				}
+			}
+			return none, false, nil
+		}
+		if fds[0].Revents&unix.POLLOUT != 0 {
+			if code, e := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ERROR); e == nil && code == 0 {
+				return ip, true, nil
+			}
+			return none, false, nil
+		}
+	}
+	return none, false, ctx.Err()
 }

@@ -8,6 +8,7 @@ RUN --mount=type=cache,target=/go/pkg/mod for n in 1 2 3; do go mod download && 
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY scripts/release-pins/ ./scripts/release-pins/
+COPY scripts/host.go scripts/hopaxis-manage-linux.py ./scripts/
 ARG TARGETARCH
 ARG TARGETVARIANT
 ARG VERSION=dev

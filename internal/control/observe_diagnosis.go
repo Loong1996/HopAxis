@@ -22,6 +22,7 @@ type diagnosticNode struct {
 	port     int
 	reason   string
 	udpIssue string
+	status   spec.NodeStatus
 }
 
 func diagnosisNode(tx *sql.Tx, cur snapshot, l spec.Listener, service string) (diagnosticNode, error) {
@@ -55,6 +56,7 @@ func diagnosisNode(tx *sql.Tx, cur snapshot, l spec.Listener, service string) (d
 	}
 	info.version = speedAssignment{Generation: a.Generation, Operation: a.Operation, Revision: a.Revision}
 	info.applied = a.Listeners[pos]
+	info.status = st
 	info.port = st.Resources.ProbePort
 	if !slices.Contains(st.Drivers, spec.RouteProbeFeature) || st.Resources.AppliedGeneration != a.Generation {
 		info.udpIssue = "节点版本不支持主动 UDP 诊断，请升级后重试"
@@ -139,17 +141,21 @@ func (run *probeRun) configureDiagnosis(tx *sql.Tx, cur snapshot, route spec.Rou
 				if reason == "" && (!src.listener.SpeedEndpoint(dst.listener.ID, endpoint) || !src.applied.SpeedEndpoint(dst.listener.ID, endpoint)) {
 					reason = "该段没有已确认的相邻监听"
 				}
-				if reason == "" {
-					if err := speedPort(cur, dst.node, src.node.ID, dst.listener, endpoint, dst.port); err != nil {
-						reason = "相邻端口或地址不匹配，请检查 NAT 和测速端口"
-					}
-				}
+				var selected measurePath
 				var peers []string
 				if reason == "" {
 					var err error
 					peers, err = measurementPeers(tx, cur, src.node, dst.node, dst.listener, dst.applied, endpoint, true)
 					if err != nil {
 						reason = "未确认该段的允许来源，请先核验中转来源"
+					} else {
+						selected, err = run.paths.plan(tx, cur, src.node, dst.node, dst.listener, endpoint, dst.status, peers, true)
+						if err != nil {
+							reason = "相邻端口或地址不匹配，请检查 NAT 和测速端口"
+						}
+						if !slices.Contains(src.status.Drivers, spec.PathProbeFeature) {
+							selected.ip = ""
+						}
 					}
 				}
 				if reason != "" {
@@ -164,8 +170,8 @@ func (run *probeRun) configureDiagnosis(tx *sql.Tx, cur snapshot, route spec.Rou
 				if strings.Contains(dst.listener.Bind, ":") {
 					send.Family = "ipv6"
 				}
-				run.diagnosticStep(dst, "receive", src.node.ID, spec.ProbeCommand{Kind: spec.DatagramKind, Datagram: recv, Receive: true, Peer: peers[0], Secret: key, Port: dst.port}, "")
-				run.diagnosticStep(src, "send", dst.node.ID, spec.ProbeCommand{Kind: spec.DatagramKind, Datagram: send, Endpoint: endpoint, Secret: key, Port: dst.port}, "")
+				run.diagnosticStep(dst, "receive", src.node.ID, spec.ProbeCommand{Kind: spec.DatagramKind, Datagram: recv, Receive: true, Peer: peers[0], Secret: key, Port: selected.local, IXLease: selected.lease}, "")
+				run.diagnosticStep(src, "send", dst.node.ID, spec.ProbeCommand{Kind: spec.DatagramKind, Datagram: send, Endpoint: endpoint, Secret: key, Port: selected.external, DialIP: selected.ip}, "")
 			}
 		}
 	}
@@ -239,7 +245,7 @@ func (run *probeRun) diagnoseExchange(tx *sql.Tx, id string, r spec.Report, repl
 		cmd, v, st := run.Commands[i], run.Versions[i], r.Status
 		if reply.Target != nil || st.Error != "" || st.Diverged || r.Applied != v.Generation || r.Operation != v.Operation || st.Revision != v.Revision ||
 			st.Resources == nil || speedPaused(st, run.Summary.ServiceID) || cmd.Datagram != nil && (!slices.Contains(st.Drivers, spec.RouteProbeFeature) ||
-			st.Resources.AppliedGeneration != v.Generation || st.Resources.ProbePort == 0 || cmd.Receive && st.Resources.ProbePort != cmd.Port ||
+			st.Resources.AppliedGeneration != v.Generation || st.Resources.ProbePort == 0 || cmd.Receive && (cmd.IXLease == "" && st.Resources.ProbePort != cmd.Port || cmd.IXLease != "" && (!slices.Contains(st.Drivers, spec.AutoPortFeature) || !slices.Contains(st.Drivers, spec.PathProbeFeature))) ||
 			slices.Contains(reply.BlockedRelays, cmd.Datagram.NextListener)) {
 			run.settle("节点授权、监听或端口已变化，检查已停止")
 			return run.persist(tx)

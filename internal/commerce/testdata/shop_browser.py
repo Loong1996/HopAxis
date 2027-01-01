@@ -29,7 +29,7 @@ def session(driver, admin):
     page = ctx.new_page()
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(7000)
-    page.goto(origin+("/#commerce" if admin else "/portal"), wait_until="networkidle")
+    page.goto(origin+("/admin#commerce" if admin else "/portal"), wait_until="networkidle")
     return page
 
 

@@ -133,6 +133,9 @@ func newSupport(tx *sql.Tx, ids []string, owner string, now time.Time) (*support
 	if e != nil {
 		return nil, e
 	}
+	if e := featureCheck(tx, "support", ids...); e != nil {
+		return nil, e
+	}
 	b := &supportBatch{owner: owner, data: supportView{ID: identity.Random(), Revision: cur.Revision, Limit: supportMaxBytes, Until: now.Unix() + 120, Expires: now.Unix() + 120}, nodes: map[string]int{}, keys: map[string]string{}, details: map[string]supportDetail{}}
 	for i, id := range ids {
 		if _, ok := getNode(cur.Catalog, id); !ok || slices.Contains(ids[:i], id) {
@@ -336,6 +339,15 @@ func (s *Server) supportAPI(m *http.ServeMux) {
 				}
 				if cur.Revision != b.data.Revision {
 					return problem(409, "目录已变化，请重新预览")
+				}
+				features, e := readFeatures(tx)
+				if e != nil {
+					return e
+				}
+				for id := range b.nodes {
+					if e = features.allow(id, "support"); e != nil {
+						return e
+					}
 				}
 				for id, fp := range b.keys {
 					next, e := streamPeerID(tx, id)

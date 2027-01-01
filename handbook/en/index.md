@@ -27,7 +27,9 @@ ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 
 ![First-run database selection showing the active SQLite store](../../docs/images/first-setup.png)
 
-4. Sign in again and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
+4. Sign in again at `/admin` and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
+
+Customers can visit `/` or `/portal`. A published homepage takes precedence at `/`. If the customer app is disabled in light mode, `/portal` returns 404 and the console remains at `/admin`. Enter just the HTTPS origin when connecting a Node.
 
 ## Install offline or from a mirror
 

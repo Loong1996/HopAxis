@@ -102,6 +102,7 @@ type probeSummary struct {
 	Finished bool          `json:"finished"`
 }
 type probeRun struct {
+	paths        pathProofs
 	Quality      map[string]string `json:",omitempty"`
 	ExitListener string            `json:",omitempty"`
 	Versions     []speedAssignment `json:",omitempty"`
@@ -223,7 +224,7 @@ func (s *Server) observeExchangeCurrent(tx *sql.Tx, id string, r spec.Report, re
 			return run.persist(tx)
 		}
 		if cmd.Trace != nil {
-			if err := checkTraceDispatch(tx, run.Summary, cmd, r); err != nil {
+			if err := checkTraceDispatch(tx, run.Summary, cmd, r, s.ix.links); err != nil {
 				run.settle("节点授权或已应用配置变化，诊断已停止")
 				return run.persist(tx)
 			}
@@ -285,6 +286,8 @@ func (s *Server) observeRoutes(mux *http.ServeMux) {
 	s.adminRoute(mux, "GET /observe/history", s.observeHistory)
 	s.adminRoute(mux, "GET /observe/tests", s.observeTests)
 	s.adminRoute(mux, "POST /observe/tests", s.observeStart)
+	s.adminRoute(mux, "POST /observe/path", s.previewMeasurement)
+	s.adminRoute(mux, "POST /observe/path/verify", s.verifyMeasurement)
 	s.adminRoute(mux, "POST /observe/authorize", s.observeAuthorize)
 	s.adminRoute(mux, "GET /observe/latency", s.observeLatency)
 	s.adminRoute(mux, "POST /observe/schedule", s.scheduleProbe)
@@ -406,9 +409,9 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 			return problem(409, "请刷新后确认当前配置版本与测速路径")
 		}
 		if isTrace(in.Kind) {
-			run, e = startTrace(tx, cur, in, req.Grant, now)
+			run, e = startTrace(tx, cur, in, req.Grant, now, s.ix.links)
 		} else {
-			run, e = makeConfiguredRun(tx, cur, in, now, req.speedInput)
+			run, e = makeConfiguredRun(tx, cur, in, now, req.speedInput, s.ix.links)
 		}
 		if e != nil {
 			return e
@@ -445,7 +448,7 @@ func (s *Server) observeStart(r *http.Request) (any, error) {
 func makeRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time) (probeRun, error) {
 	return makeConfiguredRun(tx, cur, in, now, speedInput{})
 }
-func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, options speedInput) (probeRun, error) {
+func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, options speedInput, paths ...pathProofs) (probeRun, error) {
 	speed := isSpeed(in.Kind)
 	if !speed && in.Kind != "ping" && in.Kind != "tcp" && in.Kind != diagnoseKind {
 		return probeRun{}, problem(400, "请选择已支持的测试类型")
@@ -462,6 +465,15 @@ func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, o
 	for _, l := range cur.Plan.Listeners {
 		ids[l.ID] = l
 	}
+	if !speed {
+		idsToCheck := make([]string, 0, len(route.ListenerIDs))
+		for _, lid := range route.ListenerIDs {
+			idsToCheck = append(idsToCheck, ids[lid].NodeID)
+		}
+		if err := featureCheck(tx, "diagnosis", idsToCheck...); err != nil {
+			return probeRun{}, err
+		}
+	}
 	if ids[route.ListenerIDs[0]].Strategy == "reverse" {
 		return probeRun{}, problem(422, "反向隧道不支持正向测速")
 	}
@@ -474,6 +486,9 @@ func makeConfiguredRun(tx *sql.Tx, cur snapshot, in probeInput, now time.Time, o
 		}
 	}
 	run := probeRun{Summary: probeSummary{probeInput: in, ID: identity.Random(), Revision: cur.Revision, Created: now, Expires: now.Add(30 * time.Second)}}
+	if len(paths) > 0 {
+		run.paths = paths[0]
+	}
 	if in.Kind == diagnoseKind {
 		err := run.configureDiagnosis(tx, cur, route, ids)
 		return run, err

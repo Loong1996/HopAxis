@@ -405,7 +405,7 @@ class Site:
                     "**/*",
                     lambda r: r.continue_() if r.request.url.startswith(self.origin + "/") else r.abort(),
                 )
-                page.goto(self.origin + "/#resources", wait_until="networkidle")
+                page.goto(self.origin + "/admin#resources", wait_until="networkidle")
                 page.locator("#password").fill(password)
                 page.locator("#login [type=submit]").click()
                 page.locator("#shell .console main").wait_for()

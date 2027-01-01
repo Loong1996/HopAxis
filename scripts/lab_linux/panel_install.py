@@ -138,7 +138,7 @@ def run(args):
                     page = browser.new_page(ignore_https_errors=True, locale="zh-CN")
                     origin = f"https://127.0.0.1:{args.publish}"
                     page.route("**/*",lambda r: r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
-                    page.goto(origin,wait_until="networkidle")
+                    page.goto(origin + "/admin",wait_until="networkidle")
                     page.locator("#password").fill(passwd)
                     page.locator('#login [type="submit"]').click()
                     expect(page.locator("#login")).not_to_be_visible()

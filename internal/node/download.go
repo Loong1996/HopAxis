@@ -17,14 +17,16 @@ import (
 )
 
 type nodeDownload struct {
-	nonce    string
-	id       string
-	done     chan struct{}
-	wake     chan struct{}
-	cancel   context.CancelFunc
-	step     *atomic.Pointer[spec.DownloadProgress]
-	prepared *updater.Prepared
-	err      error
+	preflight string
+	checked   time.Time
+	nonce     string
+	id        string
+	done      chan struct{}
+	wake      chan struct{}
+	cancel    context.CancelFunc
+	step      *atomic.Pointer[spec.DownloadProgress]
+	prepared  *updater.Prepared
+	err       error
 }
 
 func (d *nodeDownload) close() {
@@ -33,7 +35,7 @@ func (d *nodeDownload) close() {
 		<-d.done
 		d.prepared.Close()
 	}
-	*d = nodeDownload{}
+	*d = nodeDownload{preflight: d.preflight, checked: d.checked}
 }
 
 // Snapshot the already authenticated control channel. HTTP redirects and
@@ -76,6 +78,17 @@ func (n *Node) downloadReport(r *spec.Report) {
 		return
 	}
 	r.Status.Drivers = append(r.Status.Drivers, spec.DeliveryFeature, "delivery-linux-"+updatecenter.Arch())
+	if n.o.Updates && n.o.UpdateBridge == "" && len(r.Status.Drivers)+2 <= spec.MaxNodeCapabilities {
+		d := &n.download
+		if time.Since(d.checked) >= 30*time.Second {
+			d.preflight, _ = updater.Preflight(n.o.Driver.DataDir)
+			d.checked = time.Now()
+		}
+		r.Status.Drivers = append(r.Status.Drivers, "upgrade-check-"+d.preflight)
+		if _, err := os.Stat("/.dockerenv"); err == nil {
+			r.Status.Drivers = append(r.Status.Drivers, "upgrade-container")
+		}
+	}
 	if n.o.UpdateBridge != "" && len(r.Status.Drivers) < spec.MaxNodeCapabilities {
 		if h, ok := n.updateService(); ok && h.Source != "offline" && h.Source != "mirrors-only" && !updatecenter.DeliveryEnabled(n.o.UpdateBridge, h) {
 			r.Status.Drivers = append(r.Status.Drivers, "delivery-host-legacy")

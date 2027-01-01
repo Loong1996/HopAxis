@@ -28,9 +28,9 @@ function channelView(data,k){
    ['一次性网页登录',summary(!p.paused&&p.login&&caps.login)],['管理员操作',summary(!p.paused&&p.operations&&caps.admin)],
    ['分步助手',summary(!p.paused&&p.guide)],['撤回助手答复',p.recall?p.recall+' s':'不自动撤回']])}
   <p>${k==='telegram'?'用户私聊和独立授权的管理员命令使用个人机器人。旧管理员机器人仍可使用原查询和草稿命令。':'请注册 hx、ops 和 ai 私聊命令。参数 command 为一段文本。'}</p>
-  <details class="fold"><summary>本机授权变量</summary>
+  <details class="fold"><summary>对接凭据与身份</summary>
    <code translate="no">${(k==='telegram'?['TELEGRAM_USER_WEBHOOK_SECRET_FILE']:['DISCORD_APPLICATION_ID','DISCORD_PUBLIC_KEY']).map(v=>html`HOPAXIS_${v}<br>`)}
-    ${['USER_ALLOW_WRITES','ADMIN_ID','ADMIN_ALLOW_ACTIONS','BOT_TOKEN_FILE'].map(v=>html`HOPAXIS_${k.toUpperCase()}_${v}<br>`)}HOPAXIS_PORTAL_URL</code>
+    ${['ADMIN_ID','BOT_TOKEN_FILE'].map(v=>html`HOPAXIS_${k.toUpperCase()}_${v}<br>`)}HOPAXIS_PORTAL_URL</code>
   </details></section>`
 }
 async function mount(){
@@ -87,10 +87,10 @@ function transport(checkOnly){
 }
 function edit(){
  const data=host().data,p=data.policy
- const settings=[['paused','暂停此通道'],['personal','个人服务与规则查询'],['writes','允许本人规则变更和兑换'],['login','开放网页一次性登录，仍需客户本人同意'],['operations','授权本机指定的管理员查询、续期和重置用量'],['alerts','向指定管理员私聊发送作业异常提醒'],['updates','允许管理员发起升级、节点回退并确认网页复核的维护任务'],['guide','开放私聊分步助手']]
+ const settings=[['paused','暂停此通道'],['personal','个人服务与规则查询'],['writes','允许本人规则变更和兑换'],['login','开放网页一次性登录，仍需客户本人同意'],['operations','授权本机指定的管理员查询、续期和重置用量'],['drafts','允许指定管理员生成线路草稿，执行仍需网页确认'],['alerts','向指定管理员私聊发送作业异常提醒'],['updates','允许管理员发起升级、节点回退并确认网页复核的维护任务'],['guide','开放私聊分步助手']]
  open({title:'调整私聊与助手权限',wide:true,body:html`
   ${notice('私聊内容会经过对应平台。仅授权本人控制的私聊账号，切勿在对话里发送密码、密钥或动态码。','warn')}
-  ${p.version===0&&data.telegram.writes&&notice('现有 Telegram 规则启停按本机许可执行。首次保存本页后，还需勾选个人服务和本人规则写入才能继续使用。','warn')}
+  ${data.legacy_writes&&data.telegram.writes&&notice('现有 Telegram 规则启停按本机许可执行。首次保存本页后，还需勾选个人服务和本人规则写入才能继续使用。','warn')}
   <div class="hx-bot-grid">${channels.map(k=>html`<section class="surface block"><h3 translate="no">${label[k]}</h3>
    ${settings.map(([field,title])=>check(title,k+'-'+field,p[k][field]))}
    ${input('自动撤回助手答复（秒）',k+'-recall',p[k].recall,html`type="number" min="0" max="1200" step="1" required`,'0 为关闭。可设 30–1200 秒，需机器人令牌及删除权限。')}

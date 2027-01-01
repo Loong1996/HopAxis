@@ -1,5 +1,63 @@
 # 通过 SSH 管理本机服务
 
+## 直接升级或卸载
+
+在**安装服务的 Linux 宿主机**运行下列命令。原生安装使用已有的 `hopaxis` 程序。一键 Docker 面板、独立 Docker 节点和 Compose 节点的新装程序会从已校验的镜像或安装包中提取本机命令，校验发行清单，保留现有原生引导程序。Docker 面板要求 root 安装和本机标准 Docker 套接字。请勿在应用容器中执行。
+
+```sh
+sudo hopaxis update --check
+sudo hopaxis update
+```
+
+只有一个角色时自动选择。同机有两种角色时请明确指定 `controller` 或 `node`。面板默认查询自己的最新正式版，节点默认跟随当前面板版本。可以通过 `--version v2.x.y` 指定更高的正式版本。`--check` 会登录并读取状态，可能会刷新版本索引，没有停机或下发。默认先显示目标和当前版本，需要输入 `yes` 才会继续。
+
+- **面板**沿用[更新中心](update-center.md)的版本来源、预览、管理员复核、备份、重启和健康检查。更新时面板会短暂中断，成功以对应任务的最终回执为准。标准 systemd 面板全新安装会开启更新服务，可在安装时用 `--no-updates` 关闭。已有安装、手工配置、HA 和精简版不会因补装命令而更改授权。
+- **节点**沿用「节点维护」的在线状态、版本和权限复核、缓存与下载策略。`--accelerate` 选择面板补包加速。独立 Docker 只更新卷内程序，已接入宿主更新服务的 Compose 角色会更新镜像。面板无法访问或节点离线时请先恢复管理通信。首次启用更新或检测到数据目录禁止执行时，先在管理后台 `/admin` 的「节点维护」运行升级预检。
+- 命令默认使用本机登记的管理地址和公钥指纹，面板优先读取本机 CA。修改过监听或使用可信反向代理时可显式给出 `--controller https://面板域名:端口` 以及经核实的 `--fingerprint` 或 `--ca`。管理通信根地址不带 `/admin`。Docker 面板的安装目录非默认时请加 `--dir /实际安装目录`，同角色混装请加 `--native` 或 `--docker`。
+- 登录时在终端隐藏输入主管理员密码，已开启两步验证时再输入验证码。面板升级复核需要**新的**验证码。请只在可信主机上输入密码。对于第三方托管的节点，建议直接在管理后台发起升级，或用「节点维护」生成的一次性 SSH 命令。自动化可使用权限 `0600` 的 `--password-file`、`--otp-file` 及 `--approval-otp-file`，`--yes` 只跳过交互确认，不跳过身份、权限和版本检查。不要把密码写在命令行里。
+- 默认等待 16 分钟，可用 `--timeout 20m` 调整。终端断开或超时后，已提交的任务仍可能在执行。请到管理后台核实最终状态后再决定是否重试。
+
+### 旧版补装命令
+
+旧版没有 `hopaxis update` 或宿主机找不到 `hopaxis` 时，在已核对项目来源的 root 终端执行下列命令。默认使用与脚本配套的发行版。补装不会替换旧引导程序、改动服务配置或重启进程。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/install.sh | sh -s -- --commands-only
+```
+
+也可在已核验的新版离线发行目录运行 `sudo sh ./install.sh --offline . --commands-only`。若已有其他版本的 `hopaxis`，安装器会显示备用命令 `hopaxis-cli`，此时用 `sudo hopaxis-cli update node` 或 `sudo hopaxis-cli uninstall node --purge`。旧面板如果未接入宿主更新服务，请先按[首次授权说明](update-center.md)接入。补装命令不会绕过旧版本的管理授权。
+
+### 卸载和清空
+
+```sh
+sudo hopaxis uninstall --check
+sudo hopaxis uninstall node
+```
+
+默认停止并移除对应服务，保留配置和数据供重装。下面的 `--purge` 会**永久删除数据**，包括该机所选角色的数据库、凭据、版本和安装记录，以及 Docker 部署的专属数据卷。先将备份复制到待删目录和卷以外的位置，核实可恢复，再按需要**只选一条**。`all` 仅针对本机安装器识别到的角色，远程节点需在各自宿主机操作。
+
+```sh
+sudo hopaxis uninstall node --purge
+sudo hopaxis uninstall controller --purge
+sudo hopaxis uninstall all --purge
+```
+
+先加 `--check` 可以只看范围。交互模式按提示输入整行确认词。若已经复核备份和清理范围，自动化可用 `sudo hopaxis uninstall all --purge --yes`。无确认清空必须写明角色。命令会先核对服务来源、配置摘要、挂载、容器和卷归属，遇到自定义覆盖、共享卷、身份不符或未完成的更新任务时拒绝对应操作。请先检查提示，分步清理中断后应核对剩余文件和卷。
+
+最后一个角色移除后，会尝试清理本机安装器登记的共享程序和驱动。Docker 还会按安装或更新记录中的镜像 ID 尝试移除未被容器引用的正式版镜像。其他受管卷仍在、镜像另有自定义标签或身份不符时跳过。只清理与该机节点身份一致、已经停用且没有挂起任务和恢复记录的宿主网络服务数据。保留外部数据库、手工配置、系统软件包和账号、第三方证书、共享镜像、宿主机网络调优及恢复记录。准备废弃的节点请在管理后台另行撤销身份。自建 Compose 项目和手工部署需按自己的安装清单清理。
+
+### 缺少依赖时
+
+安装脚本会列出缺少的工具和当前软件源对应的安装命令，覆盖 apt、dnf、yum、apk、pacman 和 zypper。缺少 Docker 或 Compose v2 时，先核对本机软件源是否包含相应版本。安装命令只显示，系统包仍由管理员决定是否安装。
+
+如果最外层的 `curl` 或 `bash` 就不存在，下载脚本无法启动。例如 Debian 或 Ubuntu 的 root 终端先执行下列命令，再重新粘贴接入或安装命令。
+
+```sh
+apt-get update && apt-get install -y ca-certificates curl bash
+```
+
+## 原有交互菜单
+
 仅维护官方一键安装的 Docker 面板时，可直接使用[安装脚本的卸载和重装命令](install-panel.md#卸载和重装)。默认保留数据，无须先安装全局管理菜单。
 
 登录目标 Linux 主机，进入独立核验过的同版完整发行目录，设置好 `HOPAXIS_VERSION`。新版可以随[原生部署](linux.md)或[一键 Docker 面板](install-panel.md)添加 `--manage`，也可只安装管理命令。旧版缺少管理助手时，继续使用原有查询命令。
