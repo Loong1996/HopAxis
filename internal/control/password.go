@@ -41,6 +41,9 @@ func ChangePassword(dir, password string) error {
 			return e
 		}
 		c.PasswordHash = hash
+		if e = resetRecovery(tx, c, password); e != nil {
+			return e
+		}
 		if e = persist.Save(tx, "auth", c); e != nil {
 			return e
 		}

@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.15.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.15.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/HopAxis-docs.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.16.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.16.0/HopAxis-docs.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
@@ -9,7 +9,11 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
   <img src="docs/images/qinglan-mobile-zh-CN.png" width="21%" alt="手机控制台中的同一组线路">
 </p>
 
-**v2.15.0 默认使用经典主题**。上图展示可选的青岚渡和本地测试节点。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
+**重装前先检查恢复材料。** 先升级面板并用主管理员登录，再升级 Node。进入「节点管理 → 认领旧节点 → 查看详情」，逐台确认已同步。启用两步验证时，请在「数据库与备份」另行导出加密灾备包，保存在主机外并与密码分开。认领默认关闭。[节点恢复指南](docs/node-recovery.md) · [发布说明](docs/releases/v2.16.0.md)
+
+首次向导可选七种经典配色和 Windows 显示方式。绑定验证器只需一次动态码，专用 TCP 监听和 Docker 端口发布在「完成设置」时统一应用。
+
+**v2.16.0 默认使用经典主题**。上图展示可选的青岚渡和本地测试节点。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
 
 桌面左下角可快速切换中英文。悬停或点击版本号查看更新，绿色表示最近检查为最新，黄色表示可升级，红色表示重要更新，灰色表示状态待确认。新装向导默认英文，可直接选择「简体中文」。
 
@@ -18,7 +22,7 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
 标准 Linux 一键面板会统一安装和升级控制器、宿主机命令与监管服务。v2.14.0 用户可勾选同步宿主组件后在更新中心升级。旧版缺少命令或独立监管服务时，在默认安装的宿主机核实发行来源和备份后运行下方命令。首次接入会提示确认重建。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --upgrade-panel
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.16.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 

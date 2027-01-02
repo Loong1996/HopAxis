@@ -1,3 +1,4 @@
+import {exportRecovery} from './recovery.js'
 import {ConnectionSettings} from './connection-settings.js'
 import {mountRegion, textPart} from './react-root.js'
 import {$, title, status, details, button, notice, check, input, select, stamp, size} from './ui.js'
@@ -100,6 +101,11 @@ function view() {
           {button('database-action', '测试与切换', 'forward', 'primary', 'copy')}
           {button('database-action', '导出加密备份', 'lock', '', 'export')}
           {button('database-action', '恢复备份', 'history', '', 'restore')}
+          {!ui.state.staff && (
+            <button className="btn" type="button" onClick={exportRecovery}>
+              {t('导出节点认领灾备包')}
+            </button>
+          )}
         </div>
       </section>
       <section className="surface block module-group">

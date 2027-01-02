@@ -50,6 +50,7 @@ type enrollment struct {
 	Pair    identity.Pair
 }
 type Node struct {
+	recovery         recoveryState
 	secureLink       spec.SecureSelection
 	secureLocked     bool
 	secureTried      int64
@@ -157,7 +158,7 @@ func Run(ctx context.Context, o Options) error {
 	defer n.stopKernels()
 	defer n.closeManagementRelay()
 	if o.LocalStatus {
-		if local, err := listenLocal(o, n.auth.Pair.Cert != ""); err != nil {
+		if local, err := listenLocal(n.o, n.auth.Pair.Cert != ""); err != nil {
 			log.Print("本机状态接口暂不可用，请检查数据目录的路径长度与权限")
 		} else {
 			n.local = local
@@ -190,6 +191,9 @@ func (n *Node) start() error {
 		err = persist.Save(n.db, "identity", n.auth)
 	}
 	if err != nil {
+		return err
+	}
+	if err = n.loadRecovery(); err != nil {
 		return err
 	}
 	if n.auth.ID != n.o.ID || n.auth.Pin != n.o.Fingerprint {
@@ -495,7 +499,7 @@ func (n *Node) register(ctx context.Context) error {
 }
 
 func (n *Node) update(ctx context.Context, a spec.Assignment, dns *spec.AccessDNS) error {
-	if a.Generation <= n.applied.Generation {
+	if !n.recovery.binding.Held && a.Generation <= n.applied.Generation {
 		return errors.New("拒绝旧版本")
 	}
 	if len(a.AccessGroups) > 0 && !n.negotiated(spec.AccessFeature) {
@@ -571,6 +575,12 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 	// Meter failures are diagnostic only. They must not reject a valid listener.
 	st.MeterError = metricError
 	report := spec.Report{Status: st, Operation: n.applied.Operation, Applied: n.applied.Generation, Rejected: n.rejected}
+	if n.recovery.binding.Held {
+		report.Applied = 0
+		report.Operation = ""
+		report.Status.Revision = 0
+		send = false
+	}
 	if send {
 		var e error
 		report.Batch, e = n.batch()
@@ -627,6 +637,14 @@ func (n *Node) exchange(ctx context.Context, send bool, metricError string) (boo
 		n.support.add("disconnect")
 		n.support.online = false
 		return false, err
+	}
+	if n.recovery.binding.Held && (reply.Target == nil || len(reply.Target.Listeners) == 0) {
+		n.local.heartbeat(st.Drivers, true)
+		if reply.Target != nil {
+			n.rejected = reply.Target.Generation
+			n.lastError = "已保护原转发配置，拒绝空配置"
+		}
+		return false, nil
 	}
 	n.local.heartbeat(st.Drivers, !reply.Diverged && st.Error == "")
 	if reply.Flows != nil && !reply.Diverged && reply.Target == nil && reply.Flows.Generation == n.applied.Generation && slices.Contains(reply.Features, spec.RouteHealthFeature) {

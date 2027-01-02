@@ -1,3 +1,5 @@
+import {RecoveryPage} from './recovery.js'
+import {t} from './console-preferences.js'
 import {attributeProps, textPart} from './react-root.js'
 import {inboundDetails, bindInbound} from './inbound-access.js'
 import {autoSource, ixDetails, bindIXDetails} from './ix-sources.js'
@@ -9,7 +11,7 @@ import {limitStatus} from './limits.js'
 import {hostRows, hostActions, bindHostActions} from './host-inventory.js'
 import {primaryDetails} from './primary-ip.js'
 import {fxpV3Description} from './fxp-v3.js'
-import {title, symbol, button, empty, tool, details, notice, tabs, status} from './ui.js'
+import {icon, title, symbol, button, empty, tool, details, notice, tabs, status} from './ui.js'
 import {
   ui,
   vendorInventory,
@@ -234,6 +236,9 @@ function destinationRow(item) {
 }
 const rows = {nodes: nodeRow, destinations: destinationRow, templates: templateRow, mappings: mappingRow}
 export function resourcesPage() {
+  const [recover, setRecover] = React.useState(false)
+  const supported = ui.resource === 'nodes' && !ui.state.staff
+  if (supported && recover) return <RecoveryPage back={() => setRecover(false)} />
   const kind = ui.resource,
     items = catalog()[kind]
   const inventory = kind === 'mappings' ? vendorInventory() : null
@@ -268,7 +273,19 @@ export function resourcesPage() {
   return (
     <>
       {' '}
-      {title(headings[kind], items.length ? explain[kind] : '', items.length > 0 && add)}
+      {title(
+        headings[kind],
+        items.length ? explain[kind] : '',
+        <div className="actions">
+          {supported && (
+            <button type="button" className="btn" data-reclaim="" onClick={() => setRecover(true)}>
+              {icon('history')}
+              {t('认领旧节点')}
+            </button>
+          )}
+          {items.length > 0 && add}
+        </div>,
+      )}
       <div className="surface block resources">
         {tabs('select-resource', resources, kind, '资源类型')}
         {inventory?.pools.map(pool => (

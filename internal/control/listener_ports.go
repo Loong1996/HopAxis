@@ -190,3 +190,17 @@ func (s *Server) listenerProof(st updatecenter.Status) (bool, error) {
 	}
 	return true, nil
 }
+
+func (s *Server) resumeSetupPorts(intent updateIntent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, e := os.ReadFile(s.stageFile())
+	var stage listenerStage
+	if e != nil || json.Unmarshal(raw, &stage) != nil || stage.ID != intent.Ticket || stage.Ports != intent.Ports || intent.Action != updatecenter.PublishPorts || intent.Current != s.options.Version || !time.Now().Before(intent.Expires) || s.startup.Required ||
+		updatecenter.SubmitPorts(s.options.UpdateBridge, s.options.Version, intent.Ticket, intent.Generation, intent.Ports) != nil {
+		_ = audit(s.db, "admin", "setup_ports_cancelled", intent.Ticket)
+		return
+	}
+	s.updates.approved = intent
+	s.links.listeners.deadline = intent.Expires
+}

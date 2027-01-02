@@ -1,0 +1,74 @@
+.rc-page,.rc-form{display:grid;gap:var(--gap);min-width:0}
+.rc-title,.rc-live,.rc-info,.rc-bottom,.rc-top,.rc-action,.rc-action small,.rc-link,.rc-name{display:flex;gap:10px;align-items:center}
+.rc-title,.rc-info,.rc-top,.rc-action{justify-content:space-between}
+.rc-title h1{margin-top:5px}
+.rc-link{font-size:14px;color:var(--accent-ink);font-weight:570;gap:6px}
+.rc-link:hover{text-decoration:underline}
+.rc-link .icon,.rc-action small .icon{height:16px;width:16px}
+.rc-page .rc-card{padding:0;overflow:hidden}
+.rc-card .rc-center{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding:26px 24px 34px;background:radial-gradient(ellipse at 50% 5%,var(--icon-bg),transparent 70%)}
+.rc-center p{font-size:15px}
+.rc-center img{max-width:100%;height:auto}
+.rc-center .btn{margin-top:8px;padding:12px 26px}
+.rc-info,.rc-top,.rc-action{border-top:var(--line);padding:21px 30px;gap:15px}
+.rc-info p{margin-top:5px}
+.rc-info h3 small{margin-left:5px;padding:3px 10px;border-radius:16px;background:var(--recess);color:var(--accent-ink)}
+.rc-info .rc-link,.rc-live .btn{margin-left:auto;flex:none}
+.rc-info i,.rc-name i,.rc-live i,.rc-center i{display:grid;place-items:center;flex:none;border-radius:14px;background:var(--icon-bg);color:var(--accent);width:46px;height:46px}
+.rc-card.block{padding:26px 30px}
+.rc-card.block h2{font-size:19px;margin-bottom:21px}
+.rc-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(14px,3vw,52px)}
+.rc-steps>div{display:flex;gap:12px}
+.rc-steps b{display:grid;place-items:center;flex:none;border-radius:50%;width:28px;height:28px;background:var(--icon-bg);color:var(--accent-ink)}
+.rc-steps h3{margin:3px 0 6px}
+.rc-bottom{font-size:14px;color:var(--hint);flex-wrap:wrap}
+.rc-card .rc-bottom{padding-top:17px;margin-top:20px;border-top:var(--line)}
+.rc-live i,.rc-center i{width:66px;height:66px;border-radius:50%;border:3px solid var(--accent)}
+.rc-live i .icon,.rc-center i .icon{width:28px;height:28px}
+.rc-live{gap:20px}
+.rc-live p{margin-top:8px}
+.rc-live strong{color:var(--accent-ink);font-size:17px}
+.rc-top{border-top:0}
+.rc-columns{display:grid;grid-template-columns:24px minmax(0,1.35fr) minmax(0,1.2fr) 1fr .75fr .65fr;gap:12px;align-items:center;padding:0 30px;border-top:var(--line)}
+.rc-head{min-height:46px;font-size:13px;color:var(--hint);background:var(--recess)}
+.rc-item{font-size:14px;min-height:84px;font-weight:450;cursor:pointer}
+.rc-item:has(:checked){background:var(--picked)}
+.rc-item:hover{background:var(--hover)}
+.rc-item strong,.rc-item small{display:block}
+.rc-item strong{font-size:16px;font-weight:620}
+.rc-name i{width:40px;height:40px}
+.rc-ports{max-height:76px;overflow:auto}
+.rc-action .icon{color:var(--good)}
+.rc-period{display:flex;gap:6px;background:var(--recess);padding:4px;border-radius:14px}
+.rc-period label{cursor:pointer;flex:1;padding:8px;text-align:center;border-radius:11px;color:var(--hint)}
+.rc-period input{position:absolute;opacity:0;width:1px}
+.rc-period label:focus-within{outline:2px solid var(--accent)}
+.rc-period label:has(:checked){background:var(--surface);color:var(--accent-ink);box-shadow:var(--lift)}
+@media(max-width:1080px){
+.rc-columns,.rc-action,.rc-info,.rc-top{padding-inline:18px}
+.rc-name i{display:none}
+}
+@media(max-width:790px){
+.rc-title,.rc-top,.rc-action,.rc-live,.rc-info{flex-wrap:wrap}
+.rc-title h1{font-size:25px}
+.rc-info i{display:none}
+.rc-card.block{padding:22px}
+.rc-steps{grid-template-columns:1fr}
+.rc-live i{height:48px;width:48px}
+.rc-live .btn,.rc-action .btn{width:100%}
+.rc-live{gap:12px}
+.rc-live h2,.rc-top h2{font-size:19px}
+.rc-head{grid-template-columns:24px 1fr}
+.rc-head span:not(:nth-child(2)){display:none}
+.rc-item{grid-template-columns:22px 1.1fr 1fr;gap:7px;padding:15px}
+.rc-name{grid-column:2/4;grid-row:1}
+.rc-ports{grid-column:2/4;grid-row:2}
+.rc-item span:nth-child(4){grid-column:2}
+.rc-item small:last-child{grid-column:2/4}
+.rc-action{justify-content:center}
+.rc-title .btn{font-size:13px;padding:8px 12px}
+}
+.panel-startup .ps-language:has(>button:nth-child(3)){grid-template-columns:repeat(3,1fr)}
+.panel-startup .ps-scaling .ps-language{gap:5px}
+.panel-startup .ps-scaling button,.panel-startup .ps-language button{padding-inline:9px}
+@media(max-width:410px){.panel-startup .ps-scaling button,.panel-startup .ps-language button{padding-inline:5px;font-size:13px}}

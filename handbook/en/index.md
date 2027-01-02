@@ -25,6 +25,10 @@ ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 
 3. Sign in at `https://127.0.0.1:9800/admin`. The first-run wizard opens in English unless a language was already saved. Use the language switch to select Simplified Chinese. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
 
+Classic offers seven color presets. Windows desktops use the original size by default. Switch to system scaling in the wizard or under **System settings → Language and appearance**. Pair an authenticator with one code or do it later. Review the allowed sources for TCP. Listener changes are applied on **Finish setup**. When publishing Docker ports, wait for the restart and check the active mapping.
+
+After a reinstall you can [import a node recovery file](recovery.md) during panel setup. Open recovery after initialization.
+
 ![Application presets in the first-run wizard](../../docs/images/first-setup.png)
 
 4. Sign in again at `/admin` and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.

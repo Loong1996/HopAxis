@@ -207,7 +207,17 @@ func (n *Node) loop(ctx context.Context) error {
 				c.counter.add(func(v *spec.ManagementBytes) { v.Retries++ })
 				nextSync = time.Now().Add(delay)
 				delay = min(30*time.Second, delay*2)
+				if n.tryRecovery(ctx) {
+					nextSync = time.Time{}
+					delay = time.Second
+					continue
+				}
+				if n.recovery.offer.Window != "" {
+					nextSync = before(nextSync, n.recovery.probe)
+				}
 			default:
+				n.recovery.offer = spec.Rejoin{}
+				n.refreshEscrow(ctx)
 				if delay > time.Second {
 					c.nextTraffic = time.Time{}
 				}
@@ -255,6 +265,10 @@ func (n *Node) loop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
+		case task := <-n.local.rebindWork():
+			task.result <- n.rebind(ctx, task)
+			nextSync = time.Time{}
+			delay = time.Second
 		case <-n.local.wakeup():
 			nextSync = time.Time{}
 			delay = time.Second

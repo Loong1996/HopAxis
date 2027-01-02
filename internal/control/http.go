@@ -136,7 +136,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if len(s.sessions) >= 512 {
 		return problem(429, "会话过多，请稍后重试")
 	}
-	if err := s.confirmAdminLogin(ip, req.OTP); err != nil {
+	if err := s.confirmAdminLogin(ip, req.OTP, req.Password); err != nil {
 		return err
 	}
 	delete(s.attempts, ip)
@@ -235,6 +235,7 @@ func (s *Server) Handler() http.Handler {
 					delete(s.sessions, staffSessionKey(p.staff.Username, c.Value))
 				} else {
 					delete(s.sessions, identity.Hash(c.Value))
+					s.stopRecovery("logout")
 				}
 				s.mu.Unlock()
 				http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Secure: true, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})

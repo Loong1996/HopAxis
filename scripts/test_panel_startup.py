@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 from test_ui import launch, running, spare_port
 
 
-def exercise(binary, engine, out):
+def exercise(binary, engine, out, factor=False):
     with contextlib.ExitStack() as stack:
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hopaxis-setup-")))
         initial, final = secrets.token_urlsafe(23), secrets.token_urlsafe(23)
@@ -46,7 +46,9 @@ def exercise(binary, engine, out):
         pw = stack.enter_context(sync_playwright())
         browser = stack.enter_context(launch(pw, engine))
         page = browser.new_page(
-            ignore_https_errors=True, locale="zh-CN", reduced_motion="reduce", service_workers="block"
+            ignore_https_errors=True, locale="zh-CN", reduced_motion="reduce", service_workers="block",
+            **({"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36",
+                "device_scale_factor":2} if factor else {})
         )
         page.set_default_timeout(8500)
         errors = []
@@ -114,6 +116,14 @@ def exercise(binary, engine, out):
         page.reload(wait_until="networkidle")
         step(1)
         expect(loc('.ps-language [value="zh-CN"]')).to_have_attribute("aria-pressed","true")
+        assert loc(".ps-swatches button").count()==7
+        loc(".ps-swatches button").nth(2).click()
+        expect(loc(".ps-swatches button").nth(2)).to_have_attribute("aria-pressed","true")
+        if factor:
+            expect(loc(".ps-scaling")).to_be_visible()
+            loc(".ps-scaling button").last.click()
+            assert page.evaluate("localStorage.getItem('hopaxis-windows-fit')")=="off"
+            loc(".ps-scaling button").first.click()
         loc(".ps-choice").nth(1).click()
         next_step()
         step(2)
@@ -123,6 +133,16 @@ def exercise(binary, engine, out):
         expect(loc(".ps-form [role=alert]")).to_be_visible()
         loc(".ps-body [name=new_password]").fill(final)
         loc(".ps-body [name=repeat]").fill(final)
+        if factor:
+            from test_admin_factor import totp
+            loc(".ps-factor button").first.click()
+            expect(loc(".ps-pair svg")).to_be_visible()
+            expect(loc(".ps-actions [type=submit]")).to_be_disabled()
+            assert not loc(".ps-body [name=password],.ps-body [name=confirm]").count()
+            loc(".ps-pair input").fill(totp(loc(".ps-pair code").text_content()))
+            expect(loc(".ps-factor textarea")).to_be_visible()
+            codes=loc(".ps-factor textarea").input_value().splitlines()
+            assert len(codes)==8
         next_step()
         step(3)
         loc("[name=site_name]").fill("HopAxis QA")
@@ -135,10 +155,10 @@ def exercise(binary, engine, out):
         expect(loc("[name=tcpPort]")).to_have_value(str(port + 1))
         loc("[name=tcpIP]").fill("127.0.0.1")
         loc("[name=tcpPort]").fill(str(tcp))
-        loc(".ps-body [name=password]").fill(initial)
-        loc(".ps-body [name=confirm]").check()
+        assert not loc(".ps-body [name=password],.ps-body [name=confirm]").count()
         next_step()
         step(5)
+        assert not page.request.get(api + "security/listeners").json()["tcp"]["active"]
         loc(".ps-choice").nth(1).click()
         next_step()
         step(6)
@@ -151,14 +171,16 @@ def exercise(binary, engine, out):
         expect(loc(".ps-body [name=new_password]")).to_have_value("")
         loc(".ps-body [name=new_password]").fill(final)
         loc(".ps-body [name=repeat]").fill(final)
-        loc(".ps-body [name=password]").fill(initial)
-        loc(".ps-body [name=confirm]").check()
+        assert not loc(".ps-body [name=password],.ps-body [name=confirm]").count()
         next_step()
         expect(loc("#login")).to_be_visible()
         ready()
         assert page.request.post(api + "login", data={"password": initial}).status == 401
         page.reload(wait_until="networkidle")
         login(final)
+        if factor:
+            loc("#admin-otp").fill(codes[0])
+            loc("#login [type=submit]").click()
         expect(loc(".console main h1")).to_be_visible()
         expected = {"observe", "dns", "notifications"}
         cfg = page.request.get(api + "apps").json()
@@ -182,5 +204,6 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=Path("bin/hopaxis"))
     parser.add_argument("--browser", choices=["chromium", "webkit", "firefox"], default="chromium")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--factor", action="store_true")
     opts = parser.parse_args()
-    exercise(opts.binary.resolve(), opts.browser, opts.out)
+    exercise(opts.binary.resolve(), opts.browser, opts.out, opts.factor)

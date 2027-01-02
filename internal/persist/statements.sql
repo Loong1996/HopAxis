@@ -208,6 +208,7 @@ UPDATE maintenance SET request=NULL,status='expired' WHERE status='pending' AND 
 UPDATE maintenance SET request=NULL,status=?,result=? WHERE id=? AND node=? AND status='pending'
 
 -- nodes.go
+INSERT INTO nodes(id,token,expires,cert) VALUES(?,'',0,?)
 INSERT INTO nodes(id,token,expires) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires=excluded.expires
   mysql INSERT INTO nodes(id,token,expires) VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE token=incoming.token,expires=incoming.expires
 INSERT INTO usage VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(day,node,role,service,listener) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,incomplete=max(incomplete,excluded.incomplete)

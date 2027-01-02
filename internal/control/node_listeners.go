@@ -355,19 +355,31 @@ func init() {
 	}})
 }
 
+type listenerChange struct {
+	Version   int64                  `json:"version"`
+	TCP       *nodeBinding           `json:"tcp"`
+	HTTP      *nodeBinding           `json:"http"`
+	Interrupt bool                   `json:"interrupt"`
+	Ports     *updatecenter.PortPlan `json:"ports"`
+	Rebuild   bool                   `json:"rebuild"`
+}
+
 func (s *Server) changeListeners(r *http.Request) (any, error) {
 	var cmd struct {
 		lifecycleApproval
-		Version   int64                  `json:"version"`
-		TCP       *nodeBinding           `json:"tcp"`
-		HTTP      *nodeBinding           `json:"http"`
-		Interrupt bool                   `json:"interrupt"`
-		Ports     *updatecenter.PortPlan `json:"ports"`
-		Rebuild   bool                   `json:"rebuild"`
+		listenerChange
 	}
 	if e := decode(r, &cmd); e != nil {
 		return nil, e
 	}
+	return s.applyListeners(cmd.listenerChange, nil, func(apply func(*sql.Tx) error, commit func()) error {
+		return s.approveLifecycle(r, cmd.lifecycleApproval, apply, commit)
+	})
+}
+
+// Both paths reserve sockets before committing. The wizard commits the
+// password, settings and authorization to publish in the same transaction.
+func (s *Server) applyListeners(cmd listenerChange, first *PanelHost, authorize func(func(*sql.Tx) error, func()) error) (any, error) {
 	g := &s.links.listeners
 	var next [2]*managedListener
 	var staged []*managedListener
@@ -389,7 +401,7 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 	}()
 	// Serialize with shutdown inside the authenticated transaction. Reserve
 	// new sockets first; no old listener is closed before approval commits.
-	err := s.approveLifecycle(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
+	err := authorize(func(tx *sql.Tx) error {
 		g.mu.Lock()
 		locked = true
 		if !g.running || g.pending != "" || cmd.Version != g.cfg.Version {
@@ -470,6 +482,14 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 			return
 		}
 		temp = ""
+		if first != nil {
+			// A password change necessarily reopens the Server. Do not submit
+			// before the new in-process instance can acknowledge the supervisor.
+			first.setupPorts = intent
+			g.pending = intent.Ticket
+			g.deadline = intent.Expires
+			return
+		}
 		queued = updatecenter.SubmitPorts(s.options.UpdateBridge, s.options.Version, intent.Ticket, intent.Generation, intent.Ports)
 		if queued != nil {
 			_ = os.Remove(s.stageFile())

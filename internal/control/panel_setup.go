@@ -84,6 +84,8 @@ func (s *Server) panelReady(tx *sql.Tx, revision int64) error {
 func (p *PanelSession) finish(r *http.Request) (any, error) {
 	var q struct {
 		lifecycleApproval
+		First     bool            `json:"first_setup"`
+		Listeners *listenerChange `json:"listeners,omitempty"`
 		New       string          `json:"new_password"`
 		Revision  int64           `json:"revision"`
 		Pending   bool            `json:"pending"`
@@ -121,7 +123,14 @@ func (p *PanelSession) finish(r *http.Request) (any, error) {
 	if err != nil || target.Driver != q.Driver || target.Name != q.Profile || s.db.VerifyPrimary(ctx) != nil {
 		return nil, problem(409, "运行主库或绑定已变化，请重新检测")
 	}
-	err = s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
+	first := q.First && s.startup.Required && q.Pending && q.Selection != nil
+	if (q.First || q.Listeners != nil) && !first {
+		return nil, problem(403, "仅首次初始化可用")
+	}
+	if first && bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(q.New)) == nil {
+		return nil, problem(422, "新密码须与当前密码不同。")
+	}
+	finish := func(tx *sql.Tx) error {
 		if e := s.panelReady(tx, q.Revision); e != nil {
 			return e
 		}
@@ -147,6 +156,9 @@ func (p *PanelSession) finish(r *http.Request) (any, error) {
 			if e != nil {
 				return e
 			}
+			if e = resetRecovery(tx, c, q.New); e != nil {
+				return e
+			}
 			if e = persist.Save(tx, "auth", c); e != nil {
 				return e
 			}
@@ -158,8 +170,45 @@ func (p *PanelSession) finish(r *http.Request) (any, error) {
 			return e
 		}
 		return audit(tx, "admin", "setup_complete", target.Driver)
-	})
+	}
+	committed := false
+	if first {
+		session := browserHash(r, cookieName)
+		run := func(prepare func(*sql.Tx) error, after func()) error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if r.TLS == nil || !time.Now().Before(s.sessions[session]) {
+				return problem(401, "请重新登录")
+			}
+			e := s.db.Update(func(tx *sql.Tx) error {
+				if prepare != nil {
+					if e := prepare(tx); e != nil {
+						return e
+					}
+				}
+				return finish(tx)
+			})
+			if e == nil {
+				committed = true
+				if after != nil {
+					after()
+				}
+			}
+			return e
+		}
+		if q.Listeners != nil {
+			_, err = s.applyListeners(*q.Listeners, p.host, run)
+		} else {
+			err = run(nil, nil)
+		}
+	} else {
+		err = s.approveLifecycle(r, q.lifecycleApproval, finish)
+	}
 	if err != nil {
+		if committed {
+			p.restart()
+			return map[string]bool{"relogin": true, "port_error": true}, nil
+		}
 		return nil, err
 	}
 	// Reopen from committed credentials. The old handler never observes

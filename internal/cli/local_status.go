@@ -16,6 +16,7 @@ import (
 
 func localNodeStatus(fs *flag.FlagSet, args []string) error {
 	var r node.LocalCheck
+	fs.StringVar(&r.Rebind, "rejoin", "", "在原机授权新面板地址，令牌仅从标准输入读取，保留原有转发")
 	expected := fs.String("expected-key", "", "仅限原机恢复时核对控制器已绑定的节点公钥摘要")
 	pending := fs.Bool("pending-key", false, "只读核对尚无证书或业务的原机身份，输出公钥摘要")
 	folder := fs.String("data", env("DATA", "data/node"), "本机 Node 的数据目录")
@@ -33,6 +34,9 @@ func localNodeStatus(fs *flag.FlagSet, args []string) error {
 	if *folder == "" || r.ID == "" || len(r.Fingerprint) != 64 || r.Since < 0 {
 		return errors.New("请指定数据目录、节点 ID 和控制器公钥指纹")
 	}
+	if r.Rebind != "" && (*pending || *retry || r.Claim || *expected != "") {
+		return errors.New("重新接入不能混用其他操作")
+	}
 	if *expected != "" && (!*pending || len(*expected) != 64) {
 		return errors.New("节点公钥摘要仅用于原机核验")
 	}
@@ -47,7 +51,7 @@ func localNodeStatus(fs *flag.FlagSet, args []string) error {
 		fmt.Println(key)
 		return nil
 	}
-	if *retry || r.Claim {
+	if *retry || r.Claim || r.Rebind != "" {
 		st, err := os.Stdin.Stat()
 		if err != nil || st.Mode()&os.ModeCharDevice != 0 {
 			return errors.New("请通过私有文件重定向或管道重试，不接受终端明文")

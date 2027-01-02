@@ -32,9 +32,10 @@ type setupSelection struct {
 	Enabled []string `json:"enabled"`
 }
 type setupCheckpoint struct {
-	Step      int            `json:"step"`
-	Sequence  int64          `json:"sequence"`
-	Selection setupSelection `json:"selection"`
+	Step      int             `json:"step"`
+	Sequence  int64           `json:"sequence"`
+	Selection setupSelection  `json:"selection"`
+	Listeners *listenerChange `json:"listeners,omitempty"`
 }
 
 var setupZones = []string{"", "UTC", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles"}
@@ -64,7 +65,7 @@ func (p *PanelSession) allowSetupRequest(w http.ResponseWriter, r *http.Request)
 	}
 	switch r.URL.Path {
 	case "/api/v2/state",
-		"/api/v2/setup/status", "/api/v2/setup/progress", "/api/v2/setup/finish",
+		"/api/v2/recovery/check", "/api/v2/setup/status", "/api/v2/setup/progress", "/api/v2/setup/finish",
 		"/api/v2/panel/status", "/api/v2/panel/preview", "/api/v2/panel/apply", "/api/v2/panel/decision",
 		"/api/v2/console-settings/panel-access", "/api/v2/console-settings/panel-ca",
 		"/api/v2/admin/factor", "/api/v2/admin/factor/setup", "/api/v2/admin/factor/enable",
@@ -113,6 +114,15 @@ func (p *PanelSession) progress(r *http.Request) (any, error) {
 	}
 	if !p.s.startup.Required || q.Step < 1 || q.Step > 6 {
 		return nil, problem(409, "当前无需首次初始化或步骤无效")
+	}
+	if q.Listeners != nil {
+		for _, v := range []*nodeBinding{q.Listeners.TCP, q.Listeners.HTTP} {
+			if v != nil {
+				if e := v.normalize(); e != nil {
+					return nil, e
+				}
+			}
+		}
 	}
 	if err := q.Selection.validate(); err != nil {
 		return nil, err

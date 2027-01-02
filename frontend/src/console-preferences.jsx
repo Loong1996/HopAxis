@@ -42,19 +42,24 @@ function readWindowsFit() {
     windowsFit = localStorage.getItem(fitKey) !== 'off'
   } catch {}
 }
-function fitWindows() {
+export function windowScale() {
   const dpr = window.devicePixelRatio || 1
   const browser = window.outerWidth && window.innerWidth ? window.outerWidth / window.innerWidth : 1
   const ratio = browser > 0.4 && browser < 5 ? dpr / browser : dpr
   const step = Math.round(ratio * 4) / 4
   const scale = Math.min(3, Math.abs(step - ratio) < 0.055 ? step : ratio)
+  return scale
+}
+function fitWindows() {
+  const scale = windowScale()
   const z = windowsFit && scale > 1.03 && screen.width * scale >= 1024 ? String(1 / scale) : ''
   if (root.style.zoom !== z) root.style.zoom = z
   // CSS zoom scales lengths expressed in viewport units as well.
   if (z) root.style.setProperty('--ha-viewport-height', 'calc(100dvh * ' + scale + ')')
   else root.style.removeProperty('--ha-viewport-height')
 }
-function setWindowsFit(enabled) {
+export {windowsDesktop, windowsFit}
+export function setWindowsFit(enabled) {
   windowsFit = enabled
   try {
     localStorage.setItem(fitKey, enabled ? 'on' : 'off')
@@ -238,6 +243,13 @@ export function previewSetupLayout(layout) {
   layoutPreview = layout
   applyPreferences()
 }
+export function classicAccent() {
+  return personal.color === 'custom' ? personal.light : ''
+}
+export function setClassicAccent(light, dark) {
+  if (light && readable(light, dark)) save({color: 'custom', light, dark})
+  else save({color: 'site'})
+}
 export function setTheme(theme) {
   if (Object.hasOwn(themes, theme)) save({theme})
 }
@@ -298,7 +310,12 @@ function createPicker() {
       {windowsDesktop && (
         <label className="check">
           <input type="checkbox" name="fitWindows" />
-          <span>适配 Windows 显示缩放</span>
+          <span>
+            {t('原始大小')} · 100%{' '}
+            <small>
+              {t('关闭后跟随系统')}（{Math.round(windowScale() * 100)}%）
+            </small>
+          </span>
         </label>
       )}
       <small id="published-brand" data-i18n="" hidden>

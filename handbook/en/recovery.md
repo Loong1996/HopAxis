@@ -21,3 +21,12 @@ hopaxis restore --primary --help
 ```
 
 Reconcile payments, revoked access, listener states and pending work since the backup. Confirm there is only one writer before reconnecting Nodes. See the [database guide](../../docs/databases.md).
+
+## Reconnect existing nodes after a reinstall
+
+1. **Prepare on the original panel.** Upgrade the controller, sign in as the primary administrator, then upgrade Node. Under **Nodes → Recover nodes → View details**, wait until each node is ready. With two-step verification, export the encrypted node recovery file from **Database and backups**. Keep it off the server and separate from the password. It contains encrypted authenticator material. Export a fresh file after changing passwords or authenticators and check synchronization, including nodes that were offline.
+2. **Restore the path.** Bring the original domain, port publishing and management relays back online. Prefer a full restore when possible. Otherwise select **Open temporarily** on the new panel. Approve with the current admin credentials. The default window is 15 minutes. Limit it to known IPs or networks.
+3. **Verify the previous identity.** Enter the previous admin password. If the old panel required two-step verification, also provide the matching recovery file and a fresh code from the original authenticator. The encrypted file can be loaded during setup. Review the names and IPs, then select only your nodes.
+4. **Check traffic before publishing.** Approval stops new requests. Check the recovery history and authenticated heartbeats. Nodes keep their local forwarding rules until a replacement is deployed. Users, subscriptions, orders, full routing relationships and usage history need a complete backup.
+
+Lost your credentials or original endpoint? Create a node on the new panel. Choose **Reconnect existing node** and run the one-time command in a private SSH session on the original host. The local Node must be running v2.16.0 or later. Verify the panel fingerprint and keep the command out of shell history. The command supports standard native, Docker and Compose installations.

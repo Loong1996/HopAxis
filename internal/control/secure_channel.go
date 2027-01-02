@@ -55,14 +55,17 @@ func (s *Server) serveSecure(ctx context.Context, slot *channelSlot, raw net.Con
 	defer interrupt()
 	_ = raw.SetDeadline(time.Now().Add(9 * time.Second))
 	config := s.tls
-	conn, peer, err := nodechannel.Accept(raw, config.Certificates[0], config.ClientCAs, func(id string) string {
+	s.rejoin.mu.Lock()
+	open := s.rejoin.w != nil && time.Now().Before(s.rejoin.w.expires)
+	s.rejoin.mu.Unlock()
+	conn, peer, err := nodechannel.AcceptRecovery(raw, config.Certificates[0], config.ClientCAs, func(id string) string {
 		var digest, cert string
 		var expiry int64
 		if err := s.db.QueryRow("SELECT token,expires,cert FROM nodes WHERE id=?", id).Scan(&digest, &expiry, &cert); err != nil || expiry <= time.Now().Unix() {
 			return ""
 		}
 		return digest
-	})
+	}, open)
 	if err != nil {
 		return
 	}
@@ -80,15 +83,21 @@ func (s *Server) serveSecure(ctx context.Context, slot *channelSlot, raw net.Con
 		defer timer.Stop()
 	}
 	_ = raw.SetDeadline(time.Time{})
+	anonymousPath := "/api/v2/node/enroll"
+	maxBody := int64(16 << 10)
+	if nodechannel.IsRecovery(conn) {
+		anonymousPath = "/api/v2/node/rejoin"
+		maxBody = 48 << 10
+	}
 	var used atomic.Bool
 	only := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.IsAbs() || path.Clean(r.URL.Path) != r.URL.Path || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" ||
-			!allowedChannelRequest(r, peer == nil, false) || peer == nil && (r.URL.Path != "/api/v2/node/enroll" || used.Swap(true)) {
+			!allowedChannelRequest(r, peer == nil, false) || peer == nil && (r.URL.Path != anonymousPath || used.Swap(true)) {
 			write(w, nil, problem(403, "仅允许节点管理请求"))
 			return
 		}
 		if peer == nil {
-			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			w.Header().Set("Connection", "close")
 		} else {
 			if time.Now().After(peer.NotAfter) || authorized(s.db, peer) != nil {

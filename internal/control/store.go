@@ -67,6 +67,7 @@ type preview struct {
 	next                 snapshot
 }
 type Server struct {
+	rejoin           rejoinState
 	startup          panelStartup
 	links            secureSettings
 	records          recordService
@@ -241,6 +242,7 @@ func (s *Server) startWorkers() {
 	}
 }
 func (s *Server) Close() error {
+	s.stopRecovery("shutdown")
 	s.links.listeners.stop()
 	s.database.close()
 	s.CloseManagementEvents()
@@ -284,6 +286,9 @@ func (s *Server) init(host string) error {
 			return err
 		}
 		err = s.db.Update(func(tx *sql.Tx) error {
+			if err := resetRecovery(tx, s.auth, s.options.Password); err != nil {
+				return err
+			}
 			if e := persist.Save(tx, "auth", s.auth); e != nil {
 				return e
 			}

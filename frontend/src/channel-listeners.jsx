@@ -85,7 +85,7 @@ function portPlan(v) {
   }
   return plan
 }
-function rebuild(v) {
+export function rebuild(v) {
   const plan = portPlan(v)
   return !!plan && Object.keys(plan).some(k => plan[k] !== (v.docker[k] || 0))
 }
@@ -195,7 +195,7 @@ function Binding({kind, b, onChange, docker}) {
     </div>
   )
 }
-export function ListenerFields({value: v, onChange}) {
+export function ListenerFields({value: v, onChange, first = false}) {
   if (!v) return null
   const editor = kind => (
     <Binding
@@ -217,7 +217,9 @@ export function ListenerFields({value: v, onChange}) {
         {editor('http')}
         <small>{t('HTTPS Upgrade 复用面板端口。HTTP 和 HTTPS 都使用 SSH 加密的管理流。')}</small>
       </details>
-      {rebuild(v) ? (
+      {first ? (
+        rebuild(v) && notice(t('完成设置时更新端口映射，面板会短暂重启。'))
+      ) : rebuild(v) ? (
         <label className="check">
           <input
             name="rebuild"

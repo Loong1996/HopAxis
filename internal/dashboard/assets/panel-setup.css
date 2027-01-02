@@ -90,3 +90,19 @@
   .panel-startup .ps-actions .btn {padding-inline:10px;flex:auto}
   .panel-startup .ps-actions .btn .icon {display:none}
 }
+.panel-startup .ps-swatches,.ps-scaling{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.panel-startup .ps-swatches{margin-top:-5px;padding:0 4px}
+.ps-swatches button{display:grid;place-items:center;color:white;border-radius:50%;width:25px;height:25px}
+.ps-swatches .icon{width:16px;height:16px}
+.ps-swatches [aria-pressed=true]{outline:2px solid var(--accent);outline-offset:3px}
+.ps-scaling{justify-content:space-between;padding-block:14px;border-block:var(--line)}
+.ps-scaling label small{display:block;font-weight:400}
+.ps-factor{display:grid;gap:10px;min-width:0}
+.ps-factor textarea{font:13px/1.6 ui-monospace,monospace}
+.ps-pair{display:grid;align-items:center;grid-template-columns:155px 1fr;gap:20px;background:var(--column);padding:15px;border-radius:18px}
+.ps-pair>svg{background:white;width:155px;border-radius:10px;fill:black}
+.ps-pair>div{display:grid;gap:6px;min-width:0}
+.ps-pair summary{font-size:13px;color:var(--accent)}
+.ps-pair input{letter-spacing:.13em}
+.panel-startup .ps-language button{white-space:nowrap}
+@media(max-width:620px){.ps-pair{grid-template-columns:1fr;justify-items:center;gap:10px}.ps-scaling .ps-language{width:100%}.panel-startup .ps-swatches{gap:8px}.panel-startup .ps-swatches button{width:22px;height:22px}}

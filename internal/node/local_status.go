@@ -28,6 +28,7 @@ var localToken = regexp.MustCompile(`^(join_)?[a-zA-Z0-9]{20,128}$`)
 // LocalCheck is accepted only over the service's private Unix socket.
 // The retry secret is never passed as an argument to a child process.
 type LocalCheck struct {
+	Rebind                   string `json:",omitempty"`
 	ID, Fingerprint, Version string
 	Since                    int64
 	Drivers                  bool
@@ -36,6 +37,7 @@ type LocalCheck struct {
 	Diagnose                 bool `json:",omitempty"`
 }
 type localStatus struct {
+	rebind                               chan rebindJob
 	path                                 string
 	bound                                os.FileInfo
 	listener                             *net.UnixListener
@@ -122,7 +124,7 @@ func listenLocal(o Options, enrolled bool) (*localStatus, error) {
 		return nil, err
 	}
 	ln.SetUnlinkOnClose(false)
-	s := &localStatus{path: path, bound: bound, listener: ln, id: o.ID, pin: strings.ToLower(o.Fingerprint), version: o.Version, discovery: o.Announce != "", enrolled: enrolled, done: make(chan struct{}), signal: make(chan struct{}, 1)}
+	s := &localStatus{rebind: make(chan rebindJob, 1), path: path, bound: bound, listener: ln, id: o.ID, pin: strings.ToLower(o.Fingerprint), version: o.Version, discovery: o.Announce != "", enrolled: enrolled, done: make(chan struct{}), signal: make(chan struct{}, 1)}
 	go s.serve()
 	return s, nil
 }
@@ -148,7 +150,12 @@ func (s *localStatus) serve() {
 		d := json.NewDecoder(io.LimitReader(c, nodechannel.MaxLease+2048))
 		d.DisallowUnknownFields()
 		if d.Decode(&req) == nil {
-			_ = json.NewEncoder(c).Encode(s.check(req, time.Now()))
+			if req.Rebind != "" {
+				c.SetDeadline(time.Now().Add(28 * time.Second))
+				_ = json.NewEncoder(c).Encode(s.submitRebind(req))
+			} else {
+				_ = json.NewEncoder(c).Encode(s.check(req, time.Now()))
+			}
 		}
 		c.Close()
 	}
@@ -271,13 +278,23 @@ func CheckLocal(dir string, r LocalCheck) (string, error) {
 	if e != nil || !os.SameFile(fi, after) || after.Mode().Perm() != 0600 {
 		return "offline", errors.New("本机状态接口已变更，请重试")
 	}
-	c.SetDeadline(time.Now().Add(3 * time.Second))
+	if r.Rebind != "" {
+		c.SetDeadline(time.Now().Add(29 * time.Second))
+	} else {
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+	}
 	if json.NewEncoder(c).Encode(&r) != nil {
 		return "offline", errors.New("本机状态查询失败")
 	}
 	var result string
 	if json.NewDecoder(io.LimitReader(c, 128)).Decode(&result) != nil {
 		return "offline", errors.New("本机状态返回异常")
+	}
+	if r.Rebind != "" {
+		if result == "online" {
+			return result, nil
+		}
+		return result, errors.New("重新接入未确认，请核对目标面板和一次性令牌，本机保留原有转发")
 	}
 	if r.Retry != "" && result == "pending" || r.Retry == "" && result == "online" {
 		return result, nil

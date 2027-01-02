@@ -48,6 +48,9 @@ func (s *Server) registration(id string, revoke bool) (map[string]any, error) {
 			if _, err = tx.Exec("DELETE FROM nodes WHERE id=?", id); err != nil {
 				return err
 			}
+			if err = persist.Save(tx, escrowPrefix+id, recoveryReceipt{}); err != nil {
+				return err
+			}
 			persist.Notify(tx, "identity", id)
 			return audit(tx, "admin", "revoke", id)
 		}

@@ -328,7 +328,7 @@ else
 fi
 export HOPAXIS_MIRROR_ONLY
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.15.0}
+version=${HOPAXIS_VERSION:-v2.16.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -866,7 +866,7 @@ install_release() {
     fi
     sh "$work/$script" "$@" </dev/null
 }
-absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail '发现已有配置、服务或数据，禁止覆盖。请核对原机状态，使用维护入口修复或升级。'; }
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail '发现已有配置、服务或数据，禁止覆盖。重装面板后，请在节点管理选择「已有节点重新接入」。原机维护可选择修复或升级。'; }
 regular() { [ -f "$1" ] && [ ! -L "$1" ] || fail '本机文件缺失或类型不符，已停止操作。'; }
 private_dir() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a' "$1")" = 0:700 ] ||

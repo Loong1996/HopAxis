@@ -384,3 +384,22 @@ func (b *builder) allocate() error {
 	}
 	return nil
 }
+
+// DisjointPools permits recovery of co-located Nodes only when both
+// advertised pools are explicit and there is no overlapping interval.
+func DisjointPools(a, b string) bool {
+	x, e := parsePool(a)
+	if e != nil || len(x) == 0 {
+		return false
+	}
+	y, e := parsePool(b)
+	if e != nil || len(y) == 0 {
+		return false
+	}
+	for _, r := range x {
+		if n := y.next(r.first); n > 0 && n <= r.last {
+			return false
+		}
+	}
+	return true
+}

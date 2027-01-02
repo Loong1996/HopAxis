@@ -3,6 +3,7 @@ package node
 import (
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/access"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -49,6 +50,24 @@ func (n *Node) restoreAccess() error {
 }
 
 func (n *Node) saveWithAccess(a spec.Assignment, dns *spec.AccessDNS) error {
+	if n.recovery.binding.Held {
+		b := n.recovery.binding
+		b.Held = false
+		e := n.db.Update(func(tx *sql.Tx) error {
+			if err := persist.Save(tx, bindingKey, b); err != nil {
+				return err
+			}
+			if err := persist.Save(tx, accessKey, dns); err != nil {
+				return err
+			}
+			return persist.Save(tx, "assignment", a)
+		})
+		if e == nil {
+			n.recovery.binding = b
+			n.recovery.check = time.Time{}
+		}
+		return e
+	}
 	if dns == nil && n.access.digest == "" {
 		return persist.Save(n.db, "assignment", a)
 	}

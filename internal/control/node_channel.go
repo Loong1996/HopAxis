@@ -159,7 +159,12 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, next http.H
 			}
 		}
 		if anonymousOrClaim {
-			q.Body = http.MaxBytesReader(w, q.Body, 16<<10)
+			q.RemoteAddr = r.RemoteAddr
+			limit := int64(16 << 10)
+			if q.URL.Path == "/api/v2/node/rejoin" {
+				limit = 48 << 10
+			}
+			q.Body = http.MaxBytesReader(w, q.Body, limit)
 		}
 		next.ServeHTTP(w, q)
 	})
@@ -175,7 +180,7 @@ func (s *Server) nodeChannel(w http.ResponseWriter, r *http.Request, next http.H
 func allowedChannelRequest(r *http.Request, anonymous, claim bool) bool {
 	p := r.URL.Path
 	if anonymous {
-		return r.Method == "POST" && (p == "/api/v2/node/enroll" || p == "/api/v2/node/claim")
+		return r.Method == "POST" && (p == "/api/v2/node/enroll" || p == "/api/v2/node/claim" || p == "/api/v2/node/rejoin")
 	}
 	if claim {
 		return r.Method == "POST" && p == "/api/v2/node/activate"
@@ -183,7 +188,7 @@ func allowedChannelRequest(r *http.Request, anonymous, claim bool) bool {
 	switch r.Method {
 	case "POST":
 		switch p {
-		case "/api/v2/node/link-check", "/api/v2/node/connection-audit", "/api/v2/node/audit-read", "/api/v2/node/exchange", "/api/v2/node/pulse", "/api/v2/node/renew", "/api/v2/node/origin", "/api/v2/node/address-recovery":
+		case "/api/v2/node/escrow", "/api/v2/node/link-check", "/api/v2/node/connection-audit", "/api/v2/node/audit-read", "/api/v2/node/exchange", "/api/v2/node/pulse", "/api/v2/node/renew", "/api/v2/node/origin", "/api/v2/node/address-recovery":
 			return true
 		}
 	case "GET":

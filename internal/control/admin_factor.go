@@ -10,6 +10,7 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/pquerna/otp/totp"
+	qrcode "github.com/skip2/go-qrcode"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -75,7 +76,7 @@ func (f *adminFactor) consume(tx *sql.Tx, code string) error {
 
 // Called with s.mu held, after checking the password and session capacity.
 // Never publish a session before the factor consumption and audit commit.
-func (s *Server) confirmAdminLogin(ip, code string) error {
+func (s *Server) confirmAdminLogin(ip, code string, password ...string) error {
 	return s.db.Update(func(tx *sql.Tx) error {
 		f, err := readAdminFactor(tx)
 		if err != nil {
@@ -90,6 +91,11 @@ func (s *Server) confirmAdminLogin(ip, code string) error {
 			}
 			if err = persist.Save(tx, adminFactorKey, f); err != nil {
 				return err
+			}
+		}
+		if len(password) == 1 {
+			if e := s.ensureRecovery(tx, password[0]); e != nil {
+				return e
 			}
 		}
 		return audit(tx, "admin", "login", ip)
@@ -116,6 +122,7 @@ func init() {
 
 func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action string) (any, error) {
 	var req struct {
+		First    bool   `json:"first_setup"`
 		Password string `json:"password"`
 		OTP      string `json:"otp"`
 		Ticket   string `json:"ticket"`
@@ -127,7 +134,11 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 	if !s.factorAttempt("admin:" + session) {
 		return nil, problem(429, "验证次数过多，请稍后重试")
 	}
-	if action != "enable" && (len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil) {
+	first := req.First && action == "setup" && s.startup.Required && s.panelSession(r) != nil && r.TLS != nil
+	if req.First && !first {
+		return nil, problem(403, "仅首次初始化可用")
+	}
+	if !first && action != "enable" && (len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil) {
 		return nil, problem(403, "管理密码错误")
 	}
 
@@ -153,6 +164,17 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 		ticket := identity.Random()
 		if !setup.put(session, externalFlow{Nonce: key.Secret(), Verifier: identity.Hash(ticket), Expires: time.Now().Add(5 * time.Minute)}) {
 			return nil, problem(429, "操作过于频繁，请稍后重试")
+		}
+		if first {
+			pending, e := setupPending(s.db)
+			if e != nil || !pending {
+				return nil, problem(409, "初始化状态已改变，请刷新")
+			}
+			qr, e := qrcode.New(key.URL(), qrcode.Medium)
+			if e != nil {
+				return nil, e
+			}
+			return map[string]any{"secret": key.Secret(), "ticket": ticket, "matrix": qr.Bitmap()}, nil
 		}
 		return map[string]string{"secret": key.Secret(), "ticket": ticket}, nil
 	}
@@ -206,6 +228,9 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 		if id != session {
 			delete(s.sessions, id)
 		}
+	}
+	if action != "setup" {
+		s.stopRecovery("factor_changed")
 	}
 	if codes != nil {
 		return map[string]any{"recovery": codes}, nil

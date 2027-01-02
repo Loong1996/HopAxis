@@ -44,11 +44,12 @@ type panelTrial struct {
 // PanelHost survives database reopens, but only an explicitly accepted
 // binding survives process restart. A trial cannot strand a cold boot.
 type PanelHost struct {
-	base     Options
-	addr     string
-	saved    panelBinding
-	trial    *panelTrial
-	reserved net.Listener
+	setupPorts updateIntent
+	base       Options
+	addr       string
+	saved      panelBinding
+	trial      *panelTrial
+	reserved   net.Listener
 }
 
 func NewPanelHost(base Options, addr string) (*PanelHost, error) {
@@ -229,6 +230,12 @@ func (h *PanelHost) open() (*Server, net.Listener, *PanelSession, error) {
 		s.Close()
 		return nil, nil, nil, e
 	}
+	// Only an in-process reopen can inherit the exact one-shot approval.
+	// An on-disk pending file by itself never authorizes a publication.
+	if intent := h.setupPorts; intent.Ticket != "" {
+		h.setupPorts = updateIntent{}
+		s.resumeSetupPorts(intent)
+	}
 	p.port = l.Addr().(*net.TCPAddr).Port
 	if _, port, _ := net.SplitHostPort(h.addr); b.Port == 0 && port == "0" {
 		h.addr = h.bind(p.port)
@@ -283,7 +290,7 @@ func (p *PanelSession) Handler() http.Handler {
 		if p.s.startup.Required && !p.allowSetupRequest(w, r) {
 			return
 		}
-		if r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
+		if r.URL.Path == "/api/v2/admin/factor/setup" || r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
 			r = r.WithContext(context.WithValue(r.Context(), panelContextKey{}, p))
 		}
 		next.ServeHTTP(w, r)

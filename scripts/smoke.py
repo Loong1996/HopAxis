@@ -58,6 +58,7 @@ def wait(fn,timeout=30):
 
 def smoke(tmp):
     processes={}
+    recover='--recovery' in sys.argv[2:]
     def start(name,*args):
         with open(tmp/(name+'.log'),'ab') as log:
             processes[name]=subprocess.Popen([binary,*args],stdout=log,stderr=log)
@@ -75,7 +76,7 @@ def smoke(tmp):
     folder=tmp/'controller'
     password=folder/'admin-password'
     def run_controller(directory):
-        start('controller','controller','--data',directory,'--listen',f'{addr}:{port}')
+        start('controller','controller','--data',directory,'--listen',f'{addr}:{port}',*(['--node-tcp-listen',f'{addr}:{blocked}'] if recover else []))
         def certificate():
             assert processes['controller'].poll() is None
             try:return ssl.get_server_certificate((addr,port))
@@ -105,7 +106,7 @@ def smoke(tmp):
         assert job['status']==expected,job
         return plan['plan']
     def start_node(name):
-        start(name,'node','--data',tmp/name,'--controller',origin,'--id',name,'--fingerprint',pin,'--token-file',tmp/(name+'.token'))
+        start(name,'node','--data',tmp/name,'--controller',origin,'--id',name,'--fingerprint',pin,'--token-file',tmp/(name+'.token'),*(['--management-address',f'tcp://{addr}:{blocked}'] if recover and name=='ix' else []))
     with contextlib.ExitStack() as stack:
         for kind in [socketserver.TCPServer,socketserver.UDPServer]:
             srv=stack.enter_context(kind((addr,target),Echo))
@@ -117,6 +118,16 @@ def smoke(tmp):
             assert (password.stat().st_mode & 0o777) == 0o600
             current_password=finish_installation(request,password.read_text().strip())
             print('PASS first-run password rotation and sign-in',flush=True)
+            archive=code=None
+            if recover and '--factor' in sys.argv:
+                from test_admin_factor import totp
+                auth=request('admin/factor/setup',dict(password=current_password))
+                code=lambda:totp(auth["secret"])
+                used=code()
+                request("admin/factor/enable",dict(ticket=auth["ticket"],otp=used))
+                wait(lambda:code()!=used,35)
+                archive=request("recovery/export",dict(password=current_password,confirm=True,otp=code()))
+                assert auth['secret'] not in str(archive) and current_password not in str(archive)
             pin=request('state')['fingerprint']
             assert re.fullmatch('[a-f0-9]{64}',pin)
             cat={'nodes':[{'id':name,'address':addr,'bind':addr,'pool':str(p)} for name,p in [('a',a),('b',b),('ix',ix)]]}
@@ -132,6 +143,41 @@ def smoke(tmp):
             plan=apply(cat)
             assert len(plan['listeners'])==3 and len(plan['routes'])==2,plan
             test_port(a);test_port(b)
+            if recover:
+                from fixture_rejoin import recover_nodes
+                wait(lambda:all(x['ready'] for x in request('recovery/nodes')['nodes']),45)
+                stop('controller')
+                test_port(a)
+                fresh=tmp/'fresh'
+                client=run_controller(fresh)
+                request('login',{'password':(fresh/'admin-password').read_text().strip()})
+                new_password=finish_installation(request,(fresh/'admin-password').read_text().strip())
+                if '--local' in sys.argv:
+                    apply(dict(nodes=cat['nodes']))
+                    for name in ['a','b','ix']:
+                        reg=request('nodes/'+name+'/enroll',{})
+                        command=[binary,"node-status","--data",tmp/name,"--id",name,"--fingerprint",reg['fingerprint'],"--rejoin",origin if name!='ix' else 'tcp://%s:%d'%(addr,blocked)]
+                        wrong=subprocess.run(command,input='a'*26,text=True,capture_output=True,timeout=32)
+                        assert wrong.returncode!=0
+                        test_port(a)
+                        subprocess.run(command,input=reg['token'],text=True,check=True,timeout=32)
+                    wait(lambda: all(n['online'] for n in request('state')['nodes']))
+                else:
+                    if archive:
+                        assert request("recovery/check",dict(password=current_password,file=archive))['otp']
+                    recover_nodes(request,wait,current_password,new_password,archive,code)
+                test_port(a);test_port(b)
+                for name in ['a','b','ix']:
+                    stop(name);start_node(name)
+                wait(lambda:all(n['online'] for n in request('state')['nodes']))
+                wait(lambda:all(x['held'] for x in request('recovery/nodes')['nodes']))
+                wait(lambda: all(processes[n].poll() is None for n in ['a','b','ix']))
+                time.sleep(2)
+                test_port(a);test_port(b)
+                apply(cat)
+                test_port(a);test_port(b)
+                print('PASS mixed mTLS/TCP rejoin, actual TCP/UDP forwarding before/after, restart and explicit nonempty deployment')
+                return
             state=json.dumps(request('state'))
             assert 'PRIVATE KEY' not in state and '"password"' not in state
             print('PASS shared GOST TLS relay, TCP and UDP',flush=True)

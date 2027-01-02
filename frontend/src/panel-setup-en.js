@@ -1,6 +1,11 @@
 import {english} from './i18n-en.js'
 
 Object.assign(english, {
+  认领旧节点: 'Recover nodes',
+  已有节点重新接入: 'Reconnect existing node',
+  导出节点认领灾备包: 'Export node recovery file',
+  导入节点认领灾备包: 'Import node recovery file',
+  '请完成扫码或选择稍后绑定。': 'Enter a code or select Set up later.',
   欢迎使用: 'Welcome',
   启用应用: 'Enabled apps',
   核对与调整应用: 'Review or adjust apps',
@@ -72,4 +77,31 @@ Object.assign(english, {
   应用监听并继续: 'Apply listeners and continue',
   '初始化进度已在其他窗口更新，请刷新': 'Setup was updated in another window. Refresh to continue.',
   '请核对站点名称、时区和默认主题': 'Check the site name, time zone and default theme.',
+})
+Object.assign(english, {
+  'Windows 显示缩放': 'Windows display scaling',
+  '仅对当前浏览器生效。': 'Only applies to this browser.',
+  冰川蓝: 'Glacier blue',
+  靛青: 'Indigo',
+  鸢尾紫: 'Violet',
+  玫瑰红: 'Rose',
+  琥珀橙: 'Amber',
+  松石绿: 'Jade',
+  湖水青: 'Cyan',
+  完成设置: 'Finish setup',
+  绑定验证器: 'Link authenticator',
+  稍后绑定: 'Set up later',
+  设置验证器: 'Set up authenticator',
+  '两步验证可稍后开启，不影响继续安装。': 'You can set up two-step verification later.',
+  验证器二维码: 'Authenticator QR code',
+  '扫码后输入一次动态码即可绑定。': 'Scan the QR code, then enter one code to pair.',
+  手动添加: 'Enter manually',
+  '6 位动态码': '6-digit code',
+  刷新二维码: 'Refresh QR code',
+  '请单独保存以下一次性恢复码，仅显示一次。':
+    'Save these single-use recovery codes separately. They are shown only once.',
+  '完成设置时更新端口映射，面板会短暂重启。':
+    'Port mappings will be applied on finish. The panel will restart briefly.',
+  '保留原监听，稍后设置': 'Keep existing listeners and set up later',
+  '监听未能应用，请登录后重试。': 'Setup completed. Sign in to retry the listener changes.',
 })

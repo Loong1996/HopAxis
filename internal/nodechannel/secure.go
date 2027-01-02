@@ -95,16 +95,26 @@ func registrationProof(id, digest string, challenge []byte) []byte {
 	return mac.Sum(nil)
 }
 
+type recoveryStream struct{ net.Conn }
+
+func IsRecovery(c net.Conn) bool { _, ok := c.(*recoveryStream); return ok }
+
 // Accept verifies the certificate chain and binds the leaf to the key
 // which signed this SSH handshake. The caller checks live revocation too.
 func Accept(raw net.Conn, server tls.Certificate, roots *x509.CertPool, token func(string) string) (net.Conn, *x509.Certificate, error) {
+	return AcceptRecovery(raw, server, roots, token, false)
+}
+
+// Anonymous recovery can use one restricted HTTP stream only. It cannot
+// authenticate as a Node, use enrollment, or reach any management handler.
+func AcceptRecovery(raw net.Conn, server tls.Certificate, roots *x509.CertPool, token func(string) string, allowRecovery bool) (net.Conn, *x509.Certificate, error) {
 	signer, e := ssh.NewSignerFromKey(server.PrivateKey)
 	if e != nil {
 		return nil, nil, e
 	}
 	cfg := &ssh.ServerConfig{Config: transportConfig(), ServerVersion: ClientVersion, MaxAuthTries: 2, NoClientAuth: true,
 		NoClientAuthCallback: func(m ssh.ConnMetadata) (*ssh.Permissions, error) {
-			if m.User() != "enroll" {
+			if m.User() != "enroll" && !(allowRecovery && m.User() == "rejoin") {
 				return nil, reject
 			}
 			return &ssh.Permissions{}, nil
@@ -131,6 +141,10 @@ func Accept(raw net.Conn, server tls.Certificate, roots *x509.CertPool, token fu
 	}
 	var peer *x509.Certificate
 	switch sc.User() {
+	case "rejoin":
+		if !allowRecovery || h.ID != "rejoin" || len(h.Cert)+len(h.Proof) != 0 {
+			return nil, nil, reject
+		}
 	case "enroll":
 		digest := token(h.ID)
 		if digest == "" || len(h.Cert) > 0 || !hmac.Equal(h.Proof, registrationProof(h.ID, digest, sc.SessionID())) {
@@ -157,18 +171,33 @@ func Accept(raw net.Conn, server tls.Certificate, roots *x509.CertPool, token fu
 			_ = next.Reject(ssh.Prohibited, "one control channel")
 		}
 	}()
-	return serverChannel(raw, ch), peer, nil
+	stream := serverChannel(raw, ch)
+	if sc.User() == "rejoin" {
+		return &recoveryStream{stream}, nil, nil
+	}
+	return stream, peer, nil
 }
 
 func connect(raw net.Conn, addr, pin, id, token string, certs []tls.Certificate) (net.Conn, error) {
+	return connectMode(raw, addr, pin, id, token, certs, false)
+}
+func connectMode(raw net.Conn, addr, pin, id, token string, certs []tls.Certificate, recovery bool) (net.Conn, error) {
 	h := hello{ID: id}
 	cfg := &ssh.ClientConfig{Config: transportConfig(), ClientVersion: ClientVersion, User: "enroll", HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		// The first public challenge contains no node information. All
+		// subsequent requests pin the advertised key and require a sealed grant.
+		if recovery && pin == "" && publicID(key) != "" {
+			return nil
+		}
 		if pin == "" || !identity.Matches(pin, publicID(key)) {
 			return identity.ErrControllerPin
 		}
 		return nil
 	}}
-	if len(certs) > 0 {
+	if recovery {
+		cfg.User = "rejoin"
+		h.ID = "rejoin"
+	} else if len(certs) > 0 {
 		signer, ok := certs[0].PrivateKey.(crypto.Signer)
 		if !ok || len(certs[0].Certificate) == 0 {
 			return nil, reject
@@ -187,7 +216,7 @@ func connect(raw net.Conn, addr, pin, id, token string, certs []tls.Certificate)
 	if e != nil {
 		return nil, e
 	}
-	if len(h.Cert) == 0 {
+	if !recovery && len(h.Cert) == 0 {
 		h.Proof = registrationProof(id, identity.Hash(token), cc.SessionID())
 	}
 	payload, e := json.Marshal(h)
@@ -220,6 +249,12 @@ func Endpoint(address string) (*url.URL, error) {
 // The URL used by the HTTP stack stays the logical controller authority.
 // An explicit endpoint never falls back to a less restrictive transport.
 func ConfigureSecure(t *http.Transport, origin, address, pin, id, token string, roots *x509.CertPool) error {
+	return configureSecure(t, origin, address, pin, id, token, roots, false)
+}
+func ConfigureRecovery(t *http.Transport, origin, address, pin string, roots *x509.CertPool) error {
+	return configureSecure(t, origin, address, pin, "", "", roots, true)
+}
+func configureSecure(t *http.Transport, origin, address, pin, id, token string, roots *x509.CertPool, recovery bool) error {
 	u, e := Endpoint(address)
 	if e != nil {
 		return e
@@ -282,7 +317,7 @@ func ConfigureSecure(t *http.Transport, origin, address, pin, id, token string, 
 			return nil, err
 		}
 		interrupt := context.AfterFunc(ctx, func() { raw.Close() })
-		out, err := connect(raw, u.Host, pin, id, token, certs)
+		out, err := connectMode(raw, u.Host, pin, id, token, certs, recovery)
 		if !interrupt() || err != nil {
 			raw.Close()
 			if err == nil {

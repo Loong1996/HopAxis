@@ -1,3 +1,4 @@
+import {localRejoin} from './recovery.js'
 import {mountRegion, emptyRegion, attributeProps} from './react-root.js'
 import {$, icon, button, check, input, select, stamp, notice, status} from './ui.js'
 import {ui, request, name} from './state.js'
@@ -154,6 +155,12 @@ function planFields(data, discovery, config, target, proxy, active) {
   const pin = githubPin(config, version) || config.releases?.find(r => r.version === version)?.digest || ''
   return (
     <div id="join-install">
+      {!discovery && data?.id && !ui.state.staff && (
+        <button className="btn small" type="button" onClick={() => localRejoin(data.id)}>
+          {icon('history')}
+          {t('已有节点重新接入')}
+        </button>
+      )}
       {discovery && (
         <div className="fields">
           {input('本机节点 ID', 'discoverID', '', {

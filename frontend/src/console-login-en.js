@@ -2,6 +2,8 @@
 export const loginEnglish = {
   重新加载: 'Reload',
   语言: 'Language',
+  原始大小: 'Original size',
+  关闭后跟随系统: 'Turn off to follow Windows',
   语言与外观: 'Language and appearance',
   '默认主题 · 经典': 'Default theme · Classic',
   经典主题: 'Classic',
