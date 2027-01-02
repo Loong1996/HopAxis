@@ -34,13 +34,13 @@ def exercise(lab):
     lab.field("runtime_sha256").fill("1"*64)
     lab.field("licensed").check()
     lab.field("confirm").check()
-    lab.field("password").fill(lab.secret)
+    assert lab.field("password").count() == 0
     lab.submit()
     expect(loc("#sheet-error")).to_contain_text("需复核")
     lab.field("reviewed_runtime").check()
     lab.submit()
     expect(loc("#sheet-error")).to_contain_text("摘要")
-    expect(lab.field("password")).to_have_value("")
+    expect(lab.field("password")).to_have_count(0)
     assert not lab.call(library)["available"]
     lab.field("runtime_sha256").fill(sha256(preset).hexdigest())
     expect(lab.field("reviewed_runtime")).not_to_be_checked()
@@ -51,7 +51,7 @@ def exercise(lab):
     if lab.out:
         lab.out.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=lab.out/("review-"+lab.engine+".png"))
-    lab.field("password").fill(lab.secret)
+    assert lab.field("password").count() == 0
     lab.submit()
     expect(lab.field("widgetSource")).to_have_value("local")
     expect(lab.field("widgetEnabled")).not_to_be_checked()
@@ -98,7 +98,7 @@ def exercise(lab):
     loc("[data-live-settings]").click()
     lab.field("operation").select_option("remove")
     expect(lab.field("bundle")).to_have_count(0)
-    lab.field("password").fill(lab.secret)
+    assert lab.field("password").count() == 0
     lab.field("confirm").check()
     lab.submit()
     expect(lab.field("widgetSource")).to_have_value("demo")

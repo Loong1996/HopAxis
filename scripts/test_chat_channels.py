@@ -93,7 +93,7 @@ def manage(lab,guide=False):
             lab.field(name).check()
         lab.field("max_cents").fill("500")
     lab.field("confirm").check()
-    lab.field("password").fill(lab.secret)
+    assert lab.field("password").count() == 0
     lab.submit()
     expect(lab.loc("#sheet")).not_to_be_visible()
     expect(lab.loc("#bot-hub")).to_contain_text("已允许")

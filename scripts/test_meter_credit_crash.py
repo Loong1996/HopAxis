@@ -60,7 +60,7 @@ def exercise(lab):
     # The screenshot precedes entering credentials.
     lab.shot("credit-review")
     lab.field("confirm").check()
-    lab.field("password").fill(lab.secret)
+    assert lab.field("password").count() == 0
     lab.submit()
     expect(lab.loc("#sheet")).not_to_be_visible()
     assert not info().get("credit_reviews")

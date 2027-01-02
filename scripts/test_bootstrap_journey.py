@@ -121,6 +121,8 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <link rel="stylesheet" href="/style.css">
 <body><main></main><dialog id="sheet"></dialog><div id="toast"></div>
 <script type="module">
+import './renderer.js'
+import {mountRegion} from './react-root.js'
 import {ui, normalize} from './state.js'
 import "./navigation.js"
 import {open, close, guarded} from './sheet.js'
@@ -138,7 +140,6 @@ async function show(m){
   close()
   module=m
   ui.page=m.id
-  const {mountRegion}=await import('/assets/react-root.js')
   mountRegion(document.querySelector('main'),m.view())
   await m.mount()
 }
@@ -771,17 +772,13 @@ esac""")
         expect(ids.first).to_be_checked()
         password = self.loc('#sheet [name=password]')
         otp = self.loc('#sheet [name=otp]')
-        password.fill("mock-only")
-        otp.fill("mock-otp")
         mode.select_option("direct")
         expect(password).to_have_count(0)
         expect(otp).to_have_count(0)
         expect(version).to_have_value("v2.11.0")
         mode.select_option("waves")
-        expect(password).to_have_value("")
-        expect(otp).to_have_value("")
-        password.fill("mock-only")
-        otp.fill("mock-otp")
+        expect(password).to_have_count(0)
+        expect(otp).to_have_count(0)
         confirm.check()
         ids.nth(1).check()
         expect(confirm).not_to_be_checked()
@@ -792,7 +789,7 @@ esac""")
         self.loc("#sheet [type=submit]").click()
         expect(self.loc("#sheet")).to_be_hidden()
         self.assertEqual(self.requests[-1], ("POST", "/api/v2/maintenance/waves", dict(
-            size=1, interval=15, password="mock-only", otp="mock-otp", confirm=True,
+            size=1, interval=15, confirm=True,
             request=dict(action="upgrade", version="v2.11.0", nodes=["edge", "fresh"], expected={
                 "edge": dict(current=VERSION, previous="v2.0.0"), "fresh": dict(current=VERSION, previous="")
             })

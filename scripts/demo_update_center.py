@@ -47,7 +47,7 @@ def verify(page, trial, url, before, after):
             trial.ping(tcp)
             page.locator(f'[data-do="{button}"]').click()
             expect(page.locator("#sheet")).to_contain_text(target)
-            page.locator("#sheet [name=password]").fill(trial.pwd)
+            expect(page.locator("#sheet [name=password]")).to_have_count(0)
             page.locator("#sheet [name=confirm]").check()
             with page.expect_response(lambda r: r.url == url + "/api/v2/updates/apply") as submitted:
                 page.locator("#sheet [type=submit]").click()

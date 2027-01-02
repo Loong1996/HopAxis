@@ -18,7 +18,7 @@ def exercise(lab):
 
     def commit():
         lab.button("feature-save")
-        lab.field("password").fill(lab.secret)
+        assert lab.field("password").count() == 0
         lab.field("confirm").check()
         lab.submit()
         expect(loc("#sheet")).to_be_hidden()

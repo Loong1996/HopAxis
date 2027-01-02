@@ -79,7 +79,7 @@ def exercise(lab, archive_path, tcp):
         )["rows"]
 
     def approve():
-        lab.field("password").fill(lab.secret)
+        assert lab.field("password").count() == 0
         lab.field("confirm").check()
         lab.submit()
         expect(loc("#sheet-error:visible")).to_have_count(0)

@@ -235,6 +235,8 @@ class Trial:
             self.compose("cp","controller:/data/"+name,str(self.root/name))
         self.pwd=(self.root/"admin-password").read_text().strip()
         wait(self.login)
+        from fixture_setup import finish_installation
+        self.pwd = finish_installation(self.request, self.pwd)
         self.start_helper("controller")
         wait(lambda:self.request("updates")["connected"],label="update service")
         self.pin=self.request("state")["fingerprint"]
