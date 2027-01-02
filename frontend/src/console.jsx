@@ -21,7 +21,7 @@ import {
   report,
   restoreAction,
 } from './sheet.js'
-import {themeTool} from './console-preferences.js'
+import {themeTool, setupLanguage} from './console-preferences.js'
 import './i18n.js'
 import {
   navigation,
@@ -81,6 +81,7 @@ export function update(data, background = false) {
   if (first) {
     const requested = new URLSearchParams(location.search).get('setup') === '1'
     ui.setup = !data.staff && ui.hasPanelSetup && (requested || ui.requiresSetup)
+    if (ui.setup && ui.requiresSetup) setupLanguage()
   }
   if (ui.setup) return render()
   if (first) showSection(location.hash.slice(1))
@@ -162,10 +163,18 @@ function Console({page, data, offline, viewID, live, update}) {
               {revision}
             </span>
           </div>
-          <time title={stamp(ui.updated) ?? ''}>
-            {'更新于 '}
-            {new Date(ui.updated).toLocaleTimeString('zh-CN', {hour12: false})}
-          </time>
+          <button
+            type="button"
+            className="sync-time"
+            data-do="refresh"
+            aria-label="刷新状态"
+            title={stamp(ui.updated) ?? ''}
+          >
+            <time>
+              {'更新于 '}
+              {new Date(ui.updated).toLocaleTimeString('zh-CN', {hour12: false})}
+            </time>
+          </button>
         </footer>
       </div>
     </div>

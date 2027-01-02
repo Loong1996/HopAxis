@@ -1,3 +1,4 @@
+import {VersionTools} from './version-tools.js'
 import {textPart} from './react-root.js'
 import {qinglan, brush} from './qinglan.js'
 import {inAppHub} from './app-hub.js'
@@ -418,22 +419,11 @@ export function navigation(themeTool, failed) {
                 : status('控制器已连接', 'ok')}
             {icon('next')}
           </button>
-          <div className="base-tools">
-            {ui.state.update_available && canOpen('updates') ? (
-              <button
-                className="update-pill"
-                data-do="page"
-                data-id="updates"
-                type="button"
-                title={ui.state.update_available ?? ''}
-              >
-                有新版本
-              </button>
-            ) : (
-              <small>{version}</small>
-            )}
-            {tools}
-          </div>
+          <VersionTools
+            version={version}
+            enabled={!ui.state.staff && canOpen('updates')}
+            themeTool={themeTool}
+          />
         </div>
       </aside>
       <header className="compact-header">

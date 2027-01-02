@@ -798,6 +798,24 @@ class Lifecycle(unittest.TestCase):
             self.site.cleanup_images()
             self.assertEqual(("image","rm","--no-prune",IMAGE) in calls, not (bound or used or extra))
 
+    def test_double_tag_cleanup_and_changed_image(self):
+        h = self.h
+        origin = "ghcr.io/loong1996/hopaxis:2.14.0"
+        local = "hopaxis-local-update:" + IMAGE[7:]
+        for changed in (False, True):
+            removed = []
+            def docker(*args):
+                if args[1] == "ls":
+                    return ""
+                if args[1] == "inspect":
+                    return json.dumps({"Id":"changed" if changed and args[-1]==origin else IMAGE,
+                                       "RepoTags":[local] if removed else [local,origin]})
+                self.assertEqual(args[:3], ("image","rm","--no-prune"))
+                removed.append(args[3])
+            with contextlib.redirect_stderr(io.StringIO()):
+                h.remove_images(docker, {IMAGE:"v2.14.0"})
+            self.assertEqual(removed, [] if changed else [origin, IMAGE])
+
     def test_local_command_docker_running(self):
         self.docker_setup("controller")
         self.state = "running"
@@ -882,6 +900,76 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(helper.exists())
         self.assertFalse(self.service.exists())
         self.assertTrue((self.data / "node.db").exists())
+
+    def test_panel_purge_removes_verified_legacy_and_receipts(self):
+        self.docker_setup("controller")
+        h = self.h
+        old = h.PROGRAM.with_name("hopaxis-cli")
+        old.write_bytes(b"legacy release")
+        h.LEGACY_CLI = frozenset([h.digest(old)])
+        self.install(h.PROGRAM, "primary")
+        marker = h.CONFIG / ".installed-hopaxis-manage"
+        marker.write_text(SHA)
+        for name in ("hopaxis-controller.lock", "hopaxis-clock.lock"):
+            (h.RUN / name).touch()
+        h.lifecycle("controller", str(self.folder), "purge", "check")
+        self.assertTrue(old.exists() and marker.exists() and h.PROGRAM.exists())
+        h.lifecycle("controller", str(self.folder), "purge", "yes")
+        for target in (h.PROGRAM, old, marker, h.CONFIG, h.LIB, self.folder, h.STATE, h.PRIVATE):
+            self.assertFalse(target.exists(), target)
+        self.assertFalse(list(h.RUN.glob("hopaxis*.lock")))
+        self.assertEqual(self.deleted, ["hopaxis-panel-data","hopaxis-panel-packages"])
+
+    def test_lone_legacy_cli_and_safe_retry(self):
+        h = self.h
+        old = h.PROGRAM.with_name("hopaxis-cli")
+        self.install(old, "recorded")
+        h.cleanup_only(self.root, ("check",))
+        self.assertTrue(old.exists())
+        h.cleanup_only(self.root, ("yes",))
+        self.assertFalse(old.exists())
+        h.cleanup_only(self.root, ("yes",))
+        self.assertFalse(h.CONFIG.exists())
+
+    def test_cleanup_does_not_remove_unknown_or_running_programs(self):
+        h = self.h
+        old = h.PROGRAM.with_name("hopaxis-cli")
+        old.write_text("unrelated")
+        self.install(h.PROGRAM, "main")
+        pid = h.PROC / "999999"
+        pid.mkdir()
+        (pid / "exe").symlink_to(h.PROGRAM)
+        with self.assertRaises(SystemExit):
+            h.cleanup_only(self.root, ("yes",))
+        self.assertTrue(h.PROGRAM.exists())
+        (pid / "exe").unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            h.cleanup_only(self.root, ("yes",))
+        self.assertFalse(h.PROGRAM.exists())
+        self.assertEqual(old.read_text(), "unrelated")
+
+    def test_cleanup_refuses_changed_installation_after_preview(self):
+        h = self.h
+        self.install(h.PROGRAM, "before")
+        h.confirm = lambda phrase: self.install(h.PROGRAM, "replaced")
+        with self.assertRaises(SystemExit):
+            h.cleanup_only(self.root, ())
+        self.assertEqual(h.PROGRAM.read_text(), "replaced")
+
+    def test_interactive_menu_preserves_default(self):
+        self.docker_setup("controller")
+        h = self.h
+        with mock.patch.object(sys.stdin,"isatty",return_value=True), mock.patch.object(sys.stderr,"isatty",return_value=True):
+            with mock.patch("builtins.input", return_value="0"), self.assertRaises(SystemExit):
+                h.lifecycle("",str(self.folder))
+            self.assertTrue(self.cid)
+            with mock.patch("builtins.input",return_value="1"):
+                h.lifecycle("",str(self.folder))
+            self.assertFalse(self.deleted)
+            self.assertTrue(self.folder.exists())
+            with mock.patch("builtins.input",return_value="2"):
+                h.lifecycle("",str(self.folder))
+            self.assertFalse(self.folder.exists())
 
     def test_shared_cleanup_requires_no_roles_and_owned_files(self):
         h = self.h

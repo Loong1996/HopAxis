@@ -37,12 +37,12 @@ func TestHostCommandsGuard(t *testing.T) {
 	if len(scripts.LinuxManager) >= 120<<10 || !strings.Contains(scripts.LinuxManager, "def lifecycle(") {
 		t.Fatal("embedded host helper missing or too large for Linux argv")
 	}
-	for _, cmd := range []string{"update", "uninstall"} {
+	for _, cmd := range []string{"update", "uninstall", "cleanup"} {
 		if err := Run(t.Context(), "dev", []string{cmd, "--help"}); !errors.Is(err, flag.ErrHelp) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range []string{"update all", "update --supervisor", "update node --supervisor --native", "update node --supervisor --id a", "update controller --supervisor --system-ca", "update node --docker --native", "update node --version dev", "update /tmp", "uninstall --yes --purge", "uninstall all --dir /home/../", "uninstall node --role all --purge --yes", "uninstall node --docker --native", "uninstall other"} {
+	for _, args := range []string{"update all", "update --supervisor", "update node --supervisor --native", "update node --supervisor --id a", "update controller --supervisor --system-ca", "update node --docker --native", "update node --version dev", "update /tmp", "uninstall --yes --purge", "uninstall all --dir /home/../", "uninstall node --role all --purge --yes", "uninstall node --docker --native", "uninstall other", "cleanup controller", "cleanup --purge", "cleanup --native", "cleanup --docker"} {
 		if err := Run(t.Context(), "dev", append(strings.Fields(args), "--check")); err == nil {
 			t.Fatal(args)
 		}

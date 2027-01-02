@@ -11,7 +11,7 @@ LC_ALL=C
 export LC_ALL
 roles=
 offline=
-upgrade=0 commands_only=0 repair_host=0 auto_update=${HOPAXIS_ALLOW_UPDATES-1}
+upgrade=0 commands_only=0 repair_host=0 upgrade_panel=0 cleanup=0 preview=0 auto_update=${HOPAXIS_ALLOW_UPDATES-1}
 drivers=0 manage=0 manage_only=0 lite=0 init=auto sync_time=0
 tools= packages=0 fxp= fxp_sha= fxp_trust=0 fxp_release=0 allow_fxwg=0 tools_only=0
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -33,6 +33,9 @@ while [ "$#" -gt 0 ]; do
         --manage-only) manage=1 manage_only=1 ;;
         --commands-only) commands_only=1 ;;
         --repair-host) commands_only=1; repair_host=1 ;;
+        --upgrade-panel) commands_only=1; repair_host=1; upgrade_panel=1 ;;
+        --cleanup) commands_only=1; cleanup=1 ;;
+        --check) preview=1 ;;
         --no-updates) auto_update=0 ;;
         --tools-only) tools_only=1 ;;
         --packages) packages=1 ;;
@@ -45,6 +48,7 @@ while [ "$#" -gt 0 ]; do
         --help|-h)
             printf '%s\n' 'Usage: sudo sh install.sh [controller|node|both] [--drivers] [--lite] [--upgrade] [--offline DIRECTORY]' \
                '仅补装宿主机升级与卸载命令 --commands-only。使用 --repair-host 同时刷新受管 Docker 面板命令和独立监管服务。标准 systemd 面板新装可加 --no-updates 保持关闭更新服务。' \
+               '旧版一键面板统一升级 --upgrade-panel。清理旧版残留 --cleanup（加 --check 只预览），无需重装。' \
                '可选 --init auto|systemd|openrc|sysv、--time-sync、--manage（仅装管理命令用 --manage-only）' \
                '可选 --mirror HTTPS根地址[,备用地址]（禁回源）、--tools realm,gost,nginx,socat,fxp,forwardxwg' \
                '仅维护工具 --tools-only。--packages 允许从系统源安装 nginx Stream/socat（仅在线）。' \
@@ -101,12 +105,14 @@ missing_tool() {
 # End shared dependency hints.
 for tool in awk grep mktemp cat cp tr wc od stat install ln mv rm; do command -v "$tool" >/dev/null || missing_tool "$tool"; done
 command -v sha256sum >/dev/null || command -v shasum >/dev/null || missing_tool sha256sum
+[ "$preview" = 0 ] || [ "$cleanup" = 1 ] || fail '--check 仅可与 --cleanup 一起使用。'
+[ "$cleanup$repair_host" != 11 ] || fail '清理残留不能与补装或升级同时使用。'
 if [ "$commands_only" = 1 ]; then
     [ -z "$roles$tools$fxp" ] && [ "$drivers$manage$tools_only$lite$packages$sync_time$upgrade" = 0000000 ] ||
         fail '--commands-only 不能同时安装服务、修改配置或升级引导程序。'
 fi
 # Shared download policy. Keep these standalone release scripts in sync.
-version=${HOPAXIS_VERSION:-v2.14.0}
+version=${HOPAXIS_VERSION:-v2.15.0}
 # Selecting mirrors must not implicitly authorize an official fallback.
 mirror_only=${HOPAXIS_MIRROR_ONLY:-0}
 if [ -n "${HOPAXIS_MIRRORS:-}" ]; then mirror_only=${HOPAXIS_MIRROR_ONLY:-1}; fi
@@ -522,7 +528,57 @@ install_host_command() (
 )
 # End shared host CLI.
 
+# One-time enrollment for an older default Docker installation without a
+# supervisor. Only the explicitly requested panel upgrade can enable it.
+enroll_old_panel() (
+    service=hopaxis-update-hopaxis-panel-controller.service
+    home=/var/lib/hopaxis-updates/hopaxis-panel/controller
+    file=/opt/hopaxis/compose.yaml
+    for dir in /opt /opt/hopaxis /var/lib /var/lib/hopaxis-updates /var/lib/hopaxis-updates/hopaxis-panel; do
+        [ ! -L "$dir" ] && { [ ! -e "$dir" ] || { [ -d "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] &&
+          [ "$((0$(stat -c %a "$dir") & 022))" = 0 ]; }; } || fail "宿主路径不安全 $dir"
+    done
+    [ -d /run/systemd/system ] && [ -S /var/run/docker.sock ] && [ ! -e "$home" ] && [ ! -L "$home" ] &&
+        [ ! -e /opt/hopaxis/.env ] && [ ! -L /opt/hopaxis/.env ] &&
+        [ "$(systemctl --system show "$service" --property=LoadState --value)" = not-found ] &&
+        [ -z "$(systemctl --system show "$service" --property=DropInPaths --value)" ] ||
+        fail '仅自动接入标准 systemd 一键面板。已有自定义服务或配置时请先核对，未修改。'
+    (checked setup-updates.sh 4194304)
+    grep -Fq 'panel_root/supervisor.sha256' "$work/setup-updates.sh" || fail '此发行包不支持独立监管服务。'
+    enroll() {
+        env -i PATH="$PATH" HOME="$work" sh "$work/setup-updates.sh" docker controller \
+            --project hopaxis-panel --file "$file" "$@" </dev/null
+    }
+    printf '首次接入宿主监管服务需要重建面板容器，将保留数据卷。请确认已核实备份，输入 yes 继续：' >&2
+    read -r answer </dev/tty
+    [ "$answer" = yes ] || fail '未授权，保留现有面板。'
+    mkdir -p "${home%/*}"
+    mkdir -m 700 "$home"
+    install -m 700 "$work/$binary" "$home/supervisor"
+    [ "$(hash "$home/supervisor")" = "$expected" ] || fail '监管程序校验失败。'
+    printf '%s\n' "$expected" > "$home/supervisor.sha256"
+    enroll --apply
+)
 verify_release
+if [ "$cleanup" = 1 ]; then
+    command -v python3 >/dev/null || missing_tool python3
+    checked hopaxis-manage-linux.py 4194304
+    grep -q '^def cleanup_only(' "$work/hopaxis-manage-linux.py" || fail '请选择支持清理的新版发行包。'
+    if [ "$preview" = 1 ]; then
+        python3 -I -B "$work/hopaxis-manage-linux.py" cleanup /opt/hopaxis check
+    else
+        python3 -I -B "$work/hopaxis-manage-linux.py" cleanup /opt/hopaxis </dev/tty
+    fi
+    exit 0
+fi
+if [ "$upgrade_panel" = 1 ]; then
+    [ -f /opt/hopaxis/.install ] && [ ! -L /opt/hopaxis/.install ] &&
+        [ -f /opt/hopaxis/compose.yaml ] && [ ! -L /opt/hopaxis/compose.yaml ] &&
+        [ "$(stat -c '%u:%a' /opt/hopaxis)" = 0:700 ] && [ ! -L /opt/hopaxis ] &&
+        [ "$(hash /opt/hopaxis/compose.yaml)" = "$(awk 'NF==10{print $10}' /opt/hopaxis/.install)" ] ||
+        fail '未发现默认目录的完整一键面板记录。'
+    [ -c /dev/tty ] && ( : </dev/tty ) || fail '统一升级需在交互式 SSH 终端复核。'
+fi
 if [ "$manage_only$tools_only" = 00 ]; then
     checked "$binary" 134217728
     check_elf "$work/$binary"
@@ -534,8 +590,8 @@ if [ "$manage_only$tools_only" = 00 ]; then
             # service ownership before replacing an older standalone CLI.
             for name in hopaxis hopaxis-cli; do
                 dst=/usr/local/bin/$name
-                if [ -e "$dst" ] && [ ! -L "$dst" ] && [ -f "/etc/hopaxis/.installed-$name" ]; then
-                    if [ -f "$dst" ] && [ "$(hash "$dst")" = "$expected" ]; then break; fi
+                if [ -f "$dst" ] && [ ! -L "$dst" ]; then
+                    if [ "$(hash "$dst")" = "$expected" ] && [ -f "/etc/hopaxis/.installed-$name" ]; then break; fi
                     if "$work/$binary" refresh-host-command "$name" </dev/null; then break; fi
                 fi
             done
@@ -549,10 +605,17 @@ if [ "$manage_only$tools_only" = 00 ]; then
                     [ "$(hash "$dst")" = "$expected" ] && [ "$(cat "/etc/hopaxis/.installed-$name")" = "$expected" ] || continue
                 if [ -f /var/lib/hopaxis-updates/hopaxis-panel/controller/supervisor.sha256 ]; then
                     "$dst" update controller --supervisor --yes --version "$version" </dev/null
+                elif [ "$upgrade_panel" = 1 ] && [ ! -e /var/lib/hopaxis-updates/hopaxis-panel/controller ]; then
+                    enroll_old_panel
                 else
                     printf '%s\n' '未检测到独立面板监管服务，已保留现有部署。请参考 docs/update-center.md 核对接入。'
                 fi
                 "$dst" status
+                if [ "$upgrade_panel" = 1 ]; then
+                    [ -f /var/lib/hopaxis-updates/hopaxis-panel/controller/supervisor.sha256 ] ||
+                        fail '请先迁移原有共享监管服务，未替换原服务或容器。'
+                    "$dst" update controller --docker --version "$version" </dev/tty
+                fi
                 break
             done
         fi

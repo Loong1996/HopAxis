@@ -104,9 +104,16 @@ def exercise(binary, engine, out):
         step(1)
         assert page.request.get(api + "audit").status == 428
         assert page.request.post(api + "keys", data={"name": "probe", "scope": "read"}).status == 428
-        loc("[name=language]").select_option("en")
+        expect(loc('.ps-language [value="en"]')).to_have_attribute("aria-pressed", "true")
         expect(loc("#setup-title")).to_have_text("Welcome to HopAxis")
-        loc("[name=language]").select_option("zh-CN")
+        if out:
+            page.set_viewport_size({"width": 1280, "height": 840})
+            page.screenshot(path=out / f"{engine}-english.png", animations="disabled")
+        loc('.ps-language [value="zh-CN"]').click()
+        expect(loc("#setup-title")).to_have_text("欢迎使用 HopAxis")
+        page.reload(wait_until="networkidle")
+        step(1)
+        expect(loc('.ps-language [value="zh-CN"]')).to_have_attribute("aria-pressed","true")
         loc(".ps-choice").nth(1).click()
         next_step()
         step(2)

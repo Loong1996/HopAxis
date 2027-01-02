@@ -263,3 +263,40 @@ func TestUpdateCenterFirstCheckPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseIndicatorAndUnifiedApproval(t *testing.T) {
+	s, _, admin, h := updateFixture(t)
+	cfg := updateSettings{Checked: time.Now(), Release: updatecenter.Release{Version: h.Version}}
+	check := func(want string) {
+		t.Helper()
+		s.updateBadge(cfg)
+		if got := s.releaseState(cfg); got != want {
+			t.Fatalf("badge %s, want %s", got, want)
+		}
+		_, resp := admin.call(t, "GET /state", "", 200)
+		if got := resp.Header.Get("X-HopAxis-Release"); got != want {
+			t.Fatalf("state header %q, want %q", got, want)
+		}
+	}
+	check("current")
+	cfg.Release.Version = "v2.3.0"
+	cfg.Release.Notes = "正文提到重要功能更新"
+	check("available")
+	cfg.Release.Notes = "# v2.3.0\n\n## 重要功能更新\n"
+	check("important")
+	cfg.LastError = "offline"
+	check("unknown")
+	ports := updatecenter.PortState{Generation: h.Generation, Panel: 9800, Supervisor: h.Version, SyncHost: true}
+	if e := os.WriteFile(filepath.Join(s.options.UpdateBridge, "ports.json"), []byte(requestJSON(t, ports)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := admin.call(t, "POST /updates/preview", `{"action":"upgrade","version":"v2.3.0","current":"v2.2.0","revision":0}`, 200)
+	var intent updateIntent
+	if e := json.Unmarshal(raw, &intent); e != nil || !intent.SyncHost {
+		t.Fatal(e, string(raw))
+	}
+	prepare := recoveryPrepare(t, s, admin, h, intent.Ticket)
+	if !prepare.Task.SyncHost || !s.updates.approved.SyncHost {
+		t.Fatal("host sync missing from approved task")
+	}
+}

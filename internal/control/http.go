@@ -249,6 +249,9 @@ func (s *Server) Handler() http.Handler {
 			if e == nil && endpoint == "/state" {
 				s.themeStateHeader(w, p)
 				if p.scope == "admin" && p.staff == nil {
+					if state := s.updates.indicator.Load(); state != nil {
+						w.Header().Set("X-HopAxis-Release", *state)
+					}
 					if r.TLS != nil && s.panelSession(r) != nil {
 						w.Header().Set("X-HopAxis-Setup", "v1")
 						if s.startup.Required {

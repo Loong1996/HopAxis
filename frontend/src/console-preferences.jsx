@@ -241,6 +241,18 @@ export function previewSetupLayout(layout) {
 export function setTheme(theme) {
   if (Object.hasOwn(themes, theme)) save({theme})
 }
+function subscribeLanguage(update) {
+  const observer = new MutationObserver(update)
+  observer.observe(document.documentElement, {attributes: true, attributeFilter: ['lang']})
+  return () => observer.disconnect()
+}
+
+export function useLanguage() {
+  return React.useSyncExternalStore(subscribeLanguage, () => document.documentElement.lang)
+}
+export function setupLanguage() {
+  if (!Object.hasOwn(languages, read('language'))) setLanguage('en')
+}
 export function setLanguage(language) {
   if (Object.hasOwn(languages, language)) save({language})
 }

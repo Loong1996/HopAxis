@@ -62,7 +62,7 @@ HopAxis Controller · Linux + Docker Engine + Compose
   --advertise https://panel.example.org:9800   Required for remote access
   --profile light|full   Initial applications, default full
   --dir /absolute/path   Default /opt/hopaxis or $HOME/hopaxis for non-root
-  --version v2.x.y       Default v2.14.0. Other releases may require --sha256
+  --version v2.x.y       Default v2.15.0. Other releases may require --sha256
   --sha256 HEX           SHA-256 of SHA256SUMS, not of the image
   --mirror https://mirror.example.org/releases     Repeat for fallback
   --offline DIRECTORY    SHA256SUMS and Docker image tar.gz, no downloads
@@ -440,6 +440,10 @@ enroll_panel_updates() {
     show '正在接入本面板专用的宿主更新服务。升级或回滚前须在面板确认。' 'Enrolling the dedicated host service. Upgrades and rollbacks require approval.'
     engine cp "$cid:/usr/local/bin/hopaxis" "$stage/supervisor"
     file_ok "$stage/supervisor" 536870912 "$supervisor_pin" || fail '宿主程序与发行清单不符。' 'Supervisor checksum mismatch.'
+    # A supported new panel gets the command from the same verified image
+    # before systemd starts its supervisor. Keep an unrelated launcher intact.
+    install_host_command "$stage/supervisor" "$supervisor_pin" ||
+        fail '两个维护命令位置都不可用。请核对原文件后使用 install.sh --upgrade-panel 接续安装。' 'Cannot install the host CLI. Check existing files before resuming.'
     mkdir -p -- "${update_base%/*}"
     check_dir "$update_base"
     mkdir -m 700 -- "$update_base"
@@ -461,7 +465,7 @@ panel_main() {
     project=hopaxis-panel sync_time=0 manage=0
     local updates=1 unit=hopaxis-update-hopaxis-panel-controller.service update_base=/var/lib/hopaxis-updates/hopaxis-panel/controller
     if [[ ${HOPAXIS_ALLOW_UPDATES-1} != 1 ]]; then updates=0; fi
-    version=${HOPAXIS_VERSION:-v2.14.0}
+    version=${HOPAXIS_VERSION:-v2.15.0}
     pin=${HOPAXIS_SUMS_SHA256:-}
     ca=${HOPAXIS_CA_FILE:-}
     official=https://github.com/Loong1996/HopAxis/releases/download
@@ -548,6 +552,13 @@ panel_main() {
     if [[ -z $pin && $version == v2.12.0 ]]; then pin=d0d40807e346be6ca516436d412d30ed6258af20e2a7cdfc1813dfd6ede6e51e; fi
     if [[ -z $pin && $version == v2.13.0 ]]; then pin=34089c0bdfadcd6a8f7514e39d1e25c2ea4ddcc4497dae0b84410e01c00a742d; fi
     if [[ -z $pin && $version == v2.14.0 ]]; then pin=aadfeb6f0eef1002e96d1272ce5714ff173118ef0ddd9a8604f4d3c802c44799; fi
+    if [[ -z $pin && $version == v2.15.0 && $action == install && $check == 0 &&
+          -z $offline && ${#mirrors[@]} == 0 && $mode != 1 ]]; then
+        pin=$(curl -q -fsS --proto '=https' --max-redirs 0 --connect-timeout 12 --max-time 40 \
+            --max-filesize 128 --retry 2 \
+            "https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/release-pins/$version.sha256" </dev/null) ||
+            fail '未获得正式清单指纹，请核对下载源或使用 --sha256。' 'Official manifest pin unavailable. Check your source or use --sha256.'
+    fi
     # Preflight has no downloads. Status uses the saved installation record.
     pin=${pin,,}
     if [[ $pin || ( $action != status && $check == 0 && ( $action == install || ! -f $dir/hopaxis-panel.py ) ) ]]; then
@@ -708,7 +719,7 @@ panel_main() {
         else
             show '未接入宿主更新服务。可在更新中心查看本机启用条件。' 'Host update service not enrolled. See Update Center for prerequisites.'
         fi
-        if ((EUID == 0)) && [[ $socket == /var/run/docker.sock ]]; then
+        if ((EUID == 0 && !updates)) && [[ $socket == /var/run/docker.sock ]]; then
             case "$version" in dev|v2.1[1-9].*|v2.[2-9][0-9].*|v2.[0-9][0-9][0-9]*.*)
                 if supervisor_pin=$(panel_digest "hopaxis-linux-$arch") &&
                    { [[ -f $stage/supervisor ]] || engine cp "$cid:/usr/local/bin/hopaxis" "$stage/supervisor"; } &&
@@ -719,7 +730,9 @@ panel_main() {
                 fi ;;
             esac
         fi
-        if [[ -f $dir/hopaxis-panel.py ]]; then
+        if ((updates)); then
+            show "面板、维护命令和独立监管服务已按同一版本安装。后续升级默认同步。" "Panel, CLI and supervisor installed together. Future upgrades include the host tools."
+        elif [[ -f $dir/hopaxis-panel.py ]]; then
             show "保留数据卸载  python3 -I $dir/hopaxis-panel.py uninstall" "Remove panel and keep data  python3 -I $dir/hopaxis-panel.py uninstall"
         fi
     fi

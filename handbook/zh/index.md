@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/scripts/inst
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. 登录 `https://127.0.0.1:9800/admin`，新安装的控制器会自动进入[初始化向导](../../docs/panel-setup.md)。修改初始密码，核对面板设置和通信方式，再选择应用预设。可以保留 SQLite 和默认 mTLS。
+3. 登录 `https://127.0.0.1:9800/admin`，新安装的控制器会自动进入[初始化向导](../../docs/panel-setup.md)。新浏览器默认显示英文，点击「简体中文」即可切换。修改初始密码，核对面板设置和通信方式，再选择应用预设。可以保留 SQLite 和默认 mTLS。
 
 ![初始化向导中的功能预设](../../docs/images/first-setup.png)
 

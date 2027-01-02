@@ -113,6 +113,9 @@ func init() {
 			live := func() map[string]secureStatus {
 				s.links.mu.Lock()
 				defer s.links.mu.Unlock()
+				if s.links.live == nil {
+					return map[string]secureStatus{}
+				}
 				return maps.Clone(s.links.live)
 			}()
 			now := time.Now()

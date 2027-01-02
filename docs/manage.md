@@ -2,16 +2,16 @@
 
 ## 一键 Docker 面板的旧宿主机
 
-镜像、宿主机命令和监管程序有独立的版本。若已有 `hopaxis` 但没有升级或卸载命令，在面板宿主机核对下载来源后执行一次下方命令。
+标准 Linux 一键 Docker 面板从 v2.15.0 起统一安装和升级控制器、宿主机命令与独立监管服务。v2.14.0 的用户在旧版更新中心先勾选同步升级宿主组件。旧版命令不全或监管服务未接入时，在默认目录的面板宿主机核实发行来源和备份后，运行一次统一升级。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
-安装器验证现有程序及安装记录，刷新独立命令和已接入的标准监管服务，保留数据与镜像。原生服务共用的程序和来源不明的程序保持原样。如提示备用名，改用 `sudo hopaxis-cli status`。若未接入监管服务，先按[更新中心](update-center.md)完成授权。
+命令会核对安装记录，更新本机命令和专用监管程序，再以管理员身份确认面板升级。缺少独立更新服务的标准 systemd 主机首次接入需要单独确认重建容器，数据卷会保留。已有非标准单元、自定义 Compose 或共用启动程序时，先核对部署，勿直接覆盖。如安装器提示备用命令，请用 `sudo hopaxis-cli status`。
 
-后续在更新中心勾选「同时升级宿主机命令和监管服务」，或运行 `sudo hopaxis update controller --sync-host`。面板通过健康检查后，监管服务核验并安装本机命令，再安排自身独立升级。任务结束后用 `sudo hopaxis status` 核对三个版本。
+之后在「更新中心」确认升级，或运行 `sudo hopaxis update controller`。支持同步的面板会自动包含宿主组件。面板通过健康检查后，监管服务核验新版命令并安排自身重启。用 `sudo hopaxis status` 核对三个版本。`--sync-host` 仍可要求宿主机必须支持同步。`--repair-host` 仅补装命令及刷新已接入的独立监管程序，适合单独修复版本差异。
 
 只需安装维护命令时可继续使用下方的 `--commands-only`。交互终端上的 `hopaxis version` 可显示面板组件信息，脚本捕获输出仍得到单行版本号。
 
@@ -56,6 +56,24 @@ curl -fsSL https://raw.githubusercontent.com/Loong1996/HopAxis/main/install.sh |
 受管 Compose 的宿主更新服务与容器各自独立。要让已有主机使用新版缓存清理，请补装命令后按[宿主更新服务](compose-supervisor.md)单独预检并升级。此时 `--supervisor` 的目标是本机更新服务。
 
 ### 卸载和清空
+
+在交互式 SSH 终端直接运行 `sudo hopaxis uninstall`。菜单可选保留数据、彻底卸载、检查并清理历史残留，直接回车取消。同机多角色可选择范围。指定角色且未传 `--purge` 时沿用保留数据的行为。
+
+| 只读预检 | 查看范围 |
+| --- | --- |
+| `sudo hopaxis uninstall controller --purge --check` | 面板容器、专属卷、安装记录以及共享文件候选清单 |
+| `sudo hopaxis uninstall all --purge --check` | 本机安装器识别的全部角色 |
+| `sudo hopaxis cleanup --check` | 所有角色清空后遗留的命令、驱动、登记记录及受管历史镜像 |
+
+`sudo hopaxis cleanup` 仅用于没有服务和保留数据的机器。执行前会显示清单并要求确认。清理范围包括 `/usr/local/bin/hopaxis`、`hopaxis-cli`、`hopaxis-manage` 及可核验的配套文件。缺少登记记录时只认已核对发行清单的官方旧版二进制。检测到正在使用的角色、挂载或程序会停止。手动修改的文件、外部数据库、自定义更新源、系统依赖及网络恢复记录不会强删，按终端列出的路径核对。
+
+若旧命令已经消失，可用同版安装器独立预检，无需重装。确认已核实目标和备份后，移除下方的 `--check` 进行交互式清理。
+
+```sh
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --cleanup --check
+```
+
+空间估算使用可读取的文件占用，排除共享镜像和不可计量的卷。彻底卸载后会复查已知路径和历史镜像。仍有其他角色时共享程序保留至最后一个角色清空。
 
 ```sh
 sudo hopaxis uninstall --check

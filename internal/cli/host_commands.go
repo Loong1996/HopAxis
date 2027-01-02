@@ -92,6 +92,10 @@ func localUninstall(fs *flag.FlagSet, args []string) error {
 	if err := h.parse(fs, args, true); err != nil {
 		return err
 	}
+	cleanup := fs.Name() == "hopaxis cleanup"
+	if cleanup && (h.role != "" || *purge || h.native || h.docker) {
+		return errors.New("cleanup 仅支持 --check、--yes 和 --dir，清空角色数据请使用 uninstall")
+	}
 	if *purge && h.yes && h.role == "" {
 		return errors.New("非交互清空必须指定角色，例如 hopaxis uninstall node --purge --yes")
 	}
@@ -102,7 +106,12 @@ func localUninstall(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	opts := []string{"-I", "-B", "-c", scripts.LinuxManager, "lifecycle", h.role, h.dir}
+	opts := []string{"-I", "-B", "-c", scripts.LinuxManager}
+	if cleanup {
+		opts = append(opts, "cleanup", h.dir)
+	} else {
+		opts = append(opts, "lifecycle", h.role, h.dir)
+	}
 	for key, on := range map[string]bool{"purge": *purge, "yes": h.yes, "check": h.check, "native": h.native, "docker": h.docker} {
 		if on {
 			opts = append(opts, key)

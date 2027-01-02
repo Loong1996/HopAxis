@@ -251,6 +251,12 @@ document.addEventListener('change', event => {
     panel.render(true, el)
   }
 })
+document.addEventListener('visibilitychange', () => {
+  if (ui.state && canRefresh() && Date.now() - ui.updated > 12000)
+    refresh(true).catch(error => {
+      if (error.status === 401) login('会话已过期，请重新登录。')
+    })
+})
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload()
 })

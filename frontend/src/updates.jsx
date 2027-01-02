@@ -96,13 +96,39 @@ function instructions(d) {
     </>
   )
 }
+export function upgradeReady(d) {
+  return (
+    !!d?.connected &&
+    d.supported &&
+    d.host.version === d.current &&
+    !d.submitted &&
+    !d.host.task &&
+    d.host.phase === 'idle'
+  )
+}
+export function releaseIndicator(info) {
+  if (info.release_state) return info.release_state
+  if (!info.supported || info.index === 'manual' || info.settings.error || !info.settings.release?.tag_name)
+    return 'unknown'
+  return info.available
+    ? 'available'
+    : info.settings.release.tag_name === info.current
+      ? 'current'
+      : 'unknown'
+}
+let generation = 0
+function broadcast(d) {
+  ui.releaseState = releaseIndicator(d)
+  window.dispatchEvent(new CustomEvent('hopaxis-release', {detail: d}))
+}
 function render(box, d) {
   if (!box?.isConnected || ui.page !== 'updates') return
   records.set(box, d)
+  broadcast(d)
   const {host: h, settings: s, available, current, connected} = d
   const release = s.release || {}
   const busy = !!d.submitted || !!h.task || h.phase === 'starting'
-  const authorized = connected && d.supported && h.version === current && !busy && h.phase === 'idle'
+  const authorized = upgradeReady(d)
   const checked = stamp(s.checked_at) !== '—'
   const latest = d.index === 'manual' ? '' : release.tag_name
   const previous = h.previous
@@ -121,7 +147,7 @@ function render(box, d) {
               : '已是最新版本'
   const ready = versionNodes()
   const manual = d.index === 'manual'
-  const checkNow = $('[data-do=updates-check]')
+  const checkNow = $('main [data-do=updates-check]')
   if (checkNow) checkNow.hidden = manual
   const kept = $('details.up-notes', box)?.open
   const last = h.history?.[0]
@@ -298,8 +324,9 @@ function render(box, d) {
     }, 1500)
 }
 async function load(box) {
+  const current = ++generation
   const info = await request('/updates')
-  render(box, info)
+  if (current === generation) render(box, info)
 }
 async function mount() {
   const box = section()
@@ -308,17 +335,21 @@ async function mount() {
 window.addEventListener('configuration-saved', event => {
   if (event.detail === 'updates-source' && section()) mount().catch(e => notify(e.message, true))
 })
-async function checkNow() {
+export async function checkNow() {
   const box = section()
-  const updated = await request('/updates/check', {})
-  if (!box?.isConnected) return
-  render(box, updated)
-  if (updated.settings.error) {
-    notify(updated.settings.error, true)
-    return
+  const trigger = $('main [data-do=updates-check]')
+  if (trigger) trigger.setAttribute('data-checking', 'true')
+  try {
+    const updated = await request('/updates/check', {})
+    generation++
+    if (box?.isConnected && ui.page === 'updates') render(box, updated)
+    else if (ui.state) broadcast(updated)
+    if (updated.settings.error) notify(updated.settings.error, true)
+    else notify(updated.available ? '发现新版本' : '已完成版本检查')
+    return updated
+  } finally {
+    trigger?.removeAttribute('data-checking')
   }
-  notify(updated.available ? '发现新版本' : '已完成版本检查')
-  await ui.refresh()
 }
 function automatic() {
   const box = section(),
@@ -339,9 +370,9 @@ function automatic() {
     },
   })
 }
-async function preview(action, version) {
+export async function preview(action, version, source) {
   const box = section(),
-    d = records.get(box)
+    d = source || records.get(box)
   if (!d) return
   const p = await request('/updates/preview', {
     action,
@@ -349,7 +380,7 @@ async function preview(action, version) {
     current: d.current,
     revision: ui.state.revision,
   })
-  if (!box.isConnected) return
+  if (!ui.state || (!source && !box.isConnected)) return
   const back = action === 'rollback' || action === 'downgrade'
   open({
     title: back ? '确认回滚控制器' : '确认升级控制器',
@@ -376,7 +407,7 @@ async function preview(action, version) {
           autoComplete: 'current-password',
         })}
         {p.mfa && input('动态码或恢复码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
-        {!back && d.sync_host && check('同时升级宿主机命令和监管服务', 'sync_host', false)}
+        {!back && d.sync_host && notice('面板启动成功后，同步升级宿主机命令和监管服务。')}
         {check('已核对目标版本和切换影响', 'confirm', false)}
       </>
     ),
@@ -385,7 +416,7 @@ async function preview(action, version) {
       try {
         await request('/updates/apply', {
           ticket: p.ticket,
-          ...(values.has('sync_host') ? {sync_host: true} : {}),
+          ...(!back && d.sync_host ? {sync_host: true} : {}),
           password: values.get('password'),
           otp: values.get('otp') || '',
           confirm: true,
@@ -396,7 +427,8 @@ async function preview(action, version) {
       }
       close()
       notify('已提交更新任务，正在等待本机确认。')
-      await mount()
+      if (source && !section()) ui.navigate('updates')
+      else await mount()
     },
   })
 }

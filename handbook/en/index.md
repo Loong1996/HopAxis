@@ -23,7 +23,7 @@ The default HTTPS listener is local to the host on port 9800. For remote nodes, 
 ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 ```
 
-3. Sign in at `https://127.0.0.1:9800/admin`. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
+3. Sign in at `https://127.0.0.1:9800/admin`. The first-run wizard opens in English unless a language was already saved. Use the language switch to select Simplified Chinese. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
 
 ![Application presets in the first-run wizard](../../docs/images/first-setup.png)
 

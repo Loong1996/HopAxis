@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,7 +32,7 @@ type updateSettings struct {
 }
 
 type updateIntent struct {
-	SyncHost   bool                  `json:"-"`
+	SyncHost   bool                  `json:"sync_host,omitempty"`
 	Ports      updatecenter.PortPlan `json:"-"`
 	Ticket     string                `json:"ticket"`
 	Action     string                `json:"action"`
@@ -44,6 +45,7 @@ type updateIntent struct {
 	Session    string                `json:"-"`
 }
 type updateRuntime struct {
+	indicator atomic.Pointer[string]
 	notice    atomic.Pointer[string]
 	mobile    atomic.Pointer[updatecenter.Release]
 	checking  sync.Mutex
@@ -120,7 +122,29 @@ func (s *Server) visibleUpdateSettings() (updateSettings, error) {
 	return cfg, err
 }
 
+// Only a successful check against this index can produce a green dot.
+// A dedicated heading/marker avoids classifying ordinary prose as urgent.
+func (s *Server) releaseState(cfg updateSettings) string {
+	if cfg.LastError != "" || cfg.Checked.IsZero() || !updatecenter.ValidVersion(cfg.Release.Version) || !updatecenter.ValidVersion(s.options.Version) || s.indexMode() == "manual" {
+		return "unknown"
+	}
+	if cfg.Release.Version == s.options.Version {
+		return "current"
+	}
+	if !updatecenter.Newer(cfg.Release.Version, s.options.Version) {
+		return "unknown"
+	}
+	for _, line := range strings.Split(cfg.Release.Notes, "\n") {
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "## 重要功能更新", "## important update", "<!-- hopaxis:important -->":
+			return "important"
+		}
+	}
+	return "available"
+}
 func (s *Server) updateBadge(cfg updateSettings) {
+	state := s.releaseState(cfg)
+	s.updates.indicator.Store(&state)
 	var notice string
 	if updatecenter.Newer(cfg.Release.Version, s.options.Version) {
 		notice = cfg.Release.Version
@@ -159,7 +183,7 @@ func (s *Server) updateInfo() (any, error) {
 			submitted = approval.Ticket
 		}
 	}
-	return map[string]any{"sync_host": ports.SyncHost, "supervisor": ports.Supervisor, "settings": cfg, "host": st, "connected": on, "submitted": submitted,
+	return map[string]any{"release_state": s.releaseState(cfg), "sync_host": ports.SyncHost, "supervisor": ports.Supervisor, "settings": cfg, "host": st, "connected": on, "submitted": submitted,
 		"current": s.options.Version, "available": updatecenter.Newer(cfg.Release.Version, s.options.Version),
 		"external_db": s.db.External(), "index": mode, "supported": updatecenter.ValidVersion(s.options.Version)}, nil
 }
@@ -400,6 +424,10 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 	}
 	ticket := updateIntent{Ticket: identity.Random(), Action: req.Action, Target: req.Version, Current: h.Version, Expires: now.Add(2 * time.Minute).UTC(), Revision: *req.Revision,
 		Session: session, Generation: h.Generation, MFA: factor.Mode == "enabled"}
+	if req.Action == "upgrade" {
+		ports, _ := updatecenter.ReadPorts(s.options.UpdateBridge, h)
+		ticket.SyncHost = ports.SyncHost
+	}
 	if s.updates.tickets == nil {
 		s.updates.tickets = make(map[string]updateIntent)
 	}
@@ -411,9 +439,16 @@ func (s *Server) updatePreview(r *http.Request) (any, error) {
 	s.updates.tickets[session] = ticket
 	return ticket, nil
 }
+func (s *Server) submitUpdate(preview updateIntent) error {
+	if preview.SyncHost {
+		return updatecenter.SubmitHostUpgrade(s.options.UpdateBridge, preview.Current, preview.Target, preview.Ticket, preview.Generation)
+	}
+	return updatecenter.Submit(s.options.UpdateBridge, updatecenter.Controller, preview.Current, preview.Action, preview.Target, preview.Ticket, preview.Generation)
+}
+
 func (s *Server) applyUpdate(r *http.Request) (any, error) {
 	var req struct {
-		SyncHost bool   `json:"sync_host"`
+		SyncHost *bool  `json:"sync_host"`
 		Ticket   string `json:"ticket"`
 		Password string `json:"password"`
 		OTP      string `json:"otp"`
@@ -446,12 +481,14 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if req.SyncHost {
+	if req.SyncHost != nil {
+		preview.SyncHost = *req.SyncHost
+	}
+	if preview.SyncHost {
 		p, e := updatecenter.ReadPorts(s.options.UpdateBridge, h)
 		if preview.Action != "upgrade" || e != nil || !p.SyncHost {
 			return nil, problem(409, "请先补装独立宿主命令和监管服务")
 		}
-		preview.SyncHost = true
 	}
 	if preview.Generation != h.Generation || preview.Current != h.Version {
 		return nil, problem(409, updatecenter.ErrStale.Error())
@@ -487,13 +524,7 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 		return nil, err
 	}
 	delete(s.updates.tickets, session)
-	var submitErr error
-	if preview.SyncHost {
-		submitErr = updatecenter.SubmitHostUpgrade(s.options.UpdateBridge, preview.Current, preview.Target, preview.Ticket, preview.Generation)
-	} else {
-		submitErr = updatecenter.Submit(s.options.UpdateBridge, updatecenter.Controller, preview.Current, preview.Action, preview.Target, preview.Ticket, preview.Generation)
-	}
-	if err := submitErr; err != nil {
+	if err := s.submitUpdate(preview); err != nil {
 		_ = audit(s.db, "admin", "controller_update_not_queued", preview.Ticket)
 		return nil, problem(409, err.Error())
 	}

@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.14.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.14.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/HopAxis-docs.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.15.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.15.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/HopAxis-docs.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
@@ -9,18 +9,22 @@ HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**
   <img src="docs/images/qinglan-mobile-zh-CN.png" width="21%" alt="手机控制台中的同一组线路">
 </p>
 
-**v2.14.0 默认使用经典主题**。上图展示可选的青岚渡和本地测试节点。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
+**v2.15.0 默认使用经典主题**。上图展示可选的青岚渡和本地测试节点。升级保留已发布主题和个人配色。Windows 桌面端默认适配显示缩放，可在「语言与外观」关闭。
+
+桌面左下角可快速切换中英文。悬停或点击版本号查看更新，绿色表示最近检查为最新，黄色表示可升级，红色表示重要更新，灰色表示状态待确认。新装向导默认英文，可直接选择「简体中文」。
 
 ### 已有 Docker 面板升级
 
-先在更新中心升级面板，再升级节点。在一键安装的 Linux 宿主机上，确认发布来源后执行一次以下命令，补装 `hopaxis update`、`hopaxis uninstall` 并升级已有的独立监管服务。
+标准 Linux 一键面板会统一安装和升级控制器、宿主机命令与监管服务。v2.14.0 用户可勾选同步宿主组件后在更新中心升级。旧版缺少命令或独立监管服务时，在默认安装的宿主机核实发行来源和备份后运行下方命令。首次接入会提示确认重建。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
 如提示 `hopaxis-cli`，后续使用该命令。打开「节点运维 → 节点管理通道 → 修改监听」，可按需发布 TCP 9801 等端口。确认重建时面板短暂中断。请限制来源并检查安全组，看到「已发布」后再切换节点。[宿主机维护](docs/manage.md) · [管理通道](docs/secure-channels.md)
+
+运行 `sudo hopaxis uninstall` 可选保留数据、彻底卸载或清理残留。用 `sudo hopaxis uninstall controller --purge --check` 预览清单。彻底卸载会删除本机面板数据，请先验证备份。最后一个角色移除后会清理可核实的旧版命令，包括 `hopaxis-cli`。
 
 ## 一键安装 Docker 面板
 

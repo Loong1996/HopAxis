@@ -4,13 +4,13 @@
 
 安装了新命令的 Linux 主机可先执行 `sudo hopaxis update --check`，再运行 `sudo hopaxis update`。同机两个角色请加 `controller` 或 `node`。受管 Compose 可另行[更新宿主监管服务](../../docs/compose-supervisor.md)。卸载前用 `sudo hopaxis uninstall --check` 查看范围，默认保留数据，只有 `--purge` 会清空所选角色的受管数据。详见[旧版补装和清理](../../docs/manage.md)。
 
-v2.14.0 先核验本机缓存，再经面板按版本和架构取包。面板缺包时按授权补齐，失败后是否直连 GitHub 取决于面板与节点策略。旧节点首次升级仍按原策略下载，Compose 还需新版宿主更新服务。可在「节点维护」查看来源、进度和 SSH 一次性命令。详见[下载顺序与离线策略](../../docs/node-mirrors.md)。
+v2.15.0 先核验本机缓存，再经面板按版本和架构取包。面板缺包时按授权补齐，失败后是否直连 GitHub 取决于面板与节点策略。旧节点首次升级仍按原策略下载，Compose 还需新版宿主更新服务。可在「节点维护」查看来源、进度和 SSH 一次性命令。详见[下载顺序与离线策略](../../docs/node-mirrors.md)。
 
 升级入口和 IX 后，在「转发线路」打开「显示白名单」，或点击节点名称，在「入站访问控制」按端口查找。打开「线路诊断 → 一键诊断」，用客户端发起一次实际访问。双协议线路会分开列出 TCP 和 UDP，UDP 落地不回复空包时请核对实际业务回传。可在「通知与日报」分别订阅异常与恢复。详见[线路诊断](../../docs/route-health.md)。
 
 节点默认允许按需测速和经逐次确认的路由诊断，不需要手填环境变量。核对「监控与测速」的实际端口，按需只允许相邻上游访问。已有显式关闭和范围限制继续生效。详见[端口与授权](../../docs/observe.md)。
 
-主管理员可在「更新中心」选择版本和目标。普通在线一键 Docker 新装会在受支持的 Linux root 和 systemd 环境接入专用更新服务。其他控制器需单独授权。升级前核对版本，已接入的节点默认以当前面板版本为升级目标，可手动选择其他兼容的更高正式版。v2.14.0 原生和独立 Docker 节点默认允许程序升级。在 systemd 主机上由向导新装的正式版 Compose 节点可更新整个镜像。先在节点详情核对更新方式，已接入的节点无需重复授权。下方命令只检查环境，不应用变更。
+主管理员可在「更新中心」选择版本和目标。普通在线一键 Docker 新装会在受支持的 Linux root 和 systemd 环境接入专用更新服务。其他控制器需单独授权。升级前核对版本，已接入的节点默认以当前面板版本为升级目标，可手动选择其他兼容的更高正式版。v2.15.0 原生和独立 Docker 节点默认允许程序升级。在 systemd 主机上由向导新装的正式版 Compose 节点可更新整个镜像。先在节点详情核对更新方式，已接入的节点无需重复授权。下方命令只检查环境，不应用变更。
 
 ## 首次授权
 
@@ -42,13 +42,19 @@ sudo sh setup-updates.sh docker controller --project hopaxis --file /opt/hopaxis
 
 ## 一键 Docker 面板的旧宿主机
 
-镜像、宿主机命令和监管程序有独立的版本。若已有 `hopaxis` 但没有升级或卸载命令，在面板宿主机核对下载来源后执行一次下方命令。
+标准 Linux 一键 Docker 面板从 v2.15.0 起统一安装和升级控制器、宿主机命令与独立监管服务。v2.14.0 的用户在旧版更新中心先勾选同步升级宿主组件。旧版命令不全或监管服务未接入时，在默认目录的面板宿主机核实发行来源和备份后，运行一次统一升级。
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
-安装器验证现有程序及安装记录，刷新独立命令和已接入的标准监管服务，保留数据与镜像。原生服务共用的程序和来源不明的程序保持原样。如提示备用名，改用 `sudo hopaxis-cli status`。若未接入监管服务，先按[更新中心](../../docs/update-center.md)完成授权。
+命令会核对安装记录，更新本机命令和专用监管程序，再以管理员身份确认面板升级。缺少独立更新服务的标准 systemd 主机首次接入需要单独确认重建容器，数据卷会保留。已有非标准单元、自定义 Compose 或共用启动程序时，先核对部署，勿直接覆盖。如安装器提示备用命令，请用 `sudo hopaxis-cli status`。
 
-后续在更新中心勾选「同时升级宿主机命令和监管服务」，或运行 `sudo hopaxis update controller --sync-host`。面板通过健康检查后，监管服务核验并安装本机命令，再安排自身独立升级。任务结束后用 `sudo hopaxis status` 核对三个版本。
+之后在「更新中心」确认升级，或运行 `sudo hopaxis update controller`。支持同步的面板会自动包含宿主组件。面板通过健康检查后，监管服务核验新版命令并安排自身重启。用 `sudo hopaxis status` 核对三个版本。`--sync-host` 仍可要求宿主机必须支持同步。`--repair-host` 仅补装命令及刷新已接入的独立监管程序，适合单独修复版本差异。
+
+## 版本提示和清理
+
+在桌面侧栏底部点「中」或「EN」切换语言。悬停或点击版本号会显示更新窗口。绿色表示上次检查为最新，黄色表示可升级，红色表示重要更新，灰色表示未确认。更新只在管理员确认后执行。
+
+`sudo hopaxis uninstall` 打开卸载菜单。先用 `sudo hopaxis uninstall controller --purge --check` 确认范围。彻底卸载会永久删除所选角色的本机数据，移除最后一个角色后清理可核实的历史命令。已无角色时可运行 `sudo hopaxis cleanup --check` 查看残留。命令已丢失可用[独立清理工具](../../docs/manage.md)。

@@ -306,7 +306,11 @@ func (s *Server) botUpdateConfirm(tx *sql.Tx, a chatActor, code string) (botRepl
 	return message("未找到有效的一次性授权，请核对通道、过期时间和更新回执。"), nil
 }
 func (s *Server) submitBotUpdate(x updateIntent) bool {
-	if !time.Now().Before(x.Expires) || updatecenter.Submit(s.options.UpdateBridge, updatecenter.Controller, x.Current, x.Action, x.Target, x.Ticket, x.Generation) != nil {
+	if st, e := updatecenter.Read(s.options.UpdateBridge, updatecenter.Controller); e == nil && x.Action == "upgrade" {
+		ports, _ := updatecenter.ReadPorts(s.options.UpdateBridge, st)
+		x.SyncHost = ports.SyncHost
+	}
+	if !time.Now().Before(x.Expires) || s.submitUpdate(x) != nil {
 		_ = s.db.Update(func(tx *sql.Tx) error {
 			list, e := botUpdateRecords(tx)
 			if e != nil {

@@ -94,7 +94,7 @@ def write(path, value):
 def lock(path):
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb+") as fd:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        yield fd
 
 
 def confirm(phrase):
@@ -978,25 +978,7 @@ class DockerInstall:
         return cid, state, volumes
 
     def cleanup_images(self):
-        # Never prune by name. An image may also be in use by another
-        # retained installation even if its container was removed.
-        for image, version in self.images.items():
-            if version == "dev":
-                continue
-            try:
-                if self.docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
-                    print("仍有受管数据卷，保留镜像", image)
-                    return
-                detail = self.inspect("image", image)
-                tags = {"ghcr.io/loong1996/hopaxis:" + version[1:], "hopaxis-local-update:" + image[7:]}
-                used = self.docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image)
-                if detail.get("Id") != image or used or not detail.get("RepoTags") or not set(detail["RepoTags"]) <= tags:
-                    print("还有其他使用者、标签或身份不符，保留镜像", image)
-                    continue
-                self.docker("image", "rm", "--no-prune", image)
-                print("已删除本机未引用的受管镜像", image)
-            except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
-                print("镜像已不存在、受保护或无法核实，未进行强制清理。", image, file=sys.stderr)
+        remove_images(self.docker, self.images)
 
     def remove_empty_network(self):
         # Do not use compose down or prune. A new installation of this project
@@ -1086,7 +1068,7 @@ class DockerInstall:
         secret = None
         if action == "purge":
             if self.role == "controller" and self.update_root:
-                print("同时移除本项目的更新服务和版本记录，保留共享程序和自定义更新源。", flush=True)
+                print("同时移除本项目的更新服务和版本记录，保留自定义更新源。", flush=True)
             print("永久删除上述专属卷、面板空项目网络及以下安装文件", *self.files, sep="\n", flush=True)
             if not automatic:
                 confirm("DELETE " + self.project + " " + " ".join(self.volumes.values()) + " BACKUP-VERIFIED")
@@ -1162,7 +1144,7 @@ class DockerInstall:
                     path.rmdir()
             if automatic:
                 self.cleanup_images()
-            print("面板专属卷和安装文件已删除。共享镜像、外部数据库和节点均保留。" if self.role == "controller"
+            print("面板专属卷和安装文件已删除。其他项目的镜像、外部数据库和节点均保留。" if self.role == "controller"
                   else "数据卷及安装文件已删除。Node 身份还需在控制器撤销。")
         else:
             print("已保留配置和卷卸载，使用 reinstall 重建。")
@@ -1173,60 +1155,378 @@ UPDATE_DIR = Path("/var/lib/hopaxis-updates")
 MAILBOX_UID = 65532
 
 
-def cleanup_shared(automatic=False):
-    """Remove only individually recorded shared assets after all roles have gone."""
+# Official Linux binaries issued before unified installs. Only exact releases
+# from the checked-in manifest pins qualify for a missing-receipt repair.
+LEGACY_CLI = frozenset({
+    "acc0645221ea330a53048821f140f08ccf887ce32cfc05783122143cb01a9586",  # v2.3.0 amd64
+    "3ae2f481d6f1a045e3495a9c16ecf6daa019cdd70fe4c2a86d6ad780c2e1df32",  # v2.3.0 arm64
+    "06a384d3576999b050e70566b0d409d9666a96ba4cca34ab7847688771832692",  # v2.3.0 armv7
+    "6d3ba74996deacae617e7c8854b761c15122fd09839cfeaba64b4157778002fb",  # v2.4.0 amd64
+    "bf8b116ec44b5a3e96f8b1943f1bb52c8826f1f9f857be8206179a2baa056ba1",  # v2.4.0 arm64
+    "67a57790566a7c0d4bfbd2148a4f148fb0095eb55bc2832aad5598c39e620c4f",  # v2.4.0 armv7
+    "8b2fad22488b2653988ba58e6581713983de263e5ed6717b2d25476ad9c1d6ae",  # v2.5.1 amd64
+    "f7b44006229f83b1e7f6e86bab47004dfc78815801d74a989892e3ed390c6117",  # v2.5.1 arm64
+    "818672801c0f49781b13db672eacd86e0053183145066ff65c226d92e4f277e5",  # v2.5.1 armv7
+    "b7c94489cc4e79245e27970718254dfe43489ce213681f9da5ec97a805679466",  # v2.6.0 amd64
+    "f2383f545db040e4d3874a85fd6e6a0895ed2d88c971587f3f976f4bcfb8a19b",  # v2.6.0 arm64
+    "25d2f5c293840372b77cb7b500ab0c22370b74693f84d02837f8547c252a9096",  # v2.6.0 armv7
+    "0727afe263d2c95dffc05e311f92ac01294841d8ad0cf3f1575a32c8037b24e0",  # v2.6.1 amd64
+    "76f690f2d6d103f564f2d251776cf568cd817462a0315cb34b3edb556230b460",  # v2.6.1 arm64
+    "91294dce146c7d92929c225638a1a605a50064508af721a531d6f3b96f13f09e",  # v2.6.1 armv7
+    "cd2123dc6205e90aa515209dd57f229c4d417182e87c613f39b3de50e2b481bf",  # v2.6.3 amd64
+    "ebd0452ca11403045cf3bfea154d553aa1a037cc1d11facf583d301bcce292bf",  # v2.6.3 arm64
+    "f02ce4e44491fe14c55ac9d587b8229cc189b617cbcb737f169262d7d2c33e44",  # v2.6.3 armv7
+    "066c5d9e84454ceb6eb312c5aa5777660b5c5488f3636bd6dc4aac6a1226135a",  # v2.7.0 amd64
+    "e8cfcd80760d895b0a18f25391893a8d30e77141749ab0a54405e18d7ad22454",  # v2.7.0 arm64
+    "6067d18ce33b11598a889b179b2e619ede764a2177a8df421f842e4d408c8d5e",  # v2.7.0 armv7
+    "91de4369b08a4be5599b7087a2fe17c4c63f2e8bc0c828835e45ec215c12589d",  # v2.7.1 amd64
+    "713030701668802cc490fbacafadfb438c96d54df92c2f8253744b2781848006",  # v2.7.1 arm64
+    "cb962a8464c49dd69139720f7ef979896e6bd441fe3e2d2b01101b19feb84503",  # v2.7.1 armv7
+    "b7d993d17ba6ea6c24878928a0e4f37fcaa632cfb2457c89dfaff43f71fe97a6",  # v2.8.0 amd64
+    "85119ba875334ac2cccc45685ab02686cc7826214ce641ea7ea98394580aeae4",  # v2.8.0 arm64
+    "7a69b6155da713d3a8b84d119aea41861a5e0a94914a90daf1a3b53492486ce3",  # v2.8.0 armv7
+    "328c42c0e8bd214b77e217a2a93571149ffc610d24a88d821ea95eecd70db047",  # v2.9.1 amd64
+    "d5aa766fca5f988bee44288a89e4799882c96c53abc332afd03a02f6a7209766",  # v2.9.1 arm64
+    "dd46b7698cdfea42b8dfcc0c1faae3e6664b9b136d0c11b3ffe27e54b5cdf6bb",  # v2.9.1 armv7
+    "23a02be32b29e64514e2bdcc00681e0be62914e72e0793a8d673acf4c134b647",  # v2.10.0 amd64
+    "421b37216f8e5f15e8ae8f4a2d7417b82ef04f7fb297a3fdc9c84c5e4afb260b",  # v2.10.0 arm64
+    "ec06a715cbb707d73b4c0dab87e5cd1caeda7b2bdbc39db01024bb284aabd36d",  # v2.10.0 armv7
+    "65fb65fbecba0c99c6e3f6fc2878c198c314072017883020dc331922a28772ea",  # v2.11.0 amd64
+    "c96903b3fd62a00413d4bfba6a8ccd5bc98a008462ecddcee3d71248cda5ef5a",  # v2.11.0 arm64
+    "7db96696ff9e967a0a735950f35baf7a11aa7a2fd16be3a694bfa6119e24a419",  # v2.11.0 armv7
+    "e5dd5c205d96c488d12234f509d76517371d9befd25bbf8474225675321d964b",  # v2.12.0 amd64
+    "3ba5a86a013bf554582b756ad3118e651c77ceef3123f4bfae5ad4ea26e06752",  # v2.12.0 arm64
+    "3306a84affe8492460b23b7821ddc484c9a7727c137f2bfd85e23ac9dcdb07c6",  # v2.12.0 armv7
+    "0181e23b968cca7c4952efad7f40028e9468770fce04de53439e205d1be5b634",  # v2.13.0 amd64
+    "281cb62c4951a2295e3e2acc972d1a9747854dbb2fb7cb3628be19cf870099d0",  # v2.13.0 arm64
+    "9d7c3bc102a6737a8184e897ccfbab7bf4fc587cda9291b125cb9eebb672951d",  # v2.13.0 armv7
+    "75648ff7577737e3fbc3a6ee7c08e67883d3561a99fa8e7834626afacdf1e547",  # v2.14.0 amd64
+    "a035d8b0f8ca8205bc3549c61a194bfb4338c027dd9cf25ef762fdc2a7b94645",  # v2.14.0 arm64
+    "881467225add0e91b81590158b986170f7fe8dfc1217e1b607f4721f008e3088",  # v2.14.0 armv7
+})
+
+
+def register_legacy_command(name):
+    """Repair a missing receipt for an exact official host build only."""
+    require(name in ("hopaxis","hopaxis-cli"), "命令名无效。")
+    path = PROGRAM.with_name(name)
+    safe_dir(path.parent)
+    before = file_identity(path)
+    require(before[2] < 256 << 20 and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022,
+            "旧版命令权限异常。")
+    sha = digest(path)
+    require(sha in LEGACY_CLI and before == file_identity(path), "不属于可核验的旧版，保留原命令。")
+    safe_dir(CONFIG.parent)
+    CONFIG.mkdir(mode=0o700, exist_ok=True)
     safe_dir(CONFIG, True)
-    paths = [PROGRAM, PROGRAM.with_name("hopaxis-cli"), PROGRAM.with_name("hopaxis-manage")]
-    paths += [LIB / "runtime" / name for name in ("ha-musl", "ha-nginx", "ha-forwardxwg", "libcrypto.so.3",
-        "libpcre2-8.so.0", "libssl.so.3", "libz.so.1", "NOTICE-runtime", "runtime.sha256")]
-    paths += [LIB / name for name in ("realm", "gost", "LICENSE.realm", "LICENSE.gost", "fxp",
-                                       "forwardxwg", "hopaxis-forwardxwg-linux.tar.gz",
-                                       "hopaxis-manage-linux.py", "join-node.sh", "install.sh", "install-panel-docker.sh")]
+    with (CONFIG / (".installed-" + name)).open("x") as out:
+        out.write(sha + "\n")
 
-    def plan():
-        for role in ("node", "controller"):
-            name = "hopaxis-" + role
-            for path in (SYSTEM / (name + ".service"), SYSTEM / (name + ".service.d"), INIT / name,
-                         STATE / role, PRIVATE / role, CONFIG / (role + ".env"), JOURNAL,
-                         CONFIG / "compose-node", UPDATE_DIR):
-                require(not exists(path), f"还有角色、数据或更新记录，请先核对 {path}")
-        if exists(DOCKER_SOCKET):
-            with tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
-                env = dict(ENV, HOME=tmp, DOCKER_CONFIG=tmp, DOCKER_HOST="unix:///var/run/docker.sock")
-                volumes = run("docker", "volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install", env=env)
-                require(not volumes, "仍有安装器管理的数据卷，请先核实。")
-        for proc in PROC.glob("[0-9]*/exe"):
-            try:
-                if automatic and proc.parent.name == str(os.getppid()) and proc.resolve(strict=True) in {PROGRAM, PROGRAM.with_name("hopaxis-cli")}:
-                    if (proc.parent / "cmdline").read_bytes().split(b"\0")[1:2] == [b"uninstall"]:
-                        continue
-                if proc.resolve(strict=True) in paths:
-                    raise SystemExit("仍有程序或驱动正在运行。")
-            except FileNotFoundError:
+
+def local_docker(*args):
+    with tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
+        env = dict(ENV, HOME=tmp, DOCKER_CONFIG=tmp, DOCKER_HOST="unix:///var/run/docker.sock")
+        return run("docker", *args, env=env)
+
+
+def image_info(docker, ref):
+    return json.loads(docker("image", "inspect", "--format", "{{json .}}", ref))
+
+
+def update_images():
+    # History can be shorter than the set of previous releases on this
+    # host. The supervisor's local tag encodes the full immutable image ID.
+    found = {}
+    if not exists(DOCKER_SOCKET):
+        return found
+    try:
+        ids = local_docker("image", "ls", "--no-trunc", "--quiet", "--filter",
+                           "reference=hopaxis-local-update:*").splitlines()
+        for image in set(ids):
+            if not re.fullmatch("sha256:" + HEX, image):
                 continue
-        items = []
-        for path in paths:
-            record = CONFIG / (".installed-" + path.name)
-            if exists(record):
-                managed(path)
-                items.append((path, record, read(record)))
-        require(items, "无可删除的受管程序。")
-        return items
+            detail = image_info(local_docker, image)
+            labels = (detail.get("Config") or {}).get("Labels") or {}
+            version = labels.get("org.opencontainers.image.version", "")
+            tags = set(detail.get("RepoTags") or [])
+            if (detail.get("Id") == image and "hopaxis-local-update:" + image[7:] in tags
+                    and labels.get("org.opencontainers.image.source") == "https://github.com/Loong1996/HopAxis"
+                    and re.fullmatch(r"v2[.]\d{1,4}[.]\d{1,4}", version)):
+                found[image] = version
+    except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
+        print("无法完整核对历史镜像，保留未识别项。", file=sys.stderr)
+    return found
 
-    items = plan()
-    print("请先验证备份并确认无其他使用者。将删除以下共享程序及其校验记录，保留系统包、账号和未登记文件。", flush=True)
-    for path, record, _ in items:
-        print(path, record, flush=True)
-    if not automatic:
-        confirm("DELETE hopaxis shared-programs BACKUP-VERIFIED")
-    require(plan() == items, "待删除文件已改变。")
-    for path, record, _ in items:
-        path.unlink()
-        record.unlink()
-    for folder in (LIB / "runtime", LIB, CONFIG):
-        if folder.is_dir() and not folder.is_symlink() and not list(folder.iterdir()):
+
+def remove_images(docker, images):
+    for image, version in images.items():
+        if version == "dev" or not re.fullmatch("sha256:" + HEX, image):
+            continue
+        try:
+            if docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
+                print("仍有受管数据卷，保留镜像", image)
+                return
+            origin = "ghcr.io/loong1996/hopaxis:" + version[1:]
+            local = "hopaxis-local-update:" + image[7:]
+            allowed = {origin, local}
+            detail = image_info(docker, image)
+            tags = set(detail.get("RepoTags") or [])
+            used = docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image)
+            if detail.get("Id") != image or used or not tags or not tags <= allowed:
+                print("还有其他使用者、标签或身份不符，保留镜像", image)
+                continue
+            if tags == allowed:
+                # Docker refuses to remove a multiply tagged image by ID.
+                # Keep the recovery tag until the last reference is removed.
+                require(image_info(docker, origin).get("Id") == image, "正式标签已更换")
+                docker("image", "rm", "--no-prune", origin)
+                current = image_info(docker, image)
+                require(current.get("Id") == image and current.get("RepoTags") == [local] and
+                        not docker("container", "ls", "--all", "--quiet", "--filter", "ancestor=" + image),
+                        "镜像引用已改变")
+            docker("image", "rm", "--no-prune", image)
+            print("已删除本机未引用的受管镜像", image)
+        except (OSError, ValueError, SystemExit, subprocess.SubprocessError):
+            print("镜像已不存在、受保护或无法核实，未进行强制清理。", image, file=sys.stderr)
+
+
+def shared_paths():
+    return ([PROGRAM, PROGRAM.with_name("hopaxis-cli"), PROGRAM.with_name("hopaxis-manage")]
+            + [LIB / "runtime" / name for name in ("ha-musl", "ha-nginx", "ha-forwardxwg", "libcrypto.so.3",
+               "libpcre2-8.so.0", "libssl.so.3", "libz.so.1", "NOTICE-runtime", "runtime.sha256")]
+            + [LIB / name for name in ("realm", "gost", "LICENSE.realm", "LICENSE.gost", "fxp",
+               "forwardxwg", "hopaxis-forwardxwg-linux.tar.gz", "hopaxis-manage-linux.py",
+               "join-node.sh", "install.sh", "install-panel-docker.sh")])
+
+
+def file_identity(path):
+    info = regular(path).stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def shared_inventory():
+    """Only installer paths. Never execute a legacy file to identify it."""
+    if exists(CONFIG):
+        safe_dir(CONFIG, True)
+    items, kept = {}, {}
+    for path in shared_paths():
+        record = CONFIG / (".installed-" + path.name)
+        try:
+            present, registered = exists(path), exists(record)
+            if not present and not registered:
+                continue
+            expected = read(record) if registered else None
+            if registered:
+                require(re.fullmatch(HEX, expected), "安装记录无效")
+            if present:
+                safe_dir(path.parent)
+                before = file_identity(path)
+                require(before[2] <= 512 << 20, "程序大小异常")
+                if registered:
+                    require(digest(path) == expected, "与安装记录不符")
+                else:
+                    require(path.name in ("hopaxis", "hopaxis-cli") and digest(path) in LEGACY_CLI,
+                            "未登记或无法确认旧版来源")
+                require(file_identity(path) == before, "核验期间文件改变")
+                items[path] = before
+            if registered:
+                items[record] = file_identity(record)
+        except (SystemExit, OSError, ValueError) as e:
+            kept[path] = str(e)
+    return items, kept
+
+
+def remaining_roles(panel):
+    for service in ("hopaxis-bbr.service","hopaxis-bbr-docker.service"):
+        if exists(SYSTEM / service):
+            return SYSTEM / service
+    for directory in {panel, Path("/opt/hopaxis")}:
+        if exists(directory / ".install"):
+            return directory / ".install"
+    for role in ("node", "controller"):
+        name = "hopaxis-" + role
+        for path in (SYSTEM / (name + ".service"), SYSTEM / (name + ".service.d"), INIT / name,
+                     STATE / role, PRIVATE / role, CONFIG / (role + ".env"), JOURNAL,
+                     CONFIG / "compose-node", SYSTEM / f"hopaxis-update-hopaxis-{'panel' if role=='controller' else 'node'}-{role}.service",
+                     CONFIG / (".installed-" + name), CONFIG / (".installed-" + name + ".service")):
+            if exists(path):
+                return path
+    if exists(UPDATE_DIR):
+        safe_dir(UPDATE_DIR)
+        if any(UPDATE_DIR.iterdir()):
+            return UPDATE_DIR
+    if exists(DOCKER_SOCKET):
+        if local_docker("volume", "ls", "--quiet", "--filter", "label=io.hopaxis.install"):
+            return "其他受管数据卷"
+    paths = shared_paths()
+    for proc in PROC.glob("[0-9]*/exe"):
+        try:
+            target = proc.resolve(strict=True)
+            if target not in paths:
+                continue
+            if proc.parent.name == str(os.getppid()) and target in {PROGRAM, PROGRAM.with_name("hopaxis-cli")}:
+                if (proc.parent / "cmdline").read_bytes().split(b"\0")[1:2] in ([b"uninstall"], [b"cleanup"]):
+                    continue
+            return target
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def show_shared(items, kept, images):
+    for ref, version in sorted(images.items()):
+        print("复查无引用后清理历史镜像", version, ref)
+    if items:
+        print("最后一个角色移除后清理以下共享文件", flush=True)
+        for path in items:
+            print("  ", path)
+    for path, reason in kept.items():
+        print("保留", path, reason, file=sys.stderr)
+
+
+def storage_estimate(paths):
+    # Only walk validated private data directories, never user-supplied
+    # project trees or arbitrary bind mounts. Docker can hide mountpoints.
+    total, unknown = 0, False
+    seen = set()
+    for path in paths:
+        try:
+            if path.is_symlink():
+                continue
+            if path.is_dir():
+                no_mounts(path)
+                def failure(error):
+                    raise error
+                files = (Path(root) / name for root, _, names in os.walk(path, onerror=failure) for name in names)
+            else:
+                files = [path]
+            for entry in files:
+                info = entry.lstat()
+                key = info.st_dev, info.st_ino
+                if stat.S_ISREG(info.st_mode) and key not in seen and info.st_nlink == 1:
+                    seen.add(key)
+                    total += info.st_blocks * 512
+        except (SystemExit, OSError):
+            unknown = True
+    print(f"预计可释放约 {total / (1 << 20):.1f} MiB（不含镜像和未能计量的卷）" if total or not unknown else "卷占用无法读取，不估算释放空间。")
+
+
+def purge_estimate(work, plans):
+    files = []
+    for (_, base), plan in zip(work, plans):
+        if base is None:
+            if plan[2]:
+                files.append(plan[2])
+            files.extend(plan[3])
+        else:
+            install, (_, _, volumes) = plan
+            files.extend(install["files"])
+            for name, (_, mount) in zip(install["volumes"].values(), volumes):
+                expected = Path("/var/lib/docker/volumes") / name / "_data"
+                if mount == str(expected) and expected.resolve() == expected:
+                    files.append(expected)
+    return files
+
+
+def remove_empty(folder):
+    if not exists(folder) or folder.is_symlink() or not folder.is_dir():
+        return
+    try:
+        safe_dir(folder)
+        if not any(folder.iterdir()):
             folder.rmdir()
-    print("已移除登记的共享程序。")
+    except (SystemExit, OSError):
+        pass
+
+
+def cleanup_shared(automatic=False, *, panel=Path("/opt/hopaxis"), check=False, approved=None):
+    """A separate cleanup never attempts to infer or uninstall a service."""
+    other = remaining_roles(panel)
+    if other:
+        if automatic and approved is not None:
+            print("本机仍有角色、数据或更新记录，保留共享程序。", other)
+            return False
+        raise SystemExit(f"仍有角色、进程或数据，请先核对 {other}")
+    items, kept = shared_inventory()
+    images = update_images()
+    if approved is None:
+        show_shared(items, kept, images)
+        storage_estimate(items)
+    if check:
+        print("仅预检，未删除。")
+        return False
+    if approved is not None:
+        shared, previous = approved
+        images = {ref: v for ref, v in images.items() if previous.get(ref) == v}
+        require(all(shared.get(p) == info for p, info in items.items()), "共享清单已变化，请重新检查。")
+    if not automatic:
+        if any(exists(CONFIG / (".installed-" + p.name)) for p in kept):
+            raise SystemExit("已登记的文件与校验记录不符，已保留。")
+        if items or images:
+            confirm("DELETE hopaxis shared-programs BACKUP-VERIFIED")
+    require(not remaining_roles(panel) and shared_inventory() == (items, kept), "待清理内容发生变化。")
+    remove_images(local_docker, images)
+    for path, identity in items.items():
+        require(file_identity(path) == identity, "待删除文件已改变。")
+        path.unlink()
+    for name in ("hopaxis-node.lock", "hopaxis-controller.lock", "hopaxis-clock.lock"):
+        path = RUN / name
+        if exists(path):
+            try:
+                before = file_identity(path)
+                if before[2] == 0:
+                    with lock(path):
+                        if file_identity(path) == before:
+                            path.unlink()
+            except (SystemExit, OSError):
+                pass
+    if STATE.is_symlink() and os.readlink(STATE) == str(PRIVATE) and PRIVATE.is_dir() and not any(PRIVATE.iterdir()):
+        STATE.unlink()
+    for folder in (LIB / "runtime", LIB, CONFIG, STATE, PRIVATE, UPDATE_DIR):
+        remove_empty(folder)
+    print(f"已移除 {len(items)} 个受管共享文件。")
+    return True
+
+
+def report_remaining(panel, *, custom=False):
+    left = list(update_images())
+    for path in [*shared_paths(), CONFIG, LIB, STATE, PRIVATE, UPDATE_DIR, BBR_STATE, BBR_BOOT,
+                 RUN / "hopaxis-node.lock", RUN / "hopaxis-controller.lock", RUN / "hopaxis-clock.lock",
+                 SYSTEM / "hopaxis-bbr.service", SYSTEM / "hopaxis-bbr-docker.service"]:
+        if exists(path):
+            left.append(path)
+    if exists(panel) and panel != Path("/") and (panel == Path("/opt/hopaxis") or exists(panel / ".install") or custom):
+        left.append(panel)
+    if left:
+        print("本机保留项（仍在使用、外部配置或无法核验），请核实以下路径", *left, sep="\n", file=sys.stderr)
+    else:
+        print("复查完成，标准路径未发现剩余的 HopAxis 程序、配置或数据目录。")
+
+
+def cleanup_only(panel, options):
+    require(panel.is_absolute() and ".." not in panel.parts and panel != Path("/") and
+            set(options) <= {"check", "yes"}, "清理参数无效。")
+    if "check" in options and not exists(RUN / "hopaxis-join.lock"):
+        cleanup_shared(panel=panel, check=True)
+        return
+    with lock(RUN / "hopaxis-join.lock") as held:
+        if cleanup_shared("yes" in options, panel=panel, check="check" in options):
+            remove_join_lock(held)
+            report_remaining(panel)
+
+
+def remove_join_lock(held):
+    path = RUN / "hopaxis-join.lock"
+    info = os.fstat(held.fileno())
+    if info.st_size == 0 and info.st_nlink == 1 and os.path.samestat(info, path.lstat()):
+        path.unlink()
+
+
+def uninstall_choice():
+    print("HopAxis 卸载管理\n  1. 卸载服务，保留数据\n  2. 彻底卸载，删除受管数据与闲置命令\n  3. 检查并清理历史残留\n  0. 取消", flush=True)
+    value = input("请选择 [0] ").strip()
+    require(value in ("1", "2", "3"), "已取消，未执行。")
+    return value
 
 
 BBR_STATE = Path("/var/lib/hopaxis-bbr")
@@ -1287,7 +1587,13 @@ def lifecycle(role, folder, *options):
     require(not (action == "purge" and "yes" in options and not role), "非交互清空必须指定角色。")
     root = Path(folder)
     require(root.is_absolute() and ".." not in root.parts and root != Path("/"), "安装目录无效。")
-    with lock(RUN / "hopaxis-join.lock"), tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
+    menu = not role and "yes" not in options and "check" not in options and "purge" not in options and sys.stdin.isatty() and sys.stderr.isatty()
+    if menu:
+        choice = uninstall_choice()
+        if choice == "3":
+            return cleanup_only(root, ())
+        action = "purge" if choice == "2" else "uninstall"
+    with lock(RUN / "hopaxis-join.lock") as held, tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:
         work = []
         for which in ("node", "controller"):
             if role not in ("", "all", which):
@@ -1308,6 +1614,12 @@ def lifecycle(role, folder, *options):
                     if req[0] == "docker":
                         work.append((which, CONFIG / "compose-node" if req[1] == "1" else CONFIG))
         require(work, "未发现匹配的一键安装记录。请核对角色、Docker 面板 --dir 和宿主机。")
+        if menu and len(work) > 1:
+            choice = input("多个角色，输入 controller / node / all，回车取消 ").strip()
+            require(choice in ("controller", "node", "all"), "已取消，未执行。")
+            role = choice
+            work = [item for item in work if role in (item[0], "all")]
+            require(work, "未找到该角色。")
         require(role or len(work) == 1, "检测到多个安装，请指定 node、controller 或 all。")
         require(len({w for w, _ in work}) == len(work), "同一角色存在多套记录，请指定 --docker 或 --native。")
 
@@ -1335,8 +1647,11 @@ def lifecycle(role, folder, *options):
             if len(req) >= 11 and req[0] in ("native", "docker"):
                 binding = req[0], req[4], req[6]
         if action == "purge":
-            print("最后一个角色移除后，会清理校验通过且未使用的安装器登记程序。"
-                  "保留第三方镜像、外部数据库、系统软件包及宿主机调优和恢复记录。", flush=True)
+            shared, kept = shared_inventory()
+            images = update_images()
+            show_shared(shared, kept, images)
+            storage_estimate(purge_estimate(work, plans) + list(shared))
+            print("保留外部数据库、手工文件、其他角色依赖和宿主机调优恢复记录。", flush=True)
         if "check" in options:
             print("仅预检，未停机或卸载。")
             return
@@ -1345,7 +1660,7 @@ def lifecycle(role, folder, *options):
             confirm(f"DELETE {scope} BACKUP-VERIFIED" if action == "purge" else f"uninstall {scope}")
         for item, plan in zip(work, plans):
             visit(item, False, plan)
-        if action == "purge" and exists(CONFIG):
+        if action == "purge":
             cleanup_host_data(binding)
             helper_lock = CONFIG / ".bbr-host.lock"
             if binding and binding[0] == "docker" and exists(helper_lock) and not exists(CONFIG / "bbr-docker.env"):
@@ -1355,25 +1670,25 @@ def lifecycle(role, folder, *options):
                             helper_lock.unlink()
                 except (OSError, SystemExit):
                     print("保留占用中或无法核验的宿主机维护锁。", file=sys.stderr)
-            if exists(root / ".install"):
-                print("仍有面板安装记录，保留共享程序。")
-                return
             try:
-                cleanup_shared(automatic=True)
+                if cleanup_shared(automatic=True, panel=root, approved=(shared, images)):
+                    remove_join_lock(held)
             except SystemExit as reason:
                 print("共享程序未删除。", reason, file=sys.stderr)
-
+            report_remaining(root,custom=("controller", root) in work)
 
 
 def main(args):
     os.umask(0o077)
     require(os.geteuid() == 0 and sys.platform == "linux", "需要 Linux root 权限。")
+    if len(args)==2 and args[0]=="register-legacy":
+        register_legacy_command(args[1])
+        return
     if args[:1] == ["lifecycle"]:
         lifecycle(*args[1:])
         return
-    if args == ["cleanup"]:
-        with lock(RUN / "hopaxis-join.lock"):
-            cleanup_shared()
+    if args[:1] == ["cleanup"]:
+        cleanup_only(Path(args[1]) if len(args)>1 else Path("/opt/hopaxis"), args[2:])
         return
     # The installer also saves this verified tool next to its own journal.
     if len(args) == 1 and args[0] in ("uninstall", "reinstall", "purge", "status"):
@@ -1399,6 +1714,8 @@ def main(args):
             if action != "status" and not sys.stdin.isatty():
                 require(sys.stderr.isatty(), "请在交互式 SSH 终端操作。")
                 sys.stdin = open("/dev/tty", encoding="utf-8")
+        if task == "panel" and action == "purge":
+            return lifecycle(role, folder, "docker", "purge")
         base = Path(folder)
         safe_dir(base, True)
         with lock(RUN / "hopaxis-join.lock"), tempfile.TemporaryDirectory(prefix="hopaxis-cli-", dir="/tmp") as tmp:

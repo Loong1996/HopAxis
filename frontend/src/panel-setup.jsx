@@ -4,7 +4,7 @@ import {close, guarded} from './sheet.js'
 import {panelHTTPS, approvalFields, approval} from './panel-tls.js'
 import {ListenerFields, listenerPayload} from './channel-listeners.js'
 import {t, setLanguage, setTheme} from './i18n.js'
-import {previewSetupLayout} from './console-preferences.js'
+import {previewSetupLayout, useLanguage} from './console-preferences.js'
 import './panel-setup-en.js'
 
 // Completed installations only need to resume an unconfirmed HTTPS trial.
@@ -89,19 +89,28 @@ function Appearance({choice, patch}) {
     <>
       <p>{t('先确认语言与默认主题。安装后可随时在系统设置中调整。')}</p>
       <div className="fields">
-        <label className="field">
+        <div className="field">
           <span>{t('语言')}</span>
-          <select
-            name="language"
-            value={document.documentElement.lang}
-            onChange={e => {
-              setLanguage(e.target.value)
-            }}
-          >
-            <option value="zh-CN">简体中文</option>
-            <option value="en">English</option>
-          </select>
-        </label>
+          <div className="ps-language" role="group" aria-label={t('语言')} data-i18n-skip="">
+            {[
+              ['en', 'English'],
+              ['zh-CN', '简体中文'],
+            ].map(([id, label]) => (
+              <button
+                type="button"
+                key={id}
+                name="language"
+                value={id}
+                lang={id}
+                translate="no"
+                aria-pressed={document.documentElement.lang === id}
+                onClick={() => setLanguage(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="field">
           <span>{t('外观')}</span>
           <select
@@ -349,14 +358,8 @@ function Summary({info, choice, listeners, otp, secret, setSecret, unchanged, ed
   )
 }
 
-function subscribeLanguage(update) {
-  const observer = new MutationObserver(update)
-  observer.observe(document.documentElement, {attributes: true, attributeFilter: ['lang']})
-  return () => observer.disconnect()
-}
-
 function Steps({info}) {
-  const language = React.useSyncExternalStore(subscribeLanguage, () => document.documentElement.lang)
+  const language = useLanguage()
   const {setup, panel, db, catalog} = info
   const required = setup.defaults.required
   const draft = required && setup.draft.step ? setup.draft : null
@@ -404,9 +407,11 @@ function Steps({info}) {
   }, [])
   React.useLayoutEffect(() => {
     document.title = t(titles[step - 1]) + ' · HopAxis'
+  }, [step, language])
+  React.useLayoutEffect(() => {
     $('#setup-title')?.focus({preventScroll: true})
     window.scrollTo(0, 0)
-  }, [step, language])
+  }, [step])
   async function go(next, data) {
     if (busy) return
     if (next < step) {

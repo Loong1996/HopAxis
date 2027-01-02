@@ -55,13 +55,14 @@ ALL_PAGES = {
     "updates": ("更新中心", "本机离线目录"),
     "handoff": ("控制器交接", "生成交接命令"),
     "apps": ("应用中心", "完整模式"),
-    "themes": ("应用中心", "默认主题 · 青岚渡"),
+    "themes": ("应用中心", "默认主题 · 经典"),
     "features": ("应用中心", "作用范围"),
     "market": ("应用中心", "模块与主题"),
     "access": ("访问控制", "新建规则组"),
     "forward-groups": ("转发链与主备组", "新建转发组"),
     "managed-wg": ("WireGuard 专网", "尚未托管专网"),
     "stream-profiles": ("Nginx Stream", "还没有托管隧道"),
+    "secure-channels": ("节点管理通道", "管理监听"),
     "management-traffic": ("管理通信", "心跳超时判离线 · 25 秒"),
     "host-protection": ("主机保护", "国内连通与换址"),
     "host-overview": ("运维总览", "刷新频率"),
@@ -238,7 +239,7 @@ class Console:
         assert {app["id"] for app in data["apps"]} == BUILTINS
         assert not data["status"]
         off = {page for app in data["apps"] for page in app.get("pages", [])}
-        assert set(self.api("state")["disabled_pages"]) == off
+        assert set(self.api("state")["disabled_pages"]) == off | {"security-records"}
         assert {"observe", "commerce", "payments", "dns", "themes"} <= off
         self.menu(set(ALL_PAGES) - off)
         self.shot("light")

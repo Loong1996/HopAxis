@@ -377,7 +377,7 @@ class Console(Capture):
         emit("sdk", case=case.name, poll_seconds=round(duration, 3), **control.sizes(), **result)
         # Manual refresh must ignore the cursor. Exclude it from all poll totals.
         with page.expect_response(case.origin + STATE) as response:
-            page.locator('.side-panel [data-do="refresh"]:visible').click()
+            page.locator('footer [data-do="refresh"]:visible').click()
         manual = response.value
         assert manual.ok and "history" in manual.json()
         if not args.baseline:

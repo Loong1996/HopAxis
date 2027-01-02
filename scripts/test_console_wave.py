@@ -125,7 +125,7 @@ def applications(page):
         manager.goto("/admin#apps", wait_until="networkidle")
         manager.locator('[data-do="apps-disable"][data-id="payments"]').click()
         submit(manager, "停用「在线支付」")
-    loc('.side-panel [data-do="refresh"]').click()
+    loc('footer [data-do="refresh"]').click()
     expect(loc("#feature-search")).to_be_visible()
     expect(loc('.module-link[data-id="payments"]')).to_have_count(0)
     api(page, "payments", 404)

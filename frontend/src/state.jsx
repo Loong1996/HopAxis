@@ -374,6 +374,7 @@ export async function request(path, payload, method = payload === undefined ? 'G
     data = result.status === 204 ? {} : await result.json()
     if (path === '/state' && result.ok) {
       ui.themePreferences = result.headers?.get?.('X-HopAxis-Appearance') || ''
+      ui.releaseState = result.headers?.get?.('X-HopAxis-Release') || ''
       ui.hasPanelSetup = result.headers?.get?.('X-HopAxis-Setup') === 'v1'
       ui.requiresSetup = result.headers?.get?.('X-HopAxis-Setup-Required') === '1'
       const zone = result.headers?.get?.('X-HopAxis-Time-Zone')

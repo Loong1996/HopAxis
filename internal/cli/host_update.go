@@ -349,6 +349,9 @@ func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s running
 	if info.Current != s.Version || !updatecenter.ValidVersion(s.Version) || !updatecenter.ValidVersion(h.version) {
 		return errors.New("无法核实当前或目标面板版本")
 	}
+	if info.SyncHost && updatecenter.Newer(h.version, s.Version) {
+		fmt.Println("包括独立宿主机命令和监管服务，面板健康检查通过后同步。")
+	}
 	fmt.Printf("面板 %s → %s · 更新源 %q · 切换时面板短暂中断\n", s.Version, h.version, info.Host.Source)
 	if h.version == s.Version {
 		fmt.Println("已是目标版本。")
@@ -389,7 +392,7 @@ func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s running
 	}
 	var reply struct{ ID, Target string }
 	payload := map[string]any{"ticket": plan.Ticket, "password": pass, "otp": otp, "confirm": true}
-	if h.syncHost {
+	if info.SyncHost {
 		payload["sync_host"] = true
 	}
 	if err := call("updates/apply", payload, &reply); err != nil {
@@ -413,7 +416,22 @@ func (h *hostUpgrade) panelUpdate(ctx context.Context, c *http.Client, s running
 			if record.Status != "succeeded" || record.Target != h.version || status.Version != h.version {
 				return false, fmt.Errorf("面板更新 %q · %q", record.Status, record.Detail)
 			}
-			fmt.Println("面板已通过健康检查", h.version)
+			if info.SyncHost {
+				if p, e := updatecenter.ReadPorts(h.bridge, status); e == nil && p.Supervisor != h.version {
+					if time.Since(record.Finished) < 105*time.Second && !strings.Contains(record.Detail, "同步未完成") {
+						return false, nil
+					}
+					return false, fmt.Errorf("面板已更新到 %s，宿主监管程序仍为 %s，请使用 --repair-host 修复", h.version, p.Supervisor)
+				} else if e != nil {
+					return false, nil
+				}
+				if strings.Contains(record.Detail, "同步未完成") {
+					return false, errors.New(record.Detail)
+				}
+				fmt.Println("面板、宿主机命令和监管服务已同步", h.version)
+			} else {
+				fmt.Println("面板已通过健康检查", h.version)
+			}
 			return true, nil
 		}
 		return false, nil

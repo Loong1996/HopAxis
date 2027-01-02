@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
 	"github.com/Loong1996/HopAxis/v2/internal/updater"
+	"github.com/Loong1996/HopAxis/v2/scripts"
 )
 
 func hostStatus(version string) {
@@ -121,6 +123,17 @@ func repairCommand(ctx context.Context, version, name string) error {
 		return updatecenter.ErrUnavailable
 	}
 	s := newSupervisorSite("", updatecenter.Controller, "/usr/local/bin/"+name)
+	if _, err := os.Lstat(s.cliRecord()); os.IsNotExist(err) {
+		py, err := pythonForLifecycle()
+		if err != nil {
+			return err
+		}
+		cmd := exec.CommandContext(ctx, py, "-I", "-B", "-c", scripts.LinuxManager, "register-legacy", name)
+		cmd.Env = []string{"PATH=" + hostPath, "LC_ALL=C.UTF-8"}
+		if err := cmd.Run(); err != nil {
+			return errors.New("旧版命令未能核验，已保留")
+		}
+	}
 	f, e := os.Open("/proc/self/exe")
 	if e != nil {
 		return e
@@ -149,7 +162,7 @@ func hostSyncSite(c updatecenter.DockerConfig) *supervisorSite {
 }
 func syncHostCommand(ctx context.Context, c updatecenter.DockerConfig, version string) error {
 	site := hostSyncSite(c)
-	if site == nil || !updatecenter.Newer(version, c.Supervisor) {
+	if site == nil || (version != c.Supervisor && !updatecenter.Newer(version, c.Supervisor)) {
 		return updatecenter.ErrUnavailable
 	}
 	if err := site.checkUnit(ctx, true); err != nil {
@@ -176,6 +189,9 @@ func syncHostCommand(ctx context.Context, c updatecenter.DockerConfig, version s
 		if err = site.refreshCommand(ctx, in, version); err != nil {
 			return err
 		}
+	}
+	if version == c.Supervisor {
+		return nil
 	}
 	_, err := site.run(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--on-active=5s", site.candidate, "update", "controller", "--supervisor", "--version", version, "--yes")
 	return err

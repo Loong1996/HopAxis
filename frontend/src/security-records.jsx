@@ -562,7 +562,7 @@ function ChannelView() {
           </div>
           {ui.state.catalog.nodes.map(n => {
             const node = ui.state.nodes.find(v => v.id === n.id),
-              live = info.live[n.id],
+              live = info.live?.[n.id],
               target = info.desired[n.id]
             return (
               <div key={n.id} className="sec-channel">

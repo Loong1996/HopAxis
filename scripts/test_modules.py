@@ -160,7 +160,7 @@ def visit(page, key, mobile):
     if page.locator(".ql-quick:not([open]) summary:visible").count():
         page.locator(".ql-quick summary").click()
     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v2/state") as refresh:
-        click("refresh", scope=".compact-header" if mobile else ".side-panel")
+        click("refresh", scope=".compact-header" if mobile else "footer")
     assert refresh.value.ok
     expect(loc("#toast.visible")).to_contain_text("状态已刷新")
     loaded()
@@ -362,7 +362,7 @@ def run(binary, engine, playwright, english_only=False):
             if not mobile:
                 expect(page.locator(".welcome")).to_be_visible()
                 seed(page, origin)
-                page.click(".side-panel [data-do=refresh]")
+                page.click("footer [data-do=refresh]")
                 expect(page.locator("#toast.visible")).to_contain_text("状态已刷新")
                 expect(page.locator("body.busy")).to_have_count(0)
             if not english_only:

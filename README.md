@@ -1,6 +1,6 @@
 # HopAxis
 
-**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.14.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.14.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/HopAxis-docs.zip)
+**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.15.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.15.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/HopAxis-docs.zip)
 
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 
@@ -9,18 +9,22 @@ HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry port
   <img src="docs/images/qinglan-mobile-en.png" width="21%" alt="The same routes in the mobile console">
 </p>
 
-**v2.14.0 uses Classic by default.** The screenshots show the optional Qinglan Ferry theme with local test nodes. Upgrades preserve published themes and personal colors. On Windows desktops, turn display scaling compensation on or off under Language and appearance.
+**v2.15.0 uses Classic by default.** The screenshots show the optional Qinglan Ferry theme with local test nodes. Upgrades preserve published themes and personal colors. On Windows desktops, turn display scaling compensation on or off under Language and appearance.
+
+Switch between English and Chinese at the bottom of the desktop sidebar. Hover over the version or select it to check for updates. Green means current at the last check, yellow indicates an available update, red marks an important update and gray means unverified. The setup wizard starts in English.
 
 ### Upgrade an existing Docker panel
 
-Upgrade the controller in Update Center, then update your nodes. On the Linux host that runs the one-click installation, verify the release source and run this once to install the maintenance commands and refresh the existing standalone supervisor.
+Standard one-click installations now install and update the controller, host command and dedicated supervisor together. On v2.14.0, select host synchronization in Update Center. For older default installations with missing commands or a missing supervisor, check your backup and the release source before running this on the Linux host. First-time enrollment requires approval to recreate the container.
 
 ```sh
-curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.14.0/install.sh | sudo sh -s -- --repair-host
+curl -fsSL https://github.com/Loong1996/HopAxis/releases/download/v2.15.0/install.sh | sudo sh -s -- --upgrade-panel
 sudo hopaxis status
 ```
 
 Use `hopaxis-cli` if the installer reports that name. In **Node channels → Edit listeners**, you can publish a port such as TCP 9801 on demand. Confirm the brief controller restart, restrict allowed sources and review your cloud firewall before switching nodes. [Host commands](handbook/en/maintenance.md) · [Node channels](handbook/en/connect.md)
+
+Run `sudo hopaxis uninstall` to keep data, purge the installation or clean up leftovers. Preview with `sudo hopaxis uninstall controller --purge --check`. Purging permanently removes local panel data. Back up first. Removing the last role also cleans up verified old commands including `hopaxis-cli`.
 
 ## Install the panel
 
