@@ -49,6 +49,11 @@ def check(browser, origin, shots, tag):
     p.goto(origin+"index.html")
     find = p.locator
     expect(find("h1")).to_contain_text("安装 HopAxis")
+    expect(find(".brand img")).to_have_attribute("src", "mark.svg")
+    expect(find("#mode .moon")).to_be_visible()
+    expect(find("#mode .sun")).to_be_hidden()
+    if find(".branch-note").count():
+        expect(find("nav .download")).to_have_attribute("href", re.compile(r"/HopAxis-handbook\.zip$"))
     expect(find("article img")).to_have_attribute("src", re.compile(r"setup-welcome-zh-CN\.png$"))
     expect(find("pre").first).to_contain_text("install-panel-docker.sh")
     expect(find(".copy").first).to_be_visible()
@@ -73,6 +78,8 @@ def check(browser, origin, shots, tag):
     p.wait_for_function("document.querySelector('article img').naturalWidth>0")
     find("#mode").click()
     expect(find("html")).to_have_attribute("data-mode", "dark")
+    expect(find("#mode .sun")).to_be_visible()
+    expect(find("#mode .moon")).to_be_hidden()
     p.evaluate("window.scrollTo(0,0)")
     if shots:
         p.screenshot(path=shots/(tag+"-en.png"))
@@ -140,6 +147,9 @@ if __name__ == "__main__":
     cli.add_argument("--shots", type=Path)
     cli.add_argument("--browser", choices=["chromium", "webkit", "both"], default="both")
     a = cli.parse_args()
+    logo = Path(__file__).resolve().parents[1] / "internal/dashboard/assets/logo.svg"
+    assert (a.out / "mark.svg").read_bytes() == logo.read_bytes()
+    assert not (a.out / "mist.svg").exists()
     with serve(a.out.resolve()) as home, sync_playwright() as pw:
         for name in ("chromium", "webkit") if a.browser == "both" else [a.browser]:
             engine = launch(pw, name)

@@ -17,6 +17,7 @@ from markdown_it import MarkdownIt
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "handbook"
 REPO = "https://github.com/Loong1996/HopAxis"
+SITE_ARCHIVE = "HopAxis-handbook.zip"
 CHAPTERS = (
     ("index", "安装面板", "Install the panel"),
     ("connect", "连接第一个节点", "Connect a node"),
@@ -132,7 +133,7 @@ def render(source, page, raw, lang, version, pages, files):
     return title, toc, section, html
 
 
-def wrapper(page, name, lang, title, toc, article, version):
+def wrapper(page, name, lang, title, toc, article, version, download):
     zh = lang == "zh"
     def t(c, e):
         return c if zh else e
@@ -162,9 +163,6 @@ def wrapper(page, name, lang, title, toc, article, version):
         paging = move(CHAPTERS[-1], t("← 返回", "← Back"), "prev")
     parts = "".join(f'<a href="#{esc(h)}">{esc(n)}</a>' for n, h in toc)
     contents = ""
-    if name == "index":
-        intro, _, rest = article.partition("</p>")
-        article = f'<section class="welcome">{intro}</p></section>' + rest
     if parts:
         contents = f'<details class="contents"><summary>{t("本页目录","On this page")}</summary>{parts}</details>'
         parts = f'<h3>{t("本页内容","On this page")}</h3>{parts}'
@@ -184,17 +182,19 @@ def wrapper(page, name, lang, title, toc, article, version):
 <header><div class="bar">
 <button id="menu" aria-label="{t('章节目录','Chapters')}" aria-controls="nav" aria-expanded="false">
 <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
-<a class="brand" href="{guide('index')}"><img src="{href('mark.svg')}" width="30" height="30" alt="">HopAxis</a>
+<a class="brand" href="{guide('index')}"><img src="{href('mark.svg')}" width="36" height="36" alt="">HopAxis</a>
 <a class="release" href="{REPO}/releases/tag/{version}">{version}</a>
 <button id="search" aria-label="{t('搜索文档','Search guides')}"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M12 12l6 6"/></svg>
 <span>{t('搜索文档','Search guides')}</span><kbd>⌘ K</kbd></button>
 <a class="lang" href="{other}" lang="{t('en','zh-CN')}">{t("English","中文")}</a>
-<button id="mode" aria-label="{t('切换明暗主题','Toggle appearance')}" title="{t('切换明暗主题','Toggle appearance')}">◐</button>
+<button id="mode" aria-label="{t('切换明暗主题','Toggle appearance')}" title="{t('切换明暗主题','Toggle appearance')}">
+<svg class="moon" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.3A9.5 9.5 0 0 1 9.7 3.3 9.5 9.5 0 1 0 21 14.3Z"/></svg>
+<svg class="sun" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
 <a class="repo" href="{REPO}">GitHub ↗</a>
 </div></header>
 <div class="layout">
 <nav id="nav" aria-label="{t('指南','Guide')}">{nav}
-<a class="download" href="{REPO}/releases/download/{version}/HopAxis-docs.zip">{t('离线手册','Offline guide')} ↓</a></nav>
+<a class="download" href="{esc(download)}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>{t('离线手册','Offline guide')}</a></nav>
 <main id="main">
 <div class="trail"><a href="{guide('index')}">{t("使用指南","Handbook")}</a><i> / </i>{t("参考手册","Reference") if name=="details" else next(t(*r[1:]) for r in CHAPTERS if r[0]==name)}</div>
 {contents}
@@ -245,6 +245,8 @@ def verify(files):
 
 def build(version, preview=False):
     pages, files, search = {}, {}, []
+    download = (f"https://loong1996.github.io/HopAxis/{SITE_ARCHIVE}" if preview
+                else f"{REPO}/releases/download/{version}/HopAxis-docs.zip")
     for lang in LANG:
         for name, *_ in CHAPTERS:
             pages[f"handbook/{lang}/{name}.md"] = chapter(lang, name)
@@ -255,8 +257,7 @@ def build(version, preview=False):
         pages["docs/" + src.name] = "reference/" + src.stem + ".html"
     for name in ("manual.css", "manual.js"):
         files[name] = (BOOK / name).read_bytes()
-    files["mark.svg"] = (ROOT / "internal/dashboard/assets/qinglan.svg").read_bytes()
-    files["mist.svg"] = (ROOT / "internal/dashboard/assets/qinglan-mist.svg").read_bytes()
+    files["mark.svg"] = (ROOT / "internal/dashboard/assets/logo.svg").read_bytes()
     refs = {}
     for source, page in sorted(pages.items(), key=lambda item: item[0].startswith("handbook/")):
         lang = "en" if page.startswith("en/") else "zh"
@@ -280,10 +281,10 @@ def build(version, preview=False):
                 refs[page] = title
         terms = sorted(set(re.findall(r"\bHOPAXIS_[A-Z0-9_]+", raw)))
         search.append([page, title, " ".join(section + terms), toc])
-        html = wrapper(page, name, lang, title, toc, body, version)
+        html = wrapper(page, name, lang, title, toc, body, version, download)
         if preview:
-            label = (f"Main branch guide. The current release and the offline guide use {version}."
-                     if lang == "en" else f"当前阅读的是主分支文档。安装命令和离线手册对应正式版 {version}。")
+            label = (f"Main branch guide · Installation commands use {version}."
+                     if lang == "en" else f"主分支手册 · 安装命令对应正式版 {version}")
             html = html.replace('<main id="main">', f'<main id="main"><p class="branch-note">{label}</p>')
         files[page] = html.encode()
     files["topics.js"] = ("window.HopAxisTopics=" + json.dumps(search, ensure_ascii=False) + ";\n").encode()
@@ -318,7 +319,10 @@ if __name__ == "__main__":
         dest = args.out / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
-    if args.zip:
-        write_zip(args.zip, files)
-        print(hashlib.sha256(args.zip.read_bytes()).hexdigest(), args.zip.name)
+    # Publish a matching download next to the main-branch site. Keep the
+    # immutable release archive and its signed-off checksum untouched.
+    archive = args.out / SITE_ARCHIVE if args.preview else args.zip
+    if archive:
+        write_zip(archive, files)
+        print(hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name)
     print("Verified", sum(p.endswith(".html") for p in files), "pages and", len(files), "files")

@@ -1,8 +1,8 @@
 # HopAxis 在线与离线手册
 
-[中文指南](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [下载当前正式版的离线手册](https://github.com/Loong1996/HopAxis/releases/latest/download/HopAxis-docs.zip)
+[中文指南](https://loong1996.github.io/HopAxis/) · [English](https://loong1996.github.io/HopAxis/en/) · [下载与在线版同步的离线手册](https://loong1996.github.io/HopAxis/HopAxis-handbook.zip) · [正式版归档](https://github.com/Loong1996/HopAxis/releases/latest/download/HopAxis-docs.zip)
 
-离线包解压后打开 `HopAxis-docs/index.html` 或 `HopAxis-docs/en/index.html`。站内图片、章节、搜索、深浅模式均可离线使用。链接到项目源码和外部站点时才需要联网。搜索支持文件名、章节标题和环境变量，按 Ctrl + K、⌘ + K 或 / 打开。匹配章节内标题时可直接跳到小节。参考手册支持按文件名和标题筛选，手机可展开本页目录，截图可点开查看。
+在线版和离线版均使用 HopAxis 默认经典主题，沿用控制台的蓝色「飞燕成川」标志和明暗配色。离线包解压后打开 `HopAxis-docs/index.html` 或 `HopAxis-docs/en/index.html`。站内图片、章节、搜索、深浅模式均可离线使用。链接到项目源码和外部站点时才需要联网。搜索支持文件名、章节标题和环境变量，按 Ctrl + K、⌘ + K 或 / 打开。匹配章节内标题时可直接跳到小节。参考手册支持按文件名和标题筛选，手机可展开本页目录，截图可点开查看。
 
 ## 维护手册
 
@@ -23,4 +23,4 @@ python3 -m venv "$work/env"
 
 稳定版工作流将 `HopAxis-docs.zip` 列入 `SHA256SUMS`。正式发布成功后，`Publish HopAxis handbook` 下载最近稳定版手册，核对资产和归档清单，再把同一份静态内容部署到仓库的 GitHub Pages。若需重试，可从主分支手动运行该工作流。自行部署时解压同一份手册即可，子目录部署应保留末尾斜杠。
 
-在发布新版本前更新站点，可在 `main` 手动运行同一工作流，选择 `source=main`。预览版会标注主分支，安装脚本与离线下载仍指向最近稳定版。正常发布成功后，站点会重新使用经过核验的正式版手册。手动选择 `source=release` 可以随时恢复正式版。
+在发布新版本前更新站点，可在 `main` 手动运行同一工作流，选择 `source=main`。预览版会标注主分支，安装脚本指向最近稳定版。构建时将同一套页面和本地资源打包为站点的 `HopAxis-handbook.zip`，供 README 和手册下载。正式发布成功后，站点和下载包会同步切换到已校验的正式版手册。手动选择 `source=release` 可以随时恢复正式版。

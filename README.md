@@ -1,6 +1,6 @@
 # HopAxis
 
-**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.16.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0) · [Offline guide](https://github.com/Loong1996/HopAxis/releases/download/v2.16.0/HopAxis-docs.zip)
+**English** · [简体中文](README.zh-CN.md) · [Handbook](https://loong1996.github.io/HopAxis/en/) · [Release v2.16.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0) · [Offline guide](https://loong1996.github.io/HopAxis/HopAxis-handbook.zip)
 
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 

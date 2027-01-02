@@ -1,6 +1,6 @@
 # HopAxis
 
-[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.16.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0) · [离线手册](https://github.com/Loong1996/HopAxis/releases/download/v2.16.0/HopAxis-docs.zip)
+[English](README.md) · **简体中文** · [在线手册](https://loong1996.github.io/HopAxis/) · [正式版 v2.16.0](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0) · [离线手册](https://loong1996.github.io/HopAxis/HopAxis-handbook.zip)
 
 HopAxis 让你用一个面板管理多台 Linux 主机的 **TCP 和 UDP 转发**。在模板中配置入口端口池、固定 IX 中转和访问规则。新建线路时选择落地，预览完整路径，提交后逐台核对节点回执。
 
