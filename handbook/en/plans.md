@@ -13,7 +13,7 @@ Create a self-service entitlement plan if customers should enter a destination I
 
 Sign in at `/portal` and buy the plan. When the order completes, open self-service forwarding and choose a subscription, protocol and template. Enter the destination address and port.
 
-![Example customer portal with the Xboard-inspired theme and a self-service entry](../../docs/images/xboard-portal.png)
+![New forwarding rule in the Classic portal with a shared entry port pool and automatic allocation](../../docs/images/self-service-en.png)
 
 The preview shows the proposed port and expected public port. Drawing a new random port invalidates the previous preview. Confirm the selection, wait for the Node acknowledgement and copy the published endpoint.
 

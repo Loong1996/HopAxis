@@ -5,15 +5,15 @@
 HopAxis manages **TCP and UDP forwarding** across Linux hosts. Define entry ports, fixed IX relays and access rules once in a route template. Choose a destination, preview the path and check that every affected node has applied the change.
 
 <p align="center">
-  <img src="docs/images/qinglan-desktop-en.png" width="73%" alt="HopAxis desktop console with five example routes, entry ports and reported traffic">
-  <img src="docs/images/qinglan-mobile-en.png" width="21%" alt="The same routes in the mobile console">
+  <img src="docs/images/classic-desktop-en.png" width="73%" alt="Classic desktop view with two entries sharing one Hong Kong IX relay">
+  <img src="docs/images/classic-mobile-en.png" width="22%" alt="Classic mobile view with five test routes grouped by template">
 </p>
 
 **Before reinstalling**, upgrade the controller, sign in as the primary admin, then upgrade Node. Check **Nodes → Recover nodes → View details** for every node. If two-step verification is enabled, export the encrypted node recovery file under **Database and backups** and keep it off the server, separate from the password. Recovery is closed by default. [Recovery guide](handbook/en/recovery.md) · [Release notes](docs/releases/v2.16.0.md)
 
 The first setup wizard offers seven Classic colors and Windows display options. Pair an authenticator with one code. Dedicated TCP listeners and Docker publishing take effect on **Finish setup**.
 
-**v2.16.0 uses Classic by default.** The screenshots show the optional Qinglan Ferry theme with local test nodes. Upgrades preserve published themes and personal colors. On Windows desktops, turn display scaling compensation on or off under Language and appearance.
+**v2.16.0 uses Classic by default.** The desktop view shows two entries sharing a relay. The phone view groups the same five local test routes by template. Upgrades preserve published themes and personal colors. On Windows desktops, turn display scaling compensation on or off under Language and appearance.
 
 Switch between English and Chinese at the bottom of the desktop sidebar. Hover over the version or select it to check for updates. Green means current at the last check, yellow indicates an available update, red marks an important update and gray means unverified. The setup wizard starts in English.
 

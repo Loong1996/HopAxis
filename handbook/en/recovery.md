@@ -24,6 +24,8 @@ Reconcile payments, revoked access, listener states and pending work since the b
 
 ## Reconnect existing nodes after a reinstall
 
+![Recover nodes in Classic with recovery closed by default](../../docs/images/node-recovery-en.png)
+
 1. **Prepare on the original panel.** Upgrade the controller, sign in as the primary administrator, then upgrade Node. Under **Nodes → Recover nodes → View details**, wait until each node is ready. With two-step verification, export the encrypted node recovery file from **Database and backups**. Keep it off the server and separate from the password. It contains encrypted authenticator material. Export a fresh file after changing passwords or authenticators and check synchronization, including nodes that were offline.
 2. **Restore the path.** Bring the original domain, port publishing and management relays back online. Prefer a full restore when possible. Otherwise select **Open temporarily** on the new panel. Approve with the current admin credentials. The default window is 15 minutes. Limit it to known IPs or networks.
 3. **Verify the previous identity.** Enter the previous admin password. If the old panel required two-step verification, also provide the matching recovery file and a fresh code from the original authenticator. The encrypted file can be loaded during setup. Review the names and IPs, then select only your nodes.

@@ -11,11 +11,11 @@ Start with a single TCP entry and a test application you control. Add more entri
 
 ## Read the overview
 
-In the optional Qinglan Ferry theme, the overview puts status and usage above the searchable route list. Select a route name or **Map** for topology, per-hop allowlists and diagnostics. A successful TCP handshake alone cannot confirm an application response. For UDP, send a request and check for its reply.
+In Classic, **Map** shows the selected path. The Guangzhou and Shanghai entries in this example share a Hong Kong IX relay. Use **List** to sort by port or usage. On a phone, select a route to see the path, allowlists and diagnostics. A successful TCP handshake alone cannot confirm an application response. For UDP, send a request and check for its reply.
 
-![Qinglan Ferry showing three test nodes and five forwarding routes](../../docs/images/qinglan-desktop-en.png)
+![Five example routes in Classic with a shared relay on the selected route](../../docs/images/classic-desktop-en.png)
 
-[Open the phone view](../../docs/images/qinglan-mobile-en.png)
+[Open the phone view](../../docs/images/classic-mobile-en.png)
 
 ## Add entries and relays
 

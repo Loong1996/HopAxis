@@ -29,7 +29,9 @@ ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 
 重装后想接回旧节点，可在「面板设置」[导入节点认领灾备包](recovery.md)，完成初始化后再开启接收。
 
-![初始化向导中的功能预设](../../docs/images/first-setup.png)
+![欢迎页的经典主题、七种配色和 Windows 显示缩放选项](../../docs/images/setup-welcome-zh-CN.png)
+
+[查看第 5 步的功能预设](../../docs/images/first-setup.png)
 
 4. 到 `/admin` 重新登录，打开「节点管理」。若 Node 在其他主机，需先配置可达的管理地址与相应的 HTTPS 证书。SSH 隧道仅供当前电脑访问。
 

@@ -13,9 +13,17 @@
 | [双前置关机切换](evidence/node-installation/dual-front.json) | 保留切换时间、当前前置、认证心跳、原 TCP 连接连续性和业务方案摘要 |
 | [三架构程序执行](evidence/node-installation/architectures.json) | 对比原生程序、小包及 Docker 归档内文件的摘要，并记录真实认证、转发和重启结果 |
 
-[桌面安装向导](evidence/node-installation/wizard.png) · [手机深色向导](evidence/node-installation/wizard-mobile.png) · [上线回执](evidence/node-installation/online.png) · [安装包与缓存](evidence/node-installation/packages.png) · [SSH 批量结果](evidence/node-installation/ssh.png) · [主机 A 离线后使用 B](evidence/node-installation/relays.png) · [英文内核页](evidence/node-installation/kernels-mobile.png) · [只补装入口 C](evidence/node-installation/draft-mobile.png)
-
 以上文件记录测试时的状态。镜像、驱动、SSH 和中继的主要样本使用 `dev` 清单 `724d61e2061ad83c6a6830096ccf47b1212f9cf4cb0ff57708309ea50f6e2093`。控制器在后续回归中重新构建。系统服务升级、凭据恢复等项目还使用了独立的较早构建和带测试版本号的本地程序。**安装时须核验实际交付批次的清单摘要**，不要复用本文的样本值。
+
+[原始验收截图](https://github.com/Loong1996/HopAxis/tree/v2.16.0/docs/evidence/node-installation)与上表的测试记录一同保留。
+
+## v2.16.0 经典主题操作图
+
+下列截图于 2027 年 1 月 2 日在隔离环境重新拍摄，供查找当前界面中的操作入口。地址、端口和节点名称均为示例。
+
+- 接入节点可查看[桌面安装向导](images/node-installation/wizard.png)、[手机安装向导](images/node-installation/wizard-mobile.png)和[上线回执](images/node-installation/online.png)。
+- 批量部署可对照[安装包与缓存](images/node-installation/packages.png)、[SSH 批量结果](images/node-installation/ssh.png)和[一台前置离线后的中继切换](images/node-installation/relays.png)。
+- 管理转发内核可参考[手机英文内核页](images/node-installation/kernels-mobile.png)和[只补装入口 C 的变更预览](images/node-installation/draft-mobile.png)。
 
 ## 已通过
 

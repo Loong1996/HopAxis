@@ -26,7 +26,7 @@ For a running node, use [Node settings](../../docs/node-settings.md) and wait fo
 
 Classic is the default for new sites. Open `/admin#themes` to preview Qinglan Ferry and other themes. Explicit setup choices, published themes and local colors survive upgrades.
 
-On Windows desktops HopAxis compensates for display scaling such as 125%, 150%, 175% and 200%. To use the larger Windows setting, open **Language and appearance**, clear **Adjust for Windows display scaling** and save. The choice is local to this browser.
+On Windows desktops HopAxis compensates for display scaling such as 125%, 150%, 175% and 200%. To use the larger Windows setting, open **Language and appearance**, clear **Original size** and save. The choice is local to this browser.
 
 1. Select **Preview** on a theme card. Try the console, sign-in page, portal, checkout and public status in light or dark mode, at desktop or mobile width. The samples contain no customer data.
 2. Choose **Install** if needed. Open **Brand and layout**, review public images and labels, then choose **Publish site-wide**. Previewing or installing alone leaves the site unchanged.

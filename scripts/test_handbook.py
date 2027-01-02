@@ -49,6 +49,7 @@ def check(browser, origin, shots, tag):
     p.goto(origin+"index.html")
     find = p.locator
     expect(find("h1")).to_contain_text("安装 HopAxis")
+    expect(find("article img")).to_have_attribute("src", re.compile(r"setup-welcome-zh-CN\.png$"))
     expect(find("pre").first).to_contain_text("install-panel-docker.sh")
     expect(find(".copy").first).to_be_visible()
     if shots:
@@ -67,6 +68,7 @@ def check(browser, origin, shots, tag):
     find("#menu").click()
     find('nav a[href="plans.html"]').click()
     expect(find("main h1")).to_contain_text("customers")
+    expect(find("article img")).to_have_attribute("src", re.compile(r"self-service-en\.png$"))
     find("article img").scroll_into_view_if_needed()
     p.wait_for_function("document.querySelector('article img').naturalWidth>0")
     find("#mode").click()
@@ -90,13 +92,16 @@ def check(browser, origin, shots, tag):
     find("#filter").fill("")
 
     # Both sizes are captured from the same synthetic loopback inventory.
+    p.goto(origin+"route.html")
+    find("article picture img").scroll_into_view_if_needed()
+    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('classic-mobile-zh-CN.png')")
     p.goto(origin+"en/route.html")
     image = find("article picture img")
     image.scroll_into_view_if_needed()
-    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('qinglan-mobile-en.png')")
+    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('classic-mobile-en.png')")
     image.click()
     expect(find("#photo")).to_be_visible()
-    expect(find("#photo img")).to_have_attribute("src", re.compile("qinglan-mobile-en.png$"))
+    expect(find("#photo img")).to_have_attribute("src", re.compile("classic-mobile-en.png$"))
     p.keyboard.press("Escape")
     expect(find("#photo")).to_have_count(0)
     expect(find(".image-link").first).to_be_focused()
@@ -109,7 +114,7 @@ def check(browser, origin, shots, tag):
     expect(find("#nav")).to_be_hidden()
     p.set_viewport_size({"width": 1370, "height": 900})
     image.scroll_into_view_if_needed()
-    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('qinglan-desktop-en.png')")
+    p.wait_for_function("document.querySelector('picture img').currentSrc.endsWith('classic-desktop-en.png')")
     assert p.evaluate("!document.getElementById('main').inert")
     if shots:
         p.screenshot(path=shots/(tag+"-routes.png"))

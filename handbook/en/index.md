@@ -29,7 +29,9 @@ Classic offers seven color presets. Windows desktops use the original size by de
 
 After a reinstall you can [import a node recovery file](recovery.md) during panel setup. Open recovery after initialization.
 
-![Application presets in the first-run wizard](../../docs/images/first-setup.png)
+![The welcome screen with Classic selected, seven accent colors and Windows display scaling](../../docs/images/setup-welcome-en.png)
+
+[View the application presets at step 5](../../docs/images/first-setup-en.png)
 
 4. Sign in again at `/admin` and open the node list. Remote Nodes need a reachable management address and matching TLS certificate. The SSH tunnel above only provides access from your computer.
 

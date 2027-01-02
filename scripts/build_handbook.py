@@ -121,7 +121,7 @@ def render(source, page, raw, lang, version, pages, files):
     if source in ("handbook/en/route.md", "handbook/zh/route.md"):
         code = "en" if lang == "en" else "zh-CN"
         # Both the source Markdown and the built handbook have usable phone links.
-        image = "media/images/qinglan-"
+        image = "media/images/classic-"
         desktop = local(page, image + f"desktop-{code}.png")
         mobile = local(page, image + f"mobile-{code}.png")
         html = re.sub(r'(<img src="' + re.escape(desktop) + r'"[^>]*>)',
