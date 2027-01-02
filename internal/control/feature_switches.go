@@ -168,7 +168,7 @@ func (s *Server) changeFeatures(r *http.Request) (any, error) {
 		}
 	}
 	var result featureView
-	e := s.approveLifecycle(r, c.lifecycleApproval, func(tx *sql.Tx) error {
+	e := s.approveRoutine(r, c.lifecycleApproval, func(tx *sql.Tx) error {
 		v, cur, e := featureSettings(tx)
 		if e != nil {
 			return e

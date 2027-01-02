@@ -185,7 +185,7 @@ func (s *Server) changeModel(r *http.Request, env assistant.Providers) (any, err
 		reset := false
 		switch cmd.Action {
 		case "save":
-			if cmd.Key != "" && (cmd.Key == cmd.Password || cmd.Key == cmd.OTP) {
+			if cmd.Key != "" && (s.sameAdminPassword(cmd.Key) || cmd.Key == cmd.OTP) {
 				return problem(422, "请使用独立的模型密钥")
 			}
 			m, _, e := s.prepareModel(cmd.modelInput, c, false)
@@ -341,7 +341,7 @@ func (s *Server) probeModel(r *http.Request, env assistant.Providers, discover b
 		}
 		target := req.ID
 		if req.Draft != nil {
-			if req.Draft.Key != "" && (req.Draft.Key == req.Password || req.Draft.Key == req.OTP) {
+			if req.Draft.Key != "" && (s.sameAdminPassword(req.Draft.Key) || req.Draft.Key == req.OTP) {
 				return problem(422, "请使用独立的模型密钥")
 			}
 			if req.Version != v.Version {

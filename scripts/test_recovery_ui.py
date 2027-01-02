@@ -69,7 +69,7 @@ def run(args):
         page.locator(".rc-info button").click()
         button("导出灾备包")
         with page.expect_download() as dl:
-            page.locator('#sheet [name=password]').fill(pw)
+            assert page.locator('#sheet [name=password]').count() == 0
             page.locator('#sheet [type=submit]').click()
         assert pw not in dl.value.path().read_text()
         page.close()
@@ -81,7 +81,7 @@ def run(args):
         expect(page.locator('.rc-center')).to_be_visible()
         snap("closed")
         button('临时开启')
-        page.locator('#sheet [name=password]').fill(new)
+        assert page.locator('#sheet [name=password]').count() == 0
         page.locator('#sheet [type=submit]').click()
         expect(page.locator('.rc-live')).to_be_visible()
         expect(page.locator('.rc-center .primary')).to_be_enabled(timeout=80000)

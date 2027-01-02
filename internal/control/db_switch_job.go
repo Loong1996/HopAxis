@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
@@ -79,7 +80,7 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	dir := s.options.DataDir
-	if tk.action != "export" {
+	if !isExport(tk.action) {
 		if tk.profilesRevision != s.setting("db-profiles").Revision {
 			return false, problem(409, "备用连接已更新，请重新测试目标库")
 		}
@@ -110,7 +111,7 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 		return false, err
 	}
 	key := pass
-	if tk.action != "export" {
+	if !isExport(tk.action) {
 		if key, err = updateBackupKey(dir); err != nil {
 			return false, problem(409, "请检查私有 update-backup.key 及数据目录权限")
 		}
@@ -128,6 +129,10 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	if err = s.readyToUpdate(s.db, tk.revision); err != nil {
 		return false, err
 	}
+	// The encrypted snapshot and readback each have a large, short-lived
+	// scrypt working set. Release it before opening a second database.
+	debug.FreeOSMemory()
+	defer debug.FreeOSMemory()
 	j.Phase = "backing_up"
 	s.database.setJob(*j)
 	source, err := os.OpenFile(filepath.Join(stage, "source.age"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
@@ -135,9 +140,10 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 		return false, err
 	}
 	defer source.Close()
-	if err = s.writeExternalBackup(ctx, source, key); err != nil {
+	if err = s.writeArchive(ctx, source, key, tk); err != nil {
 		return false, err
 	}
+	debug.FreeOSMemory()
 	if j.SHA256, err = archiveChecksum(source); err != nil {
 		return false, err
 	}
@@ -150,11 +156,15 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	if err = syncDirectory(dir); err != nil {
 		return false, err
 	}
-	if tk.action == "export" {
-		return false, nil
+	if isExport(tk.action) {
+		info, e := source.Stat()
+		if e != nil || info.Size() > databaseArchiveLimit {
+			return false, problem(422, "加密文件超过 2 GiB，请分开导出审计归档或使用离线迁移")
+		}
+		return false, savePrimaryReceipt(stage, *j)
 	}
 
-	if tk.action == "restore" {
+	if tk.action == "restore" || tk.action == "import" {
 		source, err = os.Open(tk.file)
 		if err != nil {
 			return false, err
@@ -166,7 +176,15 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 		}
 		key = pass
 	}
-	info, src, err := s.openDatabaseArchive(source, key)
+	var info externalIdentity
+	var src io.Reader
+	var site siteArchive
+	if tk.action == "import" {
+		site, src, err = s.prepareSite(tk, source, key, stage)
+		info = site.externalIdentity
+	} else {
+		info, src, err = s.openDatabaseArchive(source, key)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -183,7 +201,11 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	j.Phase = "copying"
 	s.database.setJob(*j)
 	err = target.Restore(ctx, src, func(db persist.DB) error {
-		if err := s.verifyPrimary(db, info); err != nil {
+		if tk.action == "import" {
+			if e := s.validateSite(db, site, stage, j.ID); e != nil {
+				return e
+			}
+		} else if err := s.verifyPrimary(db, info); err != nil {
 			return err
 		}
 		if tk.action == "restore" {
@@ -214,7 +236,33 @@ func (s *Server) databaseWindow(tk databaseTicket, j *databaseJob, pass string) 
 	if err = savePrimaryReceipt(stage, *j); err != nil {
 		return false, err
 	}
-	return s.db.CommitPrimary(ctx, target, j.ID)
+	var ports updateIntent
+	if tk.action == "import" {
+		if !s.emptyInstallation() {
+			return false, problem(409, "本机数据已变化，已停止迁移")
+		}
+		if ports, err = s.stageSitePorts(site); err != nil {
+			return false, err
+		}
+	}
+	restart, err = s.db.CommitPrimary(ctx, target, j.ID)
+	// First-run copy preserves only the initiating live session, and only
+	// across this exact in-process reopen with the same controller key.
+	if restart && err == nil && tk.action == "copy" && tk.panel != nil && s.startup.Required {
+		s.mu.Lock()
+		login := &tk.panel.host.setupLogin
+		login.session, login.pin, login.job = tk.session, s.fingerprint, j.ID
+		login.expiry, login.verified = s.sessions[tk.session], s.verified[tk.session]
+		s.mu.Unlock()
+	}
+	if ports.Ticket != "" {
+		if !restart {
+			os.Remove(s.stageFile())
+		} else if err == nil {
+			tk.panel.host.setupPorts = ports
+		}
+	}
+	return restart, err
 }
 
 func archiveChecksum(f *os.File) (string, error) {

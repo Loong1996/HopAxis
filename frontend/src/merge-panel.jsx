@@ -261,6 +261,7 @@ function start() {
   sync()
 }
 async function postMerge(draft, apply) {
+  if (apply) await request('/admin/verification')
   const body = new FormData()
   body.append('manifest', JSON.stringify(draft.manifest))
   body.append('source', draft.file, 'snapshot')

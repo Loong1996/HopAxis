@@ -5,22 +5,11 @@ import {request} from './state.js'
 import {open, copyField} from './sheet.js'
 
 export function approvalFields(otp, label) {
-  return (
-    <>
-      {' '}
-      {input('当前主管理员密码', 'password', '', {
-        type: 'password',
-        required: true,
-        autoComplete: 'current-password',
-      })}
-      {otp && input('新动态码或未用恢复码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
-      {check(label, 'confirm', false)}
-    </>
-  )
+  return <> {check(label, 'confirm', false)}</>
 }
 export function approval(data) {
   if (!data.has('confirm')) throw new Error('请核对影响并勾选确认。')
-  return {confirm: true, password: data.get('password'), otp: data.get('otp') || ''}
+  return {confirm: true}
 }
 
 const adminURL = origin => origin + '/admin#settings'

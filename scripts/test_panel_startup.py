@@ -103,6 +103,19 @@ def exercise(binary, engine, out, factor=False):
         ready()
         page.goto(origin + "/admin#plugins", wait_until="networkidle")
         login(initial)
+        expect(loc(".ps-source h1")).to_have_text("Choose how to start")
+        expect(loc("#setup-db")).to_have_value("sqlite")
+        expect(loc(".ps-source [value=import]")).to_be_enabled()
+        if out:
+            out.mkdir(parents=True, exist_ok=True)
+        for lang in ("zh-CN", "en"):
+            loc(f'.ps-language [value="{lang}"]').click()
+            for width in (375, 1280):
+                page.set_viewport_size(dict(width=width, height=840))
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                if out:
+                    page.screenshot(path=out / f"{engine}-source-{lang}-{width}.png", full_page=True, animations="disabled")
+        loc(".ps-source [type=submit]").click()
         step(1)
         assert page.request.get(api + "audit").status == 428
         assert page.request.post(api + "keys", data={"name": "probe", "scope": "read"}).status == 428

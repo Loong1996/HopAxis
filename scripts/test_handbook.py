@@ -54,7 +54,9 @@ def check(browser, origin, shots, tag):
     expect(find("#mode .sun")).to_be_hidden()
     if find(".branch-note").count():
         expect(find("nav .download")).to_have_attribute("href", re.compile(r"/HopAxis-handbook\.zip$"))
-    expect(find("article img")).to_have_attribute("src", re.compile(r"setup-welcome-zh-CN\.png$"))
+    expect(find("article img")).to_have_count(2)
+    expect(find("article img").first).to_have_attribute("src", re.compile(r"setup-database-zh-CN\.png$"))
+    expect(find("article img").last).to_have_attribute("src", re.compile(r"setup-welcome-zh-CN\.png$"))
     expect(find("pre").first).to_contain_text("install-panel-docker.sh")
     expect(find(".copy").first).to_be_visible()
     if shots:

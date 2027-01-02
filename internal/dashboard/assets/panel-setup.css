@@ -106,3 +106,29 @@
 .ps-pair input{letter-spacing:.13em}
 .panel-startup .ps-language button{white-space:nowrap}
 @media(max-width:620px){.ps-pair{grid-template-columns:1fr;justify-items:center;gap:10px}.ps-scaling .ps-language{width:100%}.panel-startup .ps-swatches{gap:8px}.panel-startup .ps-swatches button{width:22px;height:22px}}
+
+/* Installation source and storage */
+.panel-startup .ps-source{width:min(100%,640px);min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:22px;padding:32px 38px 28px;box-shadow:var(--pop);border-radius:24px}
+.ps-source header,.ps-source footer{gap:12px;flex-wrap:wrap}
+.ps-source .ps-badge{font-size:21px;gap:10px}
+.ps-source h1{font-size:clamp(23px,4vw,27px);letter-spacing:-.022em;line-height:1.26;margin:6px 0 8px}
+.ps-source p{color:var(--hint);line-height:1.6;margin:0;font-size:14px}
+.ps-source [role=alert]{color:var(--bad)}
+.ps-source .ps-sources{display:grid;gap:10px;border:0;margin:0;padding:0;min-width:0}
+.ps-source .ps-option{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;padding:16px 18px;border:1px solid var(--rule);border-radius:17px;cursor:pointer;min-height:82px;color:var(--ink)}
+.ps-option[data-selected=true],.ps-option:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
+.ps-option[data-selected=true]{box-shadow:inset 0 0 0 .5px var(--accent)}
+.ps-option:has(input:disabled){opacity:.65;cursor:default}
+.ps-option .ps-symbol{display:grid;width:40px;height:40px;place-items:center;background:var(--picked);color:var(--accent);border-radius:13px}
+.ps-symbol svg{width:20px;height:20px}
+.ps-option strong{font-size:16px;font-weight:630}
+.ps-option em{display:inline-block;margin-left:10px;background:color-mix(in srgb,var(--good) 10%,transparent);color:var(--good);padding:2px 8px;border-radius:20px;font-weight:600;line-height:1.55;font-size:11px;font-style:normal;vertical-align:2px}
+.ps-source small{display:block;font-weight:400;color:var(--hint);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.ps-source .ps-option input{accent-color:var(--accent);width:18px;height:18px;margin:0}
+.ps-source .ps-engine{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;align-items:center}
+.ps-engine small{grid-column:1/-1}
+.ps-source .ps-storage{display:flex;align-items:center;gap:8px;margin:0}
+.ps-source footer{border-top:var(--line);padding-top:20px}
+.ps-source footer button:first-child{padding-inline:0;color:var(--accent);font-size:13px;white-space:normal;text-align:left}
+.ps-source #database-job:empty{display:none}
+@media (max-width:600px){.panel-startup .ps-source{padding:22px 18px;gap:17px}.ps-source .ps-option{padding:13px 12px;gap:10px}.ps-source .ps-badge{font-size:18px}.ps-source .ps-language button{font-size:12px;padding:6px}.ps-source .ps-symbol{width:32px;height:32px}.ps-option strong{font-size:15px}.ps-source footer .primary{width:100%;order:-1}.ps-source footer{justify-content:center;gap:4px}.ps-source .ps-badge img{width:29px;height:29px}.ps-source .ps-engine{gap:4px 10px}}

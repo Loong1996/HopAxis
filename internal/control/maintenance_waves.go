@@ -112,7 +112,7 @@ func (s *Server) launchWave(r *http.Request) (any, error) {
 		return nil, problem(422, "请核对节点、目标版本、每波台数和间隔秒数")
 	}
 	p := wavePlan{ID: identity.Random(), Request: req, Size: q.Size, Interval: q.Interval, Keys: map[string]string{}, Deadline: time.Now().UTC().Add(24 * time.Hour)}
-	e := s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
+	e := s.approveOperation(r, req.Action != "upgrade", q.lifecycleApproval, func(tx *sql.Tx) error {
 		if e := ensureNoWaves(tx); e != nil {
 			return e
 		}

@@ -16,6 +16,10 @@ func ChangePassword(dir, password string) error {
 	if len(password) < 12 || len(password) > 72 {
 		return errors.New("管理员密码必须为 12 至 72 字节")
 	}
+	dir, err := installationDir(dir)
+	if err != nil {
+		return err
+	}
 	var ddl string
 	if persist.ExternalController(dir) {
 		marker, err := os.Lstat(filepath.Join(dir, "controller.db.external"))

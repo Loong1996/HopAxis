@@ -25,6 +25,16 @@ ssh -N -L 127.0.0.1:9800:127.0.0.1:9800 user@server
 
 3. Sign in at `https://127.0.0.1:9800/admin`. The first-run wizard opens in English unless a language was already saved. Use the language switch to select Simplified Chinese. On a new installation, follow the [setup wizard](../../docs/panel-setup.md) to change the initial password, review panel and node settings and select your apps. You can keep SQLite and mTLS.
 
+### Choose an installation and a database
+
+- **Start fresh** with SQLite in the panel volume. With the current Docker supervisor, you can also provision MySQL 8.4 or PostgreSQL 17, each on a dedicated volume. They use local sockets with no published database ports. Allow at least 2 GB of RAM and use Docker with `volume-subpath` support. An empty external database is another option.
+- **Reuse local data** after reinstalling a panel with retained volumes. Sign in with your previous administrator credentials. Starting fresh creates a new identity in a separate directory and preserves the existing data.
+- **Import a backup** on an empty panel running the same release. Verify the package, stop the original panel and confirm the import. See [backups and migration](maintenance.md).
+
+![Selecting managed MySQL in the installation wizard](../../docs/images/setup-database-en.png)
+
+[View the choice when existing data is found](../../docs/images/setup-reuse-en.png)
+
 Classic offers seven color presets. Windows desktops use the original size by default. Switch to system scaling in the wizard or under **System settings → Language and appearance**. Pair an authenticator with one code or do it later. Review the allowed sources for TCP. Listener changes are applied on **Finish setup**. When publishing Docker ports, wait for the restart and check the active mapping.
 
 After a reinstall you can [import a node recovery file](recovery.md) during panel setup. Open recovery after initialization.

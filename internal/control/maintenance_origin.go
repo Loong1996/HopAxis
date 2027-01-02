@@ -57,7 +57,7 @@ func init() {
 				return nil, e
 			}
 			id := r.PathValue("id")
-			return nil, s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
+			return nil, s.approveRoutine(r, q.lifecycleApproval, func(tx *sql.Tx) error {
 				v, e := s.originReview(tx, id)
 				if e != nil {
 					return e

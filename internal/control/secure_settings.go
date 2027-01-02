@@ -159,7 +159,7 @@ func init() {
 				return nil, problem(422, "请一次选择 1–500 个节点")
 			}
 			var next map[string]secureConfig
-			e := s.approveLifecycle(r, q.lifecycleApproval, func(tx *sql.Tx) error {
+			e := s.approveRoutine(r, q.lifecycleApproval, func(tx *sql.Tx) error {
 				next = maps.Clone(s.links.policy)
 				for id, version := range q.Nodes {
 					st, e := status(tx, id)

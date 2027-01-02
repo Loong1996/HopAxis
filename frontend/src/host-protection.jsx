@@ -461,12 +461,6 @@ function powerEditor(dry) {
         <>
           {' '}
           {notice('达到 ' + size(threshold) + ' 后等待至少 ' + delay_seconds + ' 秒。需要外部开机。', 'warn')}
-          {input('管理员密码', 'password', '', {
-            type: 'password',
-            required: true,
-            autoComplete: 'current-password',
-          })}
-          {p.mfa && input('动态码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
           <code>
             {'POWER OFF '}
             {p.node}
@@ -482,8 +476,6 @@ function powerEditor(dry) {
             delay_seconds,
             review: p.review,
             confirm: values.get('confirm'),
-            password: values.get('password'),
-            otp: values.get('otp') || '',
           })
           close()
           notify('策略已启用。可随时在下发前紧急取消。')
@@ -505,12 +497,6 @@ function resolvePower() {
         {p.request}
       </p>
       {notice('请先核对带外电源记录和业务恢复情况。结案后继续锁定原账期，后续须重新授权。', 'warn')}
-      {input('管理员密码', 'password', '', {
-        type: 'password',
-        required: true,
-        autoComplete: 'current-password',
-      })}
-      {p.mfa && input('动态码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
       <code>
         {'RECOVER '}
         {p.node}
@@ -523,8 +509,7 @@ function resolvePower() {
         node: p.node,
         action: 'resolve',
         review: p.recovery,
-        password: f.get('password'),
-        otp: f.get('otp') || '',
+
         confirm: f.get('confirm'),
       })
       close()

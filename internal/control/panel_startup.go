@@ -64,15 +64,15 @@ func (p *PanelSession) allowSetupRequest(w http.ResponseWriter, r *http.Request)
 		return false
 	}
 	switch r.URL.Path {
-	case "/api/v2/state",
+	case "/api/v2/state", "/api/v2/admin/verify", "/api/v2/admin/verification",
 		"/api/v2/recovery/check", "/api/v2/setup/status", "/api/v2/setup/progress", "/api/v2/setup/finish",
 		"/api/v2/panel/status", "/api/v2/panel/preview", "/api/v2/panel/apply", "/api/v2/panel/decision",
 		"/api/v2/console-settings/panel-access", "/api/v2/console-settings/panel-ca",
 		"/api/v2/admin/factor", "/api/v2/admin/factor/setup", "/api/v2/admin/factor/enable",
 		"/api/v2/admin/factor/rotate", "/api/v2/admin/factor/disable",
-		"/api/v2/security/listeners", "/api/v2/apps", "/api/v2/database/health",
+		"/api/v2/security/listeners", "/api/v2/apps", "/api/v2/database/health", "/api/v2/database/managed",
 		"/api/v2/console-settings/db-profiles", "/api/v2/database/test", "/api/v2/database/upload",
-		"/api/v2/database/apply", "/api/v2/database/job":
+		"/api/v2/database/review", "/api/v2/database/apply", "/api/v2/database/job":
 		return true
 	}
 	w.Header().Set("Cache-Control", "no-store")

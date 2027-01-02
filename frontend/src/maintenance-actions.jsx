@@ -3,43 +3,13 @@ import {button, check, input, select, notice, stamp, details} from './ui.js'
 import {request, ui, name} from './state.js'
 import {open, close, notify} from './sheet.js'
 
-export function approvalCredentials() {
-  return (
-    <>
-      {' '}
-      {input('主管理员密码', 'password', '', {
-        type: 'password',
-        required: true,
-        autoComplete: 'current-password',
-      })}
-      {input('动态码或恢复码（已启用两步验证时必填）', 'otp', '', {autoComplete: 'one-time-code'})}
-    </>
-  )
-}
-
 export function approval(label) {
-  return (
-    <>
-      {' '}
-      {approvalCredentials()}
-      {check(label, 'confirm', false)}
-    </>
-  )
+  return check(label, 'confirm', false)
 }
 
-export async function approved(path, payload, d, form) {
+export async function approved(path, payload, d) {
   if (!d.has('confirm')) throw new Error('请核实影响范围并确认操作。')
-  try {
-    return await request(path, {
-      ...payload,
-      password: d.get('password'),
-      otp: d.get('otp') || '',
-      confirm: true,
-    })
-  } finally {
-    form.elements.password.value = ''
-    form.elements.otp.value = ''
-  }
+  return request(path, {...payload, confirm: true})
 }
 
 export async function origin(id) {

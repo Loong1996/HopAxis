@@ -24,6 +24,7 @@ func init() {
 			http.Redirect(w, r, "/admin?setup=1", http.StatusSeeOther)
 		})
 		for pattern, fn := range map[string]func(*PanelSession, *http.Request) (any, error){
+			"POST /setup/source":   (*PanelSession).source,
 			"GET /setup/status":    (*PanelSession).status,
 			"POST /setup/progress": (*PanelSession).progress,
 			"POST /setup/finish":   (*PanelSession).finish,
@@ -70,7 +71,7 @@ func (p *PanelSession) status(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"pending": pending, "trial": p.trial != nil, "otp": factor.Mode == "enabled", "defaults": p.s.startup, "draft": draft, "zones": setupZones}, nil
+	return map[string]any{"reuse": p.s.offerReuse(), "pending": pending, "trial": p.trial != nil, "otp": factor.Mode == "enabled", "defaults": p.s.startup, "draft": draft, "zones": setupZones}, nil
 }
 func (s *Server) panelReady(tx *sql.Tx, revision int64) error {
 	if s.options.UpdateBridge != "" {
@@ -127,7 +128,7 @@ func (p *PanelSession) finish(r *http.Request) (any, error) {
 	if (q.First || q.Listeners != nil) && !first {
 		return nil, problem(403, "仅首次初始化可用")
 	}
-	if first && bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(q.New)) == nil {
+	if q.New != "" && s.sameAdminPassword(q.New) {
 		return nil, problem(422, "新密码须与当前密码不同。")
 	}
 	finish := func(tx *sql.Tx) error {

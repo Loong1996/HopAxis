@@ -37,6 +37,9 @@ func databaseProfiles(rows []settingRow) ([]persist.ConsolePrimary, error) {
 	used := map[string]bool{}
 	for _, r := range rows {
 		name := strings.ToLower(r["name"])
+		if name == "hopaxis_managed" {
+			return nil, problem(422, "请避开系统预留连接名称")
+		}
 		if used[name] {
 			return nil, problem(422, "备用连接名称不能重复")
 		}
@@ -84,5 +87,13 @@ func checkDatabaseProfiles(s *Server, _ *sql.Tx, old, next []settingRow) error {
 
 func (s *Server) databaseProfiles() []persist.ConsolePrimary {
 	profiles, _ := s.setting("db-profiles").parsed.([]persist.ConsolePrimary)
+	if s.options.UpdateBridge != "" {
+		profiles = append([]persist.ConsolePrimary(nil), profiles...)
+		for _, driver := range []string{"mysql", "postgres"} {
+			if conn, err := persist.ManagedPrimary(s.options.DataDir, driver, false); err == nil {
+				profiles = append(profiles, conn)
+			}
+		}
+	}
 	return profiles
 }

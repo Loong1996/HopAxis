@@ -170,3 +170,20 @@ func (s *Store) VerifyPrimary(ctx context.Context) error {
 		return nil
 	})
 }
+
+// Size uses the current writer session so no credentials are reopened and
+// a DNS change cannot make us report another server's data.
+func (s *Store) ExternalBytes(ctx context.Context) (int64, error) {
+	driver, err := s.ExternalDriver()
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = withSession(ctx, s.DB, func(conn *sql.Conn) error {
+		if driver == "postgres" {
+			return conn.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&n)
+		}
+		return conn.QueryRowContext(ctx, "SELECT COALESCE(SUM(data_length + index_length),0) FROM information_schema.tables WHERE table_schema=DATABASE()").Scan(&n)
+	})
+	return n, err
+}

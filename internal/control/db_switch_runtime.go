@@ -22,19 +22,23 @@ type databaseRuntime struct {
 }
 
 type databaseJob struct {
-	ID      string    `json:"id"`
-	Action  string    `json:"action"`
-	Driver  string    `json:"driver"`
-	Phase   string    `json:"phase"`
-	At      time.Time `json:"at"`
-	Tables  int       `json:"tables"`
-	Total   int       `json:"total"`
-	Rows    int64     `json:"rows"`
-	Message string    `json:"message,omitempty"`
-	SHA256  string    `json:"sha256,omitempty"`
+	ID          string    `json:"id"`
+	Action      string    `json:"action"`
+	Driver      string    `json:"driver"`
+	Phase       string    `json:"phase"`
+	At          time.Time `json:"at"`
+	Tables      int       `json:"tables"`
+	Total       int       `json:"total"`
+	Rows        int64     `json:"rows"`
+	Message     string    `json:"message,omitempty"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+	SHA256      string    `json:"sha256,omitempty"`
 }
 
 type databaseTicket struct {
+	panel                                                        *PanelSession
+	pin                                                          string
+	reviewed, includeAudit                                       bool
 	profilesRevision                                             int64
 	token, session, target, digest, action, backup, file, driver string
 	revision                                                     int64

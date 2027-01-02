@@ -64,6 +64,11 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 		if err := runtimeRequest(r, &req); err != nil {
 			return nil, err
 		}
+		if req.Purge || req.Operation == "purge" || req.Operation == "clear" || req.Operation == "remove" {
+			if err := s.requireRecent(r); err != nil {
+				return nil, err
+			}
+		}
 		return nil, s.changePlugin(req)
 	})
 	s.adminRoute(mux, "GET /plugins/bbr/{task}", func(r *http.Request) (any, error) {

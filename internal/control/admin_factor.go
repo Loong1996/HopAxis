@@ -138,7 +138,8 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 	if req.First && !first {
 		return nil, problem(403, "仅首次初始化可用")
 	}
-	if !first && action != "enable" && (len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil) {
+	reuse := !first && action != "enable" && sessionMode(r, req.Password, req.OTP)
+	if !reuse && !first && action != "enable" && (len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil) {
 		return nil, problem(403, "管理密码错误")
 	}
 
@@ -148,6 +149,11 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 	// bcrypt runs. Recheck under the same lock used by login and logout.
 	if !time.Now().Before(s.sessions[session]) {
 		return nil, problem(401, "管理员会话已过期，请重新登录")
+	}
+	if reuse {
+		if err := s.checkVerification(session, true); err != nil {
+			return nil, err
+		}
 	}
 	if action == "setup" {
 		f, err := readAdminFactor(s.db)
@@ -204,8 +210,10 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 			if f.Mode != "enabled" {
 				return problem(409, "管理员两步验证尚未开启")
 			}
-			if err = f.consume(tx, req.OTP); err != nil {
-				return err
+			if !reuse {
+				if err = f.consume(tx, req.OTP); err != nil {
+					return err
+				}
 			}
 			if action == "disable" {
 				f = adminFactor{Mode: "disabled"}
@@ -224,6 +232,7 @@ func (s *Server) manageAdminFactor(setup *flowStore, r *http.Request, action str
 		return nil, err
 	}
 	setup.take(session, true)
+	clear(s.verified)
 	for id := range s.sessions {
 		if id != session {
 			delete(s.sessions, id)

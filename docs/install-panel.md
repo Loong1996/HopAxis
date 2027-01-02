@@ -2,7 +2,7 @@
 
 使用一键 Docker 面板时，可在「节点管理通道 → 修改监听」[按需发布管理端口](secure-channels.md)。旧宿主机缺少升级命令或端口管理功能时，先看[维护命令和监管服务补装](manage.md)。
 
-本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验 v2.16.0 正式容器，绑定本机 127.0.0.1:9800。
+本脚本只启动 Controller，管理机需要转发时请另行[接入 Node](onboarding.md)。在 Linux 上使用 Bash 4.4+、curl、tar、sha256sum、flock、Docker Engine 和系统级 Compose v2+。脚本默认下载并核验 v2.17.0 正式容器，绑定本机 127.0.0.1:9800。
 
 新脚本默认把主机 `127.0.0.1:9800` 映射到容器 `9800`。旧项目保留自己的 Compose 文件与安装记录。重复安装时，未指定的端口、缓存选项和应用模式沿用原记录。若使用 v2.6.0 标签归档的旧脚本，新装时可显式传入 `--port 9800 --node-cache`，继续使用原容器内的 9810。控制器界面的「节点接入地址」只影响新安装命令。
 
@@ -37,7 +37,16 @@ ssh root@your-server 'bash -s -- install --language zh-CN' < scripts/install-pan
 
 使用 Linux root、本机 Docker Engine、Compose 和正在运行的 systemd 时，新版在线安装脚本会在首次启动后自动配置 `hopaxis-update-hopaxis-panel-controller.service`，仅管理本项目的控制器。安装程序核验镜像中的程序与发行清单，在 `/var/lib/hopaxis-updates/hopaxis-panel/controller` 保存专用程序与通信配置。首次接入会短暂重建容器，面板只挂载通信目录，不接触 Docker 套接字，也不替换宿主机共享程序。已有项目、离线包、指定镜像、旧工具、非 root 部署和开发版不会自动接入。可用 `--no-updates` 或 `HOPAXIS_ALLOW_UPDATES=0` 跳过。查看[其他部署的手工接入方法](update-center.md)。
 
+## 安装方式与持久化
+
+首次登录可在 SQLite、自动部署的 MySQL 8.4 或 PostgreSQL 17、自备空库之间选择。自动部署需要支持 `volume-subpath` 的 Docker 和配套宿主监管服务。服务只通过套接字连接数据库。详见[数据卷、存储位置和整站换机](databases.md)。
+
 ## 卸载和重装
+
+一键命令 `hopaxis uninstall controller` 保留面板数据和原配置，托管数据库容器会停止。用下表的 `reinstall` 恢复后，用原管理员凭据登录并选择复用。需要独立新面板时，先做好备份，再选全新安装。新数据位于 `/data/installations/<编号>`，原数据保留。既有卷或绑定归属不符时停止，禁止直接接管。
+
+彻底删除前先运行 `hopaxis uninstall controller --purge --check`。核对归属、备份和范围后执行 `hopaxis uninstall controller --purge`。该操作同时删除此安装的面板卷、保留的旧数据目录、托管 MySQL 和 PostgreSQL 容器及其专用卷、可选缓存卷、安装记录和监管服务。最后一个角色移除时还会清理已登记的共享命令及旧版文件。外部数据库、通用数据库镜像、其他安装、未知卷和用户手工文件保留。
+
 
 在面板所在 Linux 主机的交互式 root 终端操作，需 Python 3.9 或更新版本。以下命令分别执行，按需选择一条。默认项目为 `hopaxis-panel`。新版在线安装在项目中留有同版维护工具，离线时也可以运行。
 
@@ -78,15 +87,15 @@ sudo hopaxis-manage menu
 下例中的两个地址均为示意地址。镜像站提供脚本及对应版本目录，含 `SHA256SUMS` 与 `hopaxis-docker-linux-<arch>.tar.gz`。可重复使用 `--mirror`。镜像只接受直达 HTTPS，指定镜像默认不会请求 GitHub，显式配置 `HOPAXIS_MIRROR_ONLY=0` 才允许补充官方源。私有 CA 由引导命令和安装脚本分别设置，不能关闭 TLS 校验。
 
 ```bash
-curl -fsSL https://repo.example.org/releases/v2.16.0/install-panel-docker.sh | bash -s -- install --language zh-CN --version v2.16.0 --sha256 "$TRUSTED_SUMS_SHA256" --mirror https://repo.example.org/releases --node-cache
-bash install-panel-docker.sh install --offline /srv/hopaxis/v2.16.0 --version v2.16.0 --sha256 "$TRUSTED_SUMS_SHA256" --node-cache
+curl -fsSL https://repo.example.org/releases/v2.17.0/install-panel-docker.sh | bash -s -- install --language zh-CN --version v2.17.0 --sha256 "$TRUSTED_SUMS_SHA256" --mirror https://repo.example.org/releases --node-cache
+bash install-panel-docker.sh install --offline /srv/hopaxis/v2.17.0 --version v2.17.0 --sha256 "$TRUSTED_SUMS_SHA256" --node-cache
 ```
 
-v2.16.0 的 [SHA256SUMS](https://github.com/Loong1996/HopAxis/releases/download/v2.16.0/SHA256SUMS) 文件指纹为 `53dc00dd0e7b484d7b7f94664ddadd0b7ab7135a983550223bc52f1e0dfbc4fa`，可与[仓库保存的同版指纹](../scripts/release-pins/v2.16.0.sha256)核对。主分支引导脚本已内置此指纹。
+请核对 [v2.17.0 正式清单](https://github.com/Loong1996/HopAxis/releases/download/v2.17.0/SHA256SUMS) 的 SHA-256。
 
-使用镜像或离线包前，把从独立可信渠道核对的 `SHA256SUMS` 文件本身的 SHA-256 保存为 `TRUSTED_SUMS_SHA256`。镜像站准备 `v2.16.0/` 目录，使用同一批次的脚本、原始清单和对应架构的 Docker 镜像。版本标签中的脚本也包含在清单里，因此标签脚本在官方在线安装时从代码仓库读取本版独立指纹，主分支脚本在正式版验证后直接内置指纹。镜像和离线模式不会为此连接 GitHub。保留显式选择 v2.2.0 时的原指纹。
+使用镜像或离线包前，把从独立可信渠道核对的 `SHA256SUMS` 文件本身的 SHA-256 保存为 `TRUSTED_SUMS_SHA256`。镜像站准备 `v2.17.0/` 目录，使用同一批次的脚本、原始清单和对应架构的 Docker 镜像。版本标签中的脚本也包含在清单里，因此标签脚本在官方在线安装时从代码仓库读取本版独立指纹，主分支脚本在正式版验证后直接内置指纹。镜像和离线模式不会为此连接 GitHub。保留显式选择 v2.2.0 时的原指纹。
 
-从[正式发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.16.0)获取 `install-panel-docker.sh`、`SHA256SUMS` 和 `hopaxis-docker-linux-<arch>.tar.gz`，放在同一目录即可离线安装。脚本按 Docker 守护进程架构选择镜像，不依赖 Docker Hub 或 GHCR。部署缓存请阅读[节点安装包](node-packages.md)。
+从[正式发布页](https://github.com/Loong1996/HopAxis/releases/tag/v2.17.0)获取 `install-panel-docker.sh`、`SHA256SUMS` 和 `hopaxis-docker-linux-<arch>.tar.gz`，放在同一目录即可离线安装。脚本按 Docker 守护进程架构选择镜像，不依赖 Docker Hub 或 GHCR。部署缓存请阅读[节点安装包](node-packages.md)。
 
 ## 开发版单文件试用
 
@@ -116,7 +125,7 @@ curl -fsSL https://repo.example.org/releases/dev/install-panel-docker.sh | bash 
 
 缓存默认开启。在「节点运维 → 节点安装包」选择「离线导入」，版本选择 `dev`。如果没有匹配的可信记录，在导入时填写该批次摘要。选择「离线导入」，按需选择架构、原生、驱动和 Docker，上传完整交付目录中的 `node/HopAxis-node-offline.zip`。仅确认过的节点安装材料可在节点下载路径访问。导入后到[接入向导](onboarding.md)生成授权命令。控制器的管理口令、身份私钥和数据库都不属于分发目录。
 
-复测默认参数使用含本版指纹的主分支安装脚本、v2.16.0 正式镜像和受控 HTTPS 站点。须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
+复测默认参数使用含本版指纹的主分支安装脚本、v2.17.0 正式镜像和受控 HTTPS 站点。须先准备[隔离 Linux 实验室](linux-node-lab.md)与已核实的本地发布文件。
 
 ```bash
 python3 -B scripts/lab_linux/panel_install.py --defaults --packages "$PUBLISHED_ASSETS" --sha256 "$TRUSTED_SUMS_SHA256"

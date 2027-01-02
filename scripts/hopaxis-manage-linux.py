@@ -708,6 +708,46 @@ class DockerInstall:
                     (role != "controller" or not exists(SYSTEM / f"hopaxis-update-{project}-controller.service")),
                     "受管更新项目请先核实宿主更新服务。")
 
+        self.databases = self.database_plan() if role == "controller" and self.update_root else {}
+
+    def database_plan(self):
+        # Verify the install marker, exclusive use and socket subpath. Never
+        # take a deletion target from a request or a panel-writable file.
+        plan = {}
+        names = self.docker("volume", "ls", "-q", "--filter", "label=io.hopaxis.install=" + self.marker,
+                            "--filter", "label=io.hopaxis.database").splitlines()
+        for name in sorted(names):
+            driver = name[len(self.project) + 1:]
+            require(driver in ("mysql", "postgres") and name == self.project + "-" + driver and
+                    self.inspect("volume", name)["Labels"].get("io.hopaxis.database") == driver,
+                    "数据库卷归属不明，已保留现场。")
+            cid = self.docker("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "name=^/" + name + "$")
+            stamp = self.volume(name, cid)
+            if cid:
+                require(re.fullmatch(HEX, cid), "同名数据库实例不唯一。")
+                row = self.inspect("container", cid)
+                host, labels = row["HostConfig"], row["Config"].get("Labels") or {}
+                data = "/var/lib/mysql" if driver == "mysql" else "/var/lib/postgresql/data"
+                mounts = {m["Target"]: m for m in host.get("Mounts", [])}
+                sock = mounts.get("/run/hopaxis", {})
+                store = mounts.get(data, {})
+                expected = {"/run/hopaxis", data}
+                if driver == "postgres":
+                    init = "/docker-entrypoint-initdb.d/10-hopaxis.sql"
+                    expected.add(init)
+                    require(mounts.get(init, {}).get("Source") == str(self.update_root / "private/postgres-init.sql")
+                            and mounts[init].get("ReadOnly"), "数据库初始化文件挂载异常。")
+                require(labels.get("io.hopaxis.install") == self.marker and
+                        labels.get("io.hopaxis.database") == driver and row["Id"] == cid and
+                        not host["Privileged"] and not host.get("PortBindings") and host["NetworkMode"] == "none" and
+                        not host.get("Binds") and set(mounts) == expected and
+                        store.get("Type") == "volume" and store.get("Source") == name and
+                        sock.get("Type") == "volume" and sock.get("Source") == self.volumes["/data"] and
+                        (sock.get("VolumeOptions") or {}).get("Subpath") == "managed/" + driver,
+                        "数据库身份、挂载或隔离方式不符，未执行。")
+            plan[name] = (cid, stamp)
+        return plan
+
     def verify_panel_updater(self):
         # A setup-updates installation adds an exact bridge and, after
         # the first upgrade, a separate immutable-image override. Never
@@ -838,6 +878,8 @@ class DockerInstall:
         # The container may write to the mailbox. Inspect file types only;
         # never read its bytes, follow a link or remove a non-regular entry.
         messages = {"status.json", "request.json", "proof.json", "ports.json"}
+        if self.role == "controller":
+            messages |= {"database-request.json", "database-result.json", "reinstalled"}
         if self.role == "node":
             messages |= {"package-protocol.json", "package-request.json", "package-offer.json",
                          "package-progress.json", "package-body"}
@@ -848,6 +890,8 @@ class DockerInstall:
                 files.append(regular(path))
         version = r"v2\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})"
         host = {"lock", "journal.json", "image.override.json", "image.check.json"}
+        if self.role == "controller" and exists(private / "postgres-init.sql"):
+            host.add("postgres-init.sql")
         for path in private.iterdir():
             if (path.name in host or re.fullmatch(r"\.pending-[A-Z2-7]{26}|\.release-[0-9]{1,10}", path.name)
                     or re.fullmatch("hopaxis-" + version + r"\.tar\.gz", path.name)):
@@ -929,7 +973,10 @@ class DockerInstall:
                 and (data.get("Labels") or {}).get("io.hopaxis.install") == self.marker,
                 f"卷名、驱动、选项或归属异常 {name}")
         users = self.docker("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "volume=" + name)
-        require(users == expected, f"卷被其他容器占用或引用不符 {name}")
+        allowed = {expected} if expected else set()
+        if name == self.volumes["/data"]:
+            allowed.update(cid for cid, _ in self.databases.values() if cid)
+        require(set(users.splitlines()) == allowed, f"卷被其他容器占用或引用不符 {name}")
         return data.get("CreatedAt"), data.get("Mountpoint")
 
     def check(self, stopped=True, new=False):
@@ -1055,7 +1102,7 @@ class DockerInstall:
             print(cid)
             return
         print("目标", self.project, self.role, self.folder, cid, state)
-        print("已核对实际挂载", *self.volumes.values(), *self.binds.values())
+        print("已核对实际挂载", *self.volumes.values(), *self.binds.values(), *self.databases)
         if automatic and action == "purge":
             print("核对备份。完成后尝试清理未被引用且没有其他标签的正式镜像", *self.images, flush=True)
         else:
@@ -1071,7 +1118,7 @@ class DockerInstall:
                 print("同时移除本项目的更新服务和版本记录，保留自定义更新源。", flush=True)
             print("永久删除上述专属卷、面板空项目网络及以下安装文件", *self.files, sep="\n", flush=True)
             if not automatic:
-                confirm("DELETE " + self.project + " " + " ".join(self.volumes.values()) + " BACKUP-VERIFIED")
+                confirm("DELETE " + self.project + " " + " ".join([*self.volumes.values(), *self.databases]) + " BACKUP-VERIFIED")
         elif action == "passwd":
             require(self.role == "controller" and cid, "仅支持已停机的控制器。")
             print("更新管理员密码，保留两步验证和恢复码。", flush=True)
@@ -1119,7 +1166,38 @@ class DockerInstall:
             self.docker("container", "rm", cid)
             write(self.removed, self.marker)
         require(self.check() == ("", "removed", volumes), "容器移除后卷绑定发生变化。")
+        if self.databases:
+            require(self.database_plan() == self.databases, "托管数据库发生变化，已停止维护。")
+            for dbname, (dbid, stamp) in self.databases.items():
+                if dbid and action == "reinstall":
+                    self.docker("container", "start", dbid)
+                    # Start the controller only after the database has opened
+                    # the socket. Docker's running state alone is too early.
+                    for attempt in range(90):
+                        state = self.inspect("container", dbid)["State"]
+                        if (state.get("Health") or {}).get("Status") == "healthy":
+                            break
+                        time.sleep(1)
+                    else:
+                        raise SystemExit("数据库尚未就绪，已保留数据。请检查 " + dbname + " 后再重装。")
+                if dbid and action in ("purge", "uninstall"):
+                    self.docker("container", "stop", "--time", "60", dbid)
+                if action == "purge":
+                    if dbid:
+                        self.docker("container", "rm", dbid)
+                    require(self.volume(dbname, "") == stamp, "数据库卷已更换。")
+                    self.docker("volume", "rm", dbname)
+            if action == "purge":
+                self.databases = {}
         if action == "reinstall":
+            if self.role == "controller" and self.update_root and not cid:
+                # Exclusive create in the stopped controller's mailbox. Do
+                # not follow or truncate anything written by the container.
+                flag = self.update_root / "mailbox/reinstalled"
+                if not exists(flag):
+                    flag.touch(mode=0o600, exist_ok=False)
+                else:
+                    require(regular(flag).stat().st_size == 0, "重装状态异常。")
             self.recreate(announce=not panel)
             self.bbr_service("resume")
             if panel:
@@ -1421,7 +1499,9 @@ def purge_estimate(work, plans):
         else:
             install, (_, _, volumes) = plan
             files.extend(install["files"])
-            for name, (_, mount) in zip(install["volumes"].values(), volumes):
+            total_volumes = list(zip(install["volumes"].values(), volumes))
+            total_volumes.extend((name, pair[1]) for name, pair in install.get("databases", {}).items())
+            for name, (_, mount) in total_volumes:
                 expected = Path("/var/lib/docker/volumes") / name / "_data"
                 if mount == str(expected) and expected.resolve() == expected:
                     files.append(expected)

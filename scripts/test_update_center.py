@@ -340,7 +340,7 @@ class Trial:
                 check_layout(page)
                 loc('#sheet [type="submit"]').click()
                 expect(loc("#sheet")).to_be_visible()
-                loc('#sheet [name="password"]').fill(password)
+                assert loc('#sheet [name="password"]').count() == 0
                 loc('#sheet [name="confirm"]').check()
                 with page.expect_response(lambda r:r.url.endswith("/api/v2/updates/apply")) as submitted:
                     loc('#sheet [type="submit"]').click()

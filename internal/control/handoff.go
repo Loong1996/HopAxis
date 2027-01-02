@@ -212,6 +212,11 @@ func (s *Server) exportHandoff(w http.ResponseWriter, r *http.Request) error {
 	if paired && !s.validReceiver(req) || !paired && !s.primaryAdmin(r) {
 		return problem(403, "管理员会话已过期")
 	}
+	if !paired {
+		if e := s.requireRecent(r); e != nil {
+			return e
+		}
+	}
 	if e := ensureNoWaves(s.db); e != nil {
 		return e
 	}

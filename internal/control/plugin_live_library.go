@@ -284,7 +284,7 @@ func (s *Server) liveUpload(w http.ResponseWriter, r *http.Request) (any, error)
 	if _, err := input.ReadByte(); err != io.EOF {
 		return nil, invalid
 	}
-	e = s.approveLifecycle(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
+	e = s.approveRoutine(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
 		var prev liveRecord
 		if err := tgLoad(tx, liveLibraryKey, &prev); err != nil {
 			return err

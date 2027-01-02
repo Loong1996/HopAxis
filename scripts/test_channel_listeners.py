@@ -15,7 +15,8 @@ HOST = "127.0.0.1"
 
 def free_range():
     for _ in range(50):
-        base = spare_port(socket.AF_INET)
+        # Leave the OS ephemeral range free for the browser's HTTPS requests.
+        base = 20000 + secrets.randbelow(12000)
         if base > 65533:
             continue
         with contextlib.ExitStack() as stack:
@@ -93,7 +94,7 @@ def exercise(options, engine, pw):
             expect(loc("#sheet")).to_be_visible()
 
         def save():
-            loc('#sheet [name=password]').fill(password)
+            assert loc('#sheet [name=password]').count() == 0
             loc('#sheet [name=confirm]').check()
             loc('#sheet button[type=submit]').click()
             expect(loc("#sheet")).not_to_be_visible()
@@ -175,6 +176,9 @@ def exercise(options, engine, pw):
 
         wait(lambda: confirmed("mtls", 0, names), "missing initial mTLS proof")
         open_page()
+        # Reopening the same hash may keep the existing document. Allow
+        # a full background refresh after the test created both Nodes.
+        expect(loc('[data-record-action="bulk-links"]')).to_be_enabled(timeout=25000)
         fit("desktop")
         open_action("bulk-links")
         for name in names:

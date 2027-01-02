@@ -101,6 +101,11 @@ func (s *Server) changeStaff(r *http.Request, action string) (any, error) {
 	if action != "self_password" && (p.scope != "admin" || p.staff != nil) {
 		return nil, problem(403, "只有超级管理员可管理账号")
 	}
+	if action != "self_password" {
+		if err := s.requireRecent(r); err != nil {
+			return nil, err
+		}
+	}
 	var version int64
 	var grant staffGrant
 	var password string

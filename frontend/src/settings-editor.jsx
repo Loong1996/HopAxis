@@ -291,14 +291,8 @@ export async function editSetting(id) {
     body: <Editor config={config} onReset={reset} />,
     apply: '保存设置',
     confirm: async (d, form) => {
-      let rows
-      try {
-        rows = await readRows(form)
-        await approved(path, {revision: config.revision, rows}, d, form)
-      } finally {
-        form.elements.password.value = ''
-        form.elements.otp.value = ''
-      }
+      const rows = await readRows(form)
+      await approved(path, {revision: config.revision, rows}, d)
       back()
       changed(id)
       notify(t('设置已保存'))

@@ -93,7 +93,6 @@ function Library({data}) {
     if (target.name.startsWith('bundle')) fields.licensed.checked = false
     if (fields.reviewed_runtime) fields.reviewed_runtime.checked = false
     fields.confirm.checked = false
-    fields.password.value = fields.otp.value = ''
   }
   return (
     <section className="block" data-live-library="" onChangeCapture={invalidate}>
@@ -249,7 +248,11 @@ export async function openLiveSettings(refresh) {
               credentials: 'same-origin',
               cache: 'no-store',
               redirect: 'error',
-              headers: {'X-HopAxis-Library': '2', 'Content-Type': 'application/octet-stream'},
+              headers: {
+                'X-HopAxis-Approval': 'session',
+                'X-HopAxis-Library': '2',
+                'Content-Type': 'application/octet-stream',
+              },
               signal: abort.signal,
               body,
             })
@@ -258,8 +261,6 @@ export async function openLiveSettings(refresh) {
             throw Error(t('未收到确认，请重新打开看板素材库核对结果。'))
           } finally {
             clearTimeout(timer)
-            form.elements.password.value = ''
-            form.elements.otp.value = ''
           }
           if (!response.ok) throw Object.assign(Error(t(result.error)), {status: response.status})
           back()

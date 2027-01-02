@@ -116,6 +116,8 @@ type Server struct {
 	mu               sync.Mutex
 	plans            map[string]preview
 	sessions         map[string]time.Time
+	verified         map[string]time.Time
+	siteImported     bool
 	attempts         map[string]attempt
 }
 type fail struct {
@@ -163,6 +165,12 @@ func Open(o Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{options: o, db: db, plans: map[string]preview{}, sessions: map[string]time.Time{}, attempts: map[string]attempt{}}
+	if !o.HAEnabled() {
+		if e = s.activateSite(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if e = s.init(host); e != nil {
 		db.Close()
 		return nil, e

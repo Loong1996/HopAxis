@@ -46,6 +46,10 @@ func TestPluginStoreHTTP(t *testing.T) {
 	}
 	request("plugins", nil, "", 401)
 	s.sessions[identity.Hash("session")] = time.Now().Add(time.Minute)
+	request("keys", []byte(`{"name":"plugin-test","scope":"write"}`), "", 428)
+	s.mu.Lock()
+	s.rememberVerification(identity.Hash("session"))
+	s.mu.Unlock()
 	raw := request("keys", []byte(`{"name":"plugin-test","scope":"write"}`), "", 200)
 	var key struct{ Token string }
 	if err := json.Unmarshal(raw, &key); err != nil {

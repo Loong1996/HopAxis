@@ -1,3 +1,4 @@
+import {mountRegion, emptyRegion} from './react-root.js'
 import {stamp, status, size, icon} from './ui.js'
 
 export const ui = {
@@ -337,7 +338,13 @@ export async function loadState(background = false) {
   return state
 }
 
-export async function request(path, payload, method = payload === undefined ? 'GET' : 'POST', opt = '') {
+export async function request(
+  path,
+  payload,
+  method = payload === undefined ? 'GET' : 'POST',
+  opt = '',
+  retried = false,
+) {
   const abort = new AbortController()
   const signal = opt?.signal
   const cancel = () => abort.abort()
@@ -345,11 +352,13 @@ export async function request(path, payload, method = payload === undefined ? 'G
   else signal?.addEventListener('abort', cancel, {once: true})
   const timeout = setTimeout(
     () => abort.abort(),
-    path === '/ssh-installs/preview' || path.startsWith('/maintenance/preflight/')
-      ? 100000
-      : path === '/apps/native'
-        ? 55000
-        : 30000,
+    path === '/database/review'
+      ? 300000
+      : path === '/ssh-installs/preview' || path.startsWith('/maintenance/preflight/')
+        ? 100000
+        : path === '/apps/native'
+          ? 55000
+          : 30000,
   )
   let result, data
   try {
@@ -362,6 +371,7 @@ export async function request(path, payload, method = payload === undefined ? 'G
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-HopAxis-Approval': 'session',
         ...(ui.supportTab && path.startsWith('/portal/') ? {'X-HopAxis-Support': ui.supportTab} : {}),
         ...(opt && path === '/state' ? {'X-HopAxis-State': opt} : {}),
       },
@@ -406,6 +416,10 @@ export async function request(path, payload, method = payload === undefined ? 'G
     signal?.removeEventListener('abort', cancel)
   }
   if (!result.ok) {
+    if (!retried && result.status === 428 && result.headers?.get?.('X-HopAxis-Verify') === 'required') {
+      await verifyAdmin()
+      return request(path, payload, method, opt, true)
+    }
     const error = new Error(data.error || '操作失败，HTTP ' + result.status)
     error.status = result.status
     throw error
@@ -438,4 +452,80 @@ export function pauseSummary(item) {
   const rows = reports(item).filter(({node, entry}) => node.online && entry.paused)
   if (!rows.length) return ''
   return rows.length > 1 ? rows.length + ' 个入口受限' : pauses[rows[0].entry.paused] || '入口暂停'
+}
+
+// Keep the original editor mounted. Only a server challenge sent before any
+// mutation can resume a request, and only the challenged request is retried.
+export async function verifyAdmin() {
+  const tr = (a, b) => (document.documentElement.lang === 'en' ? b : a)
+  const {enabled} = await request('/admin/factor')
+  if (document.querySelector('#verify-admin'))
+    throw Error(tr('请先完成正在进行的验证', 'Finish the active verification first.'))
+  const dialog = document.createElement('dialog')
+  dialog.id = 'verify-admin'
+  dialog.setAttribute('aria-labelledby', 'verify-title')
+  document.body.appendChild(dialog)
+  try {
+    await new Promise((resolve, reject) => {
+      let accepted = false
+      const send = async event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        if (form.submitProof.disabled) return
+        form.submitProof.disabled = true
+        try {
+          await request('/admin/verify', Object.fromEntries(new FormData(form)))
+          accepted = true
+          dialog.close()
+        } catch (e) {
+          form.reset()
+          form.querySelector('[role=alert]').textContent = e.message
+          form.elements.password.focus()
+        } finally {
+          form.submitProof.disabled = false
+        }
+      }
+      mountRegion(
+        dialog,
+        <form onSubmit={send} className="sheet-form">
+          <header className="sheet-head">
+            <h2 id="verify-title">{tr('验证管理员身份', 'Verify administrator')}</h2>
+          </header>
+          <div className="sheet-body">
+            <p>
+              {tr(
+                '验证后，当前浏览器会话在 10 分钟内执行高风险操作无需再次验证。',
+                'Verification covers sensitive actions in this browser session for 10 minutes.',
+              )}
+            </p>
+            <label>
+              {tr('管理密码', 'Admin password')}
+              <input name="password" type="password" required autoComplete="current-password" />
+            </label>
+            {enabled && (
+              <label>
+                {tr('动态码或恢复码', 'Authenticator or recovery code')}
+                <input name="otp" required autoComplete="one-time-code" />
+              </label>
+            )}
+            <small className="bad" role="alert" />
+          </div>
+          <footer className="sheet-foot">
+            <button type="button" className="btn" onClick={() => dialog.close()}>
+              {tr('取消', 'Cancel')}
+            </button>
+            <button name="submitProof" type="submit" className="btn primary">
+              {tr('验证并继续', 'Verify and continue')}
+            </button>
+          </footer>
+        </form>,
+      )
+      dialog.onclose = () => (accepted ? resolve() : reject(Error(tr('已取消验证', 'Verification canceled'))))
+      dialog.showModal()
+      dialog.querySelector('input').focus()
+    })
+  } finally {
+    emptyRegion(dialog)
+    dialog.remove()
+  }
 }

@@ -191,6 +191,12 @@ func (s *Server) handleMerge(w http.ResponseWriter, r *http.Request, commit bool
 		write(w, nil, e)
 		return
 	}
+	if commit {
+		if err := s.requireRecent(r); err != nil {
+			write(w, nil, err)
+			return
+		}
+	}
 	if !s.portalAuth.allow("merge-upload/"+session, 30, time.Minute) {
 		write(w, nil, problem(429, "合并核对过于频繁，请稍后再试"))
 		return

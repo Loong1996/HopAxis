@@ -32,7 +32,7 @@ def exercise(lab):
         expect(loc("#sheet")).not_to_be_visible()
 
     def apply():
-        loc('#sheet [name=password]').fill(lab.secret)
+        assert loc('#sheet [name=password]').count() == 0
         loc('#sheet [name=confirm]').check()
         lab.submit()
         expect(loc("#sheet")).not_to_be_visible()

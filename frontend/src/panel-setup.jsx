@@ -117,25 +117,7 @@ function Appearance({choice, patch}) {
       <div className="fields">
         <div className="field">
           <span>{t('语言')}</span>
-          <div className="ps-language" role="group" aria-label={t('语言')} data-i18n-skip="">
-            {[
-              ['en', 'English'],
-              ['zh-CN', '简体中文'],
-            ].map(([id, label]) => (
-              <button
-                type="button"
-                key={id}
-                name="language"
-                value={id}
-                lang={id}
-                translate="no"
-                aria-pressed={document.documentElement.lang === id}
-                onClick={() => setLanguage(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SetupLanguage />
         </div>
         <div className="field">
           <span>{t('外观')}</span>
@@ -562,22 +544,22 @@ function Summary({info, choice, listeners, otp, secret, setSecret, unchanged, ed
   )
 }
 
-function Steps({info}) {
+function initialSetup({setup, available, catalog}) {
+  return {
+    name: setup.defaults.name || 'HopAxis',
+    zone: setup.defaults.zone || '',
+    layout: setup.defaults.layout || 'classic',
+    enabled: available.filter(a => catalog.status[a.id] === 'enabled').map(a => a.id),
+  }
+}
+function Steps({info, source}) {
   const language = useLanguage()
   const {setup, panel, db, catalog} = info
   const required = setup.defaults.required
   const draft = required && setup.draft.step ? setup.draft : null
   const [step, setStep] = React.useState(draft?.step || 1)
   const [sequence, setSequence] = React.useState(draft?.sequence || 0)
-  const [choice, setChoice] = React.useState(
-    () =>
-      draft?.selection || {
-        name: setup.defaults.name || 'HopAxis',
-        zone: setup.defaults.zone || '',
-        layout: setup.defaults.layout || 'classic',
-        enabled: info.available.filter(a => catalog.status[a.id] === 'enabled').map(a => a.id),
-      },
-  )
+  const [choice, setChoice] = React.useState(() => draft?.selection || initialSetup(info))
   const [secret, setSecret] = React.useState({
     new_password: '',
     repeat: '',
@@ -837,6 +819,11 @@ function Steps({info}) {
             </div>
           )}
           <div className="ps-actions">
+            {step === 1 && required && (
+              <button type="button" className="btn plain" disabled={busy} onClick={() => source(sequence)}>
+                {sourceLabel('安装方式', 'Installation options')}
+              </button>
+            )}
             {step > 1 && (
               <button type="button" className="btn" disabled={busy} onClick={() => go(step - 1)}>
                 {icon('back')}
@@ -860,7 +847,262 @@ function Steps({info}) {
   )
 }
 
+function SetupLanguage() {
+  return (
+    <div className="ps-language" role="group" aria-label={t('语言')} data-i18n-skip="">
+      {[
+        ['en', 'English'],
+        ['zh-CN', '简体中文'],
+      ].map(([id, label]) => (
+        <button
+          type="button"
+          key={id}
+          name="language"
+          value={id}
+          lang={id}
+          translate="no"
+          aria-pressed={document.documentElement.lang === id}
+          onClick={() => setLanguage(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const sourceLabel = (zh, en) => (document.documentElement.lang === 'en' ? en : zh)
+function SetupSource({info, proceed}) {
+  useLanguage()
+  const tr = sourceLabel
+  const {setup, db} = info
+  const reuse = setup.reuse
+  const [choice, choose] = React.useState(() => {
+    try {
+      if (!reuse && db.can_import && sessionStorage.getItem('hopaxis-import-next')) return 'import'
+    } catch {}
+    return reuse ? 'reuse' : 'new'
+  })
+  React.useEffect(() => {
+    try {
+      sessionStorage.removeItem('hopaxis-import-next')
+    } catch {}
+  }, [])
+  const [driver, select] = React.useState(db.driver === 'sqlite' ? 'sqlite' : 'current')
+  const [busy, setBusy] = React.useState('')
+  const [error, setError] = React.useState('')
+  const [confirmed, confirm] = React.useState(false)
+  const old = choice === 'reuse'
+  const restoring = choice === 'import'
+  const storage = db.data_volume || db.data_dir
+  const options = [
+    ...(reuse
+      ? [
+          [
+            'reuse',
+            'stack',
+            tr('复用本机数据', 'Reuse local data'),
+            tr('保留原账号、节点、线路、套餐和用量。', 'Keep accounts, nodes, routes, plans and usage.'),
+          ],
+        ]
+      : []),
+    [
+      'new',
+      'add',
+      tr('全新安装', 'Start fresh'),
+      reuse
+        ? tr('在独立目录创建空面板，保留原数据。', 'Create an empty panel in a separate directory.')
+        : tr(
+            '从空面板开始，接下来设置管理员和节点。',
+            'Start with an empty panel and configure your administrator and nodes.',
+          ),
+    ],
+    [
+      'import',
+      'backup',
+      tr('导入完整备份', 'Import a backup'),
+      tr(
+        '使用旧面板的整站迁移包或加密主库快照。',
+        'Use a site migration package or encrypted primary snapshot.',
+      ),
+    ],
+  ]
+  async function start(e) {
+    e.preventDefault()
+    if (busy) return
+    setError('')
+    try {
+      if (reuse) {
+        setBusy(tr('正在准备面板…', 'Preparing your panel…'))
+        await request('/setup/source', {mode: old ? 'reuse' : 'new', confirm: confirmed})
+        try {
+          if (!old && restoring) sessionStorage.setItem('hopaxis-import-next', '1')
+        } catch {}
+        location.replace('/admin')
+        return
+      }
+      if (!restoring && (driver === 'current' || driver === db.driver)) {
+        const draft = await request('/setup/progress', {
+          step: 1,
+          sequence: setup.draft.sequence,
+          selection: initialSetup(info),
+        })
+        return proceed(draft)
+      }
+      const data = await import('./database.js')
+      if (restoring || driver === 'external')
+        return await data.selectTarget(restoring ? 'import' : 'copy', 'sqlite', true)
+      setBusy(
+        tr(
+          '正在准备数据库，首次拉取镜像可能需要几分钟…',
+          'Preparing the database. The first image download can take several minutes…',
+        ),
+      )
+      const target = driver === 'sqlite' ? 'sqlite' : await data.provision(driver)
+      const {ticket} = await request('/database/test', {action: 'copy', target})
+      setBusy(tr('正在校验并切换主库…', 'Checking and switching the primary…'))
+      const job = await request('/database/apply', {ticket, target, action: 'copy', confirm: true})
+      await data.followSetupJob(job)
+    } catch (e) {
+      setError(t(e.message))
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <main className="panel-startup" data-layout="classic">
+      <form className="ps-source surface" data-setup-source="" onSubmit={start}>
+        <header className="between">
+          <div className="ps-badge">
+            <img src={brandArt('classic')} width="36" height="36" alt="" /> HopAxis
+          </div>
+          <SetupLanguage />
+        </header>
+        <div>
+          <h1>{tr('选择安装方式', 'Choose how to start')}</h1>
+          <p>
+            {reuse
+              ? tr('已找到上次安装保留的本机数据。', 'We found data from a previous installation.')
+              : tr(
+                  '选择从空面板开始，或从旧面板迁移。',
+                  'Start a new panel or move one from another server.',
+                )}
+          </p>
+        </div>
+        <fieldset disabled={!!busy} className="ps-sources">
+          {options.map(([mode, image, name, note], i) => (
+            <label className="ps-option" key={mode} data-selected={choice === mode}>
+              <span className="ps-symbol">{icon(image)}</span>
+              <span>
+                <strong>{name}</strong>
+                {i === 0 && <em>{tr('推荐', 'Recommended')}</em>}
+                <small>{note}</small>
+              </span>
+              <input
+                type="radio"
+                name="source"
+                value={mode}
+                checked={choice === mode}
+                disabled={!reuse && mode === 'import' && !db.can_import}
+                onChange={() => {
+                  choose(mode)
+                  confirm(false)
+                  setError('')
+                }}
+              />
+            </label>
+          ))}
+        </fieldset>
+        {reuse && !old ? (
+          <label className="check">
+            <input type="checkbox" required checked={confirmed} onChange={e => confirm(e.target.checked)} />
+            {tr(
+              '已备份并停止旧面板写入。新面板会更换身份，请用当前管理员账号重新登录。',
+              'I have backed up the old panel and stopped writes. The new identity requires signing in again as the current admin.',
+            )}
+          </label>
+        ) : !restoring && !old ? (
+          <div className="ps-engine">
+            <label htmlFor="setup-db">{tr('数据库', 'Database')}</label>
+            <select id="setup-db" disabled={!!busy} value={driver} onChange={e => select(e.target.value)}>
+              {db.driver !== 'sqlite' && (
+                <option value="current">
+                  {engines[db.driver]} · {tr('当前主库', 'Current')}
+                </option>
+              )}
+              <option value="sqlite">SQLite · {tr('本机', 'Local')}</option>
+              {db.managed_available &&
+                ['mysql', 'postgres']
+                  .filter(id => id !== db.driver)
+                  .map(id => (
+                    <option key={id} value={id}>
+                      {id === 'mysql' ? 'MySQL 8.4' : 'PostgreSQL 17'} · {tr('自动部署', 'Managed')}
+                    </option>
+                  ))}
+              <option value="external">{tr('连接外部数据库', 'Connect an external database')}</option>
+            </select>
+            <small>
+              {driver === 'external'
+                ? tr(
+                    '使用已准备好的空库，远程连接需验证 TLS。',
+                    'Use an empty database. Remote connections require verified TLS.',
+                  )
+                : ['mysql', 'postgres'].includes(driver)
+                  ? tr(
+                      '独立数据卷，不发布数据库端口。建议至少 2 GB 内存。',
+                      'Dedicated volume with no published database port. 2 GB RAM recommended.',
+                    ) +
+                    ' · hopaxis-panel-' +
+                    driver
+                  : tr('数据位置', 'Storage') + ' · ' + (db.db_volume || storage)}
+            </small>
+          </div>
+        ) : (
+          <small className="ps-storage">
+            {icon('lock')}
+            {old
+              ? engines[db.driver] + ' · ' + (db.db_volume || storage)
+              : tr(
+                  '下一步选择目标数据库，并在恢复前核对备份内容。',
+                  'Choose a database and inspect the backup before restoring.',
+                )}
+          </small>
+        )}
+        {!reuse && !db.can_import && (
+          <small role="status">
+            {tr(
+              '检测到本机已有数据。已阻止覆盖导入。',
+              'Local data detected. Import is disabled to prevent overwriting it.',
+            )}
+          </small>
+        )}
+        {error && (
+          <p className="bad" role="alert">
+            {error}
+          </p>
+        )}
+        {busy && <p role="status">{busy}</p>}
+        <div id="database-job" role="status" />
+        <footer className="between">
+          <button type="button" className="btn plain" disabled={!!busy} onClick={importRecovery}>
+            {tr('只有节点认领灾备包？', 'Only have a node recovery file?')}
+          </button>
+          <button className="btn primary" type="submit" disabled={!!busy}>
+            {old
+              ? tr('进入原面板', 'Open panel')
+              : restoring
+                ? tr('选择备份', 'Select backup')
+                : tr('继续', 'Continue')}
+            {icon('next')}
+          </button>
+        </footer>
+      </form>
+    </main>
+  )
+}
+
 export function PanelSetup() {
+  const [selecting, setSelecting] = React.useState(false)
   const [info, setInfo] = React.useState(null)
   const [error, setError] = React.useState('')
   React.useEffect(() => {
@@ -881,7 +1123,28 @@ export function PanelSetup() {
       active = false
     }
   }, [])
-  if (info && !info.setup.trial) return <Steps info={info} />
+  if (info && !info.setup.trial) {
+    const {setup, db} = info
+    if (selecting || setup.reuse || (setup.defaults.required && !setup.draft.step && !db.last_switch))
+      return (
+        <SetupSource
+          info={info}
+          proceed={draft => {
+            setInfo({...info, setup: {...setup, draft}})
+            setSelecting(false)
+          }}
+        />
+      )
+    return (
+      <Steps
+        info={info}
+        source={sequence => {
+          setInfo({...info, setup: {...setup, draft: {...setup.draft, sequence}}})
+          setSelecting(true)
+        }}
+      />
+    )
+  }
   return (
     <main className="startup">
       <h1>{t(info?.setup.trial ? '管理入口试用中' : '初始化向导')}</h1>

@@ -17,7 +17,6 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const databaseArchiveLimit int64 = 2 << 30
@@ -27,7 +26,10 @@ var databaseSHA = regexp.MustCompile("^[a-f0-9]{64}$")
 func init() {
 	register(module{Routes: func(s *Server, m *http.ServeMux) {
 		s.adminRoute(m, "GET /database/health", s.databaseHealth)
+		s.adminRoute(m, "GET /database/managed", s.managedProgress)
+		s.adminRoute(m, "POST /database/managed", s.managedDatabase)
 		s.adminRoute(m, "POST /database/test", s.databaseTest)
+		s.adminRoute(m, "POST /database/review", s.reviewSite)
 		s.adminRoute(m, "POST /database/apply", s.databaseApply)
 		m.HandleFunc("POST /api/v2/database/upload", func(w http.ResponseWriter, r *http.Request) {
 			data, err := s.databaseUpload(w, r)
@@ -72,6 +74,8 @@ func (s *Server) databaseHealth(r *http.Request) (any, error) {
 	last := d.job
 	d.mu.Unlock()
 	result := map[string]any{"driver": p.Driver, "profile": p.Name, "last_switch": job, "version": s.options.Version, "revision": revision, "fingerprint": s.fingerprint, "health": issue, "latency_ms": time.Since(start).Milliseconds(), "profiles": profiles, "restart": restart, "job": last, "limit": databaseArchiveLimit}
+	s.storageInfo(result, p)
+	result["can_import"] = s.emptyInstallation()
 	if ha := s.haInfo(p); ha != nil {
 		result["ha"] = ha
 	}
@@ -91,9 +95,11 @@ func (s *Server) databaseTest(r *http.Request) (any, error) {
 		return nil, problem(403, "仅限主管理员操作")
 	}
 	var req struct {
-		Action string `json:"action"`
-		Target string `json:"target"`
-		SHA256 string `json:"sha256"`
+		Pin          string `json:"pin"`
+		IncludeAudit bool   `json:"include_audit"`
+		Action       string `json:"action"`
+		Target       string `json:"target"`
+		SHA256       string `json:"sha256"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -101,8 +107,14 @@ func (s *Server) databaseTest(r *http.Request) (any, error) {
 	if s.options.HAEnabled() && req.Action != "export" {
 		return nil, problem(409, haMaintenance)
 	}
-	if req.Action != "copy" && req.Action != "restore" && req.Action != "export" || req.Action == "restore" && !databaseSHA.MatchString(req.SHA256) {
+	if req.Action != "copy" && req.Action != "restore" && req.Action != "import" && !isExport(req.Action) || (req.Action == "restore" || req.Action == "import") && !databaseSHA.MatchString(req.SHA256) {
 		return nil, problem(422, "请指定主库操作，恢复须提供可信的完整密文 SHA-256")
+	}
+	if req.Action == "import" && (!s.emptyInstallation() || !databaseSHA.MatchString(req.Pin) || s.panelSession(r) == nil) {
+		return nil, problem(409, "仅可在首次安装的空面板导入，请核对原控制器指纹")
+	}
+	if req.Action == "package" && (s.startup.Required || s.panelSession(r) == nil) {
+		return nil, problem(409, "请先完成初始化")
 	}
 	if !s.factorAttempt("database-test:" + browserHash(r, cookieName)) {
 		return nil, problem(429, "主库测试过于频繁，请稍后再试")
@@ -122,12 +134,12 @@ func (s *Server) databaseTest(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, problem(409, "无法读取主管理员验证状态")
 	}
-	tk := databaseTicket{token: rand.Text(), session: browserHash(r, cookieName), action: req.Action, backup: req.SHA256, driver: src.Driver, revision: cur.Revision}
-	if req.Action != "export" {
+	tk := databaseTicket{panel: s.panelSession(r), pin: req.Pin, includeAudit: req.IncludeAudit, token: rand.Text(), session: browserHash(r, cookieName), action: req.Action, backup: req.SHA256, driver: src.Driver, revision: cur.Revision}
+	if !isExport(req.Action) {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		values := s.setting("db-profiles")
-		web, _ := values.parsed.([]persist.ConsolePrimary)
+		web := s.databaseProfiles()
 		tk.profilesRevision = values.Revision
 		p, digest, e := persist.CheckPrimary(ctx, s.options.DataDir, req.Target, primarySchema(), web...)
 		if e != nil {
@@ -172,7 +184,7 @@ func (s *Server) databaseUpload(w http.ResponseWriter, r *http.Request) (any, er
 	d := &s.database
 	d.mu.Lock()
 	tk := d.ticket
-	if d.closing || d.busy || d.uploading || tk.action != "restore" || !tk.valid(session, token) || tk.file != "" {
+	if d.closing || d.busy || d.uploading || (tk.action != "restore" && tk.action != "import") || !tk.valid(session, token) || tk.file != "" {
 		d.mu.Unlock()
 		return nil, problem(409, "请重新测试恢复目标")
 	}
@@ -215,13 +227,15 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 		return nil, problem(403, "仅限主管理员操作")
 	}
 	var req struct {
-		Ticket     string `json:"ticket"`
-		Confirm    bool   `json:"confirm"`
-		Action     string `json:"action"`
-		Target     string `json:"target"`
-		Password   string `json:"password"`
-		OTP        string `json:"otp"`
-		Passphrase string `json:"passphrase"`
+		IncludeAudit bool   `json:"include_audit"`
+		Isolated     bool   `json:"isolated"`
+		Ticket       string `json:"ticket"`
+		Confirm      bool   `json:"confirm"`
+		Action       string `json:"action"`
+		Target       string `json:"target"`
+		Password     string `json:"password"`
+		OTP          string `json:"otp"`
+		Passphrase   string `json:"passphrase"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -233,10 +247,11 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 		return nil, problem(422, "请明确批准本次主库操作")
 	}
 	session := browserHash(r, cookieName)
-	if !s.factorAttempt("admin-database:" + session) {
+	reuse := sessionMode(r, req.Password, req.OTP) && s.primaryAdmin(r)
+	if !reuse && !s.factorAttempt("admin-database:"+session) {
 		return nil, problem(429, "验证次数过多，请稍后再试")
 	}
-	if len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil {
+	if !reuse && !s.sameAdminPassword(req.Password) {
 		return nil, problem(403, "管理密码错误")
 	}
 	d := &s.database
@@ -246,34 +261,33 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 	if d.closing || d.busy || d.uploading || !tk.valid(session, req.Ticket) || tk.action != req.Action || tk.target != req.Target || tk.action == "restore" && tk.file == "" {
 		return nil, problem(409, "测试授权已过期、目标不符或未上传备份，请重新测试")
 	}
-	if tk.action != "export" && tk.profilesRevision != s.setting("db-profiles").Revision {
+	if tk.action == "package" {
+		tk.includeAudit = tk.includeAudit || req.IncludeAudit
+	}
+	if tk.action == "import" && (!tk.reviewed || tk.file == "" || !req.Isolated || !s.emptyInstallation()) {
+		return nil, problem(409, "请核对预览，停用旧面板并确认已隔离原写入端")
+	}
+	if !isExport(tk.action) && tk.profilesRevision != s.setting("db-profiles").Revision {
 		return nil, problem(409, "备用连接已更新，请重新测试目标库")
 	}
-	if tk.action != "copy" && (len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 || req.Password == req.Passphrase) {
+	if tk.action != "copy" && (len(req.Passphrase) < 16 || len(req.Passphrase) > 1024 || s.sameAdminPassword(req.Passphrase)) {
 		return nil, problem(422, "请使用 16 到 1024 字节的独立备份口令")
 	}
-	if tk.action != "export" && d.restart == nil {
+	if !isExport(tk.action) && d.restart == nil {
 		return nil, problem(409, "当前运行方式无法自动重开控制器，请使用标准 controller 服务")
 	}
-	job := databaseJob{Action: tk.action, ID: rand.Text(), Phase: "queued", Driver: tk.driver, At: time.Now().UTC()}
+	job := databaseJob{Fingerprint: s.fingerprint, Action: tk.action, ID: rand.Text(), Phase: "queued", Driver: tk.driver, At: time.Now().UTC()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !time.Now().Before(s.sessions[session]) {
-		return nil, problem(401, "请重新登录")
+	if e := s.checkVerification(session, reuse); e != nil {
+		return nil, e
 	}
 	if err := s.db.Update(func(tx *sql.Tx) error {
 		if e := s.readyToUpdate(tx, tk.revision); e != nil {
 			return e
 		}
-		f, e := readAdminFactor(tx)
-		if e != nil {
-			return e
-		}
-		if f.Mode == "enabled" {
-			if e = f.consume(tx, req.OTP); e != nil {
-				return e
-			}
-			if e = persist.Save(tx, adminFactorKey, f); e != nil {
+		if !reuse {
+			if e := consumeAdminProof(tx, req.OTP); e != nil {
 				return e
 			}
 		}
@@ -290,15 +304,15 @@ func (s *Server) databaseApply(r *http.Request) (any, error) {
 }
 
 func (s *Server) databaseDownload(w http.ResponseWriter, r *http.Request) {
-	if !s.primaryAdmin(r) {
-		write(w, nil, problem(403, "仅限主管理员操作"))
+	if err := s.requireRecent(r); err != nil {
+		write(w, nil, err)
 		return
 	}
 	d := &s.database
 	d.mu.Lock()
 	j, owner := d.job, d.owner
 	d.mu.Unlock()
-	if owner != browserHash(r, cookieName) || j.Action != "export" || j.Phase != "ready" || r.PathValue("id") != j.ID || time.Since(j.At) > time.Hour {
+	if owner != browserHash(r, cookieName) || !isExport(j.Action) || j.Phase != "ready" || r.PathValue("id") != j.ID || time.Since(j.At) > time.Hour {
 		write(w, nil, problem(404, "请重新生成加密备份"))
 		return
 	}
@@ -309,7 +323,11 @@ func (s *Server) databaseDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename=hopaxis-"+j.ID+".age")
+	prefix := "hopaxis-"
+	if j.Action == "package" {
+		prefix = "hopaxis-site-"
+	}
+	w.Header().Set("Content-Disposition", "attachment; filename="+prefix+j.ID+".age")
 	w.Header().Set("X-HopAxis-SHA256", j.SHA256)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
 	http.ServeContent(w, r, "source.age", j.At, f)

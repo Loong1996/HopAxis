@@ -67,6 +67,11 @@ func (s *Server) maintenanceRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
+		if req.Action == "rollback" || req.Action == "downgrade" {
+			if e := s.requireRecent(r); e != nil {
+				return nil, e
+			}
+		}
 		return nil, s.queueMaintenance(req)
 	})
 }

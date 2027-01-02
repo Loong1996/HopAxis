@@ -44,6 +44,11 @@ type panelTrial struct {
 // PanelHost survives database reopens, but only an explicitly accepted
 // binding survives process restart. A trial cannot strand a cold boot.
 type PanelHost struct {
+	setupLogin struct {
+		session, pin, job string
+		expiry, verified  time.Time
+	}
+	root       string
 	setupPorts updateIntent
 	base       Options
 	addr       string
@@ -53,7 +58,13 @@ type PanelHost struct {
 }
 
 func NewPanelHost(base Options, addr string) (*PanelHost, error) {
-	h := &PanelHost{base: base, addr: addr}
+	root := base.DataDir
+	dir, err := installationDir(root)
+	if err != nil {
+		return nil, err
+	}
+	base.DataDir = dir
+	h := &PanelHost{base: base, addr: addr, root: root}
 	path := h.path()
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -193,6 +204,20 @@ func (h *PanelHost) open() (*Server, net.Listener, *PanelSession, error) {
 	if e != nil {
 		return nil, nil, nil, e
 	}
+	if s.siteImported {
+		next, err := NewPanelHost(h.base, h.addr)
+		if err != nil {
+			s.Close()
+			return nil, nil, nil, err
+		}
+		if next.saved != b {
+			if err = s.Close(); err != nil {
+				return nil, nil, nil, err
+			}
+			h.saved = next.saved
+			return h.open()
+		}
+	}
 	if !s.verifyPanelGrant(b) {
 		s.Close()
 		return nil, nil, nil, errors.New("管理入口授权与控制器身份不一致，请核对本机确认记录")
@@ -235,6 +260,15 @@ func (h *PanelHost) open() (*Server, net.Listener, *PanelSession, error) {
 	if intent := h.setupPorts; intent.Ticket != "" {
 		h.setupPorts = updateIntent{}
 		s.resumeSetupPorts(intent)
+	}
+	if login := &h.setupLogin; login.session != "" {
+		if _, job, err := s.db.Primary(); err == nil && job == login.job && s.fingerprint == login.pin && s.startup.Required && time.Now().Before(login.expiry) {
+			s.mu.Lock()
+			s.sessions[login.session] = login.expiry
+			s.verified = map[string]time.Time{login.session: login.verified}
+			s.mu.Unlock()
+		}
+		login.session = ""
 	}
 	p.port = l.Addr().(*net.TCPAddr).Port
 	if _, port, _ := net.SplitHostPort(h.addr); b.Port == 0 && port == "0" {
@@ -290,7 +324,7 @@ func (p *PanelSession) Handler() http.Handler {
 		if p.s.startup.Required && !p.allowSetupRequest(w, r) {
 			return
 		}
-		if r.URL.Path == "/api/v2/admin/factor/setup" || r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
+		if strings.HasPrefix(r.URL.Path, "/api/v2/database/") || r.URL.Path == "/api/v2/admin/factor/setup" || r.URL.Path == "/api/v2/state" || strings.HasPrefix(r.URL.Path, "/api/v2/panel/") || strings.HasPrefix(r.URL.Path, "/api/v2/setup/") {
 			r = r.WithContext(context.WithValue(r.Context(), panelContextKey{}, p))
 		}
 		next.ServeHTTP(w, r)

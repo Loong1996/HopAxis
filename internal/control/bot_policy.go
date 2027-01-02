@@ -12,7 +12,6 @@ import (
 
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const botPolicyKey = "bots/controls-v1"
@@ -178,29 +177,7 @@ type botCredentialsCheck struct {
 
 func (s *Server) botAuthenticate(r *http.Request, cred botCredentialsCheck, apply func(*sql.Tx, string) error) error {
 	session := browserHash(r, cookieName)
-	if !cred.Confirm || session == "" || len(cred.Password) > 72 || !s.factorAttempt("bot-admin:"+session) || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(cred.Password)) != nil {
-		return problem(403, "需要管理员重新确认，请核对密码和请求范围")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !time.Now().Before(s.sessions[session]) {
-		return problem(401, "请重新登录")
-	}
-	return s.db.Update(func(tx *sql.Tx) error {
-		f, e := readAdminFactor(tx)
-		if e != nil {
-			return e
-		}
-		if f.Mode == "enabled" {
-			if e = f.consume(tx, cred.OTP); e != nil {
-				return e
-			}
-			if e = persist.Save(tx, adminFactorKey, f); e != nil {
-				return e
-			}
-		}
-		return apply(tx, session)
-	})
+	return s.approveLifecycle(r, lifecycleApproval{Password: cred.Password, OTP: cred.OTP, Confirm: cred.Confirm}, func(tx *sql.Tx) error { return apply(tx, session) })
 }
 func (s *Server) saveBotSettings(r *http.Request) (any, error) {
 	var cmd struct {

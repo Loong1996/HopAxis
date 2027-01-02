@@ -105,7 +105,7 @@ def exercise(lab):
         expect(loc('[name=probe_port]')).to_have_value(str(replacement))
         expect(loc('[name=no_sources]')).to_be_checked()
         lab.submit()
-        loc('#sheet [name=password]').fill(lab.secret)
+        assert loc('#sheet [name=password]').count() == 0
         loc('#sheet [name=confirm]').check()
         lab.submit()
         expect(loc('#node-settings-receipt')).to_contain_text('节点已确认',timeout=24000)

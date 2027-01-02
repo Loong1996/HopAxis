@@ -113,7 +113,7 @@ func selectProfile(dir, name string, extra []ConsolePrimary) (PrimaryProfile, st
 		return readProfile(dir, name)
 	}
 	for _, c := range extra {
-		if c.profile.Name == name && safePrimaryDSN(c.profile.Driver, c.dsn) {
+		if c.profile.Name == name && validBindingDSN(c.profile, c.dsn) {
 			return c.profile, c.dsn, nil
 		}
 	}
@@ -155,7 +155,7 @@ func primaryUnlock(dir string, create bool) (string, error) {
 
 func bindingPurpose(p PrimaryProfile) string { return "primary/web/v1/" + p.Name + "/" + p.ID }
 func bindConsolePrimary(dir string, p PrimaryProfile, dsn string) (string, error) {
-	if !consoleProfile.MatchString(p.Name) || !validInstallation.MatchString(p.ID) || !safePrimaryDSN(p.Driver, dsn) {
+	if !consoleProfile.MatchString(p.Name) || !validInstallation.MatchString(p.ID) || !validBindingDSN(p, dsn) {
 		return "", errProfile
 	}
 	key, err := primaryUnlock(dir, true)
@@ -180,7 +180,7 @@ func boundProfile(dir string, p PrimaryProfile, sealed string) (PrimaryProfile, 
 		return PrimaryProfile{}, "", errProfile
 	}
 	dsn, err := identity.OpenMaterial(key, bindingPurpose(p), sealed)
-	if err != nil || !safePrimaryDSN(p.Driver, dsn) {
+	if err != nil || !validBindingDSN(p, dsn) {
 		return PrimaryProfile{}, "", errProfile
 	}
 	return p, dsn, nil

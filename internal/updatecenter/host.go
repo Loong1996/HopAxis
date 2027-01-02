@@ -473,6 +473,12 @@ func (h *Host) run(ctx context.Context) error {
 		case <-h.platform.exited():
 			return errors.New("受管服务已退出")
 		case <-tick.C:
+			if d, ok := h.platform.(*composePlatform); ok && d.base.host != 0 {
+				h.mu.Lock()
+				st := h.advertised
+				h.mu.Unlock()
+				d.pollDatabase(ctx, st)
+			}
 			var req deliveryRequest
 			if readJSON(h.Bridge, requestFile, &req) != nil {
 				continue

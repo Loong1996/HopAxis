@@ -27,20 +27,10 @@ const summary = st => (st ? status('已允许', 'ok') : status('未开启', 'mut
 const getForm = (data, title) => (
   <section className="surface block">
     <h3 data-i18n="">{title}</h3>
-    {input('管理员密码', 'password', '', {
-      type: 'password',
-      required: true,
-      maxLength: '72',
-      autoComplete: 'current-password',
-    })}
-    {data.mfa &&
-      input('动态码或恢复码', 'otp', '', {required: true, maxLength: '128', autoComplete: 'one-time-code'})}
     {check('已核对用户范围、私聊通道与操作影响', 'confirm', false)}
   </section>
 )
 const credentials = form => ({
-  password: form.get('password'),
-  otp: form.get('otp') || '',
   confirm: form.has('confirm'),
 })
 function WatchBotSettings() {

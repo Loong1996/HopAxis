@@ -171,7 +171,7 @@ func (s *Server) saveNodeSettings(r *http.Request) (any, error) {
 	}
 	id := r.PathValue("id")
 	var next settingsRecord
-	e := s.approveLifecycle(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
+	e := s.approveRoutine(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
 		view, v, e := nodeSettingsView(tx, id)
 		if e != nil {
 			return e

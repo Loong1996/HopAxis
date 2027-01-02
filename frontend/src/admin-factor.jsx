@@ -3,22 +3,6 @@ import {open, close, copyField, notify} from './sheet.js'
 import {request} from './state.js'
 
 const api = (action = '', data) => request('/admin/factor' + (action ? '/' + action : ''), data)
-const password = () =>
-  input('管理员密码', 'password', '', {type: 'password', autoComplete: 'current-password', required: true})
-const proof = () =>
-  input(
-    '动态码或恢复码',
-    'otp',
-    '',
-    {
-      autoComplete: 'one-time-code',
-      autoCapitalize: 'off',
-      spellCheck: 'false',
-      maxLength: '80',
-      required: true,
-    },
-    '使用刚刷新的动态码，或一枚尚未使用的恢复码。',
-  )
 
 async function settings() {
   const {enabled, remaining} = await api()
@@ -80,13 +64,7 @@ function setup() {
   open({
     title: '设置管理员验证器',
     apply: '下一步',
-    body: (
-      <>
-        {' '}
-        {password()}
-        {notice('请先确认管理命令和自动化任务可提供动态码。设置完成后，其他管理员会话将退出。')}
-      </>
-    ),
+    body: <> {notice('请先确认管理命令和自动化任务可提供动态码。设置完成后，其他管理员会话将退出。')}</>,
     confirm: async data => {
       const {secret, ticket} = await api('setup', Object.fromEntries(data))
       open({
@@ -123,8 +101,6 @@ function change(action) {
     body: (
       <>
         {' '}
-        {password()}
-        {proof()}
         {notice(
           disable
             ? '关闭后只需密码即可登录，其他管理员会话将退出。'

@@ -75,27 +75,11 @@ function useStatus(path) {
   return [value, error, reload]
 }
 function credentials() {
-  return (
-    <>
-      <div className="fields">
-        {input(t('管理密码'), 'password', '', {
-          type: 'password',
-          autoComplete: 'current-password',
-          required: true,
-        })}
-        {input(t('动态验证码（已启用时填写）'), 'otp', '', {
-          autoComplete: 'one-time-code',
-          inputMode: 'numeric',
-          maxLength: 8,
-        })}
-      </div>
-      {check(t('我已核对操作范围并确认授权'), 'confirm', false)}
-    </>
-  )
+  return <>{check(t('我已核对操作范围并确认授权'), 'confirm', false)}</>
 }
 function approval(data) {
   if (!data.has('confirm')) throw new Error(t('请先核对并确认授权'))
-  return {password: data.get('password'), otp: data.get('otp'), confirm: true}
+  return {confirm: true}
 }
 export function AuditPlugin({policy: p, reload}) {
   const operate = () => {

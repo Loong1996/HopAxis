@@ -306,7 +306,7 @@ func (s *Server) changeConsoleSettings(r *http.Request) (any, error) {
 			return nil, e
 		}
 	}
-	e = s.approveLifecycle(r, cmd.lifecycleApproval, func(tx *sql.Tx) error {
+	e = s.approveOperation(r, def.ID != "panel-access" && def.ID != "bot-portal", cmd.lifecycleApproval, func(tx *sql.Tx) error {
 		// Do not wait on a worker while holding the settings transaction.
 		if def.lock != nil {
 			mu := def.lock(s)

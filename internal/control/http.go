@@ -62,6 +62,9 @@ func writeResponse(ctx context.Context, w http.ResponseWriter, data any, err err
 			log.Printf("control: %v", err)
 			f = &fail{500, "操作失败，请查看控制器日志"}
 		}
+		if errors.Is(err, errVerifyAdmin) {
+			w.Header().Set("X-HopAxis-Verify", "required")
+		}
 		w.WriteHeader(f.code)
 		data = map[string]string{"error": f.msg}
 	}
@@ -142,6 +145,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	delete(s.attempts, ip)
 	token := identity.Random() + identity.Random()
 	s.sessions[identity.Hash(token)] = now.Add(12 * time.Hour)
+	s.rememberVerification(identity.Hash(token))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: 43200})
 	return nil
 }
@@ -222,6 +226,12 @@ func (s *Server) Handler() http.Handler {
 					return
 				}
 			}
+			if p.staff == nil && (endpoint == "/backup" || endpoint == "/backup/encrypted" || endpoint == "/keys" || endpoint == "/keys/{id}" || endpoint == "/nodes/{id}/revoke") {
+				if err := s.requireRecent(r); err != nil {
+					write(w, nil, err)
+					return
+				}
+			}
 			if endpoint == "/backup" || endpoint == "/backup/encrypted" {
 				if e := s.backup(w, r); e != nil {
 					write(w, nil, e)
@@ -235,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 					delete(s.sessions, staffSessionKey(p.staff.Username, c.Value))
 				} else {
 					delete(s.sessions, identity.Hash(c.Value))
+					delete(s.verified, identity.Hash(c.Value))
 					s.stopRecovery("logout")
 				}
 				s.mu.Unlock()
@@ -255,7 +266,7 @@ func (s *Server) Handler() http.Handler {
 					}
 					if r.TLS != nil && s.panelSession(r) != nil {
 						w.Header().Set("X-HopAxis-Setup", "v1")
-						if s.startup.Required {
+						if s.startup.Required || s.offerReuse() {
 							w.Header().Set("X-HopAxis-Setup-Required", "1")
 						}
 						if s.startup.Zone != "" {

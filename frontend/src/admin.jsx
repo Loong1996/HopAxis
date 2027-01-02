@@ -1,6 +1,6 @@
 import {mountRegion} from './react-root.js'
 import {title, button, tool, icon, input, select, status, tabs, empty, stamp, notice, details} from './ui.js'
-import {ui, name, speed, lastSeen, nodeStatus, jobStatus, request} from './state.js'
+import {ui, name, speed, lastSeen, nodeStatus, jobStatus, request, verifyAdmin} from './state.js'
 import {changes} from './changes.js'
 import {pathChain} from './routes.js'
 import {ask, open, copyField, close, notify} from './sheet.js'
@@ -311,7 +311,12 @@ export async function downloadBackup(link, passphrase = '') {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({passphrase}),
       })
-    const response = await fetch(link.href + (passphrase ? '/encrypted' : ''), options)
+    const send = () => fetch(link.href + (passphrase ? '/encrypted' : ''), options)
+    let response = await send()
+    if (response.status === 428 && response.headers.get('X-HopAxis-Verify') === 'required') {
+      await verifyAdmin()
+      response = await send()
+    }
     if (response.status === 401) return window.dispatchEvent(new Event('session-expired'))
     if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/octet-stream')) {
       throw new Error('控制器未能生成备份，请检查连接和磁盘空间。')

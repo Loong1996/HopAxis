@@ -21,16 +21,6 @@ function clearArchive() {
 }
 const password = (label, name = 'password') =>
   input(label, name, '', {type: 'password', autoComplete: 'off', maxLength: 72, required: true})
-const otp = label =>
-  input(label, 'otp', '', {inputMode: 'numeric', autoComplete: 'one-time-code', required: true})
-function adminFields(factor) {
-  return (
-    <>
-      {password(tr('当前面板管理员密码', 'Current panel admin password'))}
-      {factor && otp(tr('当前面板动态码或恢复码', 'Current panel code or recovery code'))}
-    </>
-  )
-}
 function readArchive(file) {
   if (!file?.size || file.size > 8192)
     throw new Error(tr('请选择有效的加密灾备包。', 'Select a valid recovery file.'))
@@ -53,7 +43,6 @@ const chooseFile = () => (
 
 export function exportRecovery() {
   return guarded(async () => {
-    const factor = (await request('/admin/factor')).enabled
     open({
       title: tr('导出节点认领灾备包', 'Export node recovery file'),
       body: (
@@ -70,12 +59,11 @@ export function exportRecovery() {
               'Encrypted with the current password. Keep the file off the server, separate from the password. Export again after a password or authenticator change.',
             ),
           )}
-          {adminFields(factor)}
         </>
       ),
       apply: tr('导出灾备包', 'Export file'),
       confirm: async d => {
-        const f = await api('export', {password: d.get('password'), otp: d.get('otp') || '', confirm: true})
+        const f = await api('export', {confirm: true})
         const a = document.createElement('a')
         a.href = URL.createObjectURL(new Blob([JSON.stringify(f)], {type: 'application/json'}))
         a.download = 'HopAxis-recovery-' + new Date().toISOString().slice(0, 10) + '.json'
@@ -349,7 +337,7 @@ export function localRejoin(id = '') {
   })
 }
 
-function OpenFields({factor}) {
+function OpenFields() {
   const [restrict, toggle] = React.useState(false)
   return (
     <>
@@ -377,7 +365,7 @@ function OpenFields({factor}) {
           required: true,
           placeholder: '192.0.2.1, 198.51.100.0/24',
         })}
-      {adminFields(factor)}
+
       <small>
         {tr(
           '开启后只统计匿名请求，验证原身份后才能选择节点。',
@@ -532,20 +520,17 @@ export function RecoveryPage({back}) {
   }, [v?.active, error])
   function start() {
     guarded(async () => {
-      const factor = (await request('/admin/factor')).enabled
       open({
         title: tr('临时开启接收', 'Temporarily allow recovery'),
-        body: <OpenFields factor={factor} />,
-        apply: tr('验证并开启', 'Verify and open'),
+        body: <OpenFields />,
+        apply: tr('开启接收', 'Open reception'),
         confirm: async d => {
           const allow = (d.get('allow') || '').split(/[,，\s]+/).filter(Boolean)
           if (d.has('allow') && !allow.length) throw new Error(tr('请输入来源 IP', 'Enter a source IP'))
           await api('open', {
             minutes: Number(d.get('minutes')),
             allow,
-            password: d.get('password'),
             confirm: true,
-            otp: d.get('otp') || '',
           })
           close()
           await load()

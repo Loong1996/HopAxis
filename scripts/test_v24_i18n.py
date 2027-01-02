@@ -71,7 +71,7 @@ def exercise(lab):
     next_step.click()
     check("#setup-title", "选择使用场景", "How will you use HopAxis?")
     next_step.click()
-    check("#setup-title", "检查并完成初始化", "Review and finish setup")
+    check("#setup-title", "完成设置", "Finish setup")
     expect(loc(".ps-body dl")).not_to_contain_text(han)
     page.goto(lab.origin + "/admin#database", wait_until="networkidle")
     lab.button("database-action", "restore")

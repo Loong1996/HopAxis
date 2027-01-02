@@ -11,7 +11,6 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/spec"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const powerBookKey = "operator/power-v1"
@@ -58,6 +57,7 @@ type powerView struct {
 	MFA       bool   `json:"mfa"`
 }
 type powerCommand struct {
+	verified  bool
 	Node      string `json:"node"`
 	Action    string `json:"action"`
 	Threshold uint64 `json:"threshold"`
@@ -249,8 +249,10 @@ func verifyPowerFactor(tx *sql.Tx, otp string) error {
 }
 func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error {
 	if c.Action == "resolve" {
-		if e := verifyPowerFactor(tx, c.OTP); e != nil {
-			return e
+		if !c.verified {
+			if e := verifyPowerFactor(tx, c.OTP); e != nil {
+				return e
+			}
 		}
 		return acknowledgePower(tx, c, now)
 	}
@@ -287,8 +289,10 @@ func (s *Server) configurePower(tx *sql.Tx, c powerCommand, now time.Time) error
 	if !hasPowerChannel(notices) {
 		return problem(409, "至少需要一个已开启的预警渠道")
 	}
-	if e = verifyPowerFactor(tx, c.OTP); e != nil {
-		return e
+	if !c.verified {
+		if e = verifyPowerFactor(tx, c.OTP); e != nil {
+			return e
+		}
 	}
 	cur, e := current(tx)
 	if e != nil {
@@ -522,14 +526,15 @@ func init() {
 			}
 			session := browserHash(r, cookieName)
 			if c.Action == "enable" || c.Action == "resolve" {
-				if !s.factorAttempt("power/"+session) || len(c.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(c.Password)) != nil {
+				c.verified = sessionMode(r, c.Password, c.OTP) && s.primaryAdmin(r)
+				if !c.verified && (!s.factorAttempt("power/"+session) || !s.sameAdminPassword(c.Password)) {
 					return nil, problem(403, "管理员身份验证失败")
 				}
 			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if !time.Now().Before(s.sessions[session]) {
-				return nil, problem(401, "登录已过期")
+			if e := s.checkVerification(session, c.verified); e != nil {
+				return nil, e
 			}
 			return map[string]bool{"saved": true}, s.db.Update(func(tx *sql.Tx) error { return s.configurePower(tx, c, time.Now().UTC()) })
 		})

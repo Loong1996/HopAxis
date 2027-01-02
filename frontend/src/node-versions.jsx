@@ -1,6 +1,6 @@
 import {mountRegion} from './react-root.js'
 import {$, check, input, notice, select} from './ui.js'
-import {approvalCredentials, approved} from './maintenance-actions.js'
+import {approved} from './maintenance-actions.js'
 import {ui, request, name} from './state.js'
 import {open, close, notify} from './sheet.js'
 import {t} from './i18n.js'
@@ -164,7 +164,6 @@ function versionDialog(title, action, version, list, latest = '') {
             </label>
           ))}
         </div>
-        <div id="version-auth" hidden></div>
         {check('已核对选择范围、版本及维护窗口', 'confirm', false)}
       </>
     ),
@@ -272,9 +271,6 @@ function versionDialog(title, action, version, list, latest = '') {
       ),
     )
     filter()
-    const auth = $('#version-auth')
-    auth.hidden = !waves
-    mountRegion(auth, waves ? approvalCredentials() : '')
     form.elements.confirm.checked = false
     form.querySelector('[type=submit]').textContent = t(waves ? '批准并开始' : '提交维护任务')
     count()

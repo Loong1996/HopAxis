@@ -401,30 +401,17 @@ export async function preview(action, version, source) {
           'warn',
         )}
         {back && notice('仅回滚程序，数据库不会还原。请确认目标版本能读取现有数据。', 'warn')}
-        {input('管理员密码', 'password', '', {
-          type: 'password',
-          required: true,
-          autoComplete: 'current-password',
-        })}
-        {p.mfa && input('动态码或恢复码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
         {!back && d.sync_host && notice('面板启动成功后，同步升级宿主机命令和监管服务。')}
         {check('已核对目标版本和切换影响', 'confirm', false)}
       </>
     ),
     confirm: async (values, form) => {
       if (!values.has('confirm')) throw new Error('请确认版本和影响范围。')
-      try {
-        await request('/updates/apply', {
-          ticket: p.ticket,
-          ...(!back && d.sync_host ? {sync_host: true} : {}),
-          password: values.get('password'),
-          otp: values.get('otp') || '',
-          confirm: true,
-        })
-      } finally {
-        form.elements.password.value = ''
-        if (form.elements.otp) form.elements.otp.value = ''
-      }
+      await request('/updates/apply', {
+        ticket: p.ticket,
+        ...(!back && d.sync_host ? {sync_host: true} : {}),
+        confirm: true,
+      })
       close()
       notify('已提交更新任务，正在等待本机确认。')
       if (source && !section()) ui.navigate('updates')

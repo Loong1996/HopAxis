@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -125,6 +126,9 @@ func externalCredentials(db persist.DB) (credentials, error) {
 // All output, including metadata, is encrypted. Read back and authenticate
 // the file before the update is acknowledged or the source can be retired.
 func (s *Server) writeExternalBackup(ctx context.Context, f *os.File, pass string) error {
+	return s.writeArchive(ctx, f, pass, databaseTicket{})
+}
+func (s *Server) writeArchive(ctx context.Context, f *os.File, pass string, tk databaseTicket) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -156,7 +160,13 @@ func (s *Server) writeExternalBackup(ctx context.Context, f *os.File, pass strin
 	}
 	sum := sha256.New()
 	w := io.MultiWriter(encrypted, sum)
-	if err = json.NewEncoder(w).Encode(externalIdentity{cur.Revision, s.fingerprint, s.options.CertFile != ""}); err != nil {
+	id := externalIdentity{cur.Revision, s.fingerprint, s.options.CertFile != ""}
+	if tk.action == "package" {
+		err = s.writeSitePrefix(ctx, w, id, tk, filepath.Dir(f.Name()))
+	} else {
+		err = json.NewEncoder(w).Encode(id)
+	}
+	if err != nil {
 		return err
 	}
 	if err = s.db.ArchivePrimary(ctx, w); err != nil {
@@ -171,6 +181,7 @@ func (s *Server) writeExternalBackup(ctx context.Context, f *os.File, pass strin
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
+	debug.FreeOSMemory()
 	src, err := decryptExternal(f, pass)
 	if err != nil {
 		return err

@@ -454,6 +454,9 @@ func (s *Server) claimRejoin(r *http.Request) (any, error) {
 	if w == nil || w.closing || w.key == "" || len(q.Handles) < 1 || len(q.Handles) > 256 || !time.Now().Before(s.sessions[w.owner]) {
 		return nil, problem(409, "接收已结束或未验证")
 	}
+	if err := s.checkVerification(w.owner, true); err != nil {
+		return nil, err
+	}
 	selected := map[string]*rejoinOffer{}
 	for _, o := range w.pending {
 		if slices.Contains(q.Handles, o.Handle) && o.ID != "" && o.Conflict == "" {

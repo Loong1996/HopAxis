@@ -106,7 +106,7 @@ func (s *Server) repairUpdates(r *http.Request) (any, error) {
 	default:
 		return nil, problem(409, "有其他 SSH 任务正在执行")
 	}
-	err := s.approveLifecycle(r, in.lifecycleApproval, func(tx *sql.Tx) error {
+	err := s.approveRoutine(r, in.lifecycleApproval, func(tx *sql.Tx) error {
 		var e error
 		v, e = s.reviewRepair(tx, id)
 		if e != nil {

@@ -63,6 +63,9 @@ func (s *Server) ensureRecovery(tx *sql.Tx, password string) error {
 	var m recoveryMaster
 	e := persist.Load(tx, recoveryRootKey, &m)
 	if errors.Is(e, sql.ErrNoRows) || e == nil && m.Credential != identity.Hash(string(s.auth.PasswordHash)) {
+		if password == "" {
+			return problem(409, "请重新登录后同步恢复材料")
+		}
 		return resetRecovery(tx, s.auth, password)
 	}
 	return e

@@ -3,12 +3,25 @@ import {ConnectionSettings} from './connection-settings.js'
 import {mountRegion, textPart} from './react-root.js'
 import {$, title, status, details, button, notice, check, input, select, stamp, size} from './ui.js'
 import {request, ui} from './state.js'
-import {open, close, copyField} from './sheet.js'
+import {open, close, copyField, guarded} from './sheet.js'
 import {english} from './i18n-en.js'
 import {t} from './console-preferences.js'
 import {setupActions} from './panel-setup.js'
 
 Object.assign(english, {
+  当前数据库: 'Current database',
+  备份与迁移: 'Backup and migration',
+  数据位置: 'Storage',
+  主库占用: 'Primary size',
+  面板数据卷: 'Panel volume',
+  最近备份: 'Last backup',
+  迁移准备与故障恢复: 'Migration preparation and recovery',
+  '查看数据位置，备份或迁移面板。': 'Check storage, create a backup or move your panel.',
+  '换机请导出整站迁移包，在新面板的安装引导中导入。主库备份用于当前面板恢复。':
+    'To move servers, export a site package and import it during setup. Use a primary backup to restore this panel.',
+  导出整站迁移包: 'Export site package',
+  导入完整备份: 'Import a backup',
+
   面板主备: 'Controller failover',
   当前写入实例: 'Active writer',
   最近写锁检查: 'Last writer check',
@@ -66,7 +79,13 @@ function highAvailability(ha) {
 }
 
 const engines = {sqlite: 'SQLite', mysql: 'MySQL 8.4', postgres: 'PostgreSQL 17+'}
-const actions = {copy: '复制并切换主库', restore: '从备份恢复并切换', export: '导出加密备份'}
+const actions = {
+  package: '导出整站迁移包',
+  import: '导入完整备份',
+  copy: '复制并切换主库',
+  restore: '从备份恢复并切换',
+  export: '导出加密备份',
+}
 const phases = {
   queued: '等待其他请求结束',
   authenticating: '检查备份口令与完整性',
@@ -87,18 +106,25 @@ function view() {
       {' '}
       {title(
         '数据库与备份',
-        '测试空库、迁移运行主库或恢复同一控制器的加密快照。',
+        t('查看数据位置，备份或迁移面板。'),
         button('database-refresh', '刷新状态', 'refresh'),
       )}
       <section className="surface block module-group">
-        <h2>当前控制器</h2>
+        <h2>{t('当前数据库')}</h2>
         <div id="database-health" aria-live="polite">
           正在检查主库…
         </div>
         <div className="actions">
           {ui.hasPanelSetup && button('panel-setup', '初始化向导', 'settings')}
           {button('settings-edit', '管理备用连接', 'settings', 'small', 'db-profiles')}
-          {button('database-action', '测试与切换', 'forward', 'primary', 'copy')}
+          {button('database-action', '测试与切换', 'forward', '', 'copy')}
+        </div>
+      </section>
+      <section className="surface block module-group">
+        <h2>{t('备份与迁移')}</h2>
+        <p>{t('换机请导出整站迁移包，在新面板的安装引导中导入。主库备份用于当前面板恢复。')}</p>
+        <div className="actions">
+          {ui.hasPanelSetup && button('database-action', t('导出整站迁移包'), 'backup', 'primary', 'package')}
           {button('database-action', '导出加密备份', 'lock', '', 'export')}
           {button('database-action', '恢复备份', 'history', '', 'restore')}
           {!ui.state.staff && (
@@ -115,38 +141,37 @@ function view() {
         </div>
       </section>
       <section className="surface block module-group">
-        <h2>准备空库</h2>
-        <p>
-          首次设置可继续使用当前库。若选择迁移，系统会把管理员身份、应用选择、节点与账单一起复制到空库。SQLite
-          在本机自动创建新文件。
-        </p>
-        <p data-i18n="">
-          在「管理备用连接」登记专用可写空库。远端连接验证
-          TLS，仅数字回环地址可明确允许本机明文。保存后在「测试与切换」中核验。
-        </p>
-        <details className="fold" data-i18n="">
-          <summary data-i18n="">沿用已有连接文件</summary>
-          {'外库使用直连的专用可写库。将连接文件放入控制器数据目录下的 '}
-          <code>database-targets</code>
-          {'，目录权限 0700，文件权限 0600。示例文件名为 '}
-          <code>main.mysql.dsn</code>
-          {' 或 '}
-          <code>main.postgres.dsn</code>。远端连接必须验证 TLS 证书。
-        </details>
-        {notice(
-          '测试只核对外库连接、版本、写锁与空库条件。批准后才会建表和停写，任何已有业务表都不会被覆盖。',
-        )}
         <details className="fold">
-          <summary>切换或恢复中断时怎么办</summary>
+          <summary>{t('迁移准备与故障恢复')}</summary>
           <p>
-            复制校验失败会恢复原写入端，外库可能已建表，请另备空库。进入切换后如启动中断，保留数据目录、原连接设置和目标凭据。核对唯一写入端后重启原服务，系统会读取
-            controller.db.switch 继续核对，切勿手动删除绑定记录。
+            首次设置可继续使用当前库。若选择迁移，系统会把管理员身份、应用选择、节点与账单一起复制到空库。SQLite
+            在本机自动创建新文件。
           </p>
-          <p>
-            切换前的加密快照保存在 database-history 的任务目录下。单独保管
-            update-backup.key。用网页登记的外库切换后，还要保护 database-private/active.key 和
-            controller.db.primary。对照回执核实节点执行版本、撤销记录、余额、订单和流量。
+          <p data-i18n="">
+            在「管理备用连接」登记专用可写空库。远端连接验证
+            TLS，仅数字回环地址可明确允许本机明文。保存后在「测试与切换」中核验。
           </p>
+          <details className="fold" data-i18n="">
+            <summary data-i18n="">沿用已有连接文件</summary>
+            {'外库使用直连的专用可写库。将连接文件放入控制器数据目录下的 '}
+            <code>database-targets</code>
+            {'，目录权限 0700，文件权限 0600。示例文件名为 '}
+            <code>main.mysql.dsn</code>
+            {' 或 '}
+            <code>main.postgres.dsn</code>。远端连接必须验证 TLS 证书。
+          </details>
+          <details className="fold">
+            <summary>切换或恢复中断时怎么办</summary>
+            <p>
+              复制校验失败会恢复原写入端，外库可能已建表，请另备空库。进入切换后如启动中断，保留数据目录、原连接设置和目标凭据。核对唯一写入端后重启原服务，系统会读取
+              controller.db.switch 继续核对，切勿手动删除绑定记录。
+            </p>
+            <p>
+              切换前的加密快照保存在 database-history 的任务目录下。单独保管
+              update-backup.key。用网页登记的外库切换后，还要保护 database-private/active.key 和
+              controller.db.primary。对照回执核实节点执行版本、撤销记录、余额、订单和流量。
+            </p>
+          </details>
         </details>
       </section>
     </>
@@ -180,7 +205,23 @@ function showJob(job) {
             请将下方密文摘要与独立口令分开保管。同一会话可在任务开始后一小时内下载本次备份，启动下一次任务前请先保存。
           </p>
           {copyField('database-sha', '密文 SHA-256', job.sha256)}
-          <a className="btn primary" download href={'/api/v2/database/download/' + textPart(job.id)}>
+          {job.fingerprint && copyField('database-source-pin', t('当前控制器公钥指纹'), job.fingerprint)}
+          <a
+            className="btn primary"
+            download
+            onClick={event => {
+              event.preventDefault()
+              const href = event.currentTarget.href
+              guarded(async () => {
+                await request('/admin/verification')
+                const link = document.createElement('a')
+                link.href = href
+                link.download = ''
+                link.click()
+              })
+            }}
+            href={'/api/v2/database/download/' + textPart(job.id)}
+          >
             下载加密快照
           </a>
         </>
@@ -239,7 +280,11 @@ async function mount() {
       {' '}
       {details([
         ['运行主库', engines[info.driver] || '绑定待检查'],
-        ['连接配置', info.profile === 'sqlite' ? '本机数据库' : info.profile || '部署环境'],
+        [t('数据位置'), info.db_volume || info.data_volume || info.data_dir],
+        ...(info.db_volume ? [[t('面板数据卷'), info.data_volume || info.data_dir]] : []),
+        ...(info.profile !== 'sqlite' && !info.db_volume ? [['连接配置', info.profile || '部署环境']] : []),
+        ...(info.database_bytes != null ? [[t('主库占用'), size(info.database_bytes)]] : []),
+        [t('最近备份'), info.last_backup ? stamp(info.last_backup) : '—'],
         [
           '连接状态',
           status(
@@ -282,17 +327,138 @@ async function mount() {
   return watch(info.job?.id ? info.job : info.receipt)
 }
 
+const tr = (zh, en) => (document.documentElement.lang === 'en' ? en : zh)
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+export async function provision(driver) {
+  const order = await request('/database/managed', {driver})
+  const end = Date.now() + 720000
+  while (Date.now() < end) {
+    await pause(1500)
+    const progress = await request('/database/managed?id=' + order.id)
+    if (progress.state === 'ready') return 'web:hopaxis_managed.' + driver
+    if (progress.state === 'conflict')
+      throw Error(
+        tr(
+          '容器或卷的归属不符，已保留原数据。',
+          'Ownership mismatch. The original volume has been preserved.',
+        ),
+      )
+    if (progress.state !== 'pending')
+      throw Error(
+        tr(
+          '未能启动数据库，请检查 Docker 版本、镜像来源和磁盘空间。',
+          'Database failed to start. Check the Docker version, image source and disk space.',
+        ) +
+          ' · ' +
+          progress.state,
+      )
+  }
+  throw Error(tr('等待超时，请检查宿主机状态。', 'Timed out. Check the Docker host.'))
+}
+
+export async function followSetupJob(job) {
+  const end = Date.now() + 1800000
+  let lost = 0
+  while (Date.now() < end) {
+    await pause(1200)
+    let state
+    try {
+      state = await request('/database/job')
+    } catch (e) {
+      if (e.status === 401 || ++lost > 8) {
+        location.assign('/admin')
+        return
+      }
+      continue
+    }
+    if (!state.id || state.id !== job.id || state.phase === 'restarting') {
+      await pause(1500)
+      location.replace('/admin')
+      return
+    }
+    if (state.phase === 'failed')
+      throw Error(
+        state.message || tr('迁移失败，请核对目标库。', 'Migration failed. Check the target database.'),
+      )
+  }
+  throw Error(tr('请核对主库任务状态，勿重复提交。', 'Check the database job before retrying.'))
+}
+
+function importReview(preview, record, passphrase) {
+  const {driver, ticket, target} = preview
+  const ports = [record.listeners.tcp, record.listeners.http].filter(v => v.enabled).map(v => v.address)
+  const published = [record.ports.tcp_port, record.ports.http_port].filter(Boolean)
+  open({
+    title: tr('核对整站迁移', 'Review site migration'),
+    apply: tr('导入并重新登录', 'Import and sign in again'),
+    danger: true,
+    body: (
+      <>
+        {details([
+          [tr('原面板', 'Original panel'), record.name || 'HopAxis'],
+          [tr('版本', 'Version'), record.version || tr('旧版主库快照', 'Legacy snapshot')],
+          [tr('目标数据库', 'Target database'), engines[driver] + ' · ' + target],
+          [tr('目录版本', 'Revision'), record.revision],
+          ...(record.version
+            ? [
+                [tr('备份时间', 'Created'), stamp(record.at)],
+                [tr('节点', 'Nodes'), record.nodes],
+                [tr('附件', 'Attachments'), record.files],
+              ]
+            : []),
+          ...(record.origin ? [[tr('原管理地址', 'Original address'), record.origin]] : []),
+          ...(ports.length ? [[tr('节点监听', 'Listeners'), ports.join(' · ')]] : []),
+          ...(published.length ? [[tr('需发布端口', 'Ports to publish'), published.join(', ')]] : []),
+        ])}
+        {notice(
+          tr(
+            '登录将恢复为旧面板账号及两步验证。请确认已备份并停用旧面板，避免两个控制器同时写入。',
+            'You will sign in with the original credentials and two-step verification. Stop the original panel to prevent concurrent writers.',
+          ),
+          'warn',
+        )}
+        {check(
+          tr(
+            '已隔离原面板并核对监听地址和端口',
+            'I isolated the original panel and checked its addresses and ports.',
+          ),
+          'confirm',
+          false,
+        )}
+      </>
+    ),
+    confirm: async d => {
+      if (!d.has('confirm'))
+        throw Error(tr('请先确认已隔离旧面板', 'Confirm the original controller is isolated.'))
+      const job = await request('/database/apply', {
+        action: 'import',
+        target,
+        ticket,
+        passphrase,
+        confirm: true,
+        isolated: true,
+      })
+      close()
+      await watch(job)
+    },
+  })
+}
+
 export async function selectTarget(action, selected = 'sqlite', setup = false) {
   const info = await request('/database/health')
   if (info.health.code !== 'ok') throw new Error(info.health.advice)
-  if (action === 'export') return review(await request('/database/test', {action}))
-  const choices = info.profiles.map(p => [
-    p.name,
-    p.driver === 'sqlite' ? 'SQLite · 新建本机库' : engines[p.driver] + ' · ' + p.name,
-  ])
+  if (action === 'export' || action === 'package') return review(await request('/database/test', {action}))
+  const choices = info.profiles
+    .filter(p => !info.managed_available || !p.name.startsWith('web:hopaxis_managed.'))
+    .map(p => [p.name, p.driver === 'sqlite' ? 'SQLite · 新建本机库' : engines[p.driver] + ' · ' + p.name])
+  if (info.managed_available)
+    for (const driver of ['mysql', 'postgres'])
+      if (info.profile !== 'web:hopaxis_managed.' + driver)
+        choices.push(['managed:' + driver, engines[driver] + ' · ' + tr('自动部署', 'Managed')])
+  const importing = action === 'import'
   open({
     title: actions[action],
-    apply: '测试空库',
+    apply: importing ? tr('核验并预览', 'Verify and preview') : '测试空库',
     body: (
       <>
         {' '}
@@ -304,15 +470,29 @@ export async function selectTarget(action, selected = 'sqlite', setup = false) {
         />
         {choices.length === 1 &&
           notice('目前只有本机 SQLite。可先登记 MySQL 或 PostgreSQL 空库，再选择目标。')}
-        {action === 'restore' && (
+        {(action === 'restore' || importing) && (
           <>
             {' '}
             {input(
-              '本页导出的主库快照',
+              importing
+                ? tr('整站迁移包或原主库快照', 'Site package or original primary snapshot')
+                : '本页导出的主库快照',
               'backup',
               '',
               {type: 'file', accept: '.age', required: true},
-              '最大 ' + size(info.limit) + '，仅支持当前控制器的加密主库快照。',
+              importing
+                ? 'age · ' + size(info.limit)
+                : '最大 ' + size(info.limit) + '，仅支持当前控制器的加密主库快照。',
+            )}
+            {importing && (
+              <>
+                {input(tr('原控制器公钥指纹', 'Original controller fingerprint'), 'pin', '', {
+                  required: true,
+                  pattern: '[0-9A-Fa-f]{64}',
+                  maxLength: 64,
+                })}
+                {input(tr('独立备份口令', 'Backup passphrase'), 'passphrase', '', password)}
+              </>
             )}
             {input('另行保管的密文 SHA-256', 'sha256', '', {
               required: true,
@@ -326,10 +506,12 @@ export async function selectTarget(action, selected = 'sqlite', setup = false) {
       </>
     ),
     confirm: async data => {
-      const target = data.get('target')
+      let target = data.get('target')
       const file = data.get('backup')
       if (file && (!file.size || file.size > info.limit)) throw new Error('请选择不超过 2 GiB 的加密快照。')
+      if (target.startsWith('managed:')) target = await provision(target.slice(8))
       const preview = await request('/database/test', {
+        pin: data.get('pin')?.trim().toLowerCase(),
         action,
         target,
         sha256: data.get('sha256')?.trim().toLowerCase(),
@@ -347,6 +529,11 @@ export async function selectTarget(action, selected = 'sqlite', setup = false) {
         if (!response.ok || received.sha256 !== preview.sha256)
           throw new Error(received.error || '密文摘要不符，请核对文件。')
       }
+      if (importing) {
+        const passphrase = data.get('passphrase')
+        const record = await request('/database/review', {ticket: preview.ticket, passphrase})
+        return importReview(preview, record, passphrase)
+      }
       review(preview, setup)
     },
   })
@@ -354,7 +541,7 @@ export async function selectTarget(action, selected = 'sqlite', setup = false) {
 
 function review(preview, setup = false) {
   const {action, source, target, driver, ticket} = preview
-  const changing = action !== 'export'
+  const changing = action !== 'export' && action !== 'package'
   const unavailable = changing && !preview.restart
   open({
     title: changing ? '空库检查通过' : '核对备份范围',
@@ -398,14 +585,13 @@ function review(preview, setup = false) {
                 password,
                 '16 至 1024 字节，不得与管理密码相同。',
               )}
-            {action === 'export' && input('确认备份口令', 'repeat', '', password)}
-            {input('主管理员密码', 'password', '', {
-              type: 'password',
-              required: true,
-              autoComplete: 'current-password',
-            })}
-            {preview.otp &&
-              input('新动态码或未用恢复码', 'otp', '', {required: true, autoComplete: 'one-time-code'})}
+            {action === 'package' &&
+              check(
+                tr('包含本机独立审计归档（如有）', 'Include local audit archive, if present'),
+                'include_audit',
+                false,
+              )}
+            {!changing && input('确认备份口令', 'repeat', '', password)}
             {check(
               changing ? '已核对目标和停写影响，批准' + actions[action] : '已妥善保管独立口令，批准导出',
               'confirm',
@@ -420,17 +606,20 @@ function review(preview, setup = false) {
       : async data => {
           if (!data.has('confirm')) throw new Error('请先核对并明确批准本次操作。')
           const passphrase = data.get('passphrase') || ''
-          if (action === 'export' && passphrase !== data.get('repeat'))
-            throw new Error('两次备份口令不一致。')
+          if (!changing && passphrase !== data.get('repeat')) throw new Error('两次备份口令不一致。')
           const job = await request('/database/apply', {
             ticket,
             target,
             action,
-            password: data.get('password'),
-            otp: data.get('otp') || '',
+
             passphrase,
+            include_audit: data.has('include_audit'),
             confirm: true,
           })
+          if (setup && action === 'copy' && ui.requiresSetup) {
+            close()
+            return followSetupJob(job)
+          }
           if (setup) history.replaceState(null, '', '/admin?setup=1#database')
           close()
           $('#database-job')?.scrollIntoView({block: 'nearest'})

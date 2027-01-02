@@ -16,7 +16,6 @@ import (
 	"github.com/Loong1996/HopAxis/v2/internal/identity"
 	"github.com/Loong1996/HopAxis/v2/internal/persist"
 	"github.com/Loong1996/HopAxis/v2/internal/updatecenter"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const updatePreferencesKey = "controller/updates/v1"
@@ -461,10 +460,11 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 		return nil, problem(422, "需要确认本次切换与短暂中断")
 	}
 	session := browserHash(r, cookieName)
-	if !s.factorAttempt("admin-update:" + session) {
+	reuse := sessionMode(r, req.Password, req.OTP) && s.primaryAdmin(r)
+	if !reuse && !s.factorAttempt("admin-update:"+session) {
 		return nil, problem(429, "验证次数过多，请稍后重试")
 	}
-	if len(req.Password) > 72 || bcrypt.CompareHashAndPassword(s.auth.PasswordHash, []byte(req.Password)) != nil {
+	if !reuse && !s.sameAdminPassword(req.Password) {
 		return nil, problem(403, "管理密码错误")
 	}
 	s.mu.Lock()
@@ -490,6 +490,11 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 			return nil, problem(409, "请先补装独立宿主命令和监管服务")
 		}
 	}
+	if reuse {
+		if e := s.checkVerification(session, preview.Action != "upgrade"); e != nil {
+			return nil, e
+		}
+	}
 	if preview.Generation != h.Generation || preview.Current != h.Version {
 		return nil, problem(409, updatecenter.ErrStale.Error())
 	}
@@ -502,16 +507,9 @@ func (s *Server) applyUpdate(r *http.Request) (any, error) {
 		if err := s.readyToUpdate(tx, preview.Revision); err != nil {
 			return err
 		}
-		factor, err := readAdminFactor(tx)
-		if err != nil {
-			return err
-		}
-		if factor.Mode == "enabled" {
-			if err = factor.consume(tx, req.OTP); err != nil {
-				return err
-			}
-			if err = persist.Save(tx, adminFactorKey, factor); err != nil {
-				return err
+		if !reuse {
+			if e := consumeAdminProof(tx, req.OTP); e != nil {
+				return e
 			}
 		}
 		if preview.SyncHost {

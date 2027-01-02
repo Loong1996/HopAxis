@@ -373,7 +373,7 @@ func (s *Server) changeListeners(r *http.Request) (any, error) {
 		return nil, e
 	}
 	return s.applyListeners(cmd.listenerChange, nil, func(apply func(*sql.Tx) error, commit func()) error {
-		return s.approveLifecycle(r, cmd.lifecycleApproval, apply, commit)
+		return s.approveRoutine(r, cmd.lifecycleApproval, apply, commit)
 	})
 }
 
